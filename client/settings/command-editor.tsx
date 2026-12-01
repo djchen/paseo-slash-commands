@@ -1,0 +1,173 @@
+import { useRpc } from "@getpaseo/plugin/client";
+import { SettingsCard, SettingsRow, SettingsSection, TextInput, useToast } from "@getpaseo/plugin/client/ui";
+import { useCallback, useState } from "react";
+import { Text, View } from "react-native";
+import { saveCommand, type Command, type Snapshot } from "../../shared/commands";
+import { usesShellBlocks } from "../../shared/template";
+import { errorText, nameError, normalizeNameInput } from "./names";
+import { Button, Notes, Row, useStyles, type Theme } from "./ui";
+
+export interface Draft {
+  name: string;
+  description: string;
+  template: string;
+}
+
+export interface EditorTarget {
+  draft: Draft;
+  /** Set when editing an existing command; absent for New and Duplicate. */
+  original?: Command;
+}
+
+const HINTS = [
+  "$ARGUMENTS is replaced with what you type after the command.",
+  "Without $ARGUMENTS, what you type is appended after a blank line.",
+  "Shell blocks (!`cmd`) aren't run, and a command that has one refuses to run.",
+  "@file is sent as plain text.",
+];
+
+function draftOf(command: Command): Draft {
+  return { name: command.name, description: command.description, template: command.template };
+}
+
+export function CommandEditor({
+  theme,
+  snapshot,
+  target,
+  onClose,
+}: {
+  theme: Theme;
+  snapshot: Snapshot;
+  target: EditorTarget;
+  onClose(): void;
+}) {
+  const styles = useStyles(theme);
+  const toast = useToast();
+  const save = useRpc(saveCommand);
+  const [original, setOriginal] = useState(target.original);
+  const [initial, setInitial] = useState(target.draft);
+  const [draft, setDraft] = useState(target.draft);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const onDisk = original
+    ? snapshot.commands.find((command) => command.fileName === original.fileName)
+    : undefined;
+  const changedOnDisk = !!original && (!onDisk || onDisk.revision !== original.revision);
+
+  const nameProblem = nameError(draft.name, snapshot, original?.name);
+  const templateProblem = draft.template.trim() ? null : "Template required";
+  const changed =
+    !original ||
+    draft.name !== initial.name ||
+    draft.description !== initial.description ||
+    draft.template !== initial.template;
+  const canSave = changed && !nameProblem && !templateProblem && !saving;
+
+  const update = useCallback((patch: Partial<Draft>) => {
+    setDraft((current) => ({ ...current, ...patch }));
+    setError(null);
+  }, []);
+
+  const reload = useCallback(() => {
+    if (!onDisk) return;
+    setOriginal(onDisk);
+    setInitial(draftOf(onDisk));
+    setDraft(draftOf(onDisk));
+    setError(null);
+  }, [onDisk]);
+
+  const submit = useCallback(async () => {
+    setSaving(true);
+    setError(null);
+    try {
+      await save({
+        name: draft.name,
+        description: draft.description,
+        template: draft.template,
+        ...(original ? { previousName: original.name, revision: original.revision } : {}),
+      });
+      toast.show(`Saved /${draft.name}`, { variant: "success" });
+      onClose();
+    } catch (cause) {
+      setError(errorText(cause));
+    } finally {
+      setSaving(false);
+    }
+  }, [draft, original, save, toast, onClose]);
+
+  const title = original ? `Edit /${original.name}` : "New command";
+  const templateWarnings = usesShellBlocks(draft.template)
+    ? ["Contains a shell block (!`cmd`): this command will refuse to run."]
+    : [];
+
+  return (
+    <SettingsSection title={title}>
+      <SettingsCard>
+        <SettingsRow label="Name" error={draft.name ? nameProblem : null}>
+          <TextInput
+            accessibilityLabel="Command name"
+            autoCapitalize="none"
+            autoCorrect={false}
+            placeholder="review"
+            placeholderTextColor={theme.colors.foregroundMuted}
+            style={[styles.input, styles.mono, { minWidth: 220 }]}
+            value={draft.name}
+            onChangeText={(text) => update({ name: normalizeNameInput(text) })}
+          />
+        </SettingsRow>
+        <SettingsRow label="Description" hint="Shown in autocomplete. Empty uses the name.">
+          <TextInput
+            accessibilityLabel="Command description"
+            placeholder={draft.name || "Description"}
+            placeholderTextColor={theme.colors.foregroundMuted}
+            style={[styles.input, { minWidth: 220 }]}
+            value={draft.description}
+            onChangeText={(description) => update({ description })}
+          />
+        </SettingsRow>
+      </SettingsCard>
+      <View style={styles.stack}>
+        <Text style={styles.title}>Template</Text>
+        <TextInput
+          accessibilityLabel="Command template"
+          multiline
+          autoCapitalize="none"
+          autoCorrect={false}
+          textAlignVertical="top"
+          placeholder="Review $ARGUMENTS for bugs."
+          placeholderTextColor={theme.colors.foregroundMuted}
+          style={[styles.input, styles.mono, { height: 280 }]}
+          value={draft.template}
+          onChangeText={(template) => update({ template })}
+        />
+        <Notes theme={theme} errors={templateProblem ? [templateProblem] : []} warnings={templateWarnings} />
+        {HINTS.map((hint) => (
+          <Text key={hint} style={styles.muted}>
+            {hint}
+          </Text>
+        ))}
+      </View>
+      {changedOnDisk ? (
+        <View style={styles.stack}>
+          <Text style={styles.warning}>
+            {onDisk
+              ? "This command changed on disk since you opened it. Saving will be refused."
+              : "This command was deleted on disk."}
+          </Text>
+          {onDisk ? (
+            <Row>
+              <Button theme={theme} label="Load the version on disk" onPress={reload} />
+            </Row>
+          ) : null}
+        </View>
+      ) : null}
+      {error ? <Text style={styles.danger}>{error}</Text> : null}
+      <Row>
+        <Button theme={theme} primary label={saving ? "Saving…" : "Save"} disabled={!canSave} onPress={submit} />
+        <Button theme={theme} label="Cancel" onPress={onClose} />
+        {!changed && original ? <Text style={styles.muted}>No changes</Text> : null}
+      </Row>
+    </SettingsSection>
+  );
+}
