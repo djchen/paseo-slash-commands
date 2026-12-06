@@ -1,0 +1,42 @@
+import { isUsableName, type Snapshot } from "../../shared/commands";
+import { isReserved } from "../../shared/reserved";
+
+/** Lowercases and turns spaces into dashes as the name is typed. */
+export function normalizeNameInput(text: string): string {
+  return text.toLowerCase().replace(/\s/g, "-");
+}
+
+/** Why a name can't be saved, or null. `self` is the name being edited. */
+export function nameError(name: string, snapshot: Snapshot | null, self?: string): string | null {
+  if (!name) return "Name required";
+  if (isReserved(name)) return "Name not allowed: reserved by Paseo";
+  if (!isUsableName(name)) {
+    return "Name not allowed: use lowercase letters, digits, and dashes, starting with a letter";
+  }
+  if (!snapshot || name === self) return null;
+  const fileName = name + ".md";
+  const taken =
+    snapshot.commands.some((command) => command.fileName === fileName) ||
+    snapshot.problems.some((problem) => problem.fileName === fileName);
+  return taken ? "Name exists" : null;
+}
+
+/** `<name>-copy`, then `-copy-2`, … */
+export function copyName(name: string, snapshot: Snapshot): string {
+  const taken = new Set([
+    ...snapshot.commands.map((command) => command.fileName),
+    ...snapshot.problems.map((problem) => problem.fileName),
+  ]);
+  let candidate = `${name}-copy`;
+  for (let i = 2; taken.has(candidate + ".md"); i++) candidate = `${name}-copy-${i}`;
+  return candidate;
+}
+
+/** The server's message without the transport's `Request failed: … requestType=… code=…` wrapper. */
+export function errorText(error: unknown): string {
+  const text = error instanceof Error ? error.message : String(error);
+  return text
+    .replace(/^Request failed:\s*/, "")
+    .replace(/\s+requestType=\S+(\s+code=\S+)?\s*$/, "")
+    .trim();
+}

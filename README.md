@@ -1,0 +1,139 @@
+# Paseo Slash Commands
+
+Stop retyping the same prompts. This [Paseo](https://paseo.sh) plugin turns Markdown files into
+composer slash commands:
+
+```text
+/review-change the last commit
+```
+
+Paseo expands the template and sends it as your message.
+
+## Install
+
+Requires Paseo 0.19.2+ with **Settings → Plugins → Enable plugins** turned on for the target
+daemon:
+
+```sh
+paseo plugin add git:djchen/paseo-slash-commands --ref main
+```
+
+> [!TIP]
+> Getting an "already configured" error from an earlier local install? Run
+> `paseo plugin remove slash-commands` first.
+
+## Quick start
+
+1. Open **Settings → Plugins → Slash Commands** and click **Add example commands** to add
+   `/ponytail-review` and `/ponytail-audit` (existing files aren't overwritten).
+2. Open an agent and type `/ponytail` to see them in autocomplete.
+3. Send `/ponytail-review the last commit` — Paseo expands the template and sends it.
+
+## Write your own
+
+Click **New command** in Settings, or add a `.md` file to `~/.config/paseo-commands/` on the daemon
+host. The file name becomes the command name, e.g. `review-change.md`:
+
+```markdown
+---
+description: Review a change for bugs
+---
+Review $ARGUMENTS for bugs and suggest the smallest fix for each finding.
+```
+
+Running `/review-change the last commit` sends:
+
+> Review the last commit for bugs and suggest the smallest fix for each finding.
+
+Rules:
+
+- **`$ARGUMENTS`** is replaced by whatever you type after the command. Without it, your text is
+  appended after a blank line.
+- **`description`** is optional and appears in autocomplete (falls back to the command name).
+- **Names** use lowercase letters, digits, and dashes, starting with a letter. `/exit`, `/quit`,
+  `/q`, `/clear`, and `/new` are reserved by Paseo.
+- **Files** must sit directly in the folder (no subfolders), have a non-empty prompt, and be at most
+  256 KB.
+- **Changes** apply live — no plugin reload needed.
+
+Commands live in the daemon process's home directory. Each host has its own set, available only to
+its owner.
+
+## Where commands run
+
+- **Existing agents:** Type `/name ...` and send. Running agents are steered on the current turn;
+  closed agents resume. Commands don't run when the composer has attachments.
+- **New agents and workspaces:** Pressing Enter sends `/name ...` as plain text. Use the toolbar's
+  **Commands** picker (existing draft text becomes the arguments) or **Expand /name** after typing
+  a command to expand it into the prompt before sending.
+
+## Manage in Settings
+
+**Settings → Plugins → Slash Commands** lists and searches your commands, flags invalid files and
+warnings, and lets you create, edit, duplicate, rename, and delete them on disk. Single-line
+`description` fields can be edited in Settings; edit the Markdown file directly to change other
+header fields or multi-line descriptions (they're preserved on save).
+
+**Check conflicts** reports when a command hides a provider's built-in command or skill (yours
+wins). It queries one open agent per enabled provider, so open an agent for each provider you want
+checked.
+
+## Coming from OpenCode?
+
+Files use the [OpenCode command format](https://opencode.ai/docs/commands/), so many commands work
+as-is. Copy them into `~/.config/paseo-commands/`, or symlink them to share one file between both
+tools (saving edits the target; deleting removes only the link).
+
+Differences:
+
+- Only the prompt and `description` are used; `agent`, `model`, `subtask`, and other header fields
+  are ignored (and preserved on save).
+- Positional placeholders (`$1`) and `@file` references are sent as plain text.
+- Commands containing shell blocks (`` !`cmd` ``) refuse to run.
+- Only `~/.config/paseo-commands/` is read — not `.opencode/commands/` or `opencode.json`.
+
+## Known limits
+
+- **Input cleared on failure:** In existing agents, Paseo clears the composer before running a
+  slash command. If it fails, a toast explains why, and the typed text isn't restored.
+- **Reconnects and unreadable folders:** Autocomplete may briefly show a stale list after
+  reconnecting, and commands won't run while the list is refreshing or the folder can't be read.
+- **Filesystems without hard links:** Creating, duplicating, adding examples, and renaming regular
+  commands in Settings require hard-link support. On other filesystems, create or rename files
+  directly.
+- **Windows:** Renaming symlinked commands in Settings requires symlink permission (enable
+  Developer Mode, run the daemon with that permission, or rename the link directly). Read-only
+  regular commands must also be renamed directly.
+- **Multiple slash-command plugins:** Use distinct names across plugins — the first plugin in
+  Paseo's catalog wins.
+
+## Development
+
+Tests require Node.js 20.19.4+, 22.13+, 24.3+, or 25+.
+
+```sh
+npm ci
+npm test
+npm run typecheck
+paseo plugin install .
+```
+
+Paseo loads the plugin directly from source (no build step). After code changes, run
+`paseo plugin reload slash-commands`.
+
+Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/)
+(`<type>[optional scope]: <description>`, e.g. `feat: ...`, `fix(settings): ...`, `docs: ...`,
+`refactor: ...`, `test: ...`, `chore: ...`). Use `!` and a `BREAKING CHANGE:` footer for breaking
+changes.
+
+## Credits
+
+- Example commands from [DietrichGebert/ponytail](https://github.com/DietrichGebert/ponytail)
+  (`skills/ponytail-review` and `skills/ponytail-audit`), MIT License. See
+  [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES).
+- Template expansion follows OpenCode's `evaluateTemplate()`
+  ([anomalyco/opencode](https://github.com/anomalyco/opencode), MIT License).
+
+## License
+
+[Apache-2.0](LICENSE)

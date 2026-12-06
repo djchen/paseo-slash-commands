@@ -1,0 +1,606 @@
+import type { PluginClientContext } from "@getpaseo/plugin/client";
+import type { PluginServerContext } from "@getpaseo/plugin/server";
+import { EventEmitter } from "node:events";
+import * as nodeFs from "node:fs";
+import { promises as fs } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createCommandStore as createClientCommandStore } from "../client/command-store";
+import { createRegistrar } from "../client/register";
+import contribute from "../index.server";
+import { deleteCommand, getCommand, saveCommand, watchCommands, type Command, type SaveInput, type Snapshot } from "../shared/commands";
+import { createCommandStore, defaultCommandsDir, type CommandStore } from "./store";
+import * as commandWatch from "./watch";
+import { createCommandsWatcher, type CommandsWatcher } from "./watch";
+
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof nodeFs>();
+  return { ...actual, watch: vi.fn(actual.watch) };
+});
+
+let root: string;
+let dir: string;
+let store: CommandStore;
+let watcher: CommandsWatcher;
+let scans: number;
+let scanError: Error | undefined;
+let logs: string[];
+let snapshots: Snapshot[];
+let release: () => void;
+
+const latest = () => snapshots.at(-1);
+const names = () => latest()?.commands.map((command) => `${command.name}:${command.template}`) ?? null;
+
+async function waitFor(check: () => boolean, timeoutMs = 3000) {
+  const start = Date.now();
+  while (!check()) {
+    if (Date.now() - start > timeoutMs) throw new Error("timed out");
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+const pollMs = 60;
+
+function gate() {
+  let open!: () => void;
+  let fail!: (error: Error) => void;
+  const pending = new Promise<void>((resolve, reject) => {
+    open = resolve;
+    fail = reject;
+  });
+  return { open, fail, pending };
+}
+
+async function startWatcher() {
+  release = watcher.subscribe((snapshot) => void snapshots.push(snapshot));
+  await waitFor(() => snapshots.length === 1);
+}
+
+beforeEach(async () => {
+  root = await fs.mkdtemp(path.join(os.tmpdir(), "slash-watch-"));
+  dir = path.join(root, "commands");
+  await fs.mkdir(dir);
+  store = createCommandStore(dir);
+  scans = 0;
+  scanError = undefined;
+  logs = [];
+  snapshots = [];
+  watcher = createCommandsWatcher({
+    dir,
+    debounceMs: 40,
+    pollMs,
+    scan: () => {
+      scans++;
+      if (scanError !== undefined) throw scanError;
+      return store.scan();
+    },
+    log: (message) => void logs.push(message),
+  });
+});
+
+afterEach(async () => {
+  watcher.close();
+  vi.mocked(nodeFs.watch).mockReset();
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+  await fs.rm(root, { recursive: true, force: true });
+});
+
+describe("watcher", () => {
+  beforeEach(startWatcher);
+
+  it("sends the list on start", () => {
+    expect(latest()).toEqual({ commands: [], problems: [] });
+  });
+
+  it("reports a failed scan and retries until the same folder can be read", async () => {
+    scanError = new Error("EACCES: permission denied");
+    await watcher.refresh();
+    expect(latest()).toEqual({ commands: [], problems: [], error: "EACCES: permission denied" });
+    const before = scans;
+    await waitFor(() => scans >= before + 2);
+    expect(logs).toEqual(["scan failed: EACCES: permission denied"]);
+
+    scanError = undefined;
+    await waitFor(() => latest()?.error === undefined);
+    expect(latest()).toEqual({ commands: [], problems: [] });
+  });
+
+  it.skipIf(process.platform === "win32")("reports EACCES when the commands folder loses search permission and recovers", async ({ skip }) => {
+    const file = path.join(dir, "a.md");
+    await fs.writeFile(file, "A");
+    await watcher.refresh();
+    expect(names()).toEqual(["a:A"]);
+    const good = latest();
+    const mode = (await fs.stat(dir)).mode & 0o7777;
+
+    await fs.chmod(dir, 0o600);
+    try {
+      const listed = await fs.readdir(dir).then((files) => files.includes("a.md"), (error: NodeJS.ErrnoException) => {
+        if (error.code !== "EACCES") throw error;
+        return false;
+      });
+      if (!listed) return skip();
+
+      const blocked = await fs.lstat(file).then(() => false, (error: NodeJS.ErrnoException) => {
+        if (error.code !== "EACCES") throw error;
+        return true;
+      });
+      if (!blocked) return skip();
+
+      await watcher.refresh();
+      expect(latest()).toEqual({ commands: [], problems: [], error: expect.stringContaining("EACCES") });
+    } finally {
+      await fs.chmod(dir, mode);
+    }
+
+    await watcher.refresh();
+    expect(latest()).toEqual(good);
+  });
+
+  it("reports ENOTDIR when the commands path is a file and recovers when it's a folder again", async () => {
+    await fs.rmdir(dir);
+    await fs.writeFile(dir, "Not a directory");
+    await watcher.refresh();
+    expect(latest()).toEqual({ commands: [], problems: [], error: expect.stringContaining("ENOTDIR") });
+    expect(logs).toEqual([expect.stringContaining("scan failed: ENOTDIR")]);
+
+    await fs.unlink(dir);
+    await fs.mkdir(dir);
+    await watcher.refresh();
+    expect(latest()).toEqual({ commands: [], problems: [] });
+  });
+
+  it("delivers alternating failures but logs each message once until a successful scan", async () => {
+    const denied = "EACCES: permission denied";
+    const busy = "EBUSY: resource busy";
+    for (const message of [denied, busy, denied, busy]) {
+      scanError = new Error(message);
+      await watcher.refresh();
+    }
+    expect(snapshots.map((snapshot) => snapshot.error)).toEqual([undefined, denied, busy, denied, busy]);
+    expect(logs).toEqual([`scan failed: ${denied}`, `scan failed: ${busy}`]);
+
+    scanError = undefined;
+    await watcher.refresh();
+    scanError = new Error(denied);
+    await watcher.refresh();
+    expect(logs).toEqual([`scan failed: ${denied}`, `scan failed: ${busy}`, `scan failed: ${denied}`]);
+  });
+
+  it("sees an editor's rename-save", async () => {
+    await fs.writeFile(path.join(dir, "fix.md"), "Old");
+    await waitFor(() => names()?.[0] === "fix:Old");
+    const temp = path.join(dir, ".fix.md.swp");
+    await fs.writeFile(temp, "New");
+    await fs.rename(temp, path.join(dir, "fix.md"));
+    await waitFor(() => names()?.[0] === "fix:New");
+  });
+
+  it("empties the list when the folder is deleted and recovers when it's recreated", async () => {
+    await fs.writeFile(path.join(dir, "a.md"), "A");
+    await waitFor(() => names()?.length === 1);
+    await fs.rm(dir, { recursive: true });
+    await waitFor(() => names()?.length === 0);
+    expect(latest()?.error).toBeUndefined();
+    await fs.mkdir(dir);
+    await fs.writeFile(path.join(dir, "b.md"), "B");
+    await waitFor(() => names()?.[0] === "b:B");
+  });
+
+  it("pushes on refresh without waiting for the watcher", async () => {
+    // A write through a symlink isn't seen by the folder watcher.
+    const target = path.join(root, "target.md");
+    await fs.writeFile(target, "Old");
+    await fs.symlink(target, path.join(dir, "linked.md"));
+    await waitFor(() => names()?.[0] === "linked:Old");
+    await fs.writeFile(target, "New");
+    await watcher.refresh();
+    expect(names()).toEqual(["linked:New"]);
+  });
+
+  it("only pushes when the list changed", async () => {
+    const count = snapshots.length;
+    await watcher.refresh();
+    await watcher.refresh();
+    expect(snapshots.length).toBe(count);
+  });
+
+  it("pushes when a problem's error changes even if its symlink revision stays the same", async () => {
+    const target = path.join(root, "target");
+    await fs.symlink(target, path.join(dir, "broken.md"));
+    await watcher.refresh();
+    const first = latest()!.problems[0]!;
+    expect(first.error).toBe("Symlink target is missing");
+
+    await fs.mkdir(target);
+    await watcher.refresh();
+    const second = latest()!.problems[0]!;
+    expect(second.revision).toBe(first.revision);
+    expect(second.error).toBe("Is a folder, not a file");
+  });
+
+  it("sends the current list to a late subscriber and stops after release", async () => {
+    await fs.writeFile(path.join(dir, "a.md"), "A");
+    await waitFor(() => names()?.length === 1);
+    const second: Snapshot[] = [];
+    const off = watcher.subscribe((snapshot) => void second.push(snapshot));
+    await waitFor(() => second.length === 1);
+    expect(second[0]!.commands).toHaveLength(1);
+    off();
+    release();
+    await fs.writeFile(path.join(dir, "b.md"), "B");
+    await sleep(200);
+    expect(second).toHaveLength(1);
+  });
+});
+
+describe("watcher with controlled polls", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  });
+
+  it("re-attaches when the folder is replaced by another at the same path", async () => {
+    await startWatcher();
+    const watch = vi.mocked(nodeFs.watch);
+    const other = path.join(root, "other");
+    const old = path.join(root, "old");
+    await fs.mkdir(other);
+    await fs.writeFile(path.join(other, "x.md"), "X");
+    await fs.rename(dir, old);
+    await fs.rename(other, dir);
+    await vi.advanceTimersByTimeAsync(pollMs);
+    await waitFor(() => watch.mock.calls.length === 2 && names()?.[0] === "x:X");
+
+    // Let any scan from the rename finish before checking events on either folder.
+    await sleep(80);
+    const before = scans;
+    await fs.writeFile(path.join(old, "z.md"), "Z");
+    await sleep(80);
+    expect(scans).toBe(before);
+
+    await fs.writeFile(path.join(dir, "y.md"), "Y");
+    await waitFor(() => names()?.length === 2);
+    expect(names()).toEqual(["x:X", "y:Y"]);
+  });
+
+  it("scans once for a burst of changes before the poll runs", async () => {
+    vi.useRealTimers();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+    const events: nodeFs.FSWatcher = Object.assign(new EventEmitter(), {
+      close() { events.removeAllListeners(); },
+      ref: () => events,
+      unref: () => events,
+    });
+    vi.mocked(nodeFs.watch).mockImplementationOnce((_file, ...args) => {
+      events.on("change", args.at(-1)!);
+      return events;
+    });
+
+    const initial = gate();
+    const updated = gate();
+    watcher.subscribe((snapshot) => {
+      snapshots.push(snapshot);
+      (snapshots.length === 1 ? initial : updated).open();
+    });
+    await initial.pending;
+    const before = scans;
+    for (let i = 0; i < 10; i++) {
+      const file = `c${i}.md`;
+      await fs.writeFile(path.join(dir, file), `Body ${i}`);
+      events.emit("change", "rename", file);
+      if (i === 4) await vi.advanceTimersByTimeAsync(10);
+    }
+    // Pass the first events' deadline without reaching the last event's or the poll.
+    await vi.advanceTimersByTimeAsync(39);
+    expect(scans).toBe(before);
+    await vi.advanceTimersByTimeAsync(1);
+    await updated.pending;
+    expect(names()).toHaveLength(10);
+    expect(scans - before).toBe(1);
+  });
+
+  it("polls for external symlink target edits and atomic replacements", async () => {
+    const target = path.join(root, "target.md");
+    await fs.writeFile(target, "Old");
+    await fs.symlink(target, path.join(dir, "linked.md"));
+    await startWatcher();
+    expect(names()).toEqual(["linked:Old"]);
+
+    await fs.writeFile(target, "Edited");
+    await vi.advanceTimersByTimeAsync(pollMs);
+    await waitFor(() => names()?.[0] === "linked:Edited");
+
+    const replacement = path.join(root, "replacement.md");
+    await fs.writeFile(replacement, "Replaced");
+    await fs.rename(replacement, target);
+    await vi.advanceTimersByTimeAsync(pollMs);
+    await waitFor(() => names()?.[0] === "linked:Replaced");
+    expect(snapshots).toHaveLength(3);
+  });
+
+  it("submits saved templates and refuses deleted commands while the poll is blocked", async () => {
+    vi.spyOn(os, "homedir").mockReturnValue(root);
+    const commandsDir = defaultCommandsDir();
+    const target = path.join(root, "target.md");
+    const slowTarget = path.join(root, "slow-target.md");
+    await fs.mkdir(commandsDir, { recursive: true });
+    await fs.writeFile(target, "Old");
+    await fs.writeFile(slowTarget, "Before poll");
+    await fs.symlink(target, path.join(commandsDir, "linked.md"));
+    await fs.symlink(slowTarget, path.join(commandsDir, "slow.md"));
+    const slowPath = await fs.realpath(slowTarget);
+
+    const handlers = new Map<unknown, unknown>();
+    const server: Pick<PluginServerContext, "handle"> = {
+      handle(contract: unknown, handler: unknown) {
+        handlers.set(contract, handler);
+      },
+    };
+    const watcherFactory = vi.spyOn(commandWatch, "createCommandsWatcher");
+    const dispose = contribute(server as PluginServerContext);
+    const liveWatcher = watcherFactory.mock.results[0]!.value as CommandsWatcher;
+    const watchHandler = handlers.get(watchCommands) as
+      (input: Record<string, never>, ctx: { push: (snapshot: Snapshot) => Promise<void>; signal: AbortSignal }) => void;
+    const saveHandler = handlers.get(saveCommand) as (input: SaveInput) => Promise<{ revision: string }>;
+    const deleteHandler = handlers.get(deleteCommand) as (input: { fileName: string; revision: string }) => Promise<{ ok: true }>;
+    const getHandler = handlers.get(getCommand) as (input: { name: string }) => Promise<{ command: Command | null }>;
+    const controller = new AbortController();
+    const clientStore = createClientCommandStore({
+      subscribe: vi.fn((_contract, _input, onEvent) => {
+        watchHandler({}, {
+          signal: controller.signal,
+          async push(snapshot) {
+            snapshots.push(snapshot);
+            onEvent(snapshot);
+          },
+        });
+        return Object.assign(() => {}, {
+          ready: Promise.resolve(),
+          release: async () => controller.abort(),
+        });
+      }),
+    });
+    type AgentCommand = Extract<Parameters<PluginClientContext["addSlashCommand"]>[0], { context: "agent" }>;
+    const registered = new Map<string, AgentCommand>();
+    const disposeRegistrar = createRegistrar({
+      addSlashCommand(command) {
+        if (command.context === "agent") registered.set(command.name, command);
+        return () => void registered.delete(command.name);
+      },
+    }, clientStore);
+    const paused = gate();
+    let pending: Promise<unknown> | undefined;
+    async function whilePaused<T>(work: T | Promise<T>): Promise<T> {
+      let settled = false;
+      const result = Promise.resolve(work).finally(() => {
+        settled = true;
+      });
+      pending = result.catch(() => {});
+      await waitFor(() => settled, 1000);
+      return result;
+    }
+    try {
+      await waitFor(() => snapshots.length === 1);
+      const initial = ["linked:Old", "slow:Before poll"];
+      expect(names()).toEqual(initial);
+      const { revision } = latest()!.commands[0]!;
+      const contribution = registered.get("linked")!;
+      const send = vi.fn(async () => {});
+      const rpc = vi.fn((contract: typeof getCommand, input: { name: string }) => {
+        expect(contract).toBe(getCommand);
+        return getHandler(input);
+      });
+      const submit = () => contribution.onSubmit({
+        args: "the diff",
+        agent: { id: "agent-1" },
+        paseo: { agents: { ref: () => ({ send }) } },
+        rpc,
+      } as unknown as Parameters<AgentCommand["onSubmit"]>[0]);
+      // The stale poll differs from the previous snapshot, so deduplication can't hide a bad push.
+      await fs.writeFile(slowTarget, "During poll");
+      const open = fs.open.bind(fs);
+      let blocked = false;
+      vi.spyOn(fs, "open").mockImplementation(async (file, flags, ...args) => {
+        const handle = await open(file, flags, ...args);
+        if (!blocked && flags !== "wx" && String(file) === slowPath) {
+          blocked = true;
+          await paused.pending;
+        }
+        return handle;
+      });
+      await vi.advanceTimersByTimeAsync(3000);
+      await waitFor(() => blocked);
+      const { revision: savedRevision } = await whilePaused(saveHandler({
+        name: "linked", previousName: "linked", revision, description: "", template: "New: $ARGUMENTS",
+      }));
+      expect(await fs.readFile(target, "utf8")).toBe("New: $ARGUMENTS\n");
+      expect(names()).toEqual(initial);
+      await whilePaused(submit());
+      expect(send).toHaveBeenCalledExactlyOnceWith("New: the diff", { activeTurnBehavior: "steer" });
+
+      await expect(whilePaused(deleteHandler({ fileName: "linked.md", revision: savedRevision })))
+        .resolves.toEqual({ ok: true });
+      expect(names()).toEqual(initial);
+      await expect(whilePaused(submit())).rejects.toThrow("/linked was removed or can't be read");
+      expect(send).toHaveBeenCalledTimes(1);
+    } finally {
+      paused.open();
+      try {
+        await pending;
+        await liveWatcher.refresh();
+      } finally {
+        disposeRegistrar();
+        clientStore.dispose();
+        controller.abort();
+        dispose();
+      }
+    }
+    expect(snapshots.map(({ commands }) => commands.map(({ name, template }) => `${name}:${template}`)))
+      .toEqual([["linked:Old", "slow:Before poll"], ["slow:During poll"]]);
+  });
+
+  it("polls for changes even when the folder watch cannot attach", async () => {
+    const watch = vi.mocked(nodeFs.watch).mockImplementation(() => {
+      throw new Error("watch unavailable");
+    });
+    await startWatcher();
+    await fs.writeFile(path.join(dir, "a.md"), "A");
+    await vi.advanceTimersByTimeAsync(pollMs);
+    await waitFor(() => names()?.[0] === "a:A");
+    expect(watch).toHaveBeenCalledTimes(2);
+    expect(logs).toEqual(["watch failed: watch unavailable"]);
+
+    const events: nodeFs.FSWatcher = Object.assign(new EventEmitter(), {
+      close() { events.removeAllListeners(); },
+      ref: () => events,
+      unref: () => events,
+    });
+    watch.mockImplementationOnce(() => events);
+    await vi.advanceTimersByTimeAsync(pollMs);
+    await waitFor(() => watch.mock.calls.length === 3);
+    await watcher.refresh();
+
+    events.emit("error", new Error("watch reset"));
+    await vi.advanceTimersByTimeAsync(pollMs);
+    await waitFor(() => watch.mock.calls.length === 4);
+    expect(logs).toEqual(["watch failed: watch unavailable", "watch failed: watch unavailable"]);
+  });
+
+  it("logs a rejected send once without retrying an unchanged snapshot", async () => {
+    await startWatcher();
+    const send = vi.fn<(snapshot: Snapshot) => Promise<void>>().mockRejectedValue(new Error("push failed"));
+    watcher.subscribe(send);
+    await waitFor(() => send.mock.calls.length === 1);
+    const before = scans;
+    await vi.advanceTimersByTimeAsync(pollMs);
+    await waitFor(() => scans > before);
+    await watcher.refresh();
+
+    expect(send.mock.calls).toEqual([[latest()]]);
+    expect(snapshots).toHaveLength(1);
+    expect(logs).toEqual(["snapshot delivery failed: push failed"]);
+  });
+
+  it.each(["resolves", "rejects"])("sends a slow subscriber the latest result as soon as its pending send %s", async (outcome) => {
+    await startWatcher();
+    const first = gate();
+    const send = vi.fn<(snapshot: Snapshot) => void | Promise<void>>()
+      .mockImplementationOnce(() => first.pending);
+    watcher.subscribe(send);
+    await waitFor(() => send.mock.calls.length === 1);
+    const initial = latest();
+
+    for (const body of ["Intermediate", "Latest"]) {
+      await fs.writeFile(path.join(dir, "a.md"), body);
+      await watcher.refresh();
+      expect(names()).toEqual([`a:${body}`]);
+      expect(send).toHaveBeenCalledTimes(1);
+    }
+
+    if (outcome === "rejects") first.fail(new Error("push failed"));
+    else first.open();
+    await waitFor(() => send.mock.calls.length === 2);
+    expect(send.mock.calls).toEqual([[initial], [latest()]]);
+    expect(snapshots).toHaveLength(3);
+    expect(logs).toEqual(outcome === "rejects" ? ["snapshot delivery failed: push failed"] : []);
+  });
+
+  it.each(["resolves", "rejects"])("waits for a removed listener's pending send before delivering to its replacement when it %s", async (outcome) => {
+    await startWatcher();
+    const first = gate();
+    const send = vi.fn<(snapshot: Snapshot) => void | Promise<void>>()
+      .mockImplementationOnce(() => first.pending);
+    const off = watcher.subscribe(send);
+    await waitFor(() => send.mock.calls.length === 1);
+    off();
+    watcher.subscribe(send);
+    off();
+    await watcher.refresh();
+    expect(send).toHaveBeenCalledTimes(1);
+
+    if (outcome === "rejects") first.fail(new Error("push failed"));
+    else first.open();
+    await waitFor(() => send.mock.calls.length === 2);
+    expect(send.mock.calls).toEqual([[latest()], [latest()]]);
+  });
+
+  it("does not deliver a queued snapshot after a rejected listener is released", async () => {
+    await startWatcher();
+    const first = gate();
+    const send = vi.fn<(snapshot: Snapshot) => Promise<void>>().mockReturnValue(first.pending);
+    const off = watcher.subscribe(send);
+    await waitFor(() => send.mock.calls.length === 1);
+    await fs.writeFile(path.join(dir, "a.md"), "A");
+    await watcher.refresh();
+    expect(names()).toEqual(["a:A"]);
+
+    off();
+    first.fail(new Error("push failed"));
+    await waitFor(() => logs.length === 1);
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["release", "close"])("does not attach or scan when %s interrupts startup", async (stop) => {
+    const paused = gate();
+    const folder = await fs.stat(dir);
+    const stat = vi.spyOn(fs, "stat").mockImplementationOnce(async () => {
+      await paused.pending;
+      return folder;
+    });
+    const off = watcher.subscribe(() => {});
+    await waitFor(() => stat.mock.calls.length === 1);
+    const refresh = watcher.refresh();
+    if (stop === "release") off();
+    else watcher.close();
+
+    paused.open();
+    await refresh;
+    await fs.writeFile(path.join(dir, "a.md"), "A");
+    await vi.advanceTimersByTimeAsync(pollMs);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(nodeFs.watch).not.toHaveBeenCalled();
+    expect(scans).toBe(0);
+  });
+
+  it("can restart while an old folder attachment is still pending", async () => {
+    const paused = gate();
+    const folder = await fs.stat(dir);
+    const stat = vi.spyOn(fs, "stat").mockImplementationOnce(async () => {
+      await paused.pending;
+      return folder;
+    });
+    const off = watcher.subscribe(() => {});
+    await waitFor(() => stat.mock.calls.length === 1);
+    const oldRefresh = watcher.refresh();
+    off();
+
+    await startWatcher();
+    paused.open();
+    await oldRefresh;
+    expect(nodeFs.watch).toHaveBeenCalledTimes(1);
+    expect(scans).toBe(1);
+  });
+
+  it("discards a pending scan from a previous activation", async () => {
+    const paused = gate();
+    const stale: Snapshot = { commands: [], problems: [], error: "stale" };
+    const scan = vi.fn(() => store.scan()).mockImplementationOnce(async () => {
+      await paused.pending;
+      return stale;
+    });
+    watcher = createCommandsWatcher({ dir, scan, pollMs });
+    const off = watcher.subscribe(() => {});
+    await waitFor(() => scan.mock.calls.length === 1);
+    off();
+    const restarted = startWatcher();
+    await waitFor(() => vi.mocked(nodeFs.watch).mock.calls.length === 2);
+    expect(scan).toHaveBeenCalledTimes(1);
+    paused.open();
+    await restarted;
+    expect(snapshots).toEqual([{ commands: [], problems: [] }]);
+    expect(scan).toHaveBeenCalledTimes(2);
+  });
+});

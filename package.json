@@ -1,0 +1,39 @@
+{
+  "name": "paseo-slash-commands",
+  "private": true,
+  "version": "0.0.1",
+  "files": [
+    "paseo-plugin.json",
+    "OVERVIEW.md",
+    "OVERVIEW.*.md",
+    "THIRD_PARTY_NOTICES",
+    "index.client.ts",
+    "index.client.tsx",
+    "index.server.ts",
+    "index.server.tsx",
+    "client/",
+    "server/",
+    "shared/"
+  ],
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@getpaseo/plugin": "0.19.2",
+    "@types/node": "^22.0.0",
+    "@types/react": "~19.2.0",
+    "react": "19.2.3",
+    "react-native": "0.86.3",
+    "typescript": "^7.0.2",
+    "vitest": "^4.1.12",
+    "yaml": "^2.9.1",
+    "zod": "^4.4.3"
+  },
+  "description": "Paseo plugin: Markdown files as composer slash commands",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/djchen/paseo-slash-commands.git"
+  }
+}
