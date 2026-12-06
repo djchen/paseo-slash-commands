@@ -33,7 +33,7 @@ jobs:
       matrix:
         os: [ubuntu-latest]
         # README documents the supported minimums; keep this in sync.
-        node: ['20.19.4', '22.13', 24]
+        node: ['22.13', 24]
         include:
           - os: macos-latest
             node: 24

@@ -127,7 +127,7 @@ Differences:
 
 ## Development
 
-Tests require Node.js 20.19.4+, 22.13+, 24.3+, or 25+.
+Tests require Node.js 22.13+, 24.3+, or 26+.
 
 ```sh
 npm ci
