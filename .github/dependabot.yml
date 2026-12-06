@@ -1,0 +1,38 @@
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: build
+      include: scope
+    ignore:
+      # Host-provided modules: their versions track the Paseo host (see AGENTS.md).
+      # Bump these by hand together with paseo-plugin.json and README.md.
+      - dependency-name: "@getpaseo/plugin"
+      - dependency-name: react
+      - dependency-name: react-native
+      - dependency-name: "@types/react"
+      - dependency-name: zod
+      # Keep Node types at the oldest supported Node major.
+      - dependency-name: "@types/node"
+        update-types: [version-update:semver-major]
+    groups:
+      dev-dependencies:
+        patterns: ["*"]
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: ci
+    groups:
+      actions:
+        patterns: ["*"]
