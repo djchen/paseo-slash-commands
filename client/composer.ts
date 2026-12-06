@@ -1,6 +1,6 @@
-// Slash commands for the composers Paseo gives no plugin slash commands to: new-agent drafts and
-// the New workspace screen. A plugin can't intercept their submit, so the composer item expands a
-// command into the prompt and the user sends it as usual.
+// Slash-command expansion for composer items: new-agent drafts, the New workspace screen, and
+// (when enabled in settings) existing agent composers. Expanding into the prompt lets the user
+// review, edit, or keep attachments before sending.
 import type { Command } from "../shared/commands";
 import { expand } from "../shared/template";
 

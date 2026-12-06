@@ -1,18 +1,23 @@
 import { useLayoutEffect, useMemo, useRef, useSyncExternalStore, type ComponentType } from "react";
-import { useComposer, type PluginComposer, type PluginComposerItemProps } from "@getpaseo/plugin/client";
+import { useComposer, useSettings, type PluginComposer, type PluginComposerItemProps } from "@getpaseo/plugin/client";
 import { Action, Select } from "@getpaseo/plugin/client/ui";
 import { displayDescription } from "../shared/commands";
+import { composerSettings } from "../shared/settings";
 import { requireCommand, runnableCommands, type CommandStore } from "./command-store";
 import { expandPrompt, parseInvocation } from "./composer";
 
 /**
- * Commands for drafts and the New workspace screen, where Paseo runs no plugin slash commands.
- * Agent composers have the real ones, so the item renders nothing there.
+ * Commands picker for drafts, the New workspace screen, and (when enabled in settings) existing
+ * agent composers. In existing agents, only the Commands picker is shown so users can expand a
+ * template into the composer without duplicating typed `/name` submission.
  */
 export function createComposerItem(store: CommandStore): ComponentType<PluginComposerItemProps> {
   return function SlashCommandPicker({ host }) {
     const composer = useComposer();
+    const settings = useSettings(composerSettings);
     const state = useSyncExternalStore(store.listen, store.getState, store.getState);
+    const isAgent = composer.context === "agent";
+    const enabledForContext = !isAgent || (settings.status === "ready" && settings.values.alwaysShowPicker);
     const commands = useMemo(
       () =>
         state.status === "ready"
@@ -29,19 +34,20 @@ export function createComposerItem(store: CommandStore): ComponentType<PluginCom
         })),
       [commands],
     );
-    const scope = useMemo(() => ({}), [composer.context, host.id]);
+    const scope = useMemo(() => ({}), [composer.context, host.id, enabledForContext]);
     const active = useRef<{ scope: object; composer: PluginComposer } | null>(null);
     useLayoutEffect(() => {
-      active.current = { scope, composer };
+      active.current = enabledForContext ? { scope, composer } : null;
       return () => {
         active.current = null;
       };
-    }, [scope, composer]);
-    if (composer.context === "agent" || commands.length === 0) return null;
+    }, [scope, composer, enabledForContext]);
+    if (!enabledForContext || commands.length === 0) return null;
 
     // Expand synchronously from the watched store snapshot rather than calling commands.get:
     // the snapshot already carries each command's template, and avoiding an RPC round-trip
-    // prevents newer typing or draft switches from racing with expansion.
+    // prevents newer typing or draft switches from racing with expansion. Errors propagate on
+    // purpose: Paseo reports a rejected Select/Action handler promise to the user.
     const apply = async (name: string, onlyIfInvoked: boolean) => {
       const current = active.current;
       if (!current || current.scope !== scope) return;
@@ -53,7 +59,7 @@ export function createComposerItem(store: CommandStore): ComponentType<PluginCom
       await current.composer.focus({ selection: { start: text.length, end: text.length } }).catch(() => {});
     };
 
-    const invoked = parseInvocation(composer.prompt, commands);
+    const invoked = isAgent ? null : parseInvocation(composer.prompt, commands);
     return (
       <>
         {invoked ? (

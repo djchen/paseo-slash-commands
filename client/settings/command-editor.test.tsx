@@ -105,10 +105,12 @@ it.each([
   });
   expect(failed).toContain(message);
   expect(failed).not.toContain("on disk");
+  expect(failed).not.toContain("Show command picker");
 
   const recovered = renderEditor({ status: "ready", snapshot: empty });
   expect(recovered).not.toContain(message);
   expect(recovered).toContain("This command was deleted on disk.");
+  expect(recovered).not.toContain("Show command picker");
 });
 
 it("locks a pending save, keeps the draft on failure, and closes once on success", async () => {

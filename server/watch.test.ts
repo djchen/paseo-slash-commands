@@ -10,6 +10,7 @@ import { createCommandStore as createClientCommandStore } from "../client/comman
 import { createRegistrar } from "../client/register";
 import contribute from "../index.server";
 import { deleteCommand, getCommand, saveCommand, watchCommands, type Command, type SaveInput, type Snapshot } from "../shared/commands";
+import { composerSettings } from "../shared/settings";
 import { createCommandStore, defaultCommandsDir, type CommandStore } from "./store";
 import * as commandWatch from "./watch";
 import { createCommandsWatcher, type CommandsWatcher } from "./watch";
@@ -334,13 +335,16 @@ describe("watcher with controlled polls", () => {
     const slowPath = await fs.realpath(slowTarget);
 
     const handlers = new Map<unknown, unknown>();
-    const server: Pick<PluginServerContext, "handle"> = {
+    const registerSettings = vi.fn();
+    const server: Pick<PluginServerContext, "handle" | "registerSettings"> = {
+      registerSettings,
       handle(contract: unknown, handler: unknown) {
         handlers.set(contract, handler);
       },
     };
     const watcherFactory = vi.spyOn(commandWatch, "createCommandsWatcher");
     const dispose = contribute(server as PluginServerContext);
+    expect(registerSettings).toHaveBeenCalledExactlyOnceWith(composerSettings);
     const liveWatcher = watcherFactory.mock.results[0]!.value as CommandsWatcher;
     const watchHandler = handlers.get(watchCommands) as
       (input: Record<string, never>, ctx: { push: (snapshot: Snapshot) => Promise<void>; signal: AbortSignal }) => void;

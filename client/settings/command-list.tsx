@@ -1,5 +1,5 @@
-import { usePaseo, useRpc, type PluginSurfaceProps } from "@getpaseo/plugin/client";
-import { Loading, Modal, SettingsCard, SettingsSection, TextInput, useToast } from "@getpaseo/plugin/client/ui";
+import { usePaseo, useRpc, useSettings, type PluginSurfaceProps } from "@getpaseo/plugin/client";
+import { Loading, Modal, SettingsCard, SettingsSection, SettingsSwitch, TextInput, useToast } from "@getpaseo/plugin/client/ui";
 import { Fragment, useCallback, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Text, View } from "react-native";
 import {
@@ -12,6 +12,7 @@ import {
   type Snapshot,
 } from "../../shared/commands";
 import { isReserved } from "../../shared/reserved";
+import { composerSettings } from "../../shared/settings";
 import { lastGoodSnapshot, loadError, runnableCommands, type CommandStore } from "../command-store";
 import { CommandEditor, type EditorTarget } from "./command-editor";
 import {
@@ -35,7 +36,6 @@ export function SlashCommandsSettings({ theme, store }: PluginSurfaceProps & { s
   const [editor, setEditor] = useState<EditorTarget | null>(null);
   const closeEditor = useCallback(() => setEditor(null), []);
 
-  if (state.status === "loading") return <Loading />;
   const error = loadError(state);
   return (
     <View style={{ gap: 24 }}>
@@ -43,9 +43,120 @@ export function SlashCommandsSettings({ theme, store }: PluginSurfaceProps & { s
       {editor ? (
         <CommandEditor theme={theme} snapshot={current} target={editor} onClose={closeEditor} />
       ) : (
-        <CommandList theme={theme} snapshot={listed ?? EMPTY} ready={current !== null} onEdit={setEditor} />
+        <Fragment>
+          <ComposerSettings theme={theme} />
+          {state.status === "loading" ? (
+            <Loading />
+          ) : (
+            <CommandList theme={theme} snapshot={listed ?? EMPTY} ready={current !== null} onEdit={setEditor} />
+          )}
+        </Fragment>
       )}
     </View>
+  );
+}
+
+const PICKER_LABEL = "Show command picker in existing agents";
+const PICKER_HINT =
+  "Keep the Commands picker available in existing agents on this host. Picking a command fills the composer so you can edit it before sending.";
+
+function ComposerSettings({ theme }: { theme: Theme }) {
+  const styles = useStyles(theme);
+  const settings = useSettings(composerSettings);
+  const [reloading, setReloading] = useState(false);
+  // Events can still reach the previous render's handlers before the controls update.
+  const actionPending = useRef(false);
+  const busy = settings.saving || reloading;
+
+  const runAction = useCallback(async (action: () => Promise<unknown>, markReloading = false) => {
+    if (actionPending.current || settings.saving) return;
+    actionPending.current = true;
+    if (markReloading) setReloading(true);
+    try {
+      await action();
+    } catch {
+      // Failures are reflected in the settings hook state.
+    } finally {
+      actionPending.current = false;
+      if (markReloading) setReloading(false);
+    }
+  }, [settings.saving]);
+
+  return (
+    <SettingsSection title="Composer">
+      {settings.status === "loading" ? (
+        <SettingsCard>
+          <View style={styles.item}>
+            <Text style={styles.title}>{PICKER_LABEL}</Text>
+            <Text style={styles.muted}>Loading composer settings…</Text>
+          </View>
+        </SettingsCard>
+      ) : settings.status === "error" ? (
+        <View style={styles.stack}>
+          <Text style={styles.danger}>Couldn't load composer settings: {settings.error}</Text>
+          <Row>
+            <Button
+              theme={theme}
+              label={reloading ? "Retrying…" : "Retry"}
+              disabled={busy}
+              onPress={() => {
+                void runAction(() => settings.reload(), true);
+              }}
+            />
+          </Row>
+        </View>
+      ) : settings.status === "invalid" ? (
+        <View style={styles.stack}>
+          <Text style={styles.danger}>Composer settings are invalid: {settings.error}</Text>
+          {settings.saveError !== null ? <Text style={styles.danger}>{settings.saveError}</Text> : null}
+          <Row>
+            <Button
+              theme={theme}
+              label={settings.saving ? "Resetting…" : "Reset to defaults"}
+              disabled={busy}
+              onPress={() => {
+                void runAction(() => settings.reset());
+              }}
+            />
+            <Button
+              theme={theme}
+              label={reloading ? "Reloading…" : "Reload"}
+              disabled={busy}
+              onPress={() => {
+                void runAction(() => settings.reload(), true);
+              }}
+            />
+          </Row>
+        </View>
+      ) : (
+        <Fragment>
+          <SettingsCard>
+            <SettingsSwitch
+              label={PICKER_LABEL}
+              hint={PICKER_HINT}
+              value={settings.values.alwaysShowPicker}
+              disabled={busy}
+              error={settings.saveError}
+              onValueChange={(alwaysShowPicker) => {
+                void runAction(() => settings.save({ ...settings.values, alwaysShowPicker }, settings.revision));
+              }}
+            />
+          </SettingsCard>
+          {settings.saveError !== null ? (
+            <Row>
+              <Button
+                theme={theme}
+                label={reloading ? "Reloading…" : "Reload"}
+                disabled={busy}
+                onPress={() => {
+                  void runAction(() => settings.reload(), true);
+                }}
+              />
+            </Row>
+          ) : null}
+        </Fragment>
+      )}
+    </SettingsSection>
   );
 }
 

@@ -62,17 +62,21 @@ its owner.
 ## Where commands run
 
 - **Existing agents:** Type `/name ...` and send. Running agents are steered on the current turn;
-  closed agents resume. Commands don't run when the composer has attachments.
+  closed agents resume. Commands don't run when the composer has attachments. Turn on
+  **Show command picker in existing agents** in Settings to keep the **Commands** picker available
+  here too (picking a command expands the template into the prompt so you can review, edit, or keep
+  attachments before sending).
 - **New agents and workspaces:** Pressing Enter sends `/name ...` as plain text. Use the toolbar's
   **Commands** picker (existing draft text becomes the arguments) or **Expand /name** after typing
   a command to expand it into the prompt before sending.
 
 ## Manage in Settings
 
-**Settings → Plugins → Slash Commands** lists and searches your commands, flags invalid files and
-warnings, and lets you create, edit, duplicate, rename, and delete them on disk. Single-line
-`description` fields can be edited in Settings; edit the Markdown file directly to change other
-header fields or multi-line descriptions (they're preserved on save).
+**Settings → Plugins → Slash Commands** lets you turn on **Show command picker in existing agents**
+(saved per host), lists and searches your commands, flags invalid files and warnings, and lets you
+create, edit, duplicate, rename, and delete them on disk. Single-line `description` fields can be
+edited in Settings; edit the Markdown file directly to change other header fields or multi-line
+descriptions (they're preserved on save).
 
 **Check conflicts** reports when a command hides a provider's built-in command or skill (yours
 wins). It queries one open agent per enabled provider, so open an agent for each provider you want
@@ -96,6 +100,10 @@ Differences:
 
 - **Input cleared on failure:** In existing agents, Paseo clears the composer before running a
   slash command. If it fails, a toast explains why, and the typed text isn't restored.
+- **Prompts starting with `/`:** If a template starts with `/name` or `$ARGUMENTS`, the expanded
+  prompt can itself be read as a slash command — by Paseo when sent from the composer, or by the
+  agent's provider (e.g. Claude Code, Codex, OpenCode) in any case. Start templates with plain text
+  to avoid this.
 - **Reconnects and unreadable folders:** Autocomplete may briefly show a stale list after
   reconnecting, and commands won't run while the list is refreshing or the folder can't be read.
 - **Filesystems without hard links:** Creating, duplicating, adding examples, and renaming regular
