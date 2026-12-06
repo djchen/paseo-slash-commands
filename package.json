@@ -30,7 +30,7 @@
     "yaml": "^2.9.1",
     "zod": "^4.4.3"
   },
-  "description": "Paseo plugin: Markdown files as composer slash commands",
+  "description": "Paseo plugin: save your go-to prompts as /commands and run them in any agent, on any provider",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",

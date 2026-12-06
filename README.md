@@ -1,13 +1,17 @@
 # Paseo Slash Commands
 
-Stop retyping the same prompts. This [Paseo](https://paseo.sh) plugin turns Markdown files into
-composer slash commands:
+Stop retyping the same prompts. This [Paseo](https://paseo.sh) plugin saves your go-to prompts as
+Markdown files you run as composer slash commands:
 
 ```text
 /review-change the last commit
 ```
 
-Paseo expands the template and sends it as your message.
+Paseo expands the template and sends it as your message, so commands work with any provider Paseo
+runs (Claude Code, Codex, OpenCode, …). Write a command once and use it from every agent, instead of
+keeping a copy in each provider's commands folder.
+
+![Autocomplete listing /ponytail-review and /review-change, tagged Slash Commands, alongside Claude Code skills](docs/autocomplete.png)
 
 ## Install
 
@@ -27,7 +31,7 @@ paseo plugin add git:djchen/paseo-slash-commands --ref main
 1. Open **Settings → Plugins → Slash Commands** and click **Add example commands** to add
    `/ponytail-review` and `/ponytail-audit` (existing files aren't overwritten).
 2. Open an agent and type `/ponytail` to see them in autocomplete.
-3. Send `/ponytail-review the last commit` — Paseo expands the template and sends it.
+3. Send `/ponytail-review the last commit` to run it.
 
 ## Write your own
 
@@ -45,6 +49,8 @@ Running `/review-change the last commit` sends:
 
 > Review the last commit for bugs and suggest the smallest fix for each finding.
 
+![Settings editor for /review-change with name, description, and template fields](docs/editor.png)
+
 Rules:
 
 - **`$ARGUMENTS`** is replaced by whatever you type after the command. Without it, your text is
@@ -54,7 +60,7 @@ Rules:
   `/q`, `/clear`, and `/new` are reserved by Paseo.
 - **Files** must sit directly in the folder (no subfolders), have a non-empty prompt, and be at most
   256 KB.
-- **Changes** apply live — no plugin reload needed.
+- **Changes** apply live without a plugin reload.
 
 Commands live in the daemon process's home directory. Each host has its own set, available only to
 its owner.
@@ -70,6 +76,8 @@ its owner.
   **Commands** picker (existing draft text becomes the arguments) or **Expand /name** after typing
   a command to expand it into the prompt before sending.
 
+![Commands picker in a new-workspace composer, with "the last commit" as draft text](docs/new-agent-picker.png)
+
 ## Manage in Settings
 
 **Settings → Plugins → Slash Commands** lets you turn on **Show command picker in existing agents**
@@ -78,15 +86,17 @@ create, edit, duplicate, rename, and delete them on disk. Single-line `descripti
 edited in Settings; edit the Markdown file directly to change other header fields or multi-line
 descriptions (they're preserved on save).
 
+![Slash Commands settings page with the picker toggle and three commands](docs/settings.png)
+
 **Check conflicts** reports when a command hides a provider's built-in command or skill (yours
 wins). It queries one open agent per enabled provider, so open an agent for each provider you want
 checked.
 
 ## Coming from OpenCode?
 
-Files use the [OpenCode command format](https://opencode.ai/docs/commands/), so many commands work
-as-is. Copy them into `~/.config/paseo-commands/`, or symlink them to share one file between both
-tools (saving edits the target; deleting removes only the link).
+Files are based on the [OpenCode command format](https://opencode.ai/docs/commands/), so many
+commands work as-is. Copy them into `~/.config/paseo-commands/`, or symlink them to share one file
+between both tools.
 
 Differences:
 
@@ -94,14 +104,14 @@ Differences:
   are ignored (and preserved on save).
 - Positional placeholders (`$1`) and `@file` references are sent as plain text.
 - Commands containing shell blocks (`` !`cmd` ``) refuse to run.
-- Only `~/.config/paseo-commands/` is read — not `.opencode/commands/` or `opencode.json`.
+- Only `~/.config/paseo-commands/` is read, not `.opencode/commands/` or `opencode.json`.
 
 ## Known limits
 
 - **Input cleared on failure:** In existing agents, Paseo clears the composer before running a
   slash command. If it fails, a toast explains why, and the typed text isn't restored.
 - **Prompts starting with `/`:** If a template starts with `/name` or `$ARGUMENTS`, the expanded
-  prompt can itself be read as a slash command — by Paseo when sent from the composer, or by the
+  prompt can itself be read as a slash command: by Paseo when sent from the composer, or by the
   agent's provider (e.g. Claude Code, Codex, OpenCode) in any case. Start templates with plain text
   to avoid this.
 - **Reconnects and unreadable folders:** Autocomplete may briefly show a stale list after
@@ -112,7 +122,7 @@ Differences:
 - **Windows:** Renaming symlinked commands in Settings requires symlink permission (enable
   Developer Mode, run the daemon with that permission, or rename the link directly). Read-only
   regular commands must also be renamed directly.
-- **Multiple slash-command plugins:** Use distinct names across plugins — the first plugin in
+- **Multiple slash-command plugins:** Use distinct names across plugins; the first plugin in
   Paseo's catalog wins.
 
 ## Development
