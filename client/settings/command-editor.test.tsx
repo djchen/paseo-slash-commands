@@ -26,6 +26,7 @@ vi.mock("react", async (importOriginal) => ({
 }));
 vi.mock("@getpaseo/plugin/client", () => ({ useRpc: () => save }));
 vi.mock("@getpaseo/plugin/client/ui", () => ({
+  Icon: "Icon",
   SettingsCard: "SettingsCard",
   SettingsRow: "SettingsRow",
   SettingsSection: "SettingsSection",
@@ -45,6 +46,8 @@ type UiProps = {
   disabled?: boolean;
   editable?: boolean;
   hint?: string;
+  label?: string;
+  selectable?: boolean;
   value?: string;
   onPress?: () => Promise<void> | void;
   onChangeText?: (text: string) => void;
@@ -63,6 +66,24 @@ function textIn(nodes: ReactElement<UiProps>[]) {
 
 function controlIn(nodes: ReactElement<UiProps>[], label: string) {
   return nodes.find(({ props }) => props.accessibilityLabel === label)!.props;
+}
+
+/**
+ * An editable description is a TextInput; a read-only one is selectable, wrapping Text with no
+ * accessibilityLabel (on native it would replace the text), so find it through its row.
+ */
+function descriptionIn(nodes: ReactElement<UiProps>[]) {
+  const row = nodes.find(({ type, props }) => type === "SettingsRow" && props.label === "Description")!;
+  const [field] = Children.toArray(row.props.children) as ReactElement<UiProps>[];
+  const { type, props } = field!;
+  return type === "TextInput"
+    ? { editable: props.editable, label: props.accessibilityLabel, value: props.value }
+    : {
+      editable: false,
+      label: props.accessibilityLabel,
+      selectable: props.selectable,
+      value: Children.toArray(props.children).join(""),
+    };
 }
 
 beforeEach(() => {
@@ -198,8 +219,9 @@ it("keeps a complex description read-only and saves template edits with the orig
 
   const nodes = render();
   expect(nodes.some(({ props }) => props.hint === "Edit the description in the Markdown file.")).toBe(true);
-  expect(control("Command description", nodes)).toMatchObject({ editable: false, value: command.description });
-  expect(control("Command description", nodes).onChangeText).toBeUndefined();
+  expect(descriptionIn(nodes)).toEqual({
+    editable: false, label: undefined, selectable: true, value: command.description,
+  });
   expect(control("Save", nodes).disabled).toBe(true);
 
   const template = "A different template";
@@ -210,6 +232,31 @@ it("keeps a complex description read-only and saves template edits with the orig
     name: command.name, previousName: command.name, revision: command.revision, description: command.description, template,
   });
   expect(onClose).toHaveBeenCalledOnce();
+});
+
+it("shows the name for an empty read-only description and saves the description unchanged", async () => {
+  const command = { ...original, description: "", descriptionEditable: false };
+  const onClose = vi.fn();
+  const render = () => {
+    stateIndex = 0;
+    return elements(CommandEditor({
+      theme, snapshot: { commands: [command], problems: [] }, target: { draft: command, original: command }, onClose,
+    }));
+  };
+
+  const nodes = render();
+  expect(descriptionIn(nodes)).toEqual({ editable: false, label: undefined, selectable: true, value: command.name });
+
+  controlIn(nodes, "Command name").onChangeText!("");
+  expect(descriptionIn(render())).toEqual({ editable: false, label: undefined, selectable: true, value: command.name });
+
+  controlIn(render(), "Command name").onChangeText!("renamed");
+  expect(descriptionIn(render())).toEqual({ editable: false, label: undefined, selectable: true, value: command.name });
+
+  controlIn(render(), "Command name").onChangeText!(command.name);
+  controlIn(render(), "Command template").onChangeText!("A different template");
+  await controlIn(render(), "Save").onPress!();
+  expect(save).toHaveBeenCalledWith(expect.objectContaining({ description: "" }));
 });
 
 it.each([true, false])("adopts description editability only after loading from disk (editable: %s)", (descriptionEditable) => {
@@ -224,13 +271,11 @@ it.each([true, false])("adopts description editability only after loading from d
   };
 
   const before = render();
-  expect(controlIn(before, "Command description")).toMatchObject({
-    editable: previous.descriptionEditable, value: previous.description,
-  });
+  expect(descriptionIn(before)).toMatchObject({ editable: previous.descriptionEditable, value: previous.description });
   controlIn(before, "Load the version on disk").onPress!();
 
   const after = render();
-  expect(controlIn(after, "Command description")).toMatchObject({ editable: descriptionEditable, value: onDisk.description });
+  expect(descriptionIn(after)).toMatchObject({ editable: descriptionEditable, value: onDisk.description });
   expect(textIn(after)).not.toContain("changed on disk");
 });
 

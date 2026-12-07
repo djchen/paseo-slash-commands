@@ -1,9 +1,10 @@
 import { usePaseo, useRpc, useSettings, type PluginSurfaceProps } from "@getpaseo/plugin/client";
-import { Loading, Modal, SettingsCard, SettingsSection, SettingsSwitch, TextInput, useToast } from "@getpaseo/plugin/client/ui";
+import { Icon, Loading, Modal, SettingsCard, SettingsSection, SettingsSwitch, TextInput, useToast, type ToastApi } from "@getpaseo/plugin/client/ui";
 import { Fragment, useCallback, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Text, View } from "react-native";
 import {
   addExamples,
+  collapseWhitespace,
   deleteCommand,
   displayDescription,
   type Command,
@@ -21,8 +22,8 @@ import {
   checkedCount,
   type ProviderCheck,
 } from "./conflicts";
-import { copyName, errorText } from "./names";
-import { Button, Notes, Row, useStyles, type Theme } from "./ui";
+import { copyName, errorText, formatCommandNames } from "./names";
+import { Button, HoverPressable, IconButton, Notes, Row, useStyles, type Theme } from "./ui";
 
 const EMPTY: Snapshot = { commands: [], problems: [] };
 
@@ -178,10 +179,14 @@ function CommandList({
   const remove = useRpc(deleteCommand);
   const addExampleCommands = useRpc(addExamples);
   const [query, setQuery] = useState("");
-  const [pendingDelete, setPendingDelete] = useState<PendingDelete | null>(null);
+  // Closing keeps the target, so the modal doesn't blank out during its exit animation.
+  const [deleteTarget, setDeleteTarget] = useState<PendingDelete | null>(null);
+  const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
-  const [exampleResults, setExampleResults] = useState<ExampleResult[] | null>(null);
   const [addingExamples, setAddingExamples] = useState(false);
+  // Toasts expire; keep the last attempt's failures visible while the list is open. Opening the
+  // editor unmounts the list, which clears them.
+  const [exampleFailures, setExampleFailures] = useState<ExampleResult[]>([]);
   const [result, setResult] = useState<{ checks: ProviderCheck[]; failure: string | null } | null>(null);
   const [checking, setChecking] = useState(false);
   // Events can still reach the previous render's handlers before the controls update.
@@ -194,34 +199,46 @@ function CommandList({
     [ready, checks, snapshot],
   );
 
-  const needle = query.trim().toLowerCase();
+  // The query has whitespace collapsed, so collapse it in what we match against too. Problem
+  // filenames can contain runs of spaces; descriptions are shown collapsed.
+  const needle = normalizeSearch(query);
   const matches = (name: string, description = "") =>
-    !needle || name.toLowerCase().includes(needle) || description.toLowerCase().includes(needle);
+    !needle || normalizeSearch(name).includes(needle) || normalizeSearch(description).includes(needle);
   const commands = snapshot.commands.filter((command) => matches(command.name, command.description));
-  const problems = snapshot.problems.filter((problem) => matches(problem.name));
+  const problems = snapshot.problems.filter((problem) => matches(problem.fileName, problem.name));
+
+  const askDelete = (label: string, { fileName, revision }: Command | Problem) => {
+    setDeleteTarget({ label, fileName, revision });
+    setDeleteOpen(true);
+  };
+  const closeDelete = useCallback(() => {
+    if (!deletePending.current) setDeleteOpen(false);
+  }, []);
 
   const confirmDelete = useCallback(async () => {
-    if (!ready || !pendingDelete || deletePending.current) return;
+    if (!ready || !deleteOpen || !deleteTarget || deletePending.current) return;
     deletePending.current = true;
     setDeleting(true);
     try {
-      await remove({ fileName: pendingDelete.fileName, revision: pendingDelete.revision });
-      toast.show(`Deleted ${pendingDelete.label}`, { variant: "success" });
-      setPendingDelete(null);
+      await remove({ fileName: deleteTarget.fileName, revision: deleteTarget.revision });
+      toast.show(`Deleted ${deleteTarget.label}`, { variant: "success" });
+      setDeleteOpen(false);
     } catch (error) {
       toast.error(errorText(error));
     } finally {
       deletePending.current = false;
       setDeleting(false);
     }
-  }, [ready, pendingDelete, remove, toast]);
+  }, [ready, deleteOpen, deleteTarget, remove, toast]);
 
   const runAddExamples = useCallback(async () => {
     if (addExamplesPending.current) return;
     addExamplesPending.current = true;
     setAddingExamples(true);
     try {
-      setExampleResults((await addExampleCommands({})).results);
+      const { results } = await addExampleCommands({});
+      setExampleFailures(results.filter((result) => result.status === "failed"));
+      notifyExampleResults(toast, results);
     } catch (error) {
       toast.error(errorText(error));
     } finally {
@@ -263,7 +280,7 @@ function CommandList({
         title="Commands"
         info={
           <Text style={styles.muted}>
-            Markdown files in ~/.config/paseo-commands/ on this host, in OpenCode's command format.
+            Markdown files in ~/.config/paseo-commands/ on this host, in an OpenCode-based format.
             Type /name in an agent's composer to send the template.
           </Text>
         }
@@ -282,21 +299,26 @@ function CommandList({
             disabled={checking || !ready}
             onPress={runCheck}
           />
+          <TextInput
+            accessibilityLabel="Search commands"
+            placeholder="Search"
+            placeholderTextColor={theme.colors.foregroundMuted}
+            autoCapitalize="none"
+            autoCorrect={false}
+            style={[styles.input, { flexGrow: 1, flexShrink: 1, flexBasis: 180, minWidth: 0 }]}
+            value={query}
+            onChangeText={setQuery}
+          />
         </Row>
-        {exampleResults ? <ExampleResults theme={theme} results={exampleResults} /> : null}
+        {exampleFailures.length > 0 ? (
+          <Notes
+            theme={theme}
+            errors={exampleFailures.map((item) => `Couldn't add /${item.name}: ${item.error?.trim() || "unknown error"}`)}
+          />
+        ) : null}
         {result && report ? (
           <ProviderChecks theme={theme} report={report} failure={result.failure} />
         ) : null}
-        <TextInput
-          accessibilityLabel="Search commands"
-          placeholder="Search"
-          placeholderTextColor={theme.colors.foregroundMuted}
-          autoCapitalize="none"
-          autoCorrect={false}
-          style={styles.input}
-          value={query}
-          onChangeText={setQuery}
-        />
         {commands.length === 0 && problems.length === 0 ? (
           ready && (
             <Text style={styles.muted}>
@@ -317,9 +339,7 @@ function CommandList({
                   conflicts={report?.warningsByName.get(command.name) ?? []}
                   onEdit={() => onEdit({ draft: { ...command }, original: command })}
                   onDuplicate={() => duplicate(command)}
-                  onDelete={() =>
-                    setPendingDelete({ label: `/${command.name}`, fileName: command.fileName, revision: command.revision })
-                  }
+                  onDelete={() => askDelete(`/${command.name}`, command)}
                 />
               </Fragment>
             ))}
@@ -330,9 +350,7 @@ function CommandList({
                   theme={theme}
                   problem={problem}
                   disabled={!ready}
-                  onDelete={() =>
-                    setPendingDelete({ label: problem.fileName, fileName: problem.fileName, revision: problem.revision })
-                  }
+                  onDelete={() => askDelete(problem.fileName, problem)}
                 />
               </Fragment>
             ))}
@@ -340,15 +358,16 @@ function CommandList({
         )}
       </SettingsSection>
       <Modal
-        title={pendingDelete ? `Delete ${pendingDelete.label}?` : "Delete"}
-        open={pendingDelete !== null}
+        title={deleteTarget ? `Delete ${deleteTarget.label}?` : "Delete"}
+        open={deleteOpen}
         onOpenChange={(open) => {
-          if (!open && !deletePending.current) setPendingDelete(null);
+          if (!open) closeDelete();
         }}
       >
         <Modal.Content>
           <Text style={styles.text}>
-            This deletes {pendingDelete?.fileName} from the commands folder. A symlink is removed, not its target.
+            This deletes {deleteTarget?.fileName} from the commands folder. If it's a symlink, only the link is removed,
+            not what it points to.
           </Text>
           <Row>
             <Button
@@ -362,9 +381,7 @@ function CommandList({
               theme={theme}
               label="Cancel"
               disabled={deleting}
-              onPress={() => {
-                if (!deletePending.current) setPendingDelete(null);
-              }}
+              onPress={closeDelete}
             />
           </Row>
         </Modal.Content>
@@ -391,21 +408,71 @@ function CommandRow({
   onDelete(): void;
 }) {
   const styles = useStyles(theme);
+  const description = displayDescription(command.name, command.description);
+  const hasDescription = command.description.trim().length > 0;
   const errors = isReserved(command.name)
     ? [`/${command.name} is reserved by Paseo, so this command never runs. Rename it.`]
     : [];
+  const warnings = [...command.warnings, ...conflicts];
+  const hasNotes = errors.length > 0 || warnings.length > 0;
+  const editLabel = `Edit /${command.name}`;
+  // Screen readers replace the button's content with its label, and users can turn hints off, so
+  // include the description in the label, capped like the one-line visible preview (the editor
+  // shows it in full).
   return (
-    <View style={styles.item}>
-      <Text style={[styles.title, styles.mono]}>/{command.name}</Text>
-      <Text style={command.description ? styles.muted : [styles.muted, { fontStyle: "italic" }]}>
-        {displayDescription(command.name, command.description)}
-      </Text>
-      <Notes theme={theme} errors={errors} warnings={[...command.warnings, ...conflicts]} />
-      <Row>
-        <Button theme={theme} label="Edit" disabled={disabled} onPress={onEdit} />
-        <Button theme={theme} label="Duplicate" disabled={disabled} onPress={onDuplicate} />
-        <Button theme={theme} label="Delete" disabled={disabled} onPress={onDelete} />
-      </Row>
+    <View style={styles.compactItem}>
+      <View testID="slash-command-row" style={styles.compactRow}>
+        <HoverPressable
+          theme={theme}
+          title={editLabel}
+          accessibilityLabel={hasDescription ? `${editLabel}, ${previewLabel(description)}` : editLabel}
+          disabled={disabled}
+          onPress={onEdit}
+          style={styles.compactEdit}
+        >
+          {(active) => (
+            <Fragment>
+              <View style={styles.compactText}>
+                <Text numberOfLines={1} ellipsizeMode="tail" style={[styles.title, styles.mono]}>
+                  /{command.name}
+                </Text>
+                <Text
+                  numberOfLines={1}
+                  ellipsizeMode="tail"
+                  style={hasDescription ? styles.muted : [styles.muted, styles.placeholder]}
+                >
+                  {description}
+                </Text>
+              </View>
+              <Icon
+                name="Pencil"
+                size={16}
+                color={active ? theme.colors.foreground : theme.colors.foregroundMuted}
+              />
+            </Fragment>
+          )}
+        </HoverPressable>
+        <IconButton
+          theme={theme}
+          name="Copy"
+          label={`Duplicate /${command.name}`}
+          disabled={disabled}
+          onPress={onDuplicate}
+        />
+        <IconButton
+          theme={theme}
+          name="Trash2"
+          label={`Delete /${command.name}`}
+          danger
+          disabled={disabled}
+          onPress={onDelete}
+        />
+      </View>
+      {hasNotes ? (
+        <View style={styles.compactNotes}>
+          <Notes theme={theme} errors={errors} warnings={warnings} />
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -418,45 +485,48 @@ function ProblemRow({ theme, problem, disabled, onDelete }: {
 }) {
   const styles = useStyles(theme);
   return (
-    <View style={styles.item}>
-      <Text style={[styles.title, styles.mono]}>{problem.fileName}</Text>
-      <Notes theme={theme} errors={[problem.error]} />
-      {problem.deletable === true ? (
-        <Row>
-          <Button theme={theme} label="Delete" disabled={disabled} onPress={onDelete} />
-        </Row>
-      ) : null}
+    <View style={styles.compactItem}>
+      <View style={styles.compactRow}>
+        <Text style={[styles.title, styles.mono, styles.problemName]}>{problem.fileName}</Text>
+        {problem.deletable === true ? (
+          <IconButton
+            theme={theme}
+            name="Trash2"
+            label={`Delete ${problem.fileName}`}
+            danger
+            disabled={disabled}
+            onPress={onDelete}
+          />
+        ) : null}
+      </View>
+      <View style={styles.compactNotes}>
+        <Notes theme={theme} errors={[problem.error]} />
+      </View>
     </View>
   );
 }
 
-function ExampleResults({ theme, results }: { theme: Theme; results: ExampleResult[] }) {
-  const styles = useStyles(theme);
-  return (
-    <View style={styles.stack}>
-      {results.map((result) => {
-        if (result.status === "added") {
-          return (
-            <Text key={result.name} style={styles.success}>
-              /{result.name}: added
-            </Text>
-          );
-        }
-        if (result.status === "exists") {
-          return (
-            <Text key={result.name} style={styles.muted}>
-              /{result.name}: already present
-            </Text>
-          );
-        }
-        return (
-          <Text key={result.name} style={styles.danger}>
-            /{result.name}: failed ({result.error ?? "unknown error"})
-          </Text>
-        );
-      })}
-    </View>
-  );
+const LABEL_PREVIEW_CHARS = 80;
+
+/** Caps text for a spoken label, by code point so emoji and surrogate pairs aren't split. */
+function previewLabel(text: string): string {
+  const chars = Array.from(text);
+  return chars.length <= LABEL_PREVIEW_CHARS ? text : `${chars.slice(0, LABEL_PREVIEW_CHARS - 1).join("").trimEnd()}…`;
+}
+
+function normalizeSearch(text: string): string {
+  return collapseWhitespace(text).toLowerCase();
+}
+
+/** Summarizes in a toast; failure reasons stay in the inline notes, which outlast it. */
+function notifyExampleResults(toast: ToastApi, results: readonly ExampleResult[]): void {
+  const added = formatCommandNames(results.filter((result) => result.status === "added").map(({ name }) => name));
+  if (added) {
+    toast.show(`Added ${added}`, { variant: "success" });
+  } else if (results.length > 0 && results.every((result) => result.status === "exists")) {
+    toast.show("Examples already present", { variant: "info" });
+  }
+  // Failures without additions are reported inline only.
 }
 
 function ProviderChecks({
@@ -499,7 +569,7 @@ function ProviderChecks({
           const detail = `(checked ${count}${where})`;
           return check.matches.length > 0 ? (
             <Text key={check.provider} style={styles.warning}>
-              {check.label}: conflicts with {check.matches.map((name) => `/${name}`).join(", ")} {detail}
+              {check.label}: conflicts with {formatCommandNames(check.matches)} {detail}
             </Text>
           ) : (
             <Text key={check.provider} style={styles.muted}>
