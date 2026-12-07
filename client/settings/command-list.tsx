@@ -83,6 +83,18 @@ function ComposerSettings({ theme }: { theme: Theme }) {
     }
   }, [settings.saving]);
 
+  const reloadLabel = settings.status === "error" ? "Retry" : "Reload";
+  const reloadButton = (
+    <Button
+      theme={theme}
+      label={reloading ? `${reloadLabel}ing…` : reloadLabel}
+      disabled={busy}
+      onPress={() => {
+        void runAction(() => settings.reload(), true);
+      }}
+    />
+  );
+
   return (
     <SettingsSection title="Composer">
       {settings.status === "loading" ? (
@@ -95,16 +107,7 @@ function ComposerSettings({ theme }: { theme: Theme }) {
       ) : settings.status === "error" ? (
         <View style={styles.stack}>
           <Text style={styles.danger}>Couldn't load composer settings: {settings.error}</Text>
-          <Row>
-            <Button
-              theme={theme}
-              label={reloading ? "Retrying…" : "Retry"}
-              disabled={busy}
-              onPress={() => {
-                void runAction(() => settings.reload(), true);
-              }}
-            />
-          </Row>
+          <Row>{reloadButton}</Row>
         </View>
       ) : settings.status === "invalid" ? (
         <View style={styles.stack}>
@@ -119,14 +122,7 @@ function ComposerSettings({ theme }: { theme: Theme }) {
                 void runAction(() => settings.reset());
               }}
             />
-            <Button
-              theme={theme}
-              label={reloading ? "Reloading…" : "Reload"}
-              disabled={busy}
-              onPress={() => {
-                void runAction(() => settings.reload(), true);
-              }}
-            />
+            {reloadButton}
           </Row>
         </View>
       ) : (
@@ -143,18 +139,7 @@ function ComposerSettings({ theme }: { theme: Theme }) {
               }}
             />
           </SettingsCard>
-          {settings.saveError !== null ? (
-            <Row>
-              <Button
-                theme={theme}
-                label={reloading ? "Reloading…" : "Reload"}
-                disabled={busy}
-                onPress={() => {
-                  void runAction(() => settings.reload(), true);
-                }}
-              />
-            </Row>
-          ) : null}
+          {settings.saveError !== null ? <Row>{reloadButton}</Row> : null}
         </Fragment>
       )}
     </SettingsSection>
@@ -557,36 +542,27 @@ function ProviderChecks({
       </Text>
       {providers.map((check) => {
         const where = check.project ? ` in ${check.project}` : "";
+        let style = styles.muted;
+        let detail: string;
         if (check.status === "checked") {
-          const count = checkedCount(check.commands);
+          const checked = `checked ${checkedCount(check.commands)}${where}`;
           if (!hasCommands) {
-            return (
-              <Text key={check.provider} style={styles.muted}>
-                {check.label}: checked {count}{where}
-              </Text>
-            );
+            detail = checked;
+          } else if (check.matches.length > 0) {
+            style = styles.warning;
+            detail = `conflicts with ${formatCommandNames(check.matches)} (${checked})`;
+          } else {
+            detail = `no conflicts (${checked})`;
           }
-          const detail = `(checked ${count}${where})`;
-          return check.matches.length > 0 ? (
-            <Text key={check.provider} style={styles.warning}>
-              {check.label}: conflicts with {formatCommandNames(check.matches)} {detail}
-            </Text>
-          ) : (
-            <Text key={check.provider} style={styles.muted}>
-              {check.label}: no conflicts {detail}
-            </Text>
-          );
-        }
-        if (check.status === "not-checked") {
-          return (
-            <Text key={check.provider} style={styles.muted}>
-              {check.label}: not checked (no open agent)
-            </Text>
-          );
+        } else if (check.status === "not-checked") {
+          detail = "not checked (no open agent)";
+        } else {
+          style = styles.warning;
+          detail = `couldn't check${where} (${check.error})`;
         }
         return (
-          <Text key={check.provider} style={styles.warning}>
-            {check.label}: couldn't check{where} ({check.error})
+          <Text key={check.provider} style={style}>
+            {check.label}: {detail}
           </Text>
         );
       })}

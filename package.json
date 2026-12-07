@@ -8,10 +8,8 @@
     "OVERVIEW.md",
     "OVERVIEW.*.md",
     "THIRD_PARTY_NOTICES",
-    "index.client.ts",
     "index.client.tsx",
     "index.server.ts",
-    "index.server.tsx",
     "client/",
     "server/",
     "shared/"
@@ -30,7 +28,6 @@
     "react-native": "0.86.3",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2",
-    "yaml": "^2.9.1",
     "zod": "^4.4.3"
   },
   "description": "Paseo plugin: save your go-to prompts as /commands and run them in any agent, on any provider",
