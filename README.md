@@ -15,7 +15,7 @@ keeping a copy in each provider's commands folder.
 
 ## Install
 
-Requires Paseo 0.19.3+ with **Settings → Plugins → Enable plugins** turned on for the target
+Requires Paseo 0.20.1+ with **Settings → Plugins → Enable plugins** turned on for the target
 daemon:
 
 ```sh
