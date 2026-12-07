@@ -85,7 +85,6 @@ function decodeSavePath(bytes: Buffer, label: string): string {
 }
 
 export interface CommandStore {
-  readonly dir: string;
   ensureDir(): Promise<void>;
   scan(): Promise<Snapshot>;
   get(name: string): Promise<Command | null>;
@@ -307,15 +306,6 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
     }
   }
 
-  async function writeFile(handle: FileHandle, content: string, mode?: number): Promise<void> {
-    try {
-      await handle.writeFile(content, "utf8");
-      if (mode !== undefined) await handle.chmod(mode);
-    } finally {
-      await handle.close();
-    }
-  }
-
   async function discardStage(file: string, created: Stats | undefined, cause?: unknown): Promise<void> {
     try {
       const current = await fs.lstat(file);
@@ -338,11 +328,11 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
     try {
       try {
         created = await handle.stat();
-      } catch (error) {
+        await handle.writeFile(content, "utf8");
+        if (mode !== undefined) await handle.chmod(mode);
+      } finally {
         await handle.close();
-        throw error;
       }
-      await writeFile(handle, content, mode);
     } catch (error) {
       await discardStage(file, created, error);
       throw error;
@@ -580,7 +570,6 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
     };
 
   return {
-    dir,
     ensureDir,
     scan: () => readAfterMutations(readSnapshot),
     get,

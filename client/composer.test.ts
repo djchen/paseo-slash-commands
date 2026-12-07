@@ -15,6 +15,7 @@ import type { Command } from "../shared/commands";
 import { composerSettings } from "../shared/settings";
 import { runnableCommands, type CommandStoreState } from "./command-store";
 import { createComposerItem } from "./composer-item";
+import { makeSettings, type ComposerSettingsState } from "./composer-settings.fixture";
 import { expandPrompt, parseInvocation } from "./composer";
 
 vi.mock("react", async (importOriginal) => ({
@@ -26,33 +27,6 @@ vi.mock("react", async (importOriginal) => ({
 }));
 vi.mock("@getpaseo/plugin/client", () => ({ useComposer: vi.fn(), useSettings: vi.fn() }));
 vi.mock("@getpaseo/plugin/client/ui", () => ({ Action: () => null, Select: () => null }));
-
-type ComposerSettingsState = SettingsState<typeof composerSettings.schema>;
-
-function settingsState(
-  state:
-    | { status: "loading" }
-    | { status: "error"; error: string }
-    | { status: "invalid"; error: string; revision: string }
-    | { status: "ready"; alwaysShowPicker: boolean; revision?: string },
-): ComposerSettingsState {
-  const actions = {
-    saving: false,
-    saveError: null,
-    save: vi.fn(async () => true),
-    reset: vi.fn(async () => true),
-    reload: vi.fn(async () => {}),
-  };
-  if (state.status === "ready") {
-    return {
-      status: "ready",
-      values: { alwaysShowPicker: state.alwaysShowPicker },
-      revision: state.revision ?? "r1",
-      ...actions,
-    };
-  }
-  return { ...state, ...actions };
-}
 
 describe("composerSettings", () => {
   it("defines a host-scoped setting that defaults alwaysShowPicker to false", () => {
@@ -120,7 +94,7 @@ describe("expandPrompt", () => {
 });
 
 describe("composer picker", () => {
-  function picker(initialSettings: ComposerSettingsState = settingsState({ status: "ready", alwaysShowPicker: false })) {
+  function picker(initialSettings = makeSettings()) {
     let state: CommandStoreState = { status: "loading" };
     let settings = initialSettings;
     const setPrompt = vi.fn();
@@ -241,10 +215,10 @@ describe("composer picker", () => {
   });
 
   it.each([
-    { label: "disabled", next: settingsState({ status: "ready", alwaysShowPicker: false }) },
-    { label: "loading", next: settingsState({ status: "loading" }) },
-    { label: "error", next: settingsState({ status: "error", error: "offline" }) },
-    { label: "invalid", next: settingsState({ status: "invalid", error: "bad", revision: "r0" }) },
+    { label: "disabled", next: makeSettings() },
+    { label: "loading", next: makeSettings({ status: "loading" }) },
+    { label: "error", next: makeSettings({ status: "error", error: "offline" }) },
+    { label: "invalid", next: makeSettings({ status: "invalid", error: "bad", revision: "r0" }) },
   ])("hides controls in an existing agent when settings are $label", ({ next }) => {
     const { renderCurrent, setState } = picker(next);
     setState({ status: "ready", snapshot: { commands: [cmd("review")], problems: [] } });
@@ -254,7 +228,7 @@ describe("composer picker", () => {
 
   it("shows only a stable Commands picker in an existing agent when enabled and expands prompts in place", async () => {
     const { render, renderCurrent, setState, setPrompt, focus } = picker(
-      settingsState({ status: "ready", alwaysShowPicker: true }),
+      makeSettings({ values: { alwaysShowPicker: true } }),
     );
     const commands = [cmd("review", "Review $ARGUMENTS"), cmd("audit", "Audit $ARGUMENTS")];
 
@@ -287,7 +261,7 @@ describe("composer picker", () => {
   it.each(["draft", "new-workspace"] as const)(
     "keeps Expand and selected value in %s regardless of the existing-agent setting",
     (context) => {
-      const { render } = picker(settingsState({ status: "ready", alwaysShowPicker: true }));
+      const { render } = picker(makeSettings({ values: { alwaysShowPicker: true } }));
       const invoked = render([cmd("review", "Review $ARGUMENTS")], "/review the diff", context);
       expect(invoked.action?.props.title).toBe("Expand /review");
       expect(invoked.select.props.value).toBe("review");
@@ -296,19 +270,19 @@ describe("composer picker", () => {
 
   it("hides the agent picker and ignores delayed callbacks when the setting is turned off or becomes non-ready", async () => {
     const { render, renderCurrent, setSettings, setPrompt, focus } = picker(
-      settingsState({ status: "ready", alwaysShowPicker: true }),
+      makeSettings({ values: { alwaysShowPicker: true } }),
     );
     const { select } = render([cmd("review", "Review $ARGUMENTS")], "/review the diff", "agent");
 
-    setSettings(settingsState({ status: "ready", alwaysShowPicker: false }));
+    setSettings(makeSettings());
     expect(renderCurrent("/review the diff", "agent")).toBeNull();
     await select.props.onValueChange({ value: "review" });
     expect(setPrompt).not.toHaveBeenCalled();
     expect(focus).not.toHaveBeenCalled();
 
-    setSettings(settingsState({ status: "ready", alwaysShowPicker: true }));
+    setSettings(makeSettings({ values: { alwaysShowPicker: true } }));
     const reenabled = render([cmd("review", "Review $ARGUMENTS")], "/review the diff", "agent");
-    setSettings(settingsState({ status: "loading" }));
+    setSettings(makeSettings({ status: "loading" }));
     expect(renderCurrent("/review the diff", "agent")).toBeNull();
     await reenabled.select.props.onValueChange({ value: "review" });
     expect(setPrompt).not.toHaveBeenCalled();
@@ -317,7 +291,7 @@ describe("composer picker", () => {
 
   it("invalidates stale draft callbacks after transitioning to an existing agent when enabled", async () => {
     const { render, renderCurrent, setPrompt, focus } = picker(
-      settingsState({ status: "ready", alwaysShowPicker: true }),
+      makeSettings({ values: { alwaysShowPicker: true } }),
     );
     const { action, select } = render([cmd("review", "Review $ARGUMENTS")], "/review the diff", "draft");
 

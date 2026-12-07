@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { parse as parseYaml } from "yaml";
 import { parseCommandFile, writeCommandFile } from "./frontmatter";
 
 const parse = parseCommandFile;
@@ -227,18 +226,19 @@ describe("writeCommandFile", () => {
   });
 
   it.each([
-    "model: x\ndescription: Old # note\nsubtask: true",
-    "model: |-\n  anthropic/claude-sonnet\ndescription: Old\n  # Standalone comment\nsubtask: true",
-    "model: |+\n  anthropic/claude-sonnet\ndescription: Old\n\nsubtask: true",
-    "meta:\n  description: Nested\ndescription: Old",
-  ])("preserves other YAML values when replacing or clearing an inline description (%s)", (header) => {
-    const original = `---\n${header}\n---\nB\n`;
+    ["model: x\ndescription: Old # note\nsubtask: true\n", "# note\n"],
+    // Clearing leaves a column-0 `#` that ends the preceding block scalar. Without it, `|-`
+    // would read the indented comment as scalar text and `|+` would keep the blank line.
+    ["model: |-\n  anthropic/claude-sonnet\ndescription: Old\n  # Standalone comment\nsubtask: true\n", "#\n"],
+    ["model: |+\n  anthropic/claude-sonnet\ndescription: Old\n\nsubtask: true\n", "#\n"],
+    ["meta:\n  description: Nested\ndescription: Old\n", ""],
+  ])("preserves the header when replacing or clearing an inline description (%s)", (header, clearedLine) => {
+    const original = `---\n${header}---\nB\n`;
     expect(parse(original).descriptionEditable).toBe(true);
-    const { description: _, ...other } = parseYaml(header);
-    for (const description of ["New # literal", ""]) {
-      const updated = writeCommandFile(original, description, "New body");
-      expect(parseYaml(updated.split("---\n")[1]!)).toEqual(description ? { ...other, description } : other);
-    }
+    const edited = header.replace("description: Old", 'description: "New # literal"');
+    const cleared = header.replace(/^description: Old.*\n/m, clearedLine);
+    expect(writeCommandFile(original, "New # literal", "New body")).toBe(`---\n${edited}---\nNew body\n`);
+    expect(writeCommandFile(original, "", "New body")).toBe(`---\n${cleared}---\nNew body\n`);
   });
 
   it("treats an unclosed header as body when rewriting", () => {

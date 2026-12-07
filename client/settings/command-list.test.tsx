@@ -1,14 +1,11 @@
-import type { SettingsState } from "@getpaseo/plugin/client";
 import { Children, createElement, isValidElement, type ReactElement, type ReactNode } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { SnapshotSchema, type Command, type ExampleResult } from "../../shared/commands";
-import type { composerSettings } from "../../shared/settings";
 import type { CommandStoreState } from "../command-store";
+import { makeSettings } from "../composer-settings.fixture";
 import type { EditorTarget } from "./command-editor";
 import { SlashCommandsSettings } from "./command-list";
 import type { Theme } from "./ui";
-
-type ComposerSettingsState = SettingsState<typeof composerSettings.schema>;
 
 const { usePaseo, useSettings, remove, addExampleCommands, toast, modal } = vi.hoisted(() => ({
   modal: { lastProps: null as { title?: string; open?: boolean; onOpenChange?: (open: boolean) => void; children?: ReactNode } | null },
@@ -22,33 +19,6 @@ const state: unknown[] = [];
 const refs: { current: unknown }[] = [];
 let stateIndex = 0;
 let refIndex = 0;
-
-function makeSettings(
-  overrides:
-    | ({ status?: "ready"; values?: { alwaysShowPicker: boolean }; revision?: string } & Partial<Pick<ComposerSettingsState, "saving" | "saveError" | "save" | "reset" | "reload">>)
-    | ({ status: "loading" } & Partial<Pick<ComposerSettingsState, "saving" | "saveError" | "save" | "reset" | "reload">>)
-    | ({ status: "error"; error: string } & Partial<Pick<ComposerSettingsState, "saving" | "saveError" | "save" | "reset" | "reload">>)
-    | ({ status: "invalid"; error: string; revision: string } & Partial<Pick<ComposerSettingsState, "saving" | "saveError" | "save" | "reset" | "reload">>) = {},
-): ComposerSettingsState {
-  const base = {
-    saving: overrides.saving ?? false,
-    saveError: overrides.saveError ?? null,
-    save: overrides.save ?? vi.fn(async () => true),
-    reset: overrides.reset ?? vi.fn(async () => true),
-    reload: overrides.reload ?? vi.fn(async () => {}),
-  };
-  if (overrides.status === "loading") return { status: "loading", ...base };
-  if (overrides.status === "error") return { status: "error", error: overrides.error, ...base };
-  if (overrides.status === "invalid") {
-    return { status: "invalid", error: overrides.error, revision: overrides.revision, ...base };
-  }
-  return {
-    status: "ready",
-    values: overrides.values ?? { alwaysShowPicker: false },
-    revision: overrides.revision ?? "s1",
-    ...base,
-  };
-}
 
 beforeEach(() => {
   state.length = 0;

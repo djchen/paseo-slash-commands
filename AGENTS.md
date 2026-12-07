@@ -4,7 +4,7 @@
   - Client (`index.client.tsx`, `client/`): `react`, `react/jsx-runtime`, `react-native`, `zod`, `@tanstack/react-query`, `@getpaseo/plugin`, `@getpaseo/plugin/client`, `@getpaseo/plugin/client/ui`, `@getpaseo/plugin/client/react-native`. No Node built-ins.
   - Server (`index.server.ts`, `server/`): `zod`, `@getpaseo/plugin`, `@getpaseo/plugin/server` (and `/server/provider`, `/server/usage`, `/server/acp`), and Node built-ins. No React or client SDK modules.
   - `shared/`: imported by both, so neither Node built-ins nor client- or server-only modules.
-  - `yaml` in `devDependencies` is test-only (`server/frontmatter.test.ts`). A real runtime package would need `dependencies` plus a `paseo-plugin.json` `build` command (e.g. `[["npm", "ci", "--omit=dev"]]`) so `node_modules` exists before bundling.
+  - A runtime package would need `dependencies` plus a `paseo-plugin.json` `build` command (e.g. `[["npm", "ci", "--omit=dev"]]`) so `node_modules` exists before bundling.
 - README screenshots in `docs/images/` come from `npm run screenshots` (`scripts/screenshots.mjs`, dev-only, may import `playwright`); don't hand-edit them. Fix selectors in the script when Paseo's UI changes (see the `update-screenshots` skill).
 - For local testing, run `paseo plugin install .` from the repo root, then `paseo plugin reload slash-commands` after code changes. Edits to command Markdown are watched separately.
 - When bumping `@getpaseo/plugin` in `package.json`, match the new SDK's declarations for `@types/react`, `react`, `react-native`, and `zod`, and update the minimum Paseo version in `paseo-plugin.json` (`requirements.paseo`) and `README.md` (`## Install`). `paseo-sdk.test.ts` checks this in CI.
