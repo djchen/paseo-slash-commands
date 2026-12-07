@@ -19,7 +19,7 @@ import {
   openAgent,
   openPluginSettings,
 } from "../scripts/lib/paseo-ui.ts";
-import { commandFiles, sandboxPaths, writeComposerSettings, type CommandFiles } from "../scripts/lib/sandbox-files.ts";
+import { assertSandbox, commandFiles, writeComposerSettings, type CommandFiles } from "../scripts/lib/sandbox-files.ts";
 
 export { expect, REVIEW_CHANGE_MD, SEL };
 
@@ -30,8 +30,6 @@ export interface Agent {
 
 export interface WorkerFixtures {
   daemon: DaemonClient;
-  /** Commands folder and plugin settings folder, derived from the canonical run root. */
-  sandbox: { commandsDir: string; pluginSettingsDir: string };
 }
 
 export interface TestFixtures {
@@ -50,7 +48,9 @@ export interface TestFixtures {
 function daemonState(): DaemonState {
   const raw = process.env.PASEO_E2E_STATE;
   if (!raw) throw new Error("Run E2E tests with npm run test:e2e");
-  return JSON.parse(raw) as DaemonState;
+  const state = JSON.parse(raw) as DaemonState;
+  assertSandbox(state);
+  return state;
 }
 
 export const test = base.extend<TestFixtures, WorkerFixtures>({
@@ -61,24 +61,16 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
     { scope: "worker" },
   ],
 
-  sandbox: [
-    async ({ daemon }, use) => {
-      const { commandsDir, pluginSettingsDir } = sandboxPaths(daemon.state);
-      await use({ commandsDir, pluginSettingsDir });
-    },
-    { scope: "worker" },
-  ],
-
   hostSettings: [{}, { option: true }],
 
-  commands: async ({ sandbox }, use) => {
-    await use(commandFiles(sandbox.commandsDir));
+  commands: async ({ daemon }, use) => {
+    await use(commandFiles(daemon.state.commandsDir));
   },
 
   reset: [
-    async ({ commands, sandbox, hostSettings }, use) => {
+    async ({ commands, daemon, hostSettings }, use) => {
       await commands.reset();
-      await writeComposerSettings(sandbox.pluginSettingsDir, hostSettings);
+      await writeComposerSettings(daemon.state.pluginSettingsDir, hostSettings);
       await use();
     },
     { auto: true },

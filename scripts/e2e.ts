@@ -152,6 +152,8 @@ async function main(): Promise<number> {
 
   let exitCode = 1;
   try {
+    // Under the lock, so an early setup failure doesn't leave the previous run's logs looking current.
+    await fsp.rm(LOG_DIR, { recursive: true, force: true });
     const paseo = await resolvePaseo();
     console.log(`Using Paseo ${paseo.version} (${paseo.bin})`);
     daemon = await startThrowawayDaemon({

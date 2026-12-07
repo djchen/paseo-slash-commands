@@ -3,12 +3,12 @@ import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { assertBareName, commandFiles, sandboxPaths, writeComposerSettings } from "./sandbox-files.ts";
+import { assertSandbox, commandFiles, writeComposerSettings } from "./sandbox-files.ts";
 
 let tmp: string;
 
 beforeEach(async () => {
-  tmp = await fsp.mkdtemp(path.join(os.tmpdir(), "sandbox-files-"));
+  tmp = await fsp.mkdtemp(path.join(os.tmpdir(), "paseo-e2e-"));
 });
 
 afterEach(async () => {
@@ -16,42 +16,50 @@ afterEach(async () => {
   await fsp.rm(tmp, { recursive: true, force: true });
 });
 
-describe("sandboxPaths", () => {
-  it("re-derives folders from the canonical root", () => {
-    const link = `${tmp}-link`;
-    fs.symlinkSync(tmp, link);
+describe("assertSandbox", () => {
+  const state = (commandsDir: string, pluginSettingsDir = path.join(tmp, "paseo", "plugin-settings", "x")) => ({
+    tmp,
+    commandsDir,
+    pluginSettingsDir,
+  });
+
+  it("accepts the launcher's layout, including a settings folder that doesn't exist yet", async () => {
+    const commandsDir = path.join(tmp, "home", ".config", "paseo-commands");
+    await fsp.mkdir(commandsDir, { recursive: true });
+    expect(() => assertSandbox(state(commandsDir))).not.toThrow();
+  });
+
+  it("rejects a folder that isn't an E2E run folder", async () => {
+    const other = await fsp.mkdtemp(path.join(os.tmpdir(), "other-"));
     try {
-      const paths = sandboxPaths({
-        tmp: link,
-        commandsDir: path.join(link, "home", ".config", "paseo-commands"),
-        pluginSettingsDir: path.join(link, "paseo", "plugin-settings", "slash-commands"),
-      });
-      expect(paths.root).toBe(fs.realpathSync(tmp));
-      expect(paths.commandsDir).toBe(path.join(fs.realpathSync(tmp), "home", ".config", "paseo-commands"));
+      expect(() => assertSandbox({ tmp: other, commandsDir: path.join(other, "c"), pluginSettingsDir: path.join(other, "p") })).toThrow(
+        /Not an E2E run folder/,
+      );
     } finally {
-      fs.unlinkSync(link);
+      await fsp.rm(other, { recursive: true, force: true });
     }
   });
 
   it.each([
-    ["the root itself", (t: string) => t],
-    ["a sibling", (t: string) => `${t}-other/commands`],
-    ["an escaping path", (t: string) => path.join(t, "a", "..", "..", "x")],
-    ["an unrelated absolute path", () => "/etc"],
+    ["the root itself", () => tmp],
+    ["a `..` escape", () => path.join(tmp, "a", "..", "..", "x")],
+    ["an unrelated path", () => os.homedir()],
   ])("rejects %s", (_label, dir) => {
-    expect(() => sandboxPaths({ tmp, commandsDir: dir(tmp), pluginSettingsDir: path.join(tmp, "p") })).toThrow(
-      /not strictly inside/,
-    );
-  });
-});
-
-describe("assertBareName", () => {
-  it.each(["a.md", "..foo", "Bad Name.md", ".hidden"])("accepts %j", (name) => {
-    expect(() => assertBareName(name)).not.toThrow();
+    expect(() => assertSandbox(state(dir()))).toThrow(/not strictly inside/);
   });
 
-  it.each(["", ".", "..", "a/b.md", "../x.md", "a\\b.md", "a\0b"])("rejects %j", (name) => {
-    expect(() => assertBareName(name)).toThrow(/bare file name/);
+  it("rejects a symlink that leads outside", async () => {
+    const outside = await fsp.mkdtemp(path.join(os.tmpdir(), "outside-"));
+    try {
+      await fsp.symlink(outside, path.join(tmp, "commands"));
+      expect(() => assertSandbox(state(path.join(tmp, "commands")))).toThrow(/not strictly inside/);
+      expect(() => assertSandbox(state(path.join(tmp, "c"), path.join(tmp, "commands", "missing")))).toThrow(
+        /not strictly inside/,
+      );
+    } finally {
+      await fsp.unlink(path.join(tmp, "commands"));
+      await fsp.rm(outside, { recursive: true, force: true });
+    }
   });
 });
 
@@ -60,54 +68,23 @@ describe("commandFiles", () => {
     const files = commandFiles(path.join(tmp, "commands"));
     await files.reset();
     await files.write("new.md", "hi");
-    await files.write("..foo", "dots");
-    expect(await files.list()).toEqual(["..foo", "new.md"]);
+    await files.write("b.md", "b");
+    expect(await files.list()).toEqual(["b.md", "new.md"]);
     expect(await files.read("new.md")).toBe("hi");
     expect(await files.exists("new.md")).toBe(true);
     await files.remove("new.md");
     expect(await files.exists("new.md")).toBe(false);
-    expect(fs.existsSync(path.join(tmp, "..foo"))).toBe(false);
   });
 
-  it("refuses separators and dot names", async () => {
-    const files = commandFiles(path.join(tmp, "commands"));
+  it("reset restores permissions and empties the folder", async () => {
+    const dir = path.join(tmp, "commands");
+    const files = commandFiles(dir);
     await files.reset();
-    await expect(files.write("../escape.md", "x")).rejects.toThrow(/bare file name/);
-    await expect(files.write("..", "x")).rejects.toThrow(/bare file name/);
-    await expect(files.remove("sub/x.md")).rejects.toThrow(/bare file name/);
-    expect(fs.existsSync(path.join(tmp, "escape.md"))).toBe(false);
-  });
-
-  it("refuses to write through or remove a symlink leaf", async () => {
-    const files = commandFiles(path.join(tmp, "commands"));
-    await files.reset();
-    const outside = path.join(tmp, "outside.md");
-    await fsp.writeFile(outside, "original");
-    await fsp.symlink(outside, path.join(files.dir, "link.md"));
-    await expect(files.write("link.md", "x")).rejects.toThrow(/symlink/);
-    await expect(files.remove("link.md")).rejects.toThrow(/symlink/);
-    expect(await fsp.readFile(outside, "utf8")).toBe("original");
-  });
-
-  it("refuses to chmod a symlinked folder", async () => {
-    const real = path.join(tmp, "real");
-    await fsp.mkdir(real);
-    await fsp.symlink(real, path.join(tmp, "commands"));
-    await expect(commandFiles(path.join(tmp, "commands")).chmod(0o700)).rejects.toThrow(/symlink/);
-  });
-
-  it("reset restores permissions and empties the folder, leaving link targets alone", async () => {
-    const files = commandFiles(path.join(tmp, "commands"));
-    await files.reset();
-    const outside = path.join(tmp, "outside.md");
-    await fsp.writeFile(outside, "keep");
     await files.write("a.md", "x");
-    await fsp.symlink(outside, path.join(files.dir, "link.md"));
     await files.chmod(0o000);
     await files.reset();
     expect(await files.list()).toEqual([]);
-    expect((await fsp.stat(files.dir)).mode & 0o777).toBe(0o755);
-    expect(await fsp.readFile(outside, "utf8")).toBe("keep");
+    expect((await fsp.stat(dir)).mode & 0o777).toBe(0o755);
   });
 
   it.skipIf(process.getuid?.() === 0)("exists rejects with EACCES when the folder is unreadable", async () => {

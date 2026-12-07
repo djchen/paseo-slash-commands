@@ -1,63 +1,37 @@
-// File helpers for E2E tests: the throwaway daemon's commands folder and host settings, resolved
-// strictly inside the run's canonical temp root. Kept free of Playwright so Vitest can check the path
-// rules (sandbox-files.test.ts); never name files under e2e/ *.test.* or *.spec.*.
+// File helpers for E2E tests: the throwaway daemon's commands folder and host settings. Kept free of
+// Playwright so Vitest can check them (sandbox-files.test.ts); never name files under e2e/ *.test.* or *.spec.*.
 
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
 
-export interface SandboxPaths {
-  root: string;
-  commandsDir: string;
-  pluginSettingsDir: string;
-}
-
-/** Throws unless `rel` is a non-empty relative path with no `..` segment. */
-function assertInside(rel: string, what: string): void {
-  if (!rel || path.isAbsolute(rel) || rel.split(/[\\/]/).includes("..")) {
-    throw new Error(`${what} is not strictly inside the run's temp root`);
+/** realpath of the deepest existing ancestor, with the missing tail re-appended. */
+function resolveExisting(p: string): string {
+  try {
+    return fs.realpathSync(p);
+  } catch (error) {
+    const parent = path.dirname(p);
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT" || parent === p) throw error;
+    return path.join(resolveExisting(parent), path.basename(p));
   }
 }
 
 /**
- * Canonicalises `tmp` (macOS /var → /private/var) and re-derives the commands and plugin settings
- * folders from it, checking each is strictly inside.
+ * Throws unless `tmp` is an E2E run folder (`paseo-e2e-*`) and both folders resolve, after symlinks,
+ * strictly inside it. Tests empty these folders, so a wrong PASEO_E2E_STATE must not reach them.
  */
-export function sandboxPaths(state: { tmp: string; commandsDir: string; pluginSettingsDir: string }): SandboxPaths {
+export function assertSandbox(state: { tmp: string; commandsDir: string; pluginSettingsDir: string }): void {
   const root = fs.realpathSync(state.tmp);
-  const derive = (dir: string, what: string) => {
-    const rel = path.relative(state.tmp, dir);
-    assertInside(rel, what);
-    return path.join(root, rel);
-  };
-  return {
-    root,
-    commandsDir: derive(state.commandsDir, "commandsDir"),
-    pluginSettingsDir: derive(state.pluginSettingsDir, "pluginSettingsDir"),
-  };
-}
-
-/** Throws unless `name` is a bare file name: no separator, not `.` or `..`, no NUL. */
-export function assertBareName(name: string): void {
-  if (!name || name === "." || name === ".." || /[\\/\0]/.test(name)) {
-    throw new Error(`Not a bare file name: ${JSON.stringify(name)}`);
+  if (!path.basename(root).startsWith("paseo-e2e-")) throw new Error(`Not an E2E run folder: ${root}`);
+  for (const dir of [state.commandsDir, state.pluginSettingsDir]) {
+    const rel = path.relative(root, resolveExisting(dir));
+    if (!rel || rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
+      throw new Error(`${dir} is not strictly inside ${root}`);
+    }
   }
 }
 
-async function lstatOrNull(file: string): Promise<fs.Stats | null> {
-  return fsp.lstat(file).catch((error: NodeJS.ErrnoException) => {
-    if (error.code === "ENOENT") return null;
-    throw error;
-  });
-}
-
-async function refuseSymlink(file: string): Promise<void> {
-  const stat = await lstatOrNull(file);
-  if (stat?.isSymbolicLink()) throw new Error(`Refusing to modify a symlink: ${file}`);
-}
-
 export interface CommandFiles {
-  readonly dir: string;
   write(name: string, contents: string): Promise<void>;
   read(name: string): Promise<string>;
   exists(name: string): Promise<boolean>;
@@ -70,32 +44,22 @@ export interface CommandFiles {
 }
 
 export function commandFiles(dir: string): CommandFiles {
-  // Never realpath a leaf: creating a new file has to work, and a symlink leaf must be seen as one.
-  const file = (name: string) => {
-    assertBareName(name);
-    return path.join(dir, name);
-  };
+  const file = (name: string) => path.join(dir, name);
   return {
-    dir,
-    async write(name, contents) {
-      const target = file(name);
-      await refuseSymlink(target);
-      await fsp.writeFile(target, contents);
-    },
+    write: (name, contents) => fsp.writeFile(file(name), contents),
     read: (name) => fsp.readFile(file(name), "utf8"),
-    exists: async (name) => (await lstatOrNull(file(name))) !== null,
-    async remove(name) {
-      const target = file(name);
-      await refuseSymlink(target);
-      await fsp.unlink(target);
-    },
+    exists: (name) =>
+      fsp.lstat(file(name)).then(
+        () => true,
+        (error: NodeJS.ErrnoException) => {
+          if (error.code === "ENOENT") return false;
+          throw error;
+        },
+      ),
+    remove: (name) => fsp.unlink(file(name)),
     list: async () => (await fsp.readdir(dir)).sort(),
-    async chmod(mode) {
-      await refuseSymlink(dir);
-      await fsp.chmod(dir, mode);
-    },
+    chmod: (mode) => fsp.chmod(dir, mode),
     async reset() {
-      await refuseSymlink(dir);
       await fsp.mkdir(dir, { recursive: true });
       await fsp.chmod(dir, 0o755);
       for (const entry of await fsp.readdir(dir)) {
