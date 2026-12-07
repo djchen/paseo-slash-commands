@@ -4,6 +4,7 @@ import type { FileHandle } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import {
+  collapseWhitespace,
   FileNameSchema,
   isUsableName,
   type Command,
@@ -14,7 +15,7 @@ import {
 } from "../shared/commands";
 import { usesShellBlocks } from "../shared/template";
 import { EXAMPLES, type ExampleCommand } from "./examples";
-import { collapse, normalizeTemplate, parseCommandFile, writeCommandFile } from "./frontmatter";
+import { normalizeTemplate, parseCommandFile, writeCommandFile } from "./frontmatter";
 
 export const MAX_FILE_BYTES = 256 * 1024;
 
@@ -444,7 +445,7 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
     const symlink = symlinkTarget !== undefined;
     const target = symlink ? decodeSavePath(symlinkTarget, label) : previousPath;
     const keepContents = renamed &&
-      collapse(input.description) === entry.command.description &&
+      collapseWhitespace(input.description) === entry.command.description &&
       (input.template === entry.command.template || normalizeTemplate(input.template) === entry.command.template);
     const content = keepContents ? entry.raw : writeCommandFile(entry.raw, input.description, input.template);
     const unchangedLinkRename = renamed && symlink && content === entry.raw;
