@@ -11,7 +11,7 @@ Paseo expands the template and sends it as your message, so commands work with a
 runs (Claude Code, Codex, OpenCode, …). Write a command once and use it from every agent, instead of
 keeping a copy in each provider's commands folder.
 
-![Autocomplete listing /ponytail-review and /review-change, tagged Slash Commands, alongside Claude Code skills](docs/autocomplete.png)
+![Autocomplete listing /ponytail-review and /review-change, tagged Slash Commands, alongside Claude Code skills](docs/images/autocomplete.png)
 
 ## Install
 
@@ -49,7 +49,7 @@ Running `/review-change the last commit` sends:
 
 > Review the last commit for bugs and suggest the smallest fix for each finding.
 
-![Settings editor for /review-change with name, description, and template fields](docs/editor.png)
+![Settings editor for /review-change with name, description, and template fields](docs/images/editor.png)
 
 Rules:
 
@@ -76,7 +76,7 @@ its owner.
   **Commands** picker (existing draft text becomes the arguments) or **Expand /name** after typing
   a command to expand it into the prompt before sending.
 
-![Commands picker in a new-workspace composer, with "the last commit" as draft text](docs/new-agent-picker.png)
+![Commands picker in a new-workspace composer, with "the last commit" as draft text](docs/images/new-agent-picker.png)
 
 ## Manage in Settings
 
@@ -86,7 +86,7 @@ create, edit, duplicate, rename, and delete them on disk. Single-line `descripti
 edited in Settings; edit the Markdown file directly to change other header fields or multi-line
 descriptions (they're preserved on save).
 
-![Slash Commands settings page with the picker toggle and three commands](docs/settings.png)
+![Slash Commands settings page with the picker toggle and three commands](docs/images/settings.png)
 
 **Check conflicts** reports when a command hides a provider's built-in command or skill (yours
 wins). It queries one open agent per enabled provider, so open an agent for each provider you want
@@ -136,8 +136,20 @@ npm run typecheck
 paseo plugin install .
 ```
 
-Paseo loads the plugin directly from source (no build step). After code changes, run
-`paseo plugin reload slash-commands`.
+Paseo bundles the plugin from source on install and reload (nothing to build locally). After code
+changes, run `paseo plugin reload slash-commands`.
+
+To regenerate the README screenshots in `docs/images/` (Linux and macOS only) against a throwaway
+daemon:
+
+```sh
+npx playwright install chromium   # once
+npm run screenshots               # needs Paseo on PATH (same version as Install); pass -- --skip-agent to skip the Haiku call
+```
+
+The autocomplete screenshot runs one short Claude Haiku turn using your Claude Code login (or
+`CLAUDE_CODE_OAUTH_TOKEN` / `ANTHROPIC_API_KEY`). Use `-- --only <name>` to regenerate a single
+image.
 
 Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/)
 (`<type>[optional scope]: <description>`, e.g. `feat: ...`, `fix(settings): ...`, `docs: ...`,
