@@ -1,6 +1,6 @@
 # Paseo slash commands
 
-- On install and reload, the daemon bundles `index.server.ts` and `index.client.tsx` from source with esbuild. Host-provided modules stay external; anything else must be bundled from `node_modules`. This plugin has no runtime `dependencies` and no manifest `build` step, so production code may import only host-provided modules (checked against Paseo 0.19.2):
+- On install and reload, the daemon bundles `index.server.ts` and `index.client.tsx` from source with esbuild. Host-provided modules stay external; anything else must be bundled from `node_modules`. This plugin has no runtime `dependencies` and no manifest `build` step, so production code may import only host-provided modules (checked against Paseo 0.19.3):
   - Client (`index.client.tsx`, `client/`): `react`, `react/jsx-runtime`, `react-native`, `zod`, `@tanstack/react-query`, `@getpaseo/plugin`, `@getpaseo/plugin/client`, `@getpaseo/plugin/client/ui`, `@getpaseo/plugin/client/react-native`. No Node built-ins.
   - Server (`index.server.ts`, `server/`): `zod`, `@getpaseo/plugin`, `@getpaseo/plugin/server` (and `/server/provider`, `/server/usage`, `/server/acp`), and Node built-ins. No React or client SDK modules.
   - `shared/`: imported by both, so neither Node built-ins nor client- or server-only modules.

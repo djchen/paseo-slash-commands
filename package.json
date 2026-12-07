@@ -22,7 +22,7 @@
     "screenshots": "node scripts/screenshots.mjs"
   },
   "devDependencies": {
-    "@getpaseo/plugin": "0.19.2",
+    "@getpaseo/plugin": "0.19.3",
     "@types/node": "^22.0.0",
     "@types/react": "~19.2.0",
     "playwright": "^1.65.2",
