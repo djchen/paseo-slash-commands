@@ -40,3 +40,8 @@ export function errorText(error: unknown): string {
     .replace(/\s+requestType=\S+(\s+code=\S+)?\s*$/, "")
     .trim();
 }
+
+/** `/a, /b, /c` */
+export function formatCommandNames(names: readonly string[]): string {
+  return names.map((name) => `/${name}`).join(", ");
+}

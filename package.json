@@ -4,6 +4,7 @@
   "version": "0.0.1",
   "files": [
     "paseo-plugin.json",
+    "docs/images/icon.png",
     "OVERVIEW.md",
     "OVERVIEW.*.md",
     "THIRD_PARTY_NOTICES",
@@ -17,12 +18,14 @@
   ],
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "screenshots": "node scripts/screenshots.mjs"
   },
   "devDependencies": {
     "@getpaseo/plugin": "0.19.2",
     "@types/node": "^22.0.0",
     "@types/react": "~19.2.0",
+    "playwright": "^1.65.2",
     "react": "19.2.3",
     "react-native": "0.86.3",
     "typescript": "^7.0.2",

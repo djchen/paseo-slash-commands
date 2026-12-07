@@ -1,4 +1,5 @@
 import type { PluginPaseoApi } from "@getpaseo/plugin/client";
+import { formatCommandNames } from "./names";
 
 export interface ProviderCheck {
   provider: string;
@@ -127,7 +128,7 @@ function summarizeChecks(
     return {
       tone: "warning",
       indicator: "⚠",
-      text: `${count}: ${conflicting.map((name) => `/${name}`).join(", ")}${coverage}`,
+      text: `${count}: ${formatCommandNames(conflicting)}${coverage}`,
     };
   }
   if (partial) return { tone: "muted", text: `No conflicts found${coverage}` };

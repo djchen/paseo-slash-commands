@@ -2,7 +2,7 @@ import { useRpc } from "@getpaseo/plugin/client";
 import { SettingsCard, SettingsRow, SettingsSection, TextInput, useToast } from "@getpaseo/plugin/client/ui";
 import { useCallback, useRef, useState } from "react";
 import { Text, View } from "react-native";
-import { saveCommand, type Command, type Snapshot } from "../../shared/commands";
+import { displayDescription, saveCommand, type Command, type Snapshot } from "../../shared/commands";
 import { usesShellBlocks } from "../../shared/template";
 import { errorText, nameError, normalizeNameInput } from "./names";
 import { Button, Notes, Row, useStyles, type Theme } from "./ui";
@@ -136,15 +136,27 @@ export function CommandEditor({
               : "Edit the description in the Markdown file."
           }
         >
-          <TextInput
-            accessibilityLabel="Command description"
-            editable={descriptionEditable && !saving}
-            placeholder={draft.name || "Description"}
-            placeholderTextColor={theme.colors.foregroundMuted}
-            style={[styles.input, { minWidth: 220 }]}
-            value={draft.description}
-            onChangeText={descriptionEditable ? (description) => update({ description }) : undefined}
-          />
+          {descriptionEditable ? (
+            <TextInput
+              accessibilityLabel="Command description"
+              editable={!saving}
+              placeholder={draft.name || "Description"}
+              placeholderTextColor={theme.colors.foregroundMuted}
+              style={[styles.input, { minWidth: 220 }]}
+              value={draft.description}
+              onChangeText={(description) => update({ description })}
+            />
+          ) : (
+            // The list shows one line; wrapping text (unlike a read-only input) shows it all on every platform.
+            // No accessibilityLabel: on native it would replace the text, so screen readers read the value.
+            // Empty falls back to the saved name, styled like the list row and the editable input's placeholder.
+            <Text
+              selectable
+              style={[styles.input, { minWidth: 220 }, draft.description.trim() ? null : styles.placeholder]}
+            >
+              {displayDescription(original?.name || draft.name, draft.description)}
+            </Text>
+          )}
         </SettingsRow>
       </SettingsCard>
       <View style={styles.stack}>

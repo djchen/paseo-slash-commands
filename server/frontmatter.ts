@@ -1,6 +1,8 @@
 // A hand-written reader for the subset of OpenCode's Markdown command header that Paseo uses: the
 // top-level `description` key. Everything else in the header is kept as written.
 
+import { collapseWhitespace } from "../shared/commands";
+
 export interface ParsedFile {
   /** Whitespace collapsed to single spaces and trimmed; empty when missing. */
   description: string;
@@ -148,10 +150,6 @@ function findEntries(header: string[]): Entry[] {
   return entries;
 }
 
-export function collapse(text: string): string {
-  return text.replace(/\s+/g, " ").trim();
-}
-
 export function normalizeTemplate(template: string): string {
   return template.trim().replace(/\r\n/g, "\n");
 }
@@ -164,7 +162,7 @@ export function parseCommandFile(text: string): ParsedFile {
   if (split.unclosed) warnings.push("Header has no closing --- line, so it is read as template");
   if (entries.length > 1) warnings.push("Duplicate description; the last one is used");
   return {
-    description: collapse(entries.at(-1)?.value ?? ""),
+    description: collapseWhitespace(entries.at(-1)?.value ?? ""),
     descriptionEditable: editableDescriptionComment(header, entries) !== null,
     body: split.bodyLines.join("\n").trim(),
     warnings,
@@ -211,8 +209,8 @@ export function writeCommandFile(original: string | null, description: string, t
     ? original.slice(bom.length).split(/(?<=\n)/, header.length + 2)
     : [FENCE + eol, FENCE + eol];
   const entries = findEntries(header);
-  const value = collapse(description);
-  const unchanged = value === collapse(entries.at(-1)?.value ?? "");
+  const value = collapseWhitespace(description);
+  const unchanged = value === collapseWhitespace(entries.at(-1)?.value ?? "");
   if (!unchanged) {
     const comment = editableDescriptionComment(header, entries);
     if (comment === null) {

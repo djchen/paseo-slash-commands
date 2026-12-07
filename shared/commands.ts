@@ -102,7 +102,12 @@ export const addExamples = defineRpc({
   output: z.object({ results: z.array(ExampleResultSchema) }),
 });
 
+/** Whitespace collapsed to single spaces and trimmed. */
+export function collapseWhitespace(text: string): string {
+  return text.replace(/\s+/g, " ").trim();
+}
+
 /** What autocomplete shows: whitespace collapsed, falling back to the name. */
 export function displayDescription(name: string, description: string): string {
-  return description.replace(/\s+/g, " ").trim() || name;
+  return collapseWhitespace(description) || name;
 }
