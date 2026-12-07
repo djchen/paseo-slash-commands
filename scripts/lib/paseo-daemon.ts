@@ -85,6 +85,13 @@ export interface Turn {
   status: string;
 }
 
+export interface TimelineItem {
+  type: string;
+  text?: string;
+  status?: string;
+  [key: string]: unknown;
+}
+
 export interface PluginEntry {
   id: string;
   status: string;
@@ -111,9 +118,13 @@ export interface DaemonClient {
   paseoJson<T = unknown>(args: string[], opts?: { timeoutMs?: number; cwd?: string }): Promise<T>;
   pluginLogs(id: string): Promise<string>;
   runAgent(opts: RunAgentOptions): Promise<Turn>;
+  /** `paseo logs <id> --json` items, oldest first. */
+  agentTimeline(agentId: string): Promise<TimelineItem[]>;
 }
 
 export interface Daemon extends DaemonClient {
+  /** `npm pack`s repoDir into <tmp>/pack and extracts it; returns the extracted `package/` directory. */
+  packPlugin(repoDir: string): Promise<string>;
   /** Installs a plugin directory and waits for it to be `running`; throws with its logs otherwise. */
   installPlugin(dir: string, opts: { id: string }): Promise<PluginEntry>;
   /** Creates a committed git repo under tmp (default `demo-app` with DEMO_FILES) and returns its real path. */
@@ -471,6 +482,13 @@ function createClient(
     return (await paseo(["plugin", "logs", id], { timeoutMs: 30_000 })).stdout;
   }
 
+  async function agentTimeline(agentId: string): Promise<TimelineItem[]> {
+    const result = await paseoJson<{ items?: TimelineItem[] } | TimelineItem[]>(["logs", agentId], { timeoutMs: 30_000 });
+    const items = Array.isArray(result) ? result : result?.items;
+    if (!Array.isArray(items)) throw new Error(`paseo logs ${agentId} returned no items`);
+    return items;
+  }
+
   async function runAgent(opts: RunAgentOptions): Promise<Turn> {
     const wait = opts.wait ?? true;
     const waitTimeout = opts.waitTimeout ?? "2m";
@@ -490,7 +508,12 @@ function createClient(
     return { agentId: turn.agentId, status: turn.status };
   }
 
-  return { state, paseo, paseoJson, pluginLogs, runAgent };
+  return { state, paseo, paseoJson, pluginLogs, runAgent, agentTimeline };
+}
+
+/** CLI access to a daemon started elsewhere (e.g. by the E2E launcher, from a Playwright worker). */
+export function attachDaemon(state: DaemonState): DaemonClient {
+  return createClient(state, createRunner(), paseoEnv(state));
 }
 
 // ---------------------------------------------------------------------------
@@ -579,7 +602,7 @@ export async function startThrowawayDaemon(options: ThrowawayDaemonOptions): Pro
       console.log(`  paseo home:  ${paseoHome}`);
       console.log(`  password:    ${pwFile} (0600)`);
       console.log(`  stop it with: paseo daemon stop --home ${paseoHome} --force && chmod -R u+rwx ${tmp} && rm -rf ${tmp}`);
-      if (fs.existsSync(path.join(home, ".claude"))) console.log("  (contains copied Claude credentials under home/)");
+      if (credentialHomes.has(home)) console.log("  (contains copied Claude credentials under home/)");
       return ok;
     }
     let daemonGone = true;
@@ -588,7 +611,7 @@ export async function startThrowawayDaemon(options: ThrowawayDaemonOptions): Pro
       if (!daemonGone) ok = false;
     }
     // Copied credentials go even when tmp has to be preserved for a still-running daemon.
-    for (const file of credentialFiles(home)) {
+    for (const file of credentialHomes.has(home) ? credentialFiles(home) : []) {
       await fsp.unlink(file).catch((error: unknown) => {
         if (errnoCode(error) === "ENOENT") return;
         console.error(`cleanup: could not remove copied credential file ${file}: ${errorMessage(error)}`);
@@ -612,6 +635,21 @@ export async function startThrowawayDaemon(options: ThrowawayDaemonOptions): Pro
 
   const daemon: Daemon = {
     ...client,
+
+    async packPlugin(repoDir) {
+      const packDir = path.join(tmp, "pack");
+      await fsp.mkdir(packDir);
+      // The allowlisted environment, so npm lifecycle scripts don't see the parent's.
+      const { stdout } = await runner.run("npm", ["pack", "--pack-destination", packDir, "--silent"], {
+        env: childEnv,
+        cwd: repoDir,
+        timeoutMs: 120_000,
+      });
+      const tarball = stdout.trim().split("\n").pop() ?? "";
+      if (!tarball.endsWith(".tgz")) throw new Error(`npm pack printed no tarball name:\n${stdout}`);
+      await runner.run("tar", ["-xzf", path.join(packDir, tarball), "-C", packDir], { env: childEnv, timeoutMs: 60_000 });
+      return path.join(packDir, "package");
+    },
 
     async installPlugin(dir, { id }) {
       await client.paseo(["plugin", "install", dir], { timeoutMs: 180_000 });
@@ -672,7 +710,9 @@ export async function startThrowawayDaemon(options: ThrowawayDaemonOptions): Pro
         await fsp.mkdir(destDir, { recursive: true });
         await fsp.copyFile(path.join(paseoHome, "daemon.log"), path.join(destDir, "daemon.log")).catch(() => {});
         if (pluginInstalled && !stopPromise) {
-          const logs = await client.pluginLogs(PLUGIN_ID).catch((error: unknown) => `(unavailable: ${errorMessage(error)})`);
+          const logs = await runner
+            .run(state.paseoBin, ["plugin", "logs", PLUGIN_ID, "--home", paseoHome], { env, timeoutMs: 30_000, duringShutdown: true })
+            .then(({ stdout }) => stdout, (error: unknown) => `(unavailable: ${errorMessage(error)})`);
           await fsp.writeFile(path.join(destDir, `plugin-${PLUGIN_ID}.log`), logs);
         }
       } catch (error) {
@@ -746,6 +786,9 @@ export async function startThrowawayDaemon(options: ThrowawayDaemonOptions): Pro
 // Only copy auth/onboarding fields from .claude.json, never user-scoped mcpServers, projects, or history.
 const CLAUDE_CONFIG_AUTH_KEYS = ["oauthAccount", "hasCompletedOnboarding", "userID"];
 
+/** Sandboxed homes copyClaudeCredentials wrote to. */
+const credentialHomes = new Set<string>();
+
 function credentialFiles(home: string): string[] {
   return [path.join(home, ".claude", ".credentials.json"), path.join(home, ".claude.json")];
 }
@@ -783,6 +826,7 @@ export async function copyClaudeCredentials(home: string, opts: { inheritAnthrop
     return false;
   }
   const [credsDest, configDest] = credentialFiles(home) as [string, string];
+  credentialHomes.add(home);
   await fsp.mkdir(path.dirname(credsDest), { recursive: true, mode: 0o700 });
   if (hasCreds) {
     await fsp.copyFile(credsFile, credsDest);

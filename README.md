@@ -127,13 +127,21 @@ Differences:
 
 ## Development
 
-Tests require Node.js 22.13+, 24.3+, or 26+. `npm run screenshots` needs Node.js 24+.
+Tests require Node.js 22.13+, 24.3+, or 26+. `npm run screenshots` and `npm run test:e2e` need Node.js 24+.
 
 ```sh
 npm ci
 npm test
 npm run typecheck
 paseo plugin install .
+```
+
+End-to-end tests run the packed plugin in a throwaway Paseo daemon and drive the web UI with
+Playwright. Agent tests use Paseo's built-in mock provider, so no credentials are needed:
+
+```sh
+npx playwright install chromium   # once
+npm run test:e2e                  # Linux/macOS, Node 24+, Paseo on PATH; no credentials needed
 ```
 
 Paseo bundles the plugin from source on install and reload (nothing to build locally). After code

@@ -11,7 +11,8 @@ description: Update or regenerate the README screenshots in docs/images/ (autoco
 2. On failure, read the step name in the error and the debug PNG path it prints (the PNG is
    unredacted; don't share it). Fix the selector or wait: Paseo-owned locators live in `SEL` in
    `scripts/lib/paseo-ui.ts`, captures in `scripts/screenshots.ts`. Then rerun. Never finish a
-   capture by hand or edit the PNGs.
+   capture by hand or edit the PNGs. `SEL` is shared with the E2E suite, so run `npm run test:e2e`
+   after changing it.
 3. Read each regenerated image in `docs/images/`. Check for bad crops, half-hidden labels, stray
    hover/focus states or toasts, and personal details: host name, home paths, emails, non-demo
    commands, private skills, or projects.

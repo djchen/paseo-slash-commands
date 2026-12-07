@@ -5,6 +5,8 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  schedule:
+    - cron: "17 6 * * 1" # weekly E2E against the latest Paseo
 
 permissions:
   contents: read
@@ -15,6 +17,7 @@ concurrency:
 
 jobs:
   typecheck:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -27,6 +30,7 @@ jobs:
 
   test:
     name: test (${{ matrix.os }}, node ${{ matrix.node }})
+    if: github.event_name != 'schedule'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -45,3 +49,35 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
+
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Install Paseo
+        # PRs test the version the SDK targets (requirements.paseo); the weekly run tests latest.
+        run: |
+          if [ "${{ github.event_name }}" = "schedule" ]; then
+            V=latest
+          else
+            V=$(node -p "require('./paseo-plugin.json').requirements.paseo.replace(/^>=/, '')")
+          fi
+          npm install -g "@getpaseo/cli@$V"
+          paseo --version
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:e2e
+      # Traces include the throwaway daemon's password; it is loopback-only and gone when the job ends.
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-${{ github.run_attempt }}
+          path: |
+            test-results/
+            playwright-report/
+          retention-days: 7
