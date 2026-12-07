@@ -109,6 +109,14 @@ describe("commandFiles", () => {
     expect((await fsp.stat(files.dir)).mode & 0o777).toBe(0o755);
     expect(await fsp.readFile(outside, "utf8")).toBe("keep");
   });
+
+  it.skipIf(process.getuid?.() === 0)("exists rejects with EACCES when the folder is unreadable", async () => {
+    const files = commandFiles(path.join(tmp, "commands"));
+    await files.reset();
+    await files.write("a.md", "x");
+    await files.chmod(0o000);
+    await expect(files.exists("a.md")).rejects.toMatchObject({ code: "EACCES" });
+  });
 });
 
 describe("writeComposerSettings", () => {

@@ -3,6 +3,10 @@ import { defineConfig, devices } from "@playwright/test";
 // Run through `npm run test:e2e`: scripts/e2e.ts owns the throwaway daemon and passes it to the
 // workers in PASEO_E2E_STATE. There is deliberately no globalSetup.
 const CI = !!process.env.CI;
+const LIST = process.argv.includes("--list");
+if (!LIST && !process.env.PASEO_E2E_STATE) {
+  throw new Error("Run E2E tests with npm run test:e2e");
+}
 
 export default defineConfig({
   testDir: "e2e",
@@ -10,13 +14,14 @@ export default defineConfig({
   // Tests share one daemon, commands folder, and settings file.
   workers: 1,
   fullyParallel: false,
+  projects: [{ name: "chromium", workers: 1 }],
   forbidOnly: CI,
   retries: CI ? 1 : 0,
   timeout: 60_000,
   globalTimeout: CI ? 15 * 60_000 : 0,
   expect: { timeout: 15_000 },
   outputDir: "test-results",
-  reporter: CI ? [["github"], ["html", { open: "never" }], ["list"]] : [["list"]],
+  reporter: !LIST && CI ? [["github"], ["html", { open: "never" }], ["list"]] : [["list"]],
   use: {
     ...devices["Desktop Chrome"],
     viewport: { width: 1440, height: 900 },

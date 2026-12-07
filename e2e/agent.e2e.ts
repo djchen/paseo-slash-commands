@@ -12,6 +12,7 @@ async function typeCommand(page: Page, composer: Locator, args: string): Promise
   await composer.pressSequentially("/review-change");
   const popover = SEL.autocomplete(page);
   await expect(popover.getByText("/review-change", { exact: true })).toBeVisible();
+  await expect(popover.getByText("Review a change for bugs", { exact: true })).toBeVisible();
   await composer.pressSequentially(` ${args}`);
   await expect(popover).toBeHidden();
 }
@@ -21,13 +22,7 @@ test("T7: typed /cmd sends the expanded template", async ({ page, daemon, comman
   const demo = await agent("Typed");
   const composer = await openAgent(demo);
 
-  await composer.click();
-  await composer.pressSequentially("/review-change");
-  const popover = SEL.autocomplete(page);
-  await expect(popover.getByText("/review-change", { exact: true })).toBeVisible();
-  await expect(popover.getByText("Review a change for bugs", { exact: true })).toBeVisible();
-  await composer.pressSequentially(" the last commit");
-  await expect(popover).toBeHidden();
+  await typeCommand(page, composer, "the last commit");
   await composer.press("Enter");
 
   await expect(SEL.text(page, expanded("the last commit")).first()).toBeVisible();

@@ -28,9 +28,7 @@ export function sandboxPaths(state: { tmp: string; commandsDir: string; pluginSe
   const derive = (dir: string, what: string) => {
     const rel = path.relative(state.tmp, dir);
     assertInside(rel, what);
-    const resolved = path.join(root, rel);
-    assertInside(path.relative(root, resolved), what);
-    return resolved;
+    return path.join(root, rel);
   };
   return {
     root,
@@ -46,11 +44,15 @@ export function assertBareName(name: string): void {
   }
 }
 
-async function refuseSymlink(file: string): Promise<void> {
-  const stat = await fsp.lstat(file).catch((error: NodeJS.ErrnoException) => {
+async function lstatOrNull(file: string): Promise<fs.Stats | null> {
+  return fsp.lstat(file).catch((error: NodeJS.ErrnoException) => {
     if (error.code === "ENOENT") return null;
     throw error;
   });
+}
+
+async function refuseSymlink(file: string): Promise<void> {
+  const stat = await lstatOrNull(file);
   if (stat?.isSymbolicLink()) throw new Error(`Refusing to modify a symlink: ${file}`);
 }
 
@@ -81,12 +83,7 @@ export function commandFiles(dir: string): CommandFiles {
       await fsp.writeFile(target, contents);
     },
     read: (name) => fsp.readFile(file(name), "utf8"),
-    async exists(name) {
-      return fsp.lstat(file(name)).then(
-        () => true,
-        () => false,
-      );
-    },
+    exists: async (name) => (await lstatOrNull(file(name))) !== null,
     async remove(name) {
       const target = file(name);
       await refuseSymlink(target);

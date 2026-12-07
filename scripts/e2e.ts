@@ -8,11 +8,12 @@
 
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import fs from "node:fs";
 import fsp from "node:fs/promises";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   AbortedError,
   PLUGIN_ID,
@@ -36,14 +37,14 @@ const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 // Per-checkout lock: Playwright clears test-results/ on start, so overlapping runs in one checkout
 // would destroy each other's artifacts.
 
-async function acquireLock(): Promise<() => Promise<void>> {
-  await fsp.mkdir(LOCK_DIR, { recursive: true });
-  const lock = path.join(LOCK_DIR, "lock");
+export async function acquireLock(lockDir = LOCK_DIR): Promise<() => Promise<void>> {
+  await fsp.mkdir(lockDir, { recursive: true });
+  const lock = path.join(lockDir, "lock");
   const token = randomBytes(8).toString("hex");
   const contents = `${process.pid}:${token}`;
   for (let attempt = 0; attempt < 5; attempt++) {
     // Publish a complete file with link() (atomic, fails if the lock exists) so no run sees an empty lock.
-    const staged = path.join(LOCK_DIR, `.lock-${process.pid}-${token}.tmp`);
+    const staged = path.join(lockDir, `.lock-${process.pid}-${token}.tmp`);
     await fsp.writeFile(staged, contents);
     try {
       await fsp.link(staged, lock);
@@ -180,6 +181,9 @@ async function main(): Promise<number> {
 
     const state: DaemonState = { ...daemon.state, workspaceId, repoPath };
     console.log(`Daemon ready at ${state.baseUrl}; running Playwright`);
+    if (args.includes("--ui")) {
+      console.log("Note: UI mode uses the plugin packed at startup; restart npm run test:e2e:ui after editing plugin code.");
+    }
     child = spawnPlaywright(args, { ...process.env, PASEO_E2E_STATE: JSON.stringify(state) });
     const [code, signal] = await waitForExit(child);
     exitCode = exitCodeOf(code, signal);
@@ -192,7 +196,7 @@ async function main(): Promise<number> {
     if (daemon) {
       // After Playwright exits, which clears its outputDir on start.
       await daemon.collectLogs(LOG_DIR);
-      const keep = Boolean(process.env.E2E_KEEP);
+      const keep = process.env.E2E_KEEP === "1";
       if (!(await daemon.stop({ keep })) && exitCode === 0) exitCode = 1;
     }
     await releaseLock();
@@ -201,9 +205,23 @@ async function main(): Promise<number> {
   return exitCode;
 }
 
-try {
-  process.exitCode = await main();
-} catch (error) {
-  console.error(errorMessage(error));
-  process.exitCode = 1;
+function isMainModule(): boolean {
+  if (!process.argv[1]) return false;
+  try {
+    return (
+      pathToFileURL(fs.realpathSync(process.argv[1])).href ===
+      pathToFileURL(fs.realpathSync(fileURLToPath(import.meta.url))).href
+    );
+  } catch {
+    return false;
+  }
+}
+
+if (isMainModule()) {
+  try {
+    process.exitCode = await main();
+  } catch (error) {
+    console.error(errorMessage(error));
+    process.exitCode = 1;
+  }
 }
