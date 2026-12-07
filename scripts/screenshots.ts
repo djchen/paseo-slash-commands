@@ -15,6 +15,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { chromium, type Browser, type Locator, type Page } from "@playwright/test";
 import {
+  AbortedError,
   PLUGIN_ID,
   REVIEW_CHANGE_MD,
   copyClaudeCredentials,
@@ -59,8 +60,6 @@ interface Options {
   keep: boolean;
 }
 
-class UsageError extends Error {}
-
 function usage(): string {
   return `Usage: npm run screenshots -- [options]
 
@@ -89,7 +88,7 @@ function parseCli(argv: string[]): Options {
       allowPositionals: false,
     }));
   } catch (error) {
-    throw new UsageError(error instanceof Error ? error.message : String(error));
+    throw new Error(error instanceof Error ? error.message : String(error));
   }
   if (values.help) {
     console.log(usage());
@@ -98,14 +97,14 @@ function parseCli(argv: string[]): Options {
   const only = values.only ?? [];
   for (const name of only) {
     if (!(SHOTS as readonly string[]).includes(name)) {
-      throw new UsageError(`Unknown --only value "${name}". Expected one of: ${SHOTS.join(", ")}`);
+      throw new Error(`Unknown --only value "${name}". Expected one of: ${SHOTS.join(", ")}`);
     }
   }
   if (values["skip-agent"] && only.includes("autocomplete")) {
-    throw new UsageError("--only autocomplete needs the agent; drop --skip-agent.");
+    throw new Error("--only autocomplete needs the agent; drop --skip-agent.");
   }
   if (!/^claude\/[\w.:[\]-]+$/.test(values.provider)) {
-    throw new UsageError(`--provider must be a Claude model like "${DEFAULT_PROVIDER}", got "${values.provider}"`);
+    throw new Error(`--provider must be a Claude model like "${DEFAULT_PROVIDER}", got "${values.provider}"`);
   }
   const selected = SHOTS.filter((name) => only.length === 0 || only.includes(name));
   return {
@@ -376,7 +375,9 @@ async function shot(page: Page, name: ShotName, locators: Locator[], pad: Pad = 
 
 async function launchBrowser(): Promise<Page> {
   run.step = "browser";
+  if (interrupted) throw new AbortedError();
   run.browser = await chromium.launch({ handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false });
+  if (interrupted) throw new AbortedError();
   const context = await run.browser.newContext({
     viewport: VIEWPORT,
     deviceScaleFactor: 2,
@@ -467,6 +468,7 @@ async function capture(opts: Options): Promise<void> {
   const page = await launchBrowser();
   await sharedPrep(page);
   for (const name of opts.selected) {
+    if (interrupted) throw new AbortedError();
     run.step = name;
     console.log(`Capturing ${name}`);
     await captures[name](page);
@@ -478,11 +480,14 @@ async function capture(opts: Options): Promise<void> {
 
 async function publish(opts: Options): Promise<void> {
   run.step = "publish";
+  if (interrupted) throw new AbortedError();
   for (const name of opts.selected) {
+    if (interrupted) throw new AbortedError();
     // Stage next to the destination so the rename is atomic (os.tmpdir() may be another filesystem).
     const tmp = path.join(IMAGES_DIR, `.${name}.${process.pid}.${randomBytes(6).toString("hex")}.png.tmp`);
     try {
       await fsp.copyFile(path.join(run.outDir!, `${name}.png`), tmp, fs.constants.COPYFILE_EXCL);
+      if (interrupted) throw new AbortedError();
       await fsp.rename(tmp, path.join(IMAGES_DIR, `${name}.png`));
     } catch (error) {
       await fsp.unlink(tmp).catch(() => {});
@@ -524,7 +529,7 @@ async function main(): Promise<void> {
     await publish(run.opts);
   } catch (error) {
     if (!interrupted) {
-      process.exitCode = error instanceof UsageError ? 2 : 1;
+      process.exitCode = 1;
       console.error(`\nScreenshots failed at step "${run.step}": ${error instanceof Error ? error.message : error}`);
       await saveDebug();
     }

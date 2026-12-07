@@ -10,6 +10,7 @@ import fsp from "node:fs/promises";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 
 export const PLUGIN_ID = "slash-commands";
@@ -135,19 +136,13 @@ export class AbortedError extends Error {
   }
 }
 
-function sleep(ms: number, signal?: AbortSignal): Promise<void> {
-  return new Promise((resolve, reject) => {
-    if (signal?.aborted) return reject(new AbortedError());
-    const onAbort = () => {
-      clearTimeout(timer);
-      reject(new AbortedError());
-    };
-    const timer = setTimeout(() => {
-      signal?.removeEventListener("abort", onAbort);
-      resolve();
-    }, ms);
-    signal?.addEventListener("abort", onAbort, { once: true });
-  });
+async function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  try {
+    await delay(ms, undefined, { signal });
+  } catch (error) {
+    if (signal?.aborted || errnoCode(error) === "ABORT_ERR") throw new AbortedError();
+    throw error;
+  }
 }
 
 /** Polls `check` until it returns a truthy value or the timeout passes (→ null). Rejects if `signal` aborts. */
@@ -167,6 +162,7 @@ export async function waitFor<T>(
 
 /** fetch with a 10 s timeout that also aborts with `signal`. */
 async function fetchWithTimeout(url: string, init: RequestInit, signal: AbortSignal): Promise<Response> {
+  if (signal.aborted) throw new AbortedError();
   const controller = new AbortController();
   const onAbort = () => controller.abort();
   signal.addEventListener("abort", onAbort, { once: true });
@@ -240,7 +236,7 @@ function readPid(paseoHome: string): number | null {
 }
 
 /** "30s" | "2m" | "1h" | "500ms" | bare seconds → milliseconds. */
-function durationMs(value: string): number {
+export function durationMs(value: string): number {
   const match = /^(\d+(?:\.\d+)?)(ms|s|m|h)?$/.exec(value.trim());
   if (!match) throw new Error(`Unrecognised duration "${value}"`);
   const n = Number(match[1]);
@@ -296,6 +292,7 @@ function createRunner(): Runner {
         },
       );
       child.stdin?.end();
+      if (opts.duringShutdown) return;
       // Track the process's actual exit, not the callback, so abort() can wait for it.
       const entry = {
         child,
@@ -361,7 +358,7 @@ function assertAllowedEnvKey(key: string, what: string): void {
   }
 }
 
-function paseoEnv(
+export function paseoEnv(
   state: Pick<DaemonState, "home" | "paseoHome" | "password">,
   opts: { passEnv?: readonly string[]; extraEnv?: Record<string, string> } = {},
 ): Record<string, string> {
@@ -408,7 +405,7 @@ const FIXED_CONFIG_PATHS = [
   ["agents", "skills"],
 ];
 
-function buildConfig(extra: Record<string, unknown> | undefined, passwordHash: string): Record<string, unknown> {
+export function buildConfig(extra: Record<string, unknown> | undefined, passwordHash: string): Record<string, unknown> {
   for (const keys of FIXED_CONFIG_PATHS) {
     let node: unknown = extra;
     for (const key of keys) node = isPlainObject(node) ? node[key] : undefined;
@@ -504,6 +501,8 @@ export async function startThrowawayDaemon(options: ThrowawayDaemonOptions): Pro
   const log = options.log ?? (() => {});
   const { signal } = options;
   if (signal.aborted) throw new AbortedError();
+  for (const key of options.passEnv ?? []) assertAllowedEnvKey(key, "passEnv");
+  for (const key of Object.keys(options.extraEnv ?? {})) assertAllowedEnvKey(key, "extraEnv");
 
   const tmp = fs.realpathSync(await fsp.mkdtemp(path.join(os.tmpdir(), options.tmpPrefix)));
   const home = path.join(tmp, "home");
@@ -623,7 +622,7 @@ export async function startThrowawayDaemon(options: ThrowawayDaemonOptions): Pro
           const found = entries.find((p) => p.id === id);
           return found?.status === "running" || found?.status === "failed" ? found : null;
         },
-        { timeoutMs: 60_000, intervalMs: 500, signal },
+        { timeoutMs: 60_000, intervalMs: 500 },
       );
       if (entry?.status !== "running") {
         const logs = await client.pluginLogs(id).catch((error: unknown) => errorMessage(error));
@@ -707,11 +706,8 @@ export async function startThrowawayDaemon(options: ThrowawayDaemonOptions): Pro
     log("Starting throwaway daemon");
     daemonStarted = true;
     daemonStarting = true;
-    try {
-      await client.paseo(["start", "--timeout", "30", "--json"], { timeoutMs: 60_000 });
-    } finally {
-      daemonStarting = false;
-    }
+    await client.paseo(["start", "--timeout", "30", "--json"], { timeoutMs: 60_000 });
+    daemonStarting = false;
     const status = await client.paseoJson<{ listen?: string; serverId?: string; hostname?: string }>(["daemon", "status"]);
     const listen = status.listen ?? "";
     const port = Number(/^127\.0\.0\.1:(\d+)$/.exec(listen)?.[1]);
