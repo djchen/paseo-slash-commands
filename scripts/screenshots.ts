@@ -73,23 +73,18 @@ Options:
 }
 
 function parseCli(argv: string[]): Options {
-  let values;
-  try {
-    ({ values } = parseArgs({
-      args: argv,
-      options: {
-        only: { type: "string", multiple: true },
-        "skip-agent": { type: "boolean", default: false },
-        provider: { type: "string", default: DEFAULT_PROVIDER },
-        "inherit-anthropic-env": { type: "boolean", default: false },
-        keep: { type: "boolean", default: false },
-        help: { type: "boolean", short: "h", default: false },
-      },
-      allowPositionals: false,
-    }));
-  } catch (error) {
-    throw new Error(error instanceof Error ? error.message : String(error));
-  }
+  const { values } = parseArgs({
+    args: argv,
+    options: {
+      only: { type: "string", multiple: true },
+      "skip-agent": { type: "boolean", default: false },
+      provider: { type: "string", default: DEFAULT_PROVIDER },
+      "inherit-anthropic-env": { type: "boolean", default: false },
+      keep: { type: "boolean", default: false },
+      help: { type: "boolean", short: "h", default: false },
+    },
+    allowPositionals: false,
+  });
   if (values.help) {
     console.log(usage());
     process.exit(0);
@@ -195,13 +190,15 @@ async function setup(opts: Options): Promise<void> {
     async prepare({ home }) {
       if (!wantAgent) return;
       run.step = "credentials";
-      if (await copyClaudeCredentials(home, { inheritAnthropicEnv: opts.inheritAnthropicEnv })) return;
-      opts.selected = opts.selected.filter((name) => name !== "autocomplete");
-      if (opts.selected.length === 0) {
-        throw new Error("autocomplete requires CLAUDE_CODE_OAUTH_TOKEN, ANTHROPIC_API_KEY, or a local Claude Code login.");
+      if (!(await copyClaudeCredentials(home, { inheritAnthropicEnv: opts.inheritAnthropicEnv }))) {
+        opts.selected = opts.selected.filter((name) => name !== "autocomplete");
+        if (opts.selected.length === 0) {
+          throw new Error("autocomplete requires CLAUDE_CODE_OAUTH_TOKEN, ANTHROPIC_API_KEY, or a local Claude Code login.");
+        }
+        console.warn("warning: no CLAUDE_CODE_OAUTH_TOKEN, ANTHROPIC_API_KEY, or local Claude Code login found; behaving as --skip-agent");
+        wantAgent = false;
       }
-      console.warn("warning: no CLAUDE_CODE_OAUTH_TOKEN, ANTHROPIC_API_KEY, or local Claude Code login found; behaving as --skip-agent");
-      wantAgent = false;
+      run.step = "daemon-start";
     },
   });
   const daemon = run.daemon;

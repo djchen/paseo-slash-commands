@@ -2,7 +2,7 @@ import fs from "node:fs";
 import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import type { BrowserContext } from "@playwright/test";
+import type { BrowserContext, Locator, Page } from "@playwright/test";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   AbortedError,
@@ -14,7 +14,7 @@ import {
   waitFor,
   type PaseoInstall,
 } from "./paseo-daemon.ts";
-import { installContextGuards } from "./paseo-ui.ts";
+import { createPageErrors, installContextGuards, installPageGuards } from "./paseo-ui.ts";
 
 const tempDirs: string[] = [];
 
@@ -235,6 +235,23 @@ describe("copyClaudeCredentials", () => {
     expect(await copyClaudeCredentials(sandboxHome, { inheritAnthropicEnv: false })).toBe(true);
     expect(JSON.parse(await fsp.readFile(path.join(sandboxHome, ".claude.json"), "utf8"))).toEqual({ userID: "custom" });
   });
+
+  it("falls back to ~/.claude/.credentials.json when CLAUDE_CONFIG_DIR is empty", async () => {
+    const root = await makeTempDir();
+    const realHome = path.join(root, "real");
+    const sandboxHome = path.join(root, "sandbox");
+    await fsp.mkdir(path.join(realHome, ".claude"), { recursive: true });
+    await fsp.mkdir(sandboxHome, { recursive: true });
+    clearClaudeEnv(realHome);
+    vi.stubEnv("CLAUDE_CONFIG_DIR", "");
+
+    await fsp.writeFile(path.join(realHome, ".claude", ".credentials.json"), '{"from":"default"}\n');
+    await fsp.writeFile(path.join(realHome, ".claude.json"), JSON.stringify({ userID: "u-default", mcpServers: {} }));
+
+    expect(await copyClaudeCredentials(sandboxHome, { inheritAnthropicEnv: false })).toBe(true);
+    expect(await fsp.readFile(path.join(sandboxHome, ".claude", ".credentials.json"), "utf8")).toBe('{"from":"default"}\n');
+    expect(JSON.parse(await fsp.readFile(path.join(sandboxHome, ".claude.json"), "utf8"))).toEqual({ userID: "u-default" });
+  });
 });
 
 describe("installContextGuards", () => {
@@ -294,6 +311,133 @@ describe("installContextGuards", () => {
     const close = vi.fn();
     wsHandler!({ close });
     expect(close).toHaveBeenCalledOnce();
+  });
+});
+
+describe("installPageGuards", () => {
+  interface FakeLocator {
+    key: string;
+    waitFor?: (opts?: { state?: string; timeout?: number }) => Promise<void>;
+  }
+
+  function createFakePage(opts: { trustDetailsVisible?: boolean; failAddLocatorHandlerAt?: number } = {}) {
+    const handlers = new Map<string, Array<(locator: Locator) => Promise<void>>>();
+    const listeners = new Map<string, Array<(arg: unknown) => void>>();
+    let addCalls = 0;
+
+    const page = {
+      getByRole(role: string, options?: { name?: string | RegExp }): FakeLocator {
+        return { key: `role:${role}:${String(options?.name ?? "")}` };
+      },
+      getByTestId(testId: string | RegExp): FakeLocator {
+        return { key: `testid:${String(testId)}` };
+      },
+      getByText(text: string | RegExp): FakeLocator {
+        return {
+          key: `text:${String(text)}`,
+          async waitFor() {
+            if (text === "Slash Commands (slash-commands)" && opts.trustDetailsVisible) return;
+            throw new Error(`timeout waiting for ${String(text)}`);
+          },
+        };
+      },
+      async addLocatorHandler(locator: FakeLocator, handler: (button: Locator) => Promise<void>) {
+        addCalls += 1;
+        if (opts.failAddLocatorHandlerAt === addCalls) {
+          throw new Error(`addLocatorHandler failed at call ${addCalls}`);
+        }
+        const list = handlers.get(locator.key) ?? [];
+        list.push(handler);
+        handlers.set(locator.key, list);
+      },
+      on(event: string, listener: (arg: unknown) => void) {
+        const list = listeners.get(event) ?? [];
+        list.push(listener);
+        listeners.set(event, list);
+        return page;
+      },
+    } as unknown as Page;
+
+    return {
+      page,
+      handlers,
+      listeners,
+      emit(event: string, arg: unknown) {
+        for (const fn of listeners.get(event) ?? []) fn(arg);
+      },
+      async triggerHandler(key: string, button: { click: () => Promise<void> }) {
+        const list = handlers.get(key) ?? [];
+        expect(list.length).toBeGreaterThan(0);
+        for (const handler of list) await handler(button as unknown as Locator);
+      },
+    };
+  }
+
+  it("approves the trust prompt when Slash Commands (slash-commands) is visible", async () => {
+    const fake = createFakePage({ trustDetailsVisible: true });
+    const errors = createPageErrors();
+    await installPageGuards(fake.page, errors);
+
+    const allowButton = { click: vi.fn(async () => {}) };
+    await fake.triggerHandler("testid:plugin-execution-approval-allow", allowButton);
+
+    expect(allowButton.click).toHaveBeenCalledOnce();
+    expect(errors.fatal).toEqual([]);
+  });
+
+  it("refuses an unexpected plugin trust prompt and records a fatal error", async () => {
+    const fake = createFakePage({ trustDetailsVisible: false });
+    const errors = createPageErrors();
+    await installPageGuards(fake.page, errors);
+
+    const allowButton = { click: vi.fn(async () => {}) };
+    await fake.triggerHandler("testid:plugin-execution-approval-allow", allowButton);
+
+    expect(allowButton.click).not.toHaveBeenCalled();
+    expect(errors.fatal).toEqual(["unexpected plugin trust prompt (not Slash Commands); not approving it"]);
+  });
+
+  it("records pageerror and real console errors while ignoring IGNORED_CONSOLE", async () => {
+    const fake = createFakePage();
+    const errors = createPageErrors();
+    await installPageGuards(fake.page, errors);
+
+    fake.emit("pageerror", new Error("boom"));
+    fake.emit("console", { type: () => "warning", text: () => "ignored warning" });
+    fake.emit("console", { type: () => "error", text: () => "connect http://127.0.0.1:6767/api failed" });
+    fake.emit("console", { type: () => "error", text: () => "net::ERR_FAILED" });
+    fake.emit("console", { type: () => "error", text: () => "WebSocket connection closed" });
+    fake.emit("console", { type: () => "error", text: () => "Failed to load resource: 404" });
+    fake.emit("console", { type: () => "error", text: () => "Unhandled plugin render error" });
+
+    expect(errors.fatal).toEqual(["pageerror: boom"]);
+    expect(errors.console).toEqual(["Unhandled plugin render error"]);
+  });
+
+  it("is idempotent for the same PageErrors, throws for a different one, and rolls back on failure", async () => {
+    const fake = createFakePage();
+    const errors = createPageErrors();
+
+    await installPageGuards(fake.page, errors);
+    await installPageGuards(fake.page, errors);
+    expect(fake.handlers.get("testid:plugin-execution-approval-allow")?.length).toBe(1);
+    expect(fake.listeners.get("pageerror")?.length).toBe(1);
+    expect(fake.listeners.get("console")?.length).toBe(1);
+
+    await expect(installPageGuards(fake.page, createPageErrors())).rejects.toThrow(
+      "installPageGuards already installed on this page with a different PageErrors",
+    );
+
+    const failing = createFakePage({ failAddLocatorHandlerAt: 2 });
+    const retryErrors = createPageErrors();
+    await expect(installPageGuards(failing.page, retryErrors)).rejects.toThrow("addLocatorHandler failed at call 2");
+    expect(failing.listeners.get("pageerror")).toBeUndefined();
+    expect(failing.listeners.get("console")).toBeUndefined();
+
+    // Retry succeeds cleanly once registration stops failing.
+    await installPageGuards(failing.page, retryErrors);
+    expect(failing.listeners.get("pageerror")?.length).toBe(1);
+    expect(failing.listeners.get("console")?.length).toBe(1);
   });
 });
 
@@ -425,10 +569,95 @@ if (args[0] === "start") {
     expect(isAlive(latePid)).toBe(false);
   });
 
+  it("copies daemon.log without invoking plugin logs when startup fails with logDir", async () => {
+    const work = await makeTempDir();
+    const logDir = path.join(work, "collected-logs");
+    const eventsFile = path.join(work, "events.log");
+
+    const paseo = await writeFakePaseo(
+      work,
+      `
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+
+const args = process.argv.slice(2);
+const homeIdx = args.indexOf("--home");
+const paseoHome = homeIdx >= 0 ? args[homeIdx + 1] : process.env.PASEO_HOME;
+const eventsFile = ${JSON.stringify(eventsFile)};
+const serverInfoFile = path.join(paseoHome, "server.json");
+
+if (args[0] === "start") {
+  fs.writeFileSync(path.join(paseoHome, "daemon.log"), "daemon startup line\\n");
+  // Spawn a server that wrongly accepts unauthenticated /api/status (HTTP 200) so startThrowawayDaemon fails closed.
+  const child = spawn(
+    process.execPath,
+    [
+      "-e",
+      \`
+      const fs = require("node:fs");
+      const http = require("node:http");
+      const path = require("node:path");
+      const server = http.createServer((req, res) => {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ ok: true }));
+      });
+      server.listen(0, "127.0.0.1", () => {
+        const { port } = server.address();
+        fs.writeFileSync(path.join(\${JSON.stringify(paseoHome)}, "paseo.pid"), JSON.stringify({ pid: process.pid }));
+        fs.writeFileSync(\${JSON.stringify(serverInfoFile)}, JSON.stringify({ port }));
+      });
+      setTimeout(() => process.exit(0), 20000);
+      \`,
+    ],
+    { detached: true, stdio: "ignore" },
+  );
+  child.unref();
+  const deadline = Date.now() + 5000;
+  while (!fs.existsSync(serverInfoFile) && Date.now() < deadline) {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+  }
+  console.log(JSON.stringify({ ok: true }));
+  process.exit(0);
+} else if (args[0] === "daemon" && args[1] === "status") {
+  const { port } = JSON.parse(fs.readFileSync(serverInfoFile, "utf8"));
+  console.log(JSON.stringify({ listen: \`127.0.0.1:\${port}\`, serverId: "srv-test", hostname: "test-host" }));
+  process.exit(0);
+} else if (args[0] === "plugin" && args[1] === "logs") {
+  fs.appendFileSync(eventsFile, "plugin:logs\\n");
+  console.log("unexpected plugin logs");
+  process.exit(0);
+} else if (args[0] === "daemon" && args[1] === "stop") {
+  const pidFile = path.join(paseoHome, "paseo.pid");
+  if (fs.existsSync(pidFile)) {
+    const { pid } = JSON.parse(fs.readFileSync(pidFile, "utf8"));
+    try { process.kill(pid, "SIGTERM"); } catch {}
+    fs.rmSync(pidFile, { force: true });
+  }
+  process.exit(0);
+}
+`,
+    );
+
+    await expect(
+      startThrowawayDaemon({
+        paseo,
+        tmpPrefix: "paseo-harness-logdir-",
+        signal: new AbortController().signal,
+        logDir,
+      }),
+    ).rejects.toThrow(/unauthenticated request \(HTTP 200\)/);
+
+    expect(await fsp.readFile(path.join(logDir, "daemon.log"), "utf8")).toBe("daemon startup line\n");
+    expect(fs.existsSync(path.join(logDir, "plugin-slash-commands.log"))).toBe(false);
+    expect(fs.existsSync(eventsFile)).toBe(false);
+  });
+
   it("ignores the startup signal in installPlugin and does not kill daemon stop on abort()", async () => {
     const work = await makeTempDir();
     const eventsFile = path.join(work, "events.log");
     const stopEnteredFile = path.join(work, "stop-entered");
+    const stopReleaseFile = path.join(work, "stop-release");
 
     const paseo = await writeFakePaseo(
       work,
@@ -442,6 +671,7 @@ const homeIdx = args.indexOf("--home");
 const paseoHome = homeIdx >= 0 ? args[homeIdx + 1] : process.env.PASEO_HOME;
 const eventsFile = ${JSON.stringify(eventsFile)};
 const stopEnteredFile = ${JSON.stringify(stopEnteredFile)};
+const stopReleaseFile = ${JSON.stringify(stopReleaseFile)};
 const serverInfoFile = path.join(paseoHome, "server.json");
 const lsCountFile = path.join(paseoHome, "ls-count");
 
@@ -506,7 +736,10 @@ if (args[0] === "start") {
     process.exit(143);
   });
   fs.writeFileSync(stopEnteredFile, "1");
-  setTimeout(() => {
+  const deadline = Date.now() + 5000;
+  const poll = setInterval(() => {
+    if (!fs.existsSync(stopReleaseFile) && Date.now() < deadline) return;
+    clearInterval(poll);
     const pidFile = path.join(paseoHome, "paseo.pid");
     if (fs.existsSync(pidFile)) {
       const { pid } = JSON.parse(fs.readFileSync(pidFile, "utf8"));
@@ -515,7 +748,7 @@ if (args[0] === "start") {
     }
     fs.appendFileSync(eventsFile, "stop:completed\\n");
     process.exit(0);
-  }, 250);
+  }, 15);
 }
 `,
     );
@@ -540,6 +773,7 @@ if (args[0] === "start") {
 
       // Calling abort() while daemon stop is running must not kill daemon stop.
       expect(await daemon.abort()).toBe(true);
+      await fsp.writeFile(stopReleaseFile, "1");
       expect(await stopping).toBe(true);
 
       const events = await fsp.readFile(eventsFile, "utf8");
@@ -548,6 +782,7 @@ if (args[0] === "start") {
       expect(isAlive(daemonPid)).toBe(false);
       expect(fs.existsSync(daemon.state.tmp)).toBe(false);
     } finally {
+      await fsp.writeFile(stopReleaseFile, "1").catch(() => {});
       await daemon.stop().catch(() => {});
     }
   });

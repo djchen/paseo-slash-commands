@@ -160,21 +160,20 @@ export async function waitFor<T>(
   }
 }
 
+// react-native's global `class AbortSignal` (loaded via client/ in root tsconfig) shadows @types/node's static `any`/`timeout`.
+const NodeAbortSignal = AbortSignal as typeof AbortSignal & {
+  any(signals: readonly AbortSignal[]): AbortSignal;
+  timeout(milliseconds: number): AbortSignal;
+};
+
 /** fetch with a 10 s timeout that also aborts with `signal`. */
 async function fetchWithTimeout(url: string, init: RequestInit, signal: AbortSignal): Promise<Response> {
   if (signal.aborted) throw new AbortedError();
-  const controller = new AbortController();
-  const onAbort = () => controller.abort();
-  signal.addEventListener("abort", onAbort, { once: true });
-  const timer = setTimeout(onAbort, 10_000);
   try {
-    return await fetch(url, { ...init, signal: controller.signal });
+    return await fetch(url, { ...init, signal: NodeAbortSignal.any([signal, NodeAbortSignal.timeout(10_000)]) });
   } catch (error) {
     if (signal.aborted) throw new AbortedError();
     throw error;
-  } finally {
-    clearTimeout(timer);
-    signal.removeEventListener("abort", onAbort);
   }
 }
 
@@ -530,6 +529,7 @@ export async function startThrowawayDaemon(options: ThrowawayDaemonOptions): Pro
   const client = createClient(state, runner, env);
   let daemonStarted = false;
   let daemonStarting = false;
+  let pluginInstalled = false;
   let stopPromise: Promise<boolean> | null = null;
 
   async function stopDaemon(settleMissingPid: boolean): Promise<boolean> {
@@ -615,6 +615,7 @@ export async function startThrowawayDaemon(options: ThrowawayDaemonOptions): Pro
 
     async installPlugin(dir, { id }) {
       await client.paseo(["plugin", "install", dir], { timeoutMs: 180_000 });
+      pluginInstalled = true;
       const entry = await waitFor(
         async () => {
           const list = await client.paseoJson<PluginEntry[] | { plugins?: PluginEntry[] }>(["plugin", "ls"]);
@@ -670,7 +671,7 @@ export async function startThrowawayDaemon(options: ThrowawayDaemonOptions): Pro
       try {
         await fsp.mkdir(destDir, { recursive: true });
         await fsp.copyFile(path.join(paseoHome, "daemon.log"), path.join(destDir, "daemon.log")).catch(() => {});
-        if (daemonStarted && !stopPromise) {
+        if (pluginInstalled && !stopPromise) {
           const logs = await client.pluginLogs(PLUGIN_ID).catch((error: unknown) => `(unavailable: ${errorMessage(error)})`);
           await fsp.writeFile(path.join(destDir, `plugin-${PLUGIN_ID}.log`), logs);
         }
@@ -763,7 +764,7 @@ export async function copyClaudeCredentials(home: string, opts: { inheritAnthrop
     return true;
   }
   const realHome = os.homedir();
-  const customConfigDir = process.env.CLAUDE_CONFIG_DIR;
+  const customConfigDir = process.env.CLAUDE_CONFIG_DIR || undefined;
   const configDir = customConfigDir ?? path.join(realHome, ".claude");
   const credsFile = path.join(configDir, ".credentials.json");
   const configJson = customConfigDir

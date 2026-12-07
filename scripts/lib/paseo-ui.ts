@@ -83,39 +83,53 @@ export async function installContextGuards(context: BrowserContext, { port }: { 
     return !((url.hostname === "127.0.0.1" || url.hostname === "localhost") && url.port === String(port));
   };
   await context.routeWebSocket(blocked, (ws) => ws.close());
+  // shortcut: context.route() checks initial request URLs only, not HTTP 3xx redirect hops
+  // (avoiding proxying every allowed daemon request through route.fetch({ maxRedirects: 0 }));
+  // acceptable because the only allowed origin is our own local throwaway daemon.
   await context.route(blocked, (route) => route.abort());
 }
 
-const guardedPages = new WeakSet<Page>();
+const guardedPages = new WeakMap<Page, PageErrors>();
 
 /**
  * Dismisses "Skip setup", approves only this plugin's trust prompt, and records errors. Await it on
  * each page right after creating it and before navigating. Idempotent.
  */
 export async function installPageGuards(page: Page, errors: PageErrors): Promise<void> {
-  if (guardedPages.has(page)) return;
-  guardedPages.add(page);
+  const existing = guardedPages.get(page);
+  if (existing) {
+    if (existing !== errors) {
+      throw new Error("installPageGuards already installed on this page with a different PageErrors");
+    }
+    return;
+  }
+  guardedPages.set(page, errors);
+  try {
+    await page.addLocatorHandler(SEL.skipSetupButton(page), async (button) => {
+      await button.click();
+    });
+    await page.addLocatorHandler(SEL.pluginTrustAllow(page), async (button) => {
+      // Only approve our own plugin. The dialog's details can render after the button, so wait for them.
+      // Errors thrown from a locator handler crash the run, so record them instead.
+      const ours = await SEL.pluginTrustDetails(page, "Slash Commands", PLUGIN_ID)
+        .waitFor({ state: "visible", timeout: 10_000 })
+        .then(
+          () => true,
+          () => false,
+        );
+      if (ours) await button.click();
+      else errors.fatal.push("unexpected plugin trust prompt (not Slash Commands); not approving it");
+    });
+  } catch (error) {
+    guardedPages.delete(page);
+    throw error;
+  }
   page.on("pageerror", (error) => errors.fatal.push(`pageerror: ${error.message}`));
   page.on("console", (message) => {
     if (message.type() !== "error") return;
     const text = message.text();
     if (IGNORED_CONSOLE.some((re) => re.test(text))) return;
     errors.console.push(text);
-  });
-  await page.addLocatorHandler(SEL.skipSetupButton(page), async (button) => {
-    await button.click();
-  });
-  await page.addLocatorHandler(SEL.pluginTrustAllow(page), async (button) => {
-    // Only approve our own plugin. The dialog's details can render after the button, so wait for them.
-    // Errors thrown from a locator handler crash the run, so record them instead.
-    const ours = await SEL.pluginTrustDetails(page, "Slash Commands", PLUGIN_ID)
-      .waitFor({ state: "visible", timeout: 10_000 })
-      .then(
-        () => true,
-        () => false,
-      );
-    if (ours) await button.click();
-    else errors.fatal.push("unexpected plugin trust prompt (not Slash Commands); not approving it");
   });
 }
 
