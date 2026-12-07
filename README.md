@@ -127,7 +127,7 @@ Differences:
 
 ## Development
 
-Tests require Node.js 22.13+, 24.3+, or 26+.
+Tests require Node.js 22.13+, 24.3+, or 26+. `npm run screenshots` needs Node.js 24+.
 
 ```sh
 npm ci

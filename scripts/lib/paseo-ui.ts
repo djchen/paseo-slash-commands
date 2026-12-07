@@ -1,0 +1,186 @@
+// Playwright helpers for Paseo's web UI, shared by the screenshot script and the E2E suite.
+// All Paseo-owned locators live in SEL: fix them here when Paseo's UI changes.
+
+import type { BrowserContext, Locator, Page } from "@playwright/test";
+import { PLUGIN_ID } from "./paseo-daemon.ts";
+
+/** Locators most likely to drift with Paseo UI changes. Each must match at most one element. */
+export const SEL = {
+  // "Add host" also labels the client-hosts row button; the testID is unique.
+  addHostButton: (page: Page) => page.getByTestId("settings-add-host"),
+  addHostDirect: (page: Page) => page.getByTestId("add-host-method-direct"),
+  directHostInput: (page: Page) => page.getByTestId("direct-host-input"),
+  directPortInput: (page: Page) => page.getByTestId("direct-port-input"),
+  directPasswordInput: (page: Page) => page.getByTestId("direct-password-input"),
+  directConnectButton: (page: Page) => page.getByRole("button", { name: "Connect", exact: true }),
+  skipSetupButton: (page: Page) => page.getByRole("button", { name: "Skip setup" }),
+  pluginTrustAllow: (page: Page) => page.getByTestId("plugin-execution-approval-allow"),
+  pluginTrustDetails: (page: Page, pluginName: string, pluginId: string) =>
+    page.getByText(`${pluginName} (${pluginId})`, { exact: true }),
+  pluginHeader: (page: Page) => page.getByText("Slash Commands", { exact: true }),
+  settingsSearch: (page: Page) => page.getByPlaceholder("Search", { exact: true }),
+  editorBody: (page: Page) => page.getByText("Template", { exact: true }),
+  // The sidebar also has a "New workspace" link; the composer heading is the one outside the sidebar.
+  newWorkspaceTitle: (page: Page) =>
+    page
+      .getByText("New workspace", { exact: true })
+      .filter({ visible: true })
+      .and(page.locator(":not([data-testid^='sidebar'] *)")),
+  sidebarProject: (page: Page, name: string) =>
+    page.getByTestId(/^sidebar-project-row-/).filter({ hasText: name }),
+  sidebarNewWorkspace: (row: Locator) => row.getByTestId(/^sidebar-project-new-worktree-/),
+  sidebarWorkspace: (page: Page, name: string) =>
+    page.getByTestId(/^sidebar-workspace-title-/).filter({ hasText: new RegExp(`^${escapeRegExp(name)}$`) }),
+  /** An agent's tab in its workspace; agent titles must be unique. */
+  agentTab: (page: Page, title: string) => page.getByRole("button", { name: title, exact: true }),
+  /** The visible composer input, on the new-workspace page or an agent. */
+  composerInput: (page: Page) => page.getByPlaceholder(/^Message the agent/).filter({ visible: true }),
+  composerBox: (page: Page) => page.getByTestId("message-input-root").filter({ visible: true }).first(),
+  picker: (page: Page) => page.getByTestId("combobox-desktop-container").filter({ visible: true }).first(),
+  pickerOption: (page: Page, name: string) =>
+    SEL.picker(page).getByRole("option", { name, exact: true }),
+  autocomplete: (page: Page) => page.getByTestId("composer-autocomplete-popover").filter({ visible: true }).first(),
+  /** Toasts and timeline messages render as plain text. */
+  text: (page: Page, text: string) => page.getByText(text, { exact: true }),
+};
+
+/** Console errors that are expected noise from the web UI probing other endpoints. */
+export const IGNORED_CONSOLE: readonly RegExp[] = [/:6767\b/, /ERR_FAILED/, /WebSocket/i, /Failed to load resource/];
+
+export interface PageErrors {
+  /** Page errors and unexpected trust prompts. */
+  fatal: string[];
+  /** Console errors not matching IGNORED_CONSOLE. */
+  console: string[];
+}
+
+export function createPageErrors(): PageErrors {
+  return { fatal: [], console: [] };
+}
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+async function visible(locator: Locator, label: string, timeout = 15_000): Promise<Locator> {
+  try {
+    await locator.waitFor({ state: "visible", timeout });
+  } catch (error) {
+    throw new Error(`timed out waiting for ${label}: ${error instanceof Error ? error.message.split("\n")[0] : error}`);
+  }
+  return locator;
+}
+
+/**
+ * Allows HTTP(S) and WebSocket traffic only to this daemon (127.0.0.1 and localhost on `port`, which
+ * the web UI uses interchangeably) and aborts everything else, including the user's real daemon on
+ * :6767. Call before any page exists; routes miss service-worker traffic, so create the context with
+ * `serviceWorkers: "block"`.
+ */
+export async function installContextGuards(context: BrowserContext, { port }: { port: number }): Promise<void> {
+  const blocked = (url: URL) => {
+    if (!/^(https?|wss?):$/.test(url.protocol)) return false;
+    return !((url.hostname === "127.0.0.1" || url.hostname === "localhost") && url.port === String(port));
+  };
+  await context.routeWebSocket(blocked, (ws) => ws.close());
+  // shortcut: context.route() checks initial request URLs only, not HTTP 3xx redirect hops
+  // (avoiding proxying every allowed daemon request through route.fetch({ maxRedirects: 0 }));
+  // acceptable because the only allowed origin is our own local throwaway daemon.
+  await context.route(blocked, (route) => route.abort());
+}
+
+const guardedPages = new WeakMap<Page, PageErrors>();
+
+/**
+ * Dismisses "Skip setup", approves only this plugin's trust prompt, and records errors. Await it on
+ * each page right after creating it and before navigating. Idempotent.
+ */
+export async function installPageGuards(page: Page, errors: PageErrors): Promise<void> {
+  const existing = guardedPages.get(page);
+  if (existing) {
+    if (existing !== errors) {
+      throw new Error("installPageGuards already installed on this page with a different PageErrors");
+    }
+    return;
+  }
+  guardedPages.set(page, errors);
+  try {
+    await page.addLocatorHandler(SEL.skipSetupButton(page), async (button) => {
+      await button.click();
+    });
+    await page.addLocatorHandler(SEL.pluginTrustAllow(page), async (button) => {
+      // Only approve our own plugin. The dialog's details can render after the button, so wait for them.
+      // Errors thrown from a locator handler crash the run, so record them instead.
+      const ours = await SEL.pluginTrustDetails(page, "Slash Commands", PLUGIN_ID)
+        .waitFor({ state: "visible", timeout: 10_000 })
+        .then(
+          () => true,
+          () => false,
+        );
+      if (ours) await button.click();
+      else errors.fatal.push("unexpected plugin trust prompt (not Slash Commands); not approving it");
+    });
+  } catch (error) {
+    guardedPages.delete(page);
+    throw error;
+  }
+  page.on("pageerror", (error) => errors.fatal.push(`pageerror: ${error.message}`));
+  page.on("console", (message) => {
+    if (message.type() !== "error") return;
+    const text = message.text();
+    if (IGNORED_CONSOLE.some((re) => re.test(text))) return;
+    errors.console.push(text);
+  });
+}
+
+/** Adds the daemon as a direct, password-authenticated host in the web UI. */
+export async function connectAuthenticatedHost(
+  page: Page,
+  { baseUrl, port, password }: { baseUrl: string; port: number; password: string },
+): Promise<void> {
+  await page.goto(`${baseUrl}/settings/hosts`);
+  await (await visible(SEL.addHostButton(page), "Add host button", 30_000)).click();
+  await (await visible(SEL.addHostDirect(page), "Direct connection method")).click();
+  await (await visible(SEL.directHostInput(page), "Direct host input")).fill("127.0.0.1");
+  await (await visible(SEL.directPortInput(page), "Direct port input")).fill(String(port));
+  await (await visible(SEL.directPasswordInput(page), "Direct password input")).fill(password);
+  await (await visible(SEL.directConnectButton(page), "Connect button")).click();
+  await SEL.directPasswordInput(page).waitFor({ state: "hidden", timeout: 20_000 });
+}
+
+export function pluginSettingsPath(serverId: string, pluginId: string): string {
+  return `/settings/hosts/${encodeURIComponent(serverId)}/plugins/${pluginId}`;
+}
+
+/** Opens this plugin's settings page on the throwaway daemon and waits for its header. */
+export async function openPluginSettings(page: Page, { baseUrl, serverId }: { baseUrl: string; serverId: string }): Promise<void> {
+  await page.goto(`${baseUrl}${pluginSettingsPath(serverId, PLUGIN_ID)}`);
+  if (!page.url().includes(encodeURIComponent(serverId))) {
+    throw new Error(`landed on ${page.url()}, not the throwaway daemon ${serverId}`);
+  }
+  await visible(SEL.pluginHeader(page), "plugin settings header", 30_000);
+}
+
+/** Opens the new-workspace composer for `project` from the sidebar; resolves once the Commands button shows. */
+export async function openNewWorkspaceComposer(
+  page: Page,
+  { baseUrl, project }: { baseUrl: string; project: string },
+): Promise<Locator> {
+  await page.goto(baseUrl);
+  const row = await visible(SEL.sidebarProject(page, project), `sidebar project "${project}"`, 30_000);
+  await row.hover();
+  await (await visible(SEL.sidebarNewWorkspace(row), 'sidebar "+" (new workspace) button', 5_000)).click();
+  const composer = await visible(SEL.composerInput(page), "new-workspace composer");
+  await visible(page.getByRole("button", { name: "Commands", exact: true }), "Commands button");
+  return composer;
+}
+
+/** Opens `workspace` from the sidebar; resolves with its agent composer. */
+export async function openWorkspace(
+  page: Page,
+  { baseUrl, workspace }: { baseUrl: string; workspace: string },
+): Promise<Locator> {
+  await page.goto(baseUrl);
+  await (await visible(SEL.sidebarWorkspace(page, workspace), `sidebar workspace "${workspace}"`, 30_000)).click();
+  return visible(SEL.composerInput(page), "agent composer", 30_000);
+}

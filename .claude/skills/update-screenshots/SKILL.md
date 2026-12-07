@@ -7,10 +7,11 @@ description: Update or regenerate the README screenshots in docs/images/ (autoco
 
 1. Run `npm run screenshots` from the repo root. Add `-- --skip-agent` if the user wants to avoid
    provider usage (skips `autocomplete.png`), or `-- --only <name>` for a single image. Needs
-   `paseo` on PATH and `npx playwright install chromium` once.
+   `paseo` on PATH and `npx playwright install chromium` once, and Node 24+.
 2. On failure, read the step name in the error and the debug PNG path it prints (the PNG is
-   unredacted; don't share it). Fix the selector or wait in `scripts/screenshots.mjs` (drift-prone
-   locators live in `SEL`), then rerun. Never finish a capture by hand or edit the PNGs.
+   unredacted; don't share it). Fix the selector or wait: Paseo-owned locators live in `SEL` in
+   `scripts/lib/paseo-ui.ts`, captures in `scripts/screenshots.ts`. Then rerun. Never finish a
+   capture by hand or edit the PNGs.
 3. Read each regenerated image in `docs/images/`. Check for bad crops, half-hidden labels, stray
    hover/focus states or toasts, and personal details: host name, home paths, emails, non-demo
    commands, private skills, or projects.

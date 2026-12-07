@@ -2,6 +2,7 @@
   "name": "paseo-slash-commands",
   "private": true,
   "version": "0.0.1",
+  "type": "module",
   "files": [
     "paseo-plugin.json",
     "docs/images/icon.png",
@@ -15,15 +16,15 @@
     "shared/"
   ],
   "scripts": {
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p scripts",
     "test": "vitest run",
-    "screenshots": "node scripts/screenshots.mjs"
+    "screenshots": "node scripts/screenshots.ts"
   },
   "devDependencies": {
     "@getpaseo/plugin": "0.20.1",
+    "@playwright/test": "^1.65.2",
     "@types/node": "^22.0.0",
     "@types/react": "~19.2.0",
-    "playwright": "^1.65.2",
     "react": "19.2.3",
     "react-native": "0.86.3",
     "typescript": "^7.0.2",
