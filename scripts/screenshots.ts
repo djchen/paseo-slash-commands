@@ -1,0 +1,537 @@
+// Regenerates the README screenshots in docs/images/ against a throwaway Paseo daemon.
+// Dev-only (Node 24+): see the "update-screenshots" project skill and README → Development.
+//
+//   npm run screenshots                         # all four, needs Claude credentials for autocomplete
+//   npm run screenshots -- --skip-agent         # skip the Haiku turn and autocomplete.png
+//   npm run screenshots -- --only settings      # one image (repeatable)
+//   npm run screenshots -- --keep               # leave the daemon running for debugging
+
+import { randomBytes } from "node:crypto";
+import fs from "node:fs";
+import fsp from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
+import { chromium, type Browser, type Locator, type Page } from "@playwright/test";
+import {
+  PLUGIN_ID,
+  REVIEW_CHANGE_MD,
+  copyClaudeCredentials,
+  resolvePaseo,
+  startThrowawayDaemon,
+  waitFor,
+  type Daemon,
+} from "./lib/paseo-daemon.ts";
+import {
+  SEL,
+  connectAuthenticatedHost,
+  createPageErrors,
+  installContextGuards,
+  installPageGuards,
+  openNewWorkspaceComposer,
+  openPluginSettings,
+  openWorkspace,
+} from "./lib/paseo-ui.ts";
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const IMAGES_DIR = path.join(REPO_ROOT, "docs", "images");
+const DEBUG_PREFIX = "paseo-screens-debug-";
+const DEFAULT_PROVIDER = "claude/claude-haiku-5-5";
+const VIEWPORT = { width: 1440, height: 900 };
+const NEUTRAL_MOUSE = { x: VIEWPORT.width - 2, y: VIEWPORT.height - 2 };
+const REDACTED_HOST = "localhost";
+
+/** Capture manifest, in capture order. */
+const SHOTS = ["settings", "editor", "new-agent-picker", "autocomplete"] as const;
+type ShotName = (typeof SHOTS)[number];
+
+/** Seeded labels that may be visible in shots: the repo folder, its branch/workspace title, and the git author. */
+const FIXTURE_LABELS = ["demo-app", "main", "demo"];
+
+// ---------------------------------------------------------------------------
+// CLI
+
+interface Options {
+  selected: ShotName[];
+  provider: string;
+  inheritAnthropicEnv: boolean;
+  keep: boolean;
+}
+
+class UsageError extends Error {}
+
+function usage(): string {
+  return `Usage: npm run screenshots -- [options]
+
+Options:
+  --only <name>             Capture only this screenshot (repeatable): ${SHOTS.join(" | ")}
+  --skip-agent              Skip the provider bootstrap turn and autocomplete.png
+  --provider <claude/model> Claude model for the bootstrap agent (default: ${DEFAULT_PROVIDER})
+  --inherit-anthropic-env   Forward ambient ANTHROPIC_* vars (e.g. custom API gateways)
+  --keep                    Don't clean up; leave the throwaway daemon running
+  -h, --help                Show this help`;
+}
+
+function parseCli(argv: string[]): Options {
+  let values;
+  try {
+    ({ values } = parseArgs({
+      args: argv,
+      options: {
+        only: { type: "string", multiple: true },
+        "skip-agent": { type: "boolean", default: false },
+        provider: { type: "string", default: DEFAULT_PROVIDER },
+        "inherit-anthropic-env": { type: "boolean", default: false },
+        keep: { type: "boolean", default: false },
+        help: { type: "boolean", short: "h", default: false },
+      },
+      allowPositionals: false,
+    }));
+  } catch (error) {
+    throw new UsageError(error instanceof Error ? error.message : String(error));
+  }
+  if (values.help) {
+    console.log(usage());
+    process.exit(0);
+  }
+  const only = values.only ?? [];
+  for (const name of only) {
+    if (!(SHOTS as readonly string[]).includes(name)) {
+      throw new UsageError(`Unknown --only value "${name}". Expected one of: ${SHOTS.join(", ")}`);
+    }
+  }
+  if (values["skip-agent"] && only.includes("autocomplete")) {
+    throw new UsageError("--only autocomplete needs the agent; drop --skip-agent.");
+  }
+  if (!/^claude\/[\w.:[\]-]+$/.test(values.provider)) {
+    throw new UsageError(`--provider must be a Claude model like "${DEFAULT_PROVIDER}", got "${values.provider}"`);
+  }
+  const selected = SHOTS.filter((name) => only.length === 0 || only.includes(name));
+  return {
+    selected: values["skip-agent"] ? selected.filter((name) => name !== "autocomplete") : selected,
+    provider: values.provider,
+    inheritAnthropicEnv: values["inherit-anthropic-env"],
+    keep: values.keep,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// State, signals, and cleanup
+
+const controller = new AbortController();
+const pageErrors = createPageErrors();
+const run: {
+  opts: Options | null;
+  daemon: Daemon | null;
+  browser: Browser | null;
+  page: Page | null;
+  step: string;
+  outDir: string | null;
+} = { opts: null, daemon: null, browser: null, page: null, step: "preflight", outDir: null };
+
+let cleanupPromise: Promise<boolean> | null = null;
+
+function cleanup(): Promise<boolean> {
+  cleanupPromise ??= (async () => {
+    let ok = true;
+    if (run.browser) {
+      await run.browser.close().catch((error: unknown) => console.error(`cleanup: closing browser failed: ${error}`));
+    }
+    if (run.daemon) ok = await run.daemon.stop({ keep: run.opts?.keep ?? false });
+    if (run.outDir) await fsp.rm(run.outDir, { recursive: true, force: true }).catch(() => {});
+    return ok;
+  })();
+  return cleanupPromise;
+}
+
+let interrupted: NodeJS.Signals | null = null;
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
+  process.on(signal, () => {
+    // The first signal unwinds main(), which owns cleanup; later ones are ignored so cleanup finishes.
+    if (interrupted) return;
+    interrupted = signal;
+    console.error(`\nReceived ${signal}, cleaning up…`);
+    controller.abort();
+    void run.daemon?.abort();
+    void run.browser?.close().catch(() => {});
+  });
+}
+
+function fatal(error: unknown): void {
+  if (interrupted) return;
+  console.error(`\nScreenshots crashed at step "${run.step}": ${error instanceof Error ? error.stack : error}`);
+  void cleanup().finally(() => process.exit(1));
+}
+process.on("uncaughtException", fatal);
+process.on("unhandledRejection", fatal);
+
+// ---------------------------------------------------------------------------
+// Setup
+
+async function setup(opts: Options): Promise<void> {
+  const paseo = await resolvePaseo();
+  console.log(`Using Paseo ${paseo.version} (${paseo.bin})`);
+  run.outDir = await fsp.mkdtemp(path.join(os.tmpdir(), "paseo-screens-out-"));
+
+  let wantAgent = opts.selected.includes("autocomplete");
+  const passEnv = wantAgent
+    ? [
+        "CLAUDE_CODE_OAUTH_TOKEN",
+        "ANTHROPIC_API_KEY",
+        ...(opts.inheritAnthropicEnv ? Object.keys(process.env).filter((key) => key.startsWith("ANTHROPIC_")) : []),
+        // Claude Code's macOS Keychain lookup is keyed to the login user.
+        ...(process.platform === "darwin" ? ["USER"] : []),
+      ]
+    : [];
+
+  run.step = "daemon-start";
+  run.daemon = await startThrowawayDaemon({
+    paseo,
+    tmpPrefix: "paseo-screens-",
+    signal: controller.signal,
+    passEnv,
+    commands: { "review-change.md": REVIEW_CHANGE_MD },
+    log: (msg) => console.log(msg),
+    async prepare({ home }) {
+      if (!wantAgent) return;
+      run.step = "credentials";
+      if (await copyClaudeCredentials(home, { inheritAnthropicEnv: opts.inheritAnthropicEnv })) return;
+      opts.selected = opts.selected.filter((name) => name !== "autocomplete");
+      if (opts.selected.length === 0) {
+        throw new Error("autocomplete requires CLAUDE_CODE_OAUTH_TOKEN, ANTHROPIC_API_KEY, or a local Claude Code login.");
+      }
+      console.warn("warning: no CLAUDE_CODE_OAUTH_TOKEN, ANTHROPIC_API_KEY, or local Claude Code login found; behaving as --skip-agent");
+      wantAgent = false;
+    },
+  });
+  const daemon = run.daemon;
+
+  run.step = "plugin-install";
+  console.log("Installing plugin from working tree");
+  await daemon.installPlugin(REPO_ROOT, { id: PLUGIN_ID });
+
+  run.step = "workspace";
+  const repo = await daemon.createDemoRepo();
+  const { workspaceId } = await daemon.createWorkspace(repo, { title: "main" });
+
+  if (wantAgent) {
+    run.step = "agent";
+    console.log(`Bootstrapping a ${opts.provider} agent (one short turn)`);
+    try {
+      await daemon.runAgent({
+        workspaceId,
+        provider: opts.provider,
+        thinking: "medium",
+        mode: "default",
+        title: "Demo",
+        waitTimeout: "2m",
+        prompt: "Reply with one word: ready. Do not use tools.",
+      });
+    } catch (error) {
+      throw new Error(`${error instanceof Error ? error.message : error}; check the provider login`);
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Browser helpers
+
+async function waitVisible(locator: Locator, label: string, timeout = 15_000): Promise<Locator> {
+  try {
+    await locator.first().waitFor({ state: "visible", timeout });
+  } catch {
+    throw new Error(`[${run.step}] timed out waiting for ${label}`);
+  }
+  return locator.first();
+}
+
+async function waitHidden(locator: Locator, label: string, timeout = 15_000): Promise<void> {
+  try {
+    await locator.first().waitFor({ state: "hidden", timeout });
+  } catch {
+    throw new Error(`[${run.step}] ${label} did not disappear`);
+  }
+}
+
+function daemonState() {
+  if (!run.daemon) throw new Error("daemon not started");
+  return run.daemon.state;
+}
+
+/** Replaces the daemon host name in rendered text nodes. */
+async function redactHost(page: Page): Promise<void> {
+  const { hostname } = daemonState();
+  if (hostname === REDACTED_HOST) return;
+  await page.evaluate(
+    ({ hostname, replacement }) => {
+      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      const hits: Node[] = [];
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        if (node.nodeValue && node.nodeValue.includes(hostname)) hits.push(node);
+      }
+      for (const node of hits) node.nodeValue = (node.nodeValue ?? "").split(hostname).join(replacement);
+    },
+    { hostname, replacement: REDACTED_HOST },
+  );
+}
+
+interface Clip {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+async function assertNoPersonalText(page: Page, clip: Clip): Promise<void> {
+  const { hostname, password } = daemonState();
+  // `exempt` lists seeded fixture labels to ignore for that check only (as whole tokens), so a username
+  // like "demo" or "main" doesn't trip on them. Paths, hostname, and password still see the full text.
+  const forbidden = [
+    { kind: "hostname", value: REDACTED_HOST.includes(hostname) ? null : hostname },
+    { kind: "username", value: os.userInfo().username, exempt: FIXTURE_LABELS },
+    { kind: "home directory", value: os.homedir() },
+    { kind: "daemon password", value: password },
+  ].filter((entry): entry is { kind: string; value: string; exempt?: string[] } => Boolean(entry.value && entry.value.length >= 3));
+  const found = await page.evaluate(
+    ({ clip, forbidden }) => {
+      const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const strip = (text: string, labels: string[]) =>
+        labels.reduce((t, label) => t.replace(new RegExp(`(?<![\\w-])${escape(label)}(?![\\w-])`, "g"), " "), text);
+      const hits: string[] = [];
+      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      const texts: Array<[Node, string]> = [];
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) texts.push([node, node.nodeValue ?? ""]);
+      for (const field of document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("input, textarea")) {
+        texts.push([field, field.value ?? ""]);
+      }
+      for (const [node, text] of texts) {
+        const match = forbidden.find(({ value, exempt }) => (exempt ? strip(text, exempt) : text).includes(value));
+        if (!match) continue;
+        const element = node.nodeType === Node.TEXT_NODE ? node.parentElement : (node as Element);
+        if (!element) continue;
+        const style = getComputedStyle(element);
+        if (style.visibility === "hidden" || style.display === "none" || Number(style.opacity) === 0) continue;
+        let rects: ArrayLike<DOMRect>;
+        if (node.nodeType === Node.TEXT_NODE) {
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          rects = range.getClientRects();
+        } else {
+          rects = [(node as Element).getBoundingClientRect()];
+        }
+        for (const r of Array.from(rects)) {
+          if (r.width === 0 || r.height === 0) continue;
+          if (r.right > clip.x && r.left < clip.x + clip.width && r.bottom > clip.y && r.top < clip.y + clip.height) {
+            // Name the category, never the value: the error ends up in terminal and CI logs.
+            hits.push(match.kind);
+            break;
+          }
+        }
+      }
+      return hits;
+    },
+    { clip, forbidden },
+  );
+  if (found.length) throw new Error(`[${run.step}] personal details visible in crop: ${[...new Set(found)].join(", ")}`);
+}
+
+function assertNoPageErrors(): void {
+  const errors = [...pageErrors.fatal.splice(0), ...pageErrors.console.splice(0).map((text) => `console: ${text}`)];
+  if (errors.length) throw new Error(`[${run.step}] page errors:\n  ${errors.join("\n  ")}`);
+}
+
+async function prepareShot(page: Page): Promise<void> {
+  await page.mouse.move(NEUTRAL_MOUSE.x, NEUTRAL_MOUSE.y);
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  await redactHost(page);
+  // Let hover-out transitions and layout settle.
+  await page.waitForTimeout(400);
+}
+
+type Pad = number | { top: number; right: number; bottom: number; left: number };
+
+/** Screenshots the padded union of `locators`' boxes into the staging dir. `pad` is in CSS pixels. */
+async function shot(page: Page, name: ShotName, locators: Locator[], pad: Pad = 16): Promise<void> {
+  const p = typeof pad === "number" ? { top: pad, right: pad, bottom: pad, left: pad } : pad;
+  await locators[0]!.scrollIntoViewIfNeeded();
+  await prepareShot(page);
+  const boxes = [];
+  for (const locator of locators) {
+    const box = await locator.boundingBox();
+    if (!box) throw new Error(`[${run.step}] no bounding box for ${locator}`);
+    boxes.push(box);
+  }
+  const x0 = Math.max(0, Math.min(...boxes.map((b) => b.x)) - p.left);
+  const y0 = Math.max(0, Math.min(...boxes.map((b) => b.y)) - p.top);
+  const x1 = Math.min(VIEWPORT.width, Math.max(...boxes.map((b) => b.x + b.width)) + p.right);
+  const y1 = Math.min(VIEWPORT.height, Math.max(...boxes.map((b) => b.y + b.height)) + p.bottom);
+  const clip = { x: Math.round(x0), y: Math.round(y0), width: Math.round(x1 - x0), height: Math.round(y1 - y0) };
+  if (clip.width < 300 || clip.height < 100) throw new Error(`[${run.step}] crop collapsed to ${clip.width}x${clip.height}`);
+  await assertNoPersonalText(page, clip);
+  assertNoPageErrors();
+  await page.screenshot({ path: path.join(run.outDir!, `${name}.png`), clip, animations: "disabled" });
+  console.log(`  captured ${name} (${clip.width}x${clip.height} CSS px)`);
+}
+
+async function launchBrowser(): Promise<Page> {
+  run.step = "browser";
+  run.browser = await chromium.launch({ handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false });
+  const context = await run.browser.newContext({
+    viewport: VIEWPORT,
+    deviceScaleFactor: 2,
+    colorScheme: "dark",
+    reducedMotion: "reduce",
+    locale: "en-US",
+    timezoneId: "UTC",
+    serviceWorkers: "block",
+  });
+  await installContextGuards(context, { port: daemonState().port });
+  const page = await context.newPage();
+  run.page = page;
+  await installPageGuards(page, pageErrors);
+  return page;
+}
+
+// ---------------------------------------------------------------------------
+// Captures
+
+async function sharedPrep(page: Page): Promise<void> {
+  const state = daemonState();
+  run.step = "prep-auth";
+  await connectAuthenticatedHost(page, state);
+
+  run.step = "prep-theme";
+  await page.goto(`${state.baseUrl}/settings/appearance`);
+  const dark = await waitVisible(page.getByRole("radio", { name: "Dark" }), "Appearance → Theme → Dark", 30_000);
+  if ((await dark.getAttribute("aria-checked")) !== "true") await dark.click();
+  await waitFor(async () => (await dark.getAttribute("aria-checked")) === "true", { timeoutMs: 5_000 });
+
+  run.step = "prep-plugin-page";
+  await openPluginSettings(page, state);
+  const addExamples = await waitVisible(page.getByRole("button", { name: "Add example commands" }), "Add example commands", 30_000);
+  await addExamples.click();
+  const rows = page.getByRole("button", { name: /^Edit \// });
+  const three = await waitFor(async () => (await rows.count()) === 3, { timeoutMs: 15_000 });
+  if (!three) throw new Error(`[${run.step}] expected 3 command rows, found ${await rows.count()}`);
+  await waitHidden(page.getByText(/Added \/ponytail-review/), "example-commands toast", 20_000);
+  assertNoPageErrors();
+}
+
+const captures: Record<ShotName, (page: Page) => Promise<void>> = {
+  async settings(page) {
+    const header = await waitVisible(SEL.pluginHeader(page), "plugin header");
+    // The whole row, including the duplicate/delete icons the edit button stops short of.
+    const lastRow = page.getByTestId("slash-command-row").last();
+    // Stop above "Details" (plugin source path).
+    await shot(page, "settings", [header, lastRow, SEL.settingsSearch(page)], { top: 20, right: 16, bottom: 12, left: 16 });
+  },
+
+  async editor(page) {
+    await page.getByRole("button", { name: /^Edit \/review-change(,|$)/ }).click();
+    const title = await waitVisible(page.getByText("Edit /review-change", { exact: true }), '"Edit /review-change" title');
+    const cancel = await waitVisible(page.getByRole("button", { name: "Cancel", exact: true }), "Cancel button");
+    const save = await waitVisible(page.getByRole("button", { name: "Save", exact: true }), "Save button");
+    await shot(page, "editor", [title, cancel, save, SEL.editorBody(page)]);
+    await cancel.click();
+    await waitHidden(page.getByText("Edit /review-change", { exact: true }), "editor");
+  },
+
+  async "new-agent-picker"(page) {
+    const composer = await openNewWorkspaceComposer(page, { baseUrl: daemonState().baseUrl, project: "demo-app" });
+    await composer.click();
+    await composer.pressSequentially("the last commit");
+    await page.getByRole("button", { name: "Commands", exact: true }).click();
+    const popup = await waitVisible(SEL.picker(page), "Commands picker");
+    await waitVisible(SEL.pickerOption(page, "/review-change"), "/review-change in picker");
+    const title = await waitVisible(SEL.newWorkspaceTitle(page), '"New workspace" title');
+    await shot(page, "new-agent-picker", [title, popup, SEL.composerBox(page)], { top: 16, right: 16, bottom: 8, left: 16 });
+    await page.keyboard.press("Escape");
+  },
+
+  async autocomplete(page) {
+    const composer = await openWorkspace(page, { baseUrl: daemonState().baseUrl, workspace: "main" });
+    await composer.click();
+    await composer.pressSequentially("/review");
+    const popup = await waitVisible(SEL.autocomplete(page), "autocomplete popup");
+    await waitVisible(popup.getByText("/review-change"), "/review-change option");
+    await waitVisible(popup.getByText("/ponytail-review"), "/ponytail-review option");
+    await waitVisible(popup.getByText("Skill", { exact: true }), "Skill-tagged option", 30_000);
+    await page.mouse.move(NEUTRAL_MOUSE.x, NEUTRAL_MOUSE.y);
+    await waitVisible(popup, "autocomplete popup after mouse reset", 2_000);
+    await shot(page, "autocomplete", [popup, SEL.composerBox(page)]);
+  },
+};
+
+async function capture(opts: Options): Promise<void> {
+  const page = await launchBrowser();
+  await sharedPrep(page);
+  for (const name of opts.selected) {
+    run.step = name;
+    console.log(`Capturing ${name}`);
+    await captures[name](page);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Publish
+
+async function publish(opts: Options): Promise<void> {
+  run.step = "publish";
+  for (const name of opts.selected) {
+    // Stage next to the destination so the rename is atomic (os.tmpdir() may be another filesystem).
+    const tmp = path.join(IMAGES_DIR, `.${name}.${process.pid}.${randomBytes(6).toString("hex")}.png.tmp`);
+    try {
+      await fsp.copyFile(path.join(run.outDir!, `${name}.png`), tmp, fs.constants.COPYFILE_EXCL);
+      await fsp.rename(tmp, path.join(IMAGES_DIR, `${name}.png`));
+    } catch (error) {
+      await fsp.unlink(tmp).catch(() => {});
+      throw error;
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+
+async function saveDebug(): Promise<void> {
+  if (!run.page || run.page.isClosed()) return;
+  let dir: string | undefined;
+  try {
+    dir = await fsp.mkdtemp(path.join(os.tmpdir(), DEBUG_PREFIX));
+    const file = path.join(dir, `debug-${run.step}.png`);
+    await run.page.screenshot({ path: file, fullPage: true, timeout: 10_000 });
+    console.error(`Debug screenshot (unredacted, may show host name and paths): ${file}`);
+  } catch (error) {
+    console.error(`Could not save debug screenshot: ${error instanceof Error ? error.message : error}`);
+    if (dir) await fsp.rm(dir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+async function main(): Promise<void> {
+  try {
+    run.opts = parseCli(process.argv.slice(2));
+  } catch (error) {
+    console.error(`${error instanceof Error ? error.message : error}\n\n${usage()}`);
+    process.exit(2);
+  }
+  if (process.platform === "win32") {
+    console.error("npm run screenshots supports Linux and macOS only.");
+    process.exit(2);
+  }
+  try {
+    await setup(run.opts);
+    await capture(run.opts);
+    await publish(run.opts);
+  } catch (error) {
+    if (!interrupted) {
+      process.exitCode = error instanceof UsageError ? 2 : 1;
+      console.error(`\nScreenshots failed at step "${run.step}": ${error instanceof Error ? error.message : error}`);
+      await saveDebug();
+    }
+  } finally {
+    if (!(await cleanup())) process.exitCode ||= 1;
+    if (interrupted) process.exitCode = 128 + (os.constants.signals[interrupted] ?? 1);
+  }
+}
+
+await main();
