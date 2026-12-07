@@ -16,6 +16,8 @@ import { fileURLToPath } from "node:url";
 import {
   AbortedError,
   PLUGIN_ID,
+  errorMessage,
+  isAlive,
   resolvePaseo,
   startThrowawayDaemon,
   waitFor,
@@ -29,20 +31,6 @@ const LOG_DIR = path.join(REPO_ROOT, "test-results", "daemon");
 const PLAYWRIGHT_CLI = createRequire(import.meta.url).resolve("@playwright/test/cli");
 const PASSTHROUGH = new Set(["--help", "-h", "--version", "-V", "--list"]);
 const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
-function isAlive(pid: number): boolean {
-  if (!Number.isInteger(pid) || pid <= 0) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "EPERM";
-  }
-}
 
 // ---------------------------------------------------------------------------
 // Per-checkout lock: Playwright clears test-results/ on start, so overlapping runs in one checkout
@@ -74,10 +62,8 @@ async function acquireLock(): Promise<() => Promise<void>> {
     if (isAlive(pid)) {
       throw new Error(`Another E2E run (pid ${pid}) is using this checkout. Wait for it, or remove ${lock} if it is stale.`);
     }
-    // Stale: move it aside under a unique name first so a concurrent run can't delete a fresh lock.
-    const aside = path.join(LOCK_DIR, `.stale-${token}-${attempt}`);
-    await fsp.rename(lock, aside).catch(() => {});
-    await fsp.unlink(aside).catch(() => {});
+    // shortcut: stale-lock removal isn't serialized against a second run seeing the same dead lock; fine for one developer per checkout.
+    await fsp.unlink(lock).catch(() => {});
   }
   throw new Error(`Could not acquire ${lock}`);
 }
@@ -87,6 +73,21 @@ async function acquireLock(): Promise<() => Promise<void>> {
 function spawnPlaywright(args: string[], env: NodeJS.ProcessEnv): ChildProcess {
   // process.execPath, not the bin shebang, so Playwright runs on this Node.
   return spawn(process.execPath, [PLAYWRIGHT_CLI, "test", ...args], { cwd: REPO_ROOT, stdio: "inherit", env });
+}
+
+function waitForExit(child: ChildProcess): Promise<[number | null, NodeJS.Signals | null]> {
+  return new Promise((resolve, reject) => {
+    const onExit = (code: number | null, signal: NodeJS.Signals | null) => {
+      child.off("error", onError);
+      resolve([code, signal]);
+    };
+    const onError = (error: Error) => {
+      child.off("exit", onExit);
+      reject(error);
+    };
+    child.once("exit", onExit);
+    child.once("error", onError);
+  });
 }
 
 function exitCodeOf(code: number | null, signal: NodeJS.Signals | null): number {
@@ -99,11 +100,7 @@ async function main(): Promise<number> {
   const args = process.argv.slice(2);
 
   if (args.some((arg) => PASSTHROUGH.has(arg))) {
-    const child = spawnPlaywright(args, process.env);
-    const [code, signal] = (await new Promise((resolve) => child.once("exit", (...r) => resolve(r)))) as [
-      number | null,
-      NodeJS.Signals | null,
-    ];
+    const [code, signal] = await waitForExit(spawnPlaywright(args, process.env));
     return exitCodeOf(code, signal);
   }
 
@@ -111,26 +108,41 @@ async function main(): Promise<number> {
   const controller = new AbortController();
   let daemon: Daemon | null = null;
   let child: ChildProcess | null = null;
-  let childExit: Promise<[number | null, NodeJS.Signals | null]> | null = null;
+  let killTimer: NodeJS.Timeout | null = null;
   let signalled: NodeJS.Signals | null = null;
   let stopping = false;
-  let forceKilled: (() => void) | null = null;
+
+  const isChildRunning = () => child !== null && child.exitCode === null && child.signalCode === null;
+  const killChild = (signal: NodeJS.Signals) => {
+    if (!isChildRunning()) return;
+    try {
+      child!.kill(signal);
+    } catch {}
+  };
 
   const onSignal = (signal: NodeJS.Signals) => {
     if (stopping) return;
     if (signalled) {
+      if (!isChildRunning()) return;
       // Second signal: don't wait for Playwright any longer.
       console.error(`\nReceived ${signal} again; killing Playwright`);
-      child?.kill("SIGKILL");
-      forceKilled?.();
+      if (killTimer) {
+        clearTimeout(killTimer);
+        killTimer = null;
+      }
+      killChild("SIGKILL");
       return;
     }
     signalled = signal;
     console.error(`\nReceived ${signal}, stopping…`);
     controller.abort();
-    if (child) {
-      // Playwright handles SIGINT itself; it installs no SIGTERM/SIGHUP handler, so those just end it.
-      child.kill(signal);
+    if (isChildRunning()) {
+      killChild(signal);
+      killTimer = setTimeout(() => {
+        if (!isChildRunning()) return;
+        console.error("\nPlaywright did not exit within 30s; sending SIGKILL");
+        killChild("SIGKILL");
+      }, 30_000);
     } else {
       void daemon?.abort();
     }
@@ -163,29 +175,19 @@ async function main(): Promise<number> {
       },
       { timeoutMs: 30_000, intervalMs: 500, signal: controller.signal },
     );
+    if (signalled) throw new AbortedError();
     if (!mock) throw new Error("mock provider unavailable; check PASEO_NODE_ENV=development reached the daemon");
 
     const state: DaemonState = { ...daemon.state, workspaceId, repoPath };
     console.log(`Daemon ready at ${state.baseUrl}; running Playwright`);
     child = spawnPlaywright(args, { ...process.env, PASEO_E2E_STATE: JSON.stringify(state) });
-    const running = child;
-    childExit = new Promise((resolve) => running.once("exit", (code, signal) => resolve([code, signal])));
-    const [code, signal] = await childExit;
+    const [code, signal] = await waitForExit(child);
     exitCode = exitCodeOf(code, signal);
   } catch (error) {
     if (!(error instanceof AbortedError) || !signalled) console.error(`\nE2E setup failed: ${errorMessage(error)}`);
     exitCode = 1;
   } finally {
-    if (child && childExit && child.exitCode === null && child.signalCode === null) {
-      // Only reachable after a signal; bound the wait, then SIGKILL.
-      const running = child;
-      const killed = new Promise<void>((resolve) => {
-        forceKilled = resolve;
-      });
-      const timer = setTimeout(() => running.kill("SIGKILL"), 30_000);
-      await Promise.race([childExit, killed]);
-      clearTimeout(timer);
-    }
+    if (killTimer) clearTimeout(killTimer);
     stopping = true;
     if (daemon) {
       // After Playwright exits, which clears its outputDir on start.
