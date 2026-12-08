@@ -56,7 +56,6 @@ export function useStyles(theme: Theme) {
         { backgroundColor: colors.surface2, borderColor: colors.border, color: colors.foreground },
       ],
       stack: { gap: 6 },
-      item: { paddingVertical: 10, paddingHorizontal: 12, gap: 4 },
       divider: { height: StyleSheet.hairlineWidth, backgroundColor: colors.border },
     };
   }, [theme]);

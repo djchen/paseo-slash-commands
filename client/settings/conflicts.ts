@@ -1,4 +1,5 @@
 import type { PluginPaseoApi } from "@getpaseo/plugin/client";
+import { errorMessage } from "../../shared/errors";
 import { formatCommandNames } from "./names";
 
 export interface ProviderCheck {
@@ -15,7 +16,7 @@ const LOADED_STATUSES = ["idle", "running", "error", "initializing"] as const;
 const PAGE_LIMIT = 200;
 
 function message(error: unknown): string {
-  const text = error instanceof Error ? error.message : String(error);
+  const text = errorMessage(error);
   return text.trim() ? text : "unknown error";
 }
 

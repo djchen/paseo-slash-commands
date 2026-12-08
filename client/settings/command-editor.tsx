@@ -45,7 +45,6 @@ export function CommandEditor({
   const toast = useToast();
   const save = useRpc(saveCommand);
   const [original, setOriginal] = useState(target.original);
-  const [initial, setInitial] = useState(target.draft);
   const [draft, setDraft] = useState(target.draft);
   const [saving, setSaving] = useState(false);
   // Events can still reach the previous render's handlers before the controls update.
@@ -66,9 +65,9 @@ export function CommandEditor({
   const templateProblem = draft.template.trim() ? null : "Template required";
   const changed =
     !original ||
-    draft.name !== initial.name ||
-    draft.description !== initial.description ||
-    draft.template !== initial.template;
+    draft.name !== original.name ||
+    draft.description !== original.description ||
+    draft.template !== original.template;
   const canSave = changed && !nameProblem && !templateProblem && !saving;
 
   const update = useCallback((patch: Partial<Draft>) => {
@@ -80,7 +79,6 @@ export function CommandEditor({
   const reload = useCallback(() => {
     if (savePending.current || !onDisk) return;
     setOriginal(onDisk);
-    setInitial(draftOf(onDisk));
     setDraft(draftOf(onDisk));
     setError(null);
   }, [onDisk]);

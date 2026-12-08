@@ -38,7 +38,7 @@ export interface TestFixtures {
   /** Plugin settings, loaded with the Commands section ready. */
   settingsPage: Page;
   /** Creates a mock agent in workspace `main` with a unique title starting with `prefix`. */
-  agent: (prefix: string, opts?: Partial<Pick<RunAgentOptions, "prompt" | "wait" | "waitTimeout">>) => Promise<Agent>;
+  agent: (prefix: string, opts?: Partial<Pick<RunAgentOptions, "prompt" | "wait" | "waitTimeoutSec">>) => Promise<Agent>;
   /** Opens an agent created with `agent` and returns its composer. */
   openAgent: (agent: Agent) => Promise<Locator>;
 }
@@ -78,7 +78,7 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
   },
 
   page: async ({ page, daemon, reset }, use, testInfo) => {
-    void reset; // Files and settings must be in place before the page loads.
+    void reset; // The commands folder must be reset before the page loads.
     const errors = createPageErrors();
     await installPageGuards(page, errors);
     await connectAuthenticatedHost(page, daemon.state);
@@ -106,7 +106,7 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
         mode: "load-test",
         title,
         prompt: "hello",
-        waitTimeout: "30s",
+        waitTimeoutSec: 30,
         ...opts,
       });
       return { agentId, title };

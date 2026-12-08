@@ -209,7 +209,7 @@ async function setup(opts: Options): Promise<void> {
 
   run.step = "workspace";
   const repo = await daemon.createDemoRepo();
-  const { workspaceId } = await daemon.createWorkspace(repo, { title: "main" });
+  const workspaceId = await daemon.createWorkspace(repo);
 
   if (wantAgent) {
     run.step = "agent";
@@ -221,7 +221,7 @@ async function setup(opts: Options): Promise<void> {
         thinking: "medium",
         mode: "default",
         title: "Demo",
-        waitTimeout: "2m",
+        waitTimeoutSec: 120,
         prompt: "Reply with one word: ready. Do not use tools.",
       });
     } catch (error) {

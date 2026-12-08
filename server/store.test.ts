@@ -1464,21 +1464,6 @@ describe("addExamples", () => {
     ]);
   });
 
-  it("checks the byte limit for examples", async () => {
-    const content = "é".repeat(MAX_FILE_BYTES / 2);
-    store = createCommandStore(dir, {
-      examples: [
-        { name: "exact", content },
-        { name: "large", content: content + "x" },
-      ],
-    });
-    expect(await store.addExamples()).toEqual([
-      { name: "exact", status: "added" },
-      { name: "large", status: "failed", error: "File is over 256 KB" },
-    ]);
-    expect(await fs.readdir(dir)).toEqual(["exact.md"]);
-  });
-
   it("writes the description parsed back from the file", async () => {
     await store.addExamples();
     expect(parseCommandFile(await read("ponytail-review.md")).description).toBe(

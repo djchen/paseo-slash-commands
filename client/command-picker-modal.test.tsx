@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Command } from "../shared/commands";
 import { CommandPickerModal } from "./command-picker-modal";
 import type { Theme } from "./settings/ui";
+import { pickerCmd } from "../test/fixtures";
 
 const { platform, announce } = vi.hoisted(() => ({ platform: { OS: "web" }, announce: vi.fn() }));
 const state: unknown[] = [];
@@ -61,10 +62,6 @@ vi.mock("./settings/ui", () => ({ IconButton: "IconButton", useStyles: () => ({}
 
 type Props = Record<string, any>;
 
-function cmd(name: string, description = ""): Command {
-  return { name, description, fileName: `${name}.md`, revision: "1", template: "Prompt", warnings: [] };
-}
-
 function elements(node: ReactNode): ReactElement<Props>[] {
   return Children.toArray(node).flatMap((child) =>
     isValidElement<Props>(child) ? [child, ...elements(child.props.children)] : [],
@@ -83,7 +80,6 @@ function render(commands: readonly Command[], message = "") {
   memoIndex = 0;
   effects.length = 0;
   const tree = CommandPickerModal({
-    open: true,
     onOpenChange,
     commands,
     message,
@@ -165,11 +161,11 @@ afterEach(() => {
 
 describe("command picker modal", () => {
   it("keeps the implicitly highlighted first result when a catalog update reorders matches", () => {
-    const opened = open([cmd("beta", "Second"), cmd("gamma")]);
+    const opened = open([pickerCmd("beta", "Second"), pickerCmd("gamma")]);
     expect(opened.highlighted).toEqual(["/beta"]);
     expect(opened.status).toBe("/beta, Second, 1 of 2");
 
-    const updated = render([cmd("alpha"), cmd("beta", "Second"), cmd("gamma")]);
+    const updated = render([pickerCmd("alpha"), pickerCmd("beta", "Second"), pickerCmd("gamma")]);
     expect(updated.rows.map((row) => row.name)).toEqual(["/alpha", "/beta", "/gamma"]);
     expect(updated.highlighted).toEqual(["/beta"]);
     expect(updated.status).toBe("/beta, Second, 2 of 3");
@@ -178,20 +174,20 @@ describe("command picker modal", () => {
   });
 
   it("keeps a navigated highlight by name across catalog updates", () => {
-    const commands = [cmd("audit"), cmd("review"), cmd("scan")];
+    const commands = [pickerCmd("audit"), pickerCmd("review"), pickerCmd("scan")];
     open(commands).key("ArrowDown");
     expect(render(commands).highlighted).toEqual(["/review"]);
 
-    const updated = render([cmd("add"), cmd("audit"), cmd("review", "Review changes"), cmd("scan")]);
+    const updated = render([pickerCmd("add"), pickerCmd("audit"), pickerCmd("review", "Review changes"), pickerCmd("scan")]);
     expect(updated.highlighted).toEqual(["/review"]);
     expect(updated.status).toBe("/review, Review changes, 3 of 4");
     updated.key("ArrowDown");
-    expect(render([cmd("add"), cmd("audit"), cmd("review"), cmd("scan")]).highlighted).toEqual(["/scan"]);
+    expect(render([pickerCmd("add"), pickerCmd("audit"), pickerCmd("review"), pickerCmd("scan")]).highlighted).toEqual(["/scan"]);
   });
 
   it("does not retarget Enter when the highlighted command disappears, until fresh navigation", () => {
-    open([cmd("audit"), cmd("review"), cmd("scan")]).key("ArrowDown");
-    const remaining = [cmd("audit"), cmd("scan")];
+    open([pickerCmd("audit"), pickerCmd("review"), pickerCmd("scan")]).key("ArrowDown");
+    const remaining = [pickerCmd("audit"), pickerCmd("scan")];
 
     const removed = render(remaining);
     expect(removed.highlighted).toEqual([]);
@@ -200,7 +196,7 @@ describe("command picker modal", () => {
     expect(onPick).not.toHaveBeenCalled();
 
     // Still nothing highlighted on later renders, even if the command comes back.
-    expect(render([cmd("audit"), cmd("review"), cmd("scan")]).highlighted).toEqual([]);
+    expect(render([pickerCmd("audit"), pickerCmd("review"), pickerCmd("scan")]).highlighted).toEqual([]);
 
     render(remaining).key("ArrowUp");
     const navigated = render(remaining);
@@ -211,18 +207,18 @@ describe("command picker modal", () => {
   });
 
   it("still picks a clicked row while nothing is highlighted", () => {
-    open([cmd("audit"), cmd("review")]).key("ArrowDown");
-    const removed = render([cmd("audit")]);
+    open([pickerCmd("audit"), pickerCmd("review")]).key("ArrowDown");
+    const removed = render([pickerCmd("audit")]);
     expect(removed.highlighted).toEqual([]);
     removed.rows[0]!.props.onPress();
     expect(onPick).toHaveBeenCalledExactlyOnceWith("audit", undefined);
   });
 
   it("highlights the first match when a catalog update fills a search that matched nothing", () => {
-    open([cmd("audit")]).type("deploy");
-    expect(render([cmd("audit")]).highlighted).toEqual([]);
+    open([pickerCmd("audit")]).type("deploy");
+    expect(render([pickerCmd("audit")]).highlighted).toEqual([]);
 
-    const added = render([cmd("audit"), cmd("deploy")]);
+    const added = render([pickerCmd("audit"), pickerCmd("deploy")]);
     expect(added.highlighted).toEqual(["/deploy"]);
     expect(added.status).toBe("/deploy, 1 of 1");
     added.enter();
@@ -236,7 +232,7 @@ describe("command picker modal", () => {
     ["Meta", { metaKey: true }],
     ["composition", { isComposing: true }],
   ])("leaves ArrowUp and ArrowDown alone with %s", (_, options) => {
-    const commands = [cmd("audit"), cmd("review")];
+    const commands = [pickerCmd("audit"), pickerCmd("review")];
     const opened = open(commands);
     expect(opened.key("ArrowDown", options)).toBe(false);
     expect(opened.key("ArrowUp", options)).toBe(false);
@@ -244,7 +240,7 @@ describe("command picker modal", () => {
   });
 
   it("highlights the first result of a new query and reports empty results", () => {
-    const commands = [cmd("audit"), cmd("review", "Find bugs"), cmd("scan", "Scan for bugs")];
+    const commands = [pickerCmd("audit"), pickerCmd("review", "Find bugs"), pickerCmd("scan", "Scan for bugs")];
     open(commands).key("ArrowUp");
     expect(render(commands).highlighted).toEqual(["/scan"]);
 
@@ -267,7 +263,7 @@ describe("command picker modal", () => {
   });
 
   it("names each row with its description unless the description only repeats the name", () => {
-    const opened = open([cmd("audit"), cmd("review", "  Find\n  bugs "), cmd("scan", "scan")]);
+    const opened = open([pickerCmd("audit"), pickerCmd("review", "  Find\n  bugs "), pickerCmd("scan", "scan")]);
     expect(opened.rows.map((row) => row.label)).toEqual(["/audit", "/review, Find bugs", "/scan"]);
   });
 
@@ -279,12 +275,12 @@ describe("command picker modal", () => {
     ["android", false, true],
   ])("on %s with the search field mounted=%s, closes with restoreFocus=%s", (os, mounted, restoreFocus) => {
     platform.OS = os;
-    open([cmd("audit")]).close(mounted);
+    open([pickerCmd("audit")]).close(mounted);
     expect(onOpenChange).toHaveBeenCalledExactlyOnceWith(false, { restoreFocus });
   });
 
   it("exposes state through a polite status region, not row selection", () => {
-    const web = open([cmd("audit"), cmd("review")]);
+    const web = open([pickerCmd("audit"), pickerCmd("review")]);
     expect(web.rows.map((row) => row.props)).toEqual([
       expect.not.objectContaining({ "aria-selected": expect.anything() }),
       expect.not.objectContaining({ "aria-selected": expect.anything() }),
@@ -296,7 +292,7 @@ describe("command picker modal", () => {
 
   it.each(["web", "android"])("mounts the %s status region empty, then announces the initial highlight", (os) => {
     platform.OS = os;
-    const commands = [cmd("audit"), cmd("review")];
+    const commands = [pickerCmd("audit"), pickerCmd("review")];
     const mounted = render(commands);
     expect(mounted.status).toBe("");
     expect(mounted.highlighted).toEqual(["/audit"]);
@@ -314,32 +310,32 @@ describe("command picker modal", () => {
   });
 
   it("cancels the pending first message when the picker closes first", () => {
-    const mounted = render([cmd("audit")]);
+    const mounted = render([pickerCmd("audit")]);
     const cleanups = mounted.effects.map((effect) => effect.run());
     for (const cleanup of cleanups) cleanup?.();
     vi.runAllTimers();
-    expect(render([cmd("audit")]).status).toBe("");
+    expect(render([pickerCmd("audit")]).status).toBe("");
   });
 
   it.each(["ios", "android"])("doesn't mention arrow keys on %s, where the search field can't report them", (os) => {
     platform.OS = os;
     // Highlight /review (as a hardware keyboard on web would), then remove its file.
-    open([cmd("audit"), cmd("review"), cmd("scan")]).key("ArrowDown");
-    expect(render([cmd("audit"), cmd("scan")]).status).toBe(
+    open([pickerCmd("audit"), pickerCmd("review"), pickerCmd("scan")]).key("ArrowDown");
+    expect(render([pickerCmd("audit"), pickerCmd("scan")]).status).toBe(
       "/review is no longer available. 2 commands. Tap one to choose it.",
     );
   });
 
   it("announces directly on iOS, where live regions aren't read", () => {
     platform.OS = "ios";
-    const mounted = render([cmd("audit"), cmd("review")]);
+    const mounted = render([pickerCmd("audit"), pickerCmd("review")]);
     expect(mounted.status).toBe("/audit, 1 of 2");
     for (const effect of mounted.effects) effect.run();
     expect(announce).toHaveBeenCalledExactlyOnceWith("/audit, 1 of 2");
   });
 
   describe("arguments", () => {
-    const commands = [cmd("audit"), cmd("review", "Find bugs"), cmd("scan")];
+    const commands = [pickerCmd("audit"), pickerCmd("review", "Find bugs"), pickerCmd("scan")];
 
     it("narrows to the named command and passes the typed arguments raw, even when empty", () => {
       open(commands).type("/review  look at\n  this ");
@@ -378,10 +374,10 @@ describe("command picker modal", () => {
     });
 
     it("does nothing on Enter without a highlight, while a row press still works", () => {
-      const withReview = [cmd("audit"), cmd("review")];
+      const withReview = [pickerCmd("audit"), pickerCmd("review")];
       open(withReview).type("/review x");
       // A command removed and re-added while in arguments mode stays unhighlighted until navigation.
-      const removed = render([cmd("audit")]);
+      const removed = render([pickerCmd("audit")]);
       expect(removed.rows).toEqual([]);
       expect(removed.status).toBe("/review is no longer available. No matching commands");
       const restored = render(withReview);
@@ -502,31 +498,31 @@ describe("command picker modal", () => {
     });
 
     it("clears the highlight when a catalog update turns a search into arguments", () => {
-      const pair = [cmd("review"), cmd("review-change")];
+      const pair = [pickerCmd("review"), pickerCmd("review-change")];
       open(pair, "keep my message").type("review ");
       expect(render(pair, "keep my message").highlighted).toEqual(["/review"]);
 
       // Without /review-change, `review ` means /review with no arguments, which would replace the message.
-      const flipped = render([cmd("review")], "keep my message");
+      const flipped = render([pickerCmd("review")], "keep my message");
       expect(flipped.highlighted).toEqual([]);
       expect(flipped.status).toBe("1 command. Use the arrow keys to choose one.");
       flipped.enter();
-      expect(render([cmd("review")], "keep my message").highlighted).toEqual([]);
+      expect(render([pickerCmd("review")], "keep my message").highlighted).toEqual([]);
       expect(onPick).not.toHaveBeenCalled();
 
-      render([cmd("review")], "keep my message").key("ArrowDown");
-      const navigated = render([cmd("review")], "keep my message");
+      render([pickerCmd("review")], "keep my message").key("ArrowDown");
+      const navigated = render([pickerCmd("review")], "keep my message");
       expect(navigated.highlighted).toEqual(["/review"]);
       navigated.enter();
       expect(onPick).toHaveBeenCalledExactlyOnceWith("review", "");
     });
 
     it("clears the highlight when a catalog update turns arguments into a search", () => {
-      open([cmd("review")], "keep my message").type("review ");
-      expect(render([cmd("review")], "keep my message").highlighted).toEqual(["/review"]);
+      open([pickerCmd("review")], "keep my message").type("review ");
+      expect(render([pickerCmd("review")], "keep my message").highlighted).toEqual(["/review"]);
 
       // With /review-change, `review ` is a search again, and a pick would use the message as arguments.
-      const pair = [cmd("review"), cmd("review-change")];
+      const pair = [pickerCmd("review"), pickerCmd("review-change")];
       const flipped = render(pair, "keep my message");
       expect(flipped.highlighted).toEqual([]);
       expect(flipped.status).toBe("2 commands. Use the arrow keys to choose one.");
@@ -535,12 +531,12 @@ describe("command picker modal", () => {
     });
 
     it("doesn't highlight a flipped query that had nothing highlighted", () => {
-      const pair = [cmd("review"), cmd("review-change")];
+      const pair = [pickerCmd("review"), pickerCmd("review-change")];
       open(pair).type("review x");
       expect(render(pair).highlighted).toEqual([]);
 
-      render([cmd("review")]);
-      const flipped = render([cmd("review")]);
+      render([pickerCmd("review")]);
+      const flipped = render([pickerCmd("review")]);
       expect(flipped.rows.map((row) => row.name)).toEqual(["/review"]);
       expect(flipped.highlighted).toEqual([]);
       flipped.enter();

@@ -16,14 +16,11 @@ afterEach(async () => {
 });
 
 describe("assertSandbox", () => {
-  const state = (commandsDir: string, pluginSettingsDir = path.join(tmp, "paseo", "plugin-settings", "x")) => ({
-    tmp,
-    commandsDir,
-    pluginSettingsDir,
-  });
+  const state = (commandsDir: string) => ({ tmp, commandsDir });
 
-  it("accepts the launcher's layout, including a settings folder that doesn't exist yet", async () => {
+  it("accepts the launcher's layout, whether or not the commands folder exists yet", async () => {
     const commandsDir = path.join(tmp, "home", ".config", "paseo-commands");
+    expect(() => assertSandbox(state(commandsDir))).not.toThrow();
     await fsp.mkdir(commandsDir, { recursive: true });
     expect(() => assertSandbox(state(commandsDir))).not.toThrow();
   });
@@ -31,7 +28,7 @@ describe("assertSandbox", () => {
   it("rejects a folder that isn't an E2E run folder", async () => {
     const other = await fsp.mkdtemp(path.join(os.tmpdir(), "other-"));
     try {
-      expect(() => assertSandbox({ tmp: other, commandsDir: path.join(other, "c"), pluginSettingsDir: path.join(other, "p") })).toThrow(
+      expect(() => assertSandbox({ tmp: other, commandsDir: path.join(other, "c") })).toThrow(
         /Not an E2E run folder/,
       );
     } finally {
@@ -52,7 +49,7 @@ describe("assertSandbox", () => {
     try {
       await fsp.symlink(outside, path.join(tmp, "commands"));
       expect(() => assertSandbox(state(path.join(tmp, "commands")))).toThrow(/not strictly inside/);
-      expect(() => assertSandbox(state(path.join(tmp, "c"), path.join(tmp, "commands", "missing")))).toThrow(
+      expect(() => assertSandbox(state(path.join(tmp, "commands", "missing")))).toThrow(
         /not strictly inside/,
       );
     } finally {

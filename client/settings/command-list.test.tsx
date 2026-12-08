@@ -5,6 +5,7 @@ import type { CommandStoreState } from "../command-store";
 import type { EditorTarget } from "./command-editor";
 import { SlashCommandsSettings } from "./command-list";
 import type { Theme } from "./ui";
+import { cmd, controlIn } from "../../test/fixtures";
 
 const { usePaseo, remove, addExampleCommands, toast, modal } = vi.hoisted(() => ({
   modal: { lastProps: null as { title?: string; open?: boolean; onOpenChange?: (open: boolean) => void; children?: ReactNode } | null },
@@ -79,13 +80,9 @@ type UiProps = {
   ref?: (node: unknown) => void;
   children?: ReactNode | ((state: { pressed: boolean }) => ReactNode);
   title?: string;
-  label?: string;
   name?: string;
   color?: string;
   style?: unknown;
-  hint?: string;
-  error?: string | null;
-  value?: boolean | string;
   accessibilityRole?: string;
   accessibilityLabel?: string;
   accessibilityHint?: string;
@@ -100,7 +97,6 @@ type UiProps = {
   onPress?: () => Promise<void> | void;
   onHoverIn?: () => void;
   onHoverOut?: () => void;
-  onValueChange?: (value: boolean) => void;
   onChangeText?: (query: string) => void;
 };
 
@@ -112,10 +108,6 @@ function elements(node: ReactNode): ReactElement<UiProps>[] {
   if (!isValidElement<UiProps>(node)) return [];
   if (typeof node.type === "function") return elements((node.type as (props: UiProps) => ReactNode)(node.props));
   return [node, ...Children.toArray(renderChildren(node.props.children)).flatMap(elements)];
-}
-
-function command(name: string): Command {
-  return { name, fileName: `${name}.md`, revision: "r", description: "", template: "Run it", warnings: [] };
 }
 
 function renderSettings(state: CommandStoreState, colors: Partial<Theme["colors"]> = {}) {
@@ -136,10 +128,6 @@ function renderSettings(state: CommandStoreState, colors: Partial<Theme["colors"
 function textOf(nodes: ReactElement<UiProps>[]) {
   return nodes.filter(({ type }) => type === "Text")
     .map(({ props }) => Children.toArray(renderChildren(props.children)).filter((child) => !isValidElement(child)).join("")).join("\n");
-}
-
-function controlIn(nodes: ReactElement<UiProps>[], label: string) {
-  return nodes.find(({ props }) => props.accessibilityLabel === label)!.props;
 }
 
 it("uses the full runnable catalog with the checked inventory even when filtered or stale", async () => {
@@ -169,10 +157,10 @@ it("uses the full runnable catalog with the checked inventory even when filtered
     },
   });
 
-  const review = command("review");
-  const audit = { ...command("audit"), warnings: ["Keep this note"] };
-  const deploy = command("deploy");
-  const clear = command("clear");
+  const review = cmd("review", "Run it");
+  const audit = { ...cmd("audit", "Run it"), warnings: ["Keep this note"] };
+  const deploy = cmd("deploy", "Run it");
+  const clear = cmd("clear", "Run it");
   let commands = [review, clear, deploy];
   const render = () => renderSettings({ status: "ready", snapshot: { commands, problems: [] } });
   const control = (label: string) => controlIn(render(), label);
@@ -259,7 +247,7 @@ it("replaces stale conflicts when a recheck returns a provider error", async () 
       ref: () => ({ commands }),
     },
   });
-  const catalog = { commands: [command("review")], problems: [] };
+  const catalog = { commands: [cmd("review", "Run it")], problems: [] };
   const render = () => renderSettings({ status: "ready", snapshot: catalog });
   const check = () => controlIn(render(), "Check conflicts").onPress!();
 
@@ -329,7 +317,7 @@ it.each([
   { status: "unreadable", message: "Couldn't read the commands folder: unavailable" },
 ] as const)("shows the last successful list and disables row actions when $status", ({ status, message }) => {
   const lastGood = {
-    commands: [command("review")],
+    commands: [cmd("review", "Run it")],
     problems: [{ name: "broken", fileName: "broken.md", revision: "r", error: "Empty template", deletable: true }],
   };
   const stale = renderSettings({ status, error: "unavailable", lastGood });
@@ -349,7 +337,7 @@ it.each([
 });
 
 it("ignores duplicate delete clicks and modal dismissal while a delete is in flight", async () => {
-  const snapshot = { commands: [command("review")], problems: [] };
+  const snapshot = { commands: [cmd("review", "Run it")], problems: [] };
   const render = () => renderSettings({ status: "ready", snapshot });
   let resolveDelete!: () => void;
   remove.mockReturnValueOnce(new Promise<void>((resolve) => { resolveDelete = resolve; }));
@@ -395,7 +383,7 @@ it("ignores rapid duplicate clicks on Check conflicts and Add example commands",
   let resolveExamples!: (value: { results: { name: string; status: "added" }[] }) => void;
   addExampleCommands.mockReturnValueOnce(new Promise((resolve) => { resolveExamples = resolve; }));
 
-  const render = () => renderSettings({ status: "ready", snapshot: { commands: [command("review")], problems: [] } });
+  const render = () => renderSettings({ status: "ready", snapshot: { commands: [cmd("review", "Run it")], problems: [] } });
   const initial = render();
   const check = controlIn(initial, "Check conflicts").onPress!;
   const add = controlIn(initial, "Add example commands").onPress!;
@@ -529,11 +517,11 @@ it("renders only the Commands section, after the catalog loads", () => {
 
 it("hands off the original command on Edit and an unsaved copy on Duplicate", () => {
   const review: Command = {
-    ...command("review"),
+    ...cmd("review", "Run it"),
     description: "Check recent changes\nfor regressions",
     template: "Review $ARGUMENTS carefully",
   };
-  const snapshot = { commands: [review, command("review-copy")], problems: [] };
+  const snapshot = { commands: [review, cmd("review-copy", "Run it")], problems: [] };
   const render = () => renderSettings({ status: "ready", snapshot });
 
   controlIn(render(), "Edit /review, Check recent changes for regressions").onPress!();
@@ -559,11 +547,11 @@ it("hands off the original command on Edit and an unsaved copy on Duplicate", ()
 
 it("renders compact row semantics, icons, clamped text, and unclamped diagnostics", () => {
   const documented: Command = {
-    ...command("review"),
+    ...cmd("review", "Run it"),
     description: "Check diffs\n  for bugs",
     warnings: ["Uses deprecated syntax"],
   };
-  const plain = command("deploy");
+  const plain = cmd("deploy", "Run it");
   const problem = {
     name: "very-long-broken-name",
     fileName: "very-long-broken-name.md",
@@ -625,11 +613,11 @@ it("renders compact row semantics, icons, clamped text, and unclamped diagnostic
 
 it("matches search terms beyond the first line of a multiline description", () => {
   const review: Command = {
-    ...command("review"),
+    ...cmd("review", "Run it"),
     description: "Short summary on line one\nDetailed checklist mentioning security-audit on line two",
   };
   const deploy: Command = {
-    ...command("deploy"),
+    ...cmd("deploy", "Run it"),
     description: "Ship the latest build",
   };
   const render = () => renderSettings({ status: "ready", snapshot: { commands: [review, deploy], problems: [] } });
@@ -641,8 +629,8 @@ it("matches search terms beyond the first line of a multiline description", () =
 });
 
 it("matches search terms across line breaks and repeated spaces in descriptions", () => {
-  const review: Command = { ...command("review"), description: "Check diffs\n  for   bugs" };
-  const deploy: Command = { ...command("deploy"), description: "Ship the latest build" };
+  const review: Command = { ...cmd("review", "Run it"), description: "Check diffs\n  for   bugs" };
+  const deploy: Command = { ...cmd("deploy", "Run it"), description: "Ship the latest build" };
   const render = () => renderSettings({ status: "ready", snapshot: { commands: [review, deploy], problems: [] } });
 
   controlIn(render(), "Search commands").onChangeText!("  Diffs FOR bugs ");
@@ -655,7 +643,7 @@ it("caps the description in the Edit label like the one-line preview", () => {
   const long = `${"word ".repeat(30)}end`;
   const nodes = renderSettings({
     status: "ready",
-    snapshot: { commands: [{ ...command("review"), description: long }], problems: [] },
+    snapshot: { commands: [{ ...cmd("review", "Run it"), description: long }], problems: [] },
   });
   const label = nodes.find(({ props }) => props.accessibilityLabel?.startsWith("Edit /review, "))!.props.accessibilityLabel!;
   const spoken = label.slice("Edit /review, ".length);
@@ -672,7 +660,7 @@ it("highlights row controls and icons on hover when enabled", () => {
     foregroundMuted: "#888",
     statusDanger: "#f44",
   };
-  const snapshot = { commands: [command("review")], problems: [] };
+  const snapshot = { commands: [cmd("review", "Run it")], problems: [] };
   const render = (ready = true) =>
     renderSettings(
       ready ? { status: "ready", snapshot } : { status: "error", error: "offline", lastGood: snapshot },
@@ -713,7 +701,7 @@ it("highlights row controls and icons on hover when enabled", () => {
 });
 
 it("explains that deleting a symlink removes only the link", () => {
-  const render = () => renderSettings({ status: "ready", snapshot: { commands: [command("review")], problems: [] } });
+  const render = () => renderSettings({ status: "ready", snapshot: { commands: [cmd("review", "Run it")], problems: [] } });
   controlIn(render(), "Delete /review").onPress!();
   const modal = render().find(({ type }) => type === "Modal")!;
   expect(textOf(elements(modal))).toContain(
@@ -723,7 +711,7 @@ it("explains that deleting a symlink removes only the link", () => {
 
 it("keeps the delete confirmation title and message populated while the modal closes", async () => {
   const snapshot = {
-    commands: [command("review")],
+    commands: [cmd("review", "Run it")],
     problems: [],
   };
   const render = () => renderSettings({ status: "ready", snapshot });

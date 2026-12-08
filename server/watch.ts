@@ -1,5 +1,6 @@
 import { promises as fs, watch, type FSWatcher } from "node:fs";
 import type { Snapshot } from "../shared/commands";
+import { errorMessage } from "../shared/errors";
 
 export type SnapshotListener = (snapshot: Snapshot) => void | Promise<void>;
 
@@ -59,6 +60,13 @@ export function createCommandsWatcher(options: WatcherOptions): CommandsWatcher 
   const loggedWatchFailures = new Set<string>();
   let scanning: Promise<void> | null = null;
 
+  /** Logs each failure once until `seen` is cleared. */
+  function logOnce(seen: Set<string>, line: string) {
+    if (seen.has(line)) return;
+    seen.add(line);
+    options.log?.(line);
+  }
+
   async function deliver(listener: SnapshotListener) {
     const state = listeners.get(listener);
     if (!state || !latest || sending.has(listener) || state.attemptedKey === latestKey) return;
@@ -68,7 +76,7 @@ export function createCommandsWatcher(options: WatcherOptions): CommandsWatcher 
     try {
       await listener(latest);
     } catch (error) {
-      options.log?.(`snapshot delivery failed: ${error instanceof Error ? error.message : String(error)}`);
+      options.log?.(`snapshot delivery failed: ${errorMessage(error)}`);
     } finally {
       sending.delete(listener);
     }
@@ -83,11 +91,8 @@ export function createCommandsWatcher(options: WatcherOptions): CommandsWatcher 
       snapshot = await options.scan();
     } catch (error) {
       if (active !== activation) return;
-      const message = error instanceof Error ? error.message : String(error);
-      if (!loggedScanFailures.has(message)) {
-        loggedScanFailures.add(message);
-        options.log?.(`scan failed: ${message}`);
-      }
+      const message = errorMessage(error);
+      logOnce(loggedScanFailures, `scan failed: ${message}`);
       snapshot = { ...EMPTY, error: message };
     }
     if (active !== activation) return;
@@ -160,11 +165,7 @@ export function createCommandsWatcher(options: WatcherOptions): CommandsWatcher 
       identity = current;
       loggedWatchFailures.clear();
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      if (!loggedWatchFailures.has(message)) {
-        loggedWatchFailures.add(message);
-        options.log?.(`watch failed: ${message}`);
-      }
+      logOnce(loggedWatchFailures, `watch failed: ${errorMessage(error)}`);
     }
   }
 

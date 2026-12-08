@@ -13,8 +13,9 @@ import {
   type SaveInput,
   type Snapshot,
 } from "../shared/commands";
+import { errorMessage } from "../shared/errors";
 import { usesShellBlocks } from "../shared/template";
-import { EXAMPLES, type ExampleCommand } from "./examples";
+import { EXAMPLES } from "./examples";
 import { normalizeTemplate, parseCommandFile, writeCommandFile } from "./frontmatter";
 
 export const MAX_FILE_BYTES = 256 * 1024;
@@ -69,10 +70,6 @@ async function readBounded(handle: FileHandle, initialSize: number): Promise<Buf
   return chunks.length === 1 ? chunks[0]! : Buffer.concat(chunks, total);
 }
 
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
 function errorCode(error: unknown): string | undefined {
   return (error as NodeJS.ErrnoException | undefined)?.code;
 }
@@ -96,12 +93,10 @@ export interface CommandStore {
 export interface StoreOptions {
   /** Runs after every mutation attempt, once scans can read the result. */
   onMutated?: () => void | Promise<void>;
-  examples?: readonly ExampleCommand[];
   log?: (message: string) => void;
 }
 
 export function createCommandStore(dir: string, options: StoreOptions = {}): CommandStore {
-  const examples = options.examples ?? EXAMPLES;
   let mutationTail: Promise<unknown> = Promise.resolve();
 
   /** Keeps mutation revision checks and writes together. */
@@ -544,10 +539,9 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
 
   async function addExamples(): Promise<ExampleResult[]> {
     const results: ExampleResult[] = [];
-    for (const example of examples) {
+    for (const example of EXAMPLES) {
       try {
         const filePath = filePathFor(example.name);
-        requireFits(example.content);
         await ensureDir();
         const status = await createExclusive(filePath, example.content);
         results.push({ name: example.name, status });

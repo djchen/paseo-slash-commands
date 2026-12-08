@@ -4,7 +4,7 @@ import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { acquireLock } from "./e2e.ts";
+import { acquireLock } from "./lib/e2e-lock.ts";
 import { isAlive } from "./lib/paseo-daemon.ts";
 
 let lockDir: string;
