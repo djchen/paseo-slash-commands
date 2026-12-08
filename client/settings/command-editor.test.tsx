@@ -5,6 +5,7 @@ import type { CommandStoreState } from "../command-store";
 import { CommandEditor } from "./command-editor";
 import { SlashCommandsSettings } from "./command-list";
 import type { Theme } from "./ui";
+import { controlIn } from "../../test/fixtures";
 
 const { save } = vi.hoisted(() => ({ save: vi.fn() }));
 const state: unknown[] = [];
@@ -62,10 +63,6 @@ function elements(node: ReactNode): ReactElement<UiProps>[] {
 function textIn(nodes: ReactElement<UiProps>[]) {
   return nodes.filter(({ type }) => type === "Text")
     .map(({ props }) => Children.toArray(props.children).join("")).join("\n");
-}
-
-function controlIn(nodes: ReactElement<UiProps>[], label: string) {
-  return nodes.find(({ props }) => props.accessibilityLabel === label)!.props;
 }
 
 /**

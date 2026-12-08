@@ -15,6 +15,7 @@ import { CommandPickerModal } from "./command-picker-modal";
 import { runnableCommands, type CommandStoreState } from "./command-store";
 import { createComposerItem } from "./composer-item";
 import { expandPrompt, parseInvocation } from "./composer";
+import { cmd } from "../test/fixtures";
 
 vi.mock("react", async (importOriginal) => ({
   ...(await importOriginal<typeof import("react")>()),
@@ -31,10 +32,6 @@ vi.mock("@getpaseo/plugin/client/ui", () => ({
   Action: () => null, Modal: () => null, useToast: vi.fn(),
 }));
 vi.mock("./command-picker-modal", () => ({ CommandPickerModal: () => null }));
-
-function cmd(name: string, template = "Do it", description = ""): Command {
-  return { name, fileName: `${name}.md`, revision: "r", description, template, warnings: [] };
-}
 
 describe("runnableCommands", () => {
   it("drops reserved and unusable names", () => {

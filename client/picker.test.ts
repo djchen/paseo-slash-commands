@@ -4,14 +4,11 @@ import {
   disarmHighlight, emptyCommandsMessage, filterCommands, firstHighlight, moveHighlight, parsedMatches, parsePickerQuery,
   pickerAnnouncement, reconcileHighlight, stepHighlight, type PickerQuery,
 } from "./picker";
-
-function command(name: string, description = ""): Command {
-  return { name, description, fileName: `${name}.md`, revision: "1", template: "Prompt", warnings: [] };
-}
+import { pickerCmd } from "../test/fixtures";
 
 test("searches command names and displayed descriptions without regard to case", () => {
-  const review = command("review-change", "Look for  bugs");
-  const audit = command("audit");
+  const review = pickerCmd("review-change", "Look for  bugs");
+  const audit = pickerCmd("audit");
   const commands = [review, audit];
   expect(filterCommands(commands, "VIEW")).toEqual([review]);
   // Names are displayed as `/name`, so typed or pasted labels match too.
@@ -25,10 +22,10 @@ test("searches command names and displayed descriptions without regard to case",
 });
 
 test("ranks exact names, then name prefixes, other name matches, and description matches", () => {
-  const codeCheck = command("code-check", "review staged code");
-  const ponytail = command("ponytail-review");
-  const review = command("review", "Inspect changes");
-  const reviewChange = command("review-change");
+  const codeCheck = pickerCmd("code-check", "review staged code");
+  const ponytail = pickerCmd("ponytail-review");
+  const review = pickerCmd("review", "Inspect changes");
+  const reviewChange = pickerCmd("review-change");
   const commands = [codeCheck, ponytail, review, reviewChange];
   expect(filterCommands(commands, "review")).toEqual([review, reviewChange, ponytail, codeCheck]);
   expect(filterCommands(commands, " /REVIEW ")).toEqual([review, reviewChange]);
@@ -52,7 +49,7 @@ test("starts from either end when nothing is highlighted", () => {
 });
 
 test("tracks the highlight by name and clears it, remembering the name, when it leaves the matches", () => {
-  const [audit, review, scan] = [command("audit"), command("review", "Find bugs"), command("scan")];
+  const [audit, review, scan] = [pickerCmd("audit"), pickerCmd("review", "Find bugs"), pickerCmd("scan")];
   const first = firstHighlight([review, scan]);
   expect(first).toEqual({ name: "review", lost: null });
   expect(firstHighlight([])).toEqual({ name: null, lost: null });
@@ -69,7 +66,7 @@ test("tracks the highlight by name and clears it, remembering the name, when it 
 });
 
 test("highlights the first result once a query that matched nothing gains matches", () => {
-  const deploy = command("deploy");
+  const deploy = pickerCmd("deploy");
   const none = firstHighlight([]);
   expect(reconcileHighlight([], none)).toBe(none);
   expect(reconcileHighlight([deploy], none)).toEqual({ name: "deploy", lost: null });
@@ -79,7 +76,7 @@ test("highlights the first result once a query that matched nothing gains matche
 });
 
 test("disarms the highlight without letting it come back by itself", () => {
-  const [audit, review] = [command("audit"), command("review")];
+  const [audit, review] = [pickerCmd("audit"), pickerCmd("review")];
   expect(disarmHighlight([review], { name: "review", lost: null })).toEqual({ name: null, lost: "review" });
   expect(disarmHighlight([review], { name: null, lost: "scan" })).toEqual({ name: null, lost: "scan" });
   // Nothing was highlighted: remember a current command so reconcileHighlight doesn't re-arm Enter.
@@ -94,7 +91,7 @@ function search(commands: readonly Command[], query: string): PickerQuery {
 }
 
 test("announces the highlighted command, its position, or why nothing is highlighted", () => {
-  const [audit, review] = [command("audit"), command("review", "Find  bugs")];
+  const [audit, review] = [pickerCmd("audit"), pickerCmd("review", "Find  bugs")];
   const all = [audit, review];
   expect(pickerAnnouncement(search(all, ""), { name: "review", lost: null }, all)).toBe("/review, Find bugs, 2 of 2");
   expect(pickerAnnouncement(search(all, ""), { name: "audit", lost: null }, all)).toBe("/audit, 1 of 2");
@@ -115,7 +112,7 @@ test("announces the highlighted command, its position, or why nothing is highlig
 });
 
 test("reports a lost highlight as unavailable only when its command is really gone", () => {
-  const [audit, review] = [command("audit"), command("review")];
+  const [audit, review] = [pickerCmd("audit"), pickerCmd("review")];
   // `/review` still exists but no longer matches (say, a conflicting command was added).
   expect(pickerAnnouncement(search([audit], ""), { name: null, lost: "review" }, [audit, review])).toBe(
     "1 command. Use the arrow keys to choose one.",
@@ -123,7 +120,7 @@ test("reports a lost highlight as unavailable only when its command is really go
 });
 
 test("suggests /name when a query with a space matches nothing, unless a command was just removed", () => {
-  const review = command("review");
+  const review = pickerCmd("review");
   expect(pickerAnnouncement(search([review], "no such"), { name: null, lost: null }, [review])).toBe(
     "No matching commands. To add arguments, type /name first.",
   );
@@ -137,7 +134,7 @@ test("suggests /name when a query with a space matches nothing, unless a command
 });
 
 test("announces arguments mode without the arguments, so typing doesn't re-announce it", () => {
-  const [audit, review] = [command("audit"), command("review")];
+  const [audit, review] = [pickerCmd("audit"), pickerCmd("review")];
   const all = [audit, review];
   const highlight = { name: "review", lost: null };
   const first = pickerAnnouncement(parsePickerQuery(all, "/review a"), highlight, all);
@@ -160,7 +157,7 @@ test("announces arguments mode without the arguments, so typing doesn't re-annou
 
 test("parses `/name arguments`, and a bare name only when no other name contains it", () => {
   const [commit, review, ponytail, summarize] = [
-    command("commit"), command("review"), command("ponytail-review"), command("summarize"),
+    pickerCmd("commit"), pickerCmd("review"), pickerCmd("ponytail-review"), pickerCmd("summarize"),
   ];
   const all = [commit, review, ponytail, summarize];
   const args = (query: string) => parsePickerQuery(all, query);

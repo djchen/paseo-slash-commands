@@ -3,10 +3,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { getCommand, type Command, type Snapshot } from "../shared/commands";
 import { createCommandStore, loadError } from "./command-store";
 import { createRegistrar } from "./register";
+import { cmd } from "../test/fixtures";
 
-function cmd(name: string, template = "Do it", description = ""): Command {
-  return { name, fileName: `${name}.md`, revision: "r", description, template, warnings: [] };
-}
 const snap = (...commands: Command[]): Snapshot => ({ commands, problems: [] });
 
 function fakeClient() {
