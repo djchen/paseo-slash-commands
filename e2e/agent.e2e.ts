@@ -3,7 +3,8 @@
 import type { Locator, Page } from "@playwright/test";
 import { REVIEW_CHANGE_MD, SEL, commandMd, expect, test, userMessages } from "./fixtures.ts";
 
-const expanded = (args: string) => `Review ${args} for bugs and suggest the smallest fix for each finding.`;
+const expanded = (args: string) =>
+  `Review ${args} for bugs and suggest the smallest fix for each finding.`;
 const commandsButton = (page: Page) => page.getByRole("button", { name: "Commands", exact: true });
 
 /** Types `/review-change`, checks autocomplete offers it, then types the arguments and waits for the popover to close. */
@@ -17,7 +18,13 @@ async function typeCommand(page: Page, composer: Locator, args: string): Promise
   await expect(popover).toBeHidden();
 }
 
-test("T7: typed /cmd sends the expanded template", async ({ page, daemon, commands, agent, openAgent }) => {
+test("T7: typed /cmd sends the expanded template", async ({
+  page,
+  daemon,
+  commands,
+  agent,
+  openAgent,
+}) => {
   await commands.write("review-change.md", REVIEW_CHANGE_MD);
   const demo = await agent("Typed");
   const composer = await openAgent(demo);
@@ -26,15 +33,35 @@ test("T7: typed /cmd sends the expanded template", async ({ page, daemon, comman
   await composer.press("Enter");
 
   // Paseo keeps earlier agent tabs mounted but hidden; on a retry, one may hold the same message.
-  await expect(SEL.text(page, expanded("the last commit")).filter({ visible: true })).toHaveCount(1);
+  await expect(SEL.text(page, expanded("the last commit")).filter({ visible: true })).toHaveCount(
+    1,
+  );
   await expect(SEL.text(page, "/review-change the last commit")).toHaveCount(0);
-  await expect.poll(async () => (await userMessages(daemon, demo.agentId)).at(-1)).toBe(expanded("the last commit"));
+  await expect
+    .poll(async () => (await userMessages(daemon, demo.agentId)).at(-1))
+    .toBe(expanded("the last commit"));
 
   // A disk edit reaches the next send.
-  await commands.write("review-change.md", commandMd("Review a change for bugs", "Check $ARGUMENTS twice"));
+  await commands.write(
+    "review-change.md",
+    commandMd("Review a change for bugs", "Check $ARGUMENTS twice"),
+  );
   await typeCommand(page, composer, "foo");
   await composer.press("Enter");
-  await expect.poll(async () => (await userMessages(daemon, demo.agentId)).at(-1)).toBe("Check foo twice");
+  await expect
+    .poll(async () => (await userMessages(daemon, demo.agentId)).at(-1))
+    .toBe("Check foo twice");
+
+  // Positional placeholders: the quoted phrase in $1 confirms Paseo passes typed quotes through.
+  await commands.write(
+    "review-change.md",
+    commandMd("Review a change for bugs", "Check $1 then $2"),
+  );
+  await typeCommand(page, composer, '"a b" c d');
+  await composer.press("Enter");
+  await expect
+    .poll(async () => (await userMessages(daemon, demo.agentId)).at(-1))
+    .toBe("Check a b then c d");
 });
 
 test.describe("T8: unreadable commands folder", () => {
@@ -100,7 +127,9 @@ test("T9: picker in existing agents expands without Expand or sending", async ({
   // The new-workspace composer would offer Expand for this draft; agents don't.
   await composer.fill("/review-change abc");
   await expect(commandsButton(page)).toBeVisible();
-  await expect(page.getByRole("button", { name: "Expand /review-change", exact: true })).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Expand /review-change", exact: true }),
+  ).toHaveCount(0);
 
   await composer.fill("abc");
   await commandsButton(page).click();
@@ -110,7 +139,13 @@ test("T9: picker in existing agents expands without Expand or sending", async ({
 });
 
 test.describe("keyboard picker in existing agents", () => {
-  test("the shortcut and Command Center insert without sending", async ({ page, daemon, commands, agent, openAgent }) => {
+  test("the shortcut and Command Center insert without sending", async ({
+    page,
+    daemon,
+    commands,
+    agent,
+    openAgent,
+  }) => {
     await commands.write("review-change.md", REVIEW_CHANGE_MD);
     await commands.write("summarize.md", commandMd("Summarize a change", "Summarize $ARGUMENTS"));
     const demo = await agent("Keyboard picker");
@@ -149,7 +184,9 @@ test.describe("keyboard picker in existing agents", () => {
     await expect(summarize).toBeHidden();
     await expect(composer).toHaveValue("from Command Center");
     await expect(search).toBeFocused();
-    await expect(SEL.slashCommandStatus(page)).toHaveText("/review-change, Review a change for bugs, 1 of 1");
+    await expect(SEL.slashCommandStatus(page)).toHaveText(
+      "/review-change, Review a change for bugs, 1 of 1",
+    );
     await page.keyboard.press("Enter");
     await expect(search).toBeHidden();
     await expect(composer).toHaveValue(expanded("from Command Center"));
@@ -178,7 +215,13 @@ test.describe("keyboard picker in existing agents", () => {
   });
 });
 
-test("T10: typed /cmd steers a running turn", async ({ page, daemon, commands, agent, openAgent }) => {
+test("T10: typed /cmd steers a running turn", async ({
+  page,
+  daemon,
+  commands,
+  agent,
+  openAgent,
+}) => {
   await commands.write("review-change.md", REVIEW_CHANGE_MD);
   const hold = "hold a running shell tool call for 300000ms";
   // Holds longer than the test timeout; stopped in `finally`.
@@ -186,7 +229,9 @@ test("T10: typed /cmd steers a running turn", async ({ page, daemon, commands, a
   try {
     await expect
       .poll(async () =>
-        (await daemon.agentTimeline(busy.agentId)).some((item) => item.type === "tool_call" && item.status === "running"),
+        (await daemon.agentTimeline(busy.agentId)).some(
+          (item) => item.type === "tool_call" && item.status === "running",
+        ),
       )
       .toBe(true);
     const composer = await openAgent(busy);
@@ -199,9 +244,15 @@ test("T10: typed /cmd steers a running turn", async ({ page, daemon, commands, a
     await expect
       .poll(async () => {
         const items = await daemon.agentTimeline(busy.agentId);
-        const holdAt = items.findIndex((item) => item.type === "user_message" && item.text === hold);
-        const toolAt = items.findIndex((item) => item.type === "tool_call" && item.status === "running");
-        const steerAt = items.findIndex((item) => item.type === "user_message" && item.text === expanded("busy"));
+        const holdAt = items.findIndex(
+          (item) => item.type === "user_message" && item.text === hold,
+        );
+        const toolAt = items.findIndex(
+          (item) => item.type === "tool_call" && item.status === "running",
+        );
+        const steerAt = items.findIndex(
+          (item) => item.type === "user_message" && item.text === expanded("busy"),
+        );
         return holdAt >= 0 && holdAt < toolAt && toolAt < steerAt;
       })
       .toBe(true);

@@ -78,8 +78,13 @@ export function highlightIndex(matches: readonly Command[], highlight: Highlight
   return highlight.name === null ? -1 : matches.findIndex(({ name }) => name === highlight.name);
 }
 
-export function stepHighlight(matches: readonly Command[], highlight: Highlight, direction: -1 | 1): Highlight {
-  const next = matches[moveHighlight(highlightIndex(matches, highlight), direction, matches.length)];
+export function stepHighlight(
+  matches: readonly Command[],
+  highlight: Highlight,
+  direction: -1 | 1,
+): Highlight {
+  const next =
+    matches[moveHighlight(highlightIndex(matches, highlight), direction, matches.length)];
   return next ? { name: next.name, lost: null } : highlight;
 }
 
@@ -100,11 +105,16 @@ export function parsePickerQuery(commands: readonly Command[], query: string): P
     const name = head.startsWith("/") ? head.slice(1) : head;
     const command = commands.find((candidate) => candidate.name === name);
     const lower = head.toLowerCase();
-    const unique = head.startsWith("/") ||
+    const unique =
+      head.startsWith("/") ||
       !commands.some((other) => other !== command && other.name.toLowerCase().includes(lower));
     if (command && unique) return { mode: "args", command, args: rest.trim() };
   }
-  return { mode: "search", matches: filterCommands(commands, query), hasWhitespace: /\s/.test(query.trim()) };
+  return {
+    mode: "search",
+    matches: filterCommands(commands, query),
+    hasWhitespace: /\s/.test(query.trim()),
+  };
 }
 
 /** The rows a parsed query shows: the chosen command in arguments mode. */
@@ -114,7 +124,9 @@ export function parsedMatches(parsed: PickerQuery): readonly Command[] {
 
 /** The empty list's text; a query with a space may have been meant as `/name arguments`. */
 export function emptyCommandsMessage(hasWhitespace: boolean): string {
-  return hasWhitespace ? "No matching commands. To add arguments, type /name first." : "No matching commands";
+  return hasWhitespace
+    ? "No matching commands. To add arguments, type /name first."
+    : "No matching commands";
 }
 
 /**
@@ -143,7 +155,10 @@ export function pickerAnnouncement(
     return `/${command.name}${detail}, ${index + 1} of ${matches.length}`;
   }
   const lost = highlight.lost;
-  const removed = lost !== null && !commands.some(({ name }) => name === lost) ? `/${lost} is no longer available. ` : "";
+  const removed =
+    lost !== null && !commands.some(({ name }) => name === lost)
+      ? `/${lost} is no longer available. `
+      : "";
   if (matches.length === 0) {
     if (removed) return `${removed}No matching commands`;
     return emptyCommandsMessage(parsed.mode === "search" && parsed.hasWhitespace);

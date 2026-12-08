@@ -1,4 +1,11 @@
-import { Children, isValidElement, useRef, useState, type ReactElement, type ReactNode } from "react";
+import {
+  Children,
+  isValidElement,
+  useRef,
+  useState,
+  type ReactElement,
+  type ReactNode,
+} from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { SnapshotSchema, type Command, type Snapshot } from "../../shared/commands";
 import type { CommandStoreState } from "../command-store";
@@ -19,9 +26,12 @@ vi.mock("react", async (importOriginal) => ({
   useState: vi.fn((initial: unknown) => {
     const index = stateIndex++;
     if (index === state.length) state.push(initial);
-    return [state[index], (next: unknown) => {
-      state[index] = typeof next === "function" ? next(state[index]) : next;
-    }];
+    return [
+      state[index],
+      (next: unknown) => {
+        state[index] = typeof next === "function" ? next(state[index]) : next;
+      },
+    ];
   }),
   useSyncExternalStore: (_subscribe: unknown, getSnapshot: () => unknown) => getSnapshot(),
 }));
@@ -56,13 +66,16 @@ type UiProps = {
 
 function elements(node: ReactNode): ReactElement<UiProps>[] {
   if (!isValidElement<UiProps>(node)) return [];
-  if (typeof node.type === "function") return elements((node.type as (props: UiProps) => ReactNode)(node.props));
+  if (typeof node.type === "function")
+    return elements((node.type as (props: UiProps) => ReactNode)(node.props));
   return [node, ...Children.toArray(node.props.children).flatMap(elements)];
 }
 
 function textIn(nodes: ReactElement<UiProps>[]) {
-  return nodes.filter(({ type }) => type === "Text")
-    .map(({ props }) => Children.toArray(props.children).join("")).join("\n");
+  return nodes
+    .filter(({ type }) => type === "Text")
+    .map(({ props }) => Children.toArray(props.children).join(""))
+    .join("\n");
 }
 
 /**
@@ -70,17 +83,19 @@ function textIn(nodes: ReactElement<UiProps>[]) {
  * accessibilityLabel (on native it would replace the text), so find it through its row.
  */
 function descriptionIn(nodes: ReactElement<UiProps>[]) {
-  const row = nodes.find(({ type, props }) => type === "SettingsRow" && props.label === "Description")!;
+  const row = nodes.find(
+    ({ type, props }) => type === "SettingsRow" && props.label === "Description",
+  )!;
   const [field] = Children.toArray(row.props.children) as ReactElement<UiProps>[];
   const { type, props } = field!;
   return type === "TextInput"
     ? { editable: props.editable, label: props.accessibilityLabel, value: props.value }
     : {
-      editable: false,
-      label: props.accessibilityLabel,
-      selectable: props.selectable,
-      value: Children.toArray(props.children).join(""),
-    };
+        editable: false,
+        label: props.accessibilityLabel,
+        selectable: props.selectable,
+        value: Children.toArray(props.children).join(""),
+      };
 }
 
 beforeEach(() => {
@@ -101,33 +116,42 @@ const theme = { colors: {} } as Theme;
 it.each([
   { status: "error", message: "Couldn't load commands: unavailable. Retrying…" },
   { status: "unreadable", message: "Couldn't read the commands folder: unavailable" },
-] as const)("waits for a successful scan before comparing revisions in the editor when $status", ({ status, message }) => {
-  const empty = { commands: [], problems: [] };
-  function renderEditor(state: CommandStoreState) {
-    stateIndex = 0;
-    vi.mocked(useState).mockReturnValueOnce([{ draft: original, original }, vi.fn()]);
-    return textIn(elements(SlashCommandsSettings({
-      theme,
-      host: { id: "host", label: "Host" },
-      layout: { compact: false, platform: "web" },
-      store: {
-        getState: () => state,
-        listen: () => () => {},
-        dispose: () => {},
-      },
-    })));
-  }
+] as const)(
+  "waits for a successful scan before comparing revisions in the editor when $status",
+  ({ status, message }) => {
+    const empty = { commands: [], problems: [] };
+    function renderEditor(state: CommandStoreState) {
+      stateIndex = 0;
+      vi.mocked(useState).mockReturnValueOnce([{ draft: original, original }, vi.fn()]);
+      return textIn(
+        elements(
+          SlashCommandsSettings({
+            theme,
+            host: { id: "host", label: "Host" },
+            layout: { compact: false, platform: "web" },
+            store: {
+              getState: () => state,
+              listen: () => () => {},
+              dispose: () => {},
+            },
+          }),
+        ),
+      );
+    }
 
-  const failed = renderEditor({
-    status, error: "unavailable", lastGood: { commands: [{ ...original, revision: "new" }], problems: [] },
-  });
-  expect(failed).toContain(message);
-  expect(failed).not.toContain("on disk");
+    const failed = renderEditor({
+      status,
+      error: "unavailable",
+      lastGood: { commands: [{ ...original, revision: "new" }], problems: [] },
+    });
+    expect(failed).toContain(message);
+    expect(failed).not.toContain("on disk");
 
-  const recovered = renderEditor({ status: "ready", snapshot: empty });
-  expect(recovered).not.toContain(message);
-  expect(recovered).toContain("This command was deleted on disk.");
-});
+    const recovered = renderEditor({ status: "ready", snapshot: empty });
+    expect(recovered).not.toContain(message);
+    expect(recovered).toContain("This command was deleted on disk.");
+  },
+);
 
 it("locks a pending save, keeps the draft on failure, and closes once on success", async () => {
   const target = { draft: original, original };
@@ -154,8 +178,16 @@ it("locks a pending save, keeps the draft on failure, and closes once on success
   let rejectSave!: (error: Error) => void;
   let resolveSave!: (result: { revision: string }) => void;
   save
-    .mockReturnValueOnce(new Promise((_, reject) => { rejectSave = reject; }))
-    .mockReturnValueOnce(new Promise((resolve) => { resolveSave = resolve; }));
+    .mockReturnValueOnce(
+      new Promise((_, reject) => {
+        rejectSave = reject;
+      }),
+    )
+    .mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveSave = resolve;
+      }),
+    );
 
   const beforeSave = render();
   const submit = control("Save", beforeSave).onPress!;
@@ -167,7 +199,11 @@ it("locks a pending save, keeps the draft on failure, and closes once on success
   control("Command template", beforeSave).onChangeText!("Queued change");
 
   expect(save).toHaveBeenCalledTimes(1);
-  expect(save).toHaveBeenCalledWith({ ...draft, previousName: original.name, revision: original.revision });
+  expect(save).toHaveBeenCalledWith({
+    ...draft,
+    previousName: original.name,
+    revision: original.revision,
+  });
   expect(onClose).not.toHaveBeenCalled();
   const pending = render();
   for (const label of ["Saving…", "Cancel", "Load the version on disk"]) {
@@ -213,9 +249,14 @@ it("keeps a complex description read-only and saves template edits with the orig
   const control = (label: string, nodes = render()) => controlIn(nodes, label);
 
   const nodes = render();
-  expect(nodes.some(({ props }) => props.hint === "Edit the description in the Markdown file.")).toBe(true);
+  expect(
+    nodes.some(({ props }) => props.hint === "Edit the description in the Markdown file."),
+  ).toBe(true);
   expect(descriptionIn(nodes)).toEqual({
-    editable: false, label: undefined, selectable: true, value: command.description,
+    editable: false,
+    label: undefined,
+    selectable: true,
+    value: command.description,
   });
   expect(control("Save", nodes).disabled).toBe(true);
 
@@ -224,7 +265,11 @@ it("keeps a complex description read-only and saves template edits with the orig
   expect(control("Save").disabled).toBe(false);
   await control("Save").onPress!();
   expect(save).toHaveBeenCalledWith({
-    name: command.name, previousName: command.name, revision: command.revision, description: command.description, template,
+    name: command.name,
+    previousName: command.name,
+    revision: command.revision,
+    description: command.description,
+    template,
   });
   expect(onClose).toHaveBeenCalledOnce();
 });
@@ -234,19 +279,39 @@ it("shows the name for an empty read-only description and saves the description 
   const onClose = vi.fn();
   const render = () => {
     stateIndex = 0;
-    return elements(CommandEditor({
-      theme, snapshot: { commands: [command], problems: [] }, target: { draft: command, original: command }, onClose,
-    }));
+    return elements(
+      CommandEditor({
+        theme,
+        snapshot: { commands: [command], problems: [] },
+        target: { draft: command, original: command },
+        onClose,
+      }),
+    );
   };
 
   const nodes = render();
-  expect(descriptionIn(nodes)).toEqual({ editable: false, label: undefined, selectable: true, value: command.name });
+  expect(descriptionIn(nodes)).toEqual({
+    editable: false,
+    label: undefined,
+    selectable: true,
+    value: command.name,
+  });
 
   controlIn(nodes, "Command name").onChangeText!("");
-  expect(descriptionIn(render())).toEqual({ editable: false, label: undefined, selectable: true, value: command.name });
+  expect(descriptionIn(render())).toEqual({
+    editable: false,
+    label: undefined,
+    selectable: true,
+    value: command.name,
+  });
 
   controlIn(render(), "Command name").onChangeText!("renamed");
-  expect(descriptionIn(render())).toEqual({ editable: false, label: undefined, selectable: true, value: command.name });
+  expect(descriptionIn(render())).toEqual({
+    editable: false,
+    label: undefined,
+    selectable: true,
+    value: command.name,
+  });
 
   controlIn(render(), "Command name").onChangeText!(command.name);
   controlIn(render(), "Command template").onChangeText!("A different template");
@@ -254,25 +319,43 @@ it("shows the name for an empty read-only description and saves the description 
   expect(save).toHaveBeenCalledWith(expect.objectContaining({ description: "" }));
 });
 
-it.each([true, false])("adopts description editability only after loading from disk (editable: %s)", (descriptionEditable) => {
-  const previous = { ...original, description: "Original description", descriptionEditable: !descriptionEditable };
-  const onDisk = { ...previous, revision: "new", description: "Description on disk", descriptionEditable };
-  const target = { draft: previous, original: previous };
-  const snapshot = { commands: [onDisk], problems: [] };
-  const onClose = vi.fn();
-  const render = () => {
-    stateIndex = 0;
-    return elements(CommandEditor({ theme, snapshot, target, onClose }));
-  };
+it.each([true, false])(
+  "adopts description editability only after loading from disk (editable: %s)",
+  (descriptionEditable) => {
+    const previous = {
+      ...original,
+      description: "Original description",
+      descriptionEditable: !descriptionEditable,
+    };
+    const onDisk = {
+      ...previous,
+      revision: "new",
+      description: "Description on disk",
+      descriptionEditable,
+    };
+    const target = { draft: previous, original: previous };
+    const snapshot = { commands: [onDisk], problems: [] };
+    const onClose = vi.fn();
+    const render = () => {
+      stateIndex = 0;
+      return elements(CommandEditor({ theme, snapshot, target, onClose }));
+    };
 
-  const before = render();
-  expect(descriptionIn(before)).toMatchObject({ editable: previous.descriptionEditable, value: previous.description });
-  controlIn(before, "Load the version on disk").onPress!();
+    const before = render();
+    expect(descriptionIn(before)).toMatchObject({
+      editable: previous.descriptionEditable,
+      value: previous.description,
+    });
+    controlIn(before, "Load the version on disk").onPress!();
 
-  const after = render();
-  expect(descriptionIn(after)).toMatchObject({ editable: descriptionEditable, value: onDisk.description });
-  expect(textIn(after)).not.toContain("changed on disk");
-});
+    const after = render();
+    expect(descriptionIn(after)).toMatchObject({
+      editable: descriptionEditable,
+      value: onDisk.description,
+    });
+    expect(textIn(after)).not.toContain("changed on disk");
+  },
+);
 
 it.each([
   { name: "", description: "", template: "" },
@@ -280,7 +363,9 @@ it.each([
 ])("allows description editing on a new draft ($name)", (draft) => {
   const render = () => {
     stateIndex = 0;
-    const nodes = elements(CommandEditor({ theme, snapshot: null, target: { draft }, onClose: vi.fn() }));
+    const nodes = elements(
+      CommandEditor({ theme, snapshot: null, target: { draft }, onClose: vi.fn() }),
+    );
     return controlIn(nodes, "Command description");
   };
   expect(render()).toMatchObject({ editable: true, value: draft.description });
@@ -298,14 +383,27 @@ it("reports an unreadable file on disk instead of deleted, then falls back if re
 
   const broken = render({
     commands: [],
-    problems: [{ fileName: original.fileName, revision: "broken", name: original.name, error: "empty template" }],
+    problems: [
+      {
+        fileName: original.fileName,
+        revision: "broken",
+        name: original.name,
+        error: "empty template",
+      },
+    ],
   });
-  expect(textIn(broken)).toContain("This command can't be loaded from disk (empty template). Saving will be refused.");
+  expect(textIn(broken)).toContain(
+    "This command can't be loaded from disk (empty template). Saving will be refused.",
+  );
   expect(textIn(broken)).not.toContain("deleted on disk");
-  expect(broken.some(({ props }) => props.accessibilityLabel === "Load the version on disk")).toBe(false);
+  expect(broken.some(({ props }) => props.accessibilityLabel === "Load the version on disk")).toBe(
+    false,
+  );
 
   const deleted = render({ commands: [], problems: [] });
   expect(textIn(deleted)).toContain("This command was deleted on disk.");
   expect(textIn(deleted)).not.toContain("can't be loaded from disk");
-  expect(deleted.some(({ props }) => props.accessibilityLabel === "Load the version on disk")).toBe(false);
+  expect(deleted.some(({ props }) => props.accessibilityLabel === "Load the version on disk")).toBe(
+    false,
+  );
 });

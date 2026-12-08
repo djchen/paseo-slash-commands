@@ -10,10 +10,20 @@ export function cmd(name: string, template = "Do it", description = ""): Command
 
 /** A runnable command at revision "1" with template "Prompt", as the picker suites use. */
 export function pickerCmd(name: string, description = ""): Command {
-  return { name, description, fileName: `${name}.md`, revision: "1", template: "Prompt", warnings: [] };
+  return {
+    name,
+    description,
+    fileName: `${name}.md`,
+    revision: "1",
+    template: "Prompt",
+    warnings: [],
+  };
 }
 
 /** The props of the first element with the given accessibility label. */
-export function controlIn<P extends { accessibilityLabel?: string }>(nodes: ReactElement<P>[], label: string): P {
+export function controlIn<P extends { accessibilityLabel?: string }>(
+  nodes: ReactElement<P>[],
+  label: string,
+): P {
   return nodes.find(({ props }) => props.accessibilityLabel === label)!.props;
 }

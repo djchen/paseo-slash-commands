@@ -16,7 +16,13 @@ const base = StyleSheet.create({
     borderRadius: 6,
   },
   row: { flexDirection: "row", flexWrap: "wrap", gap: 8, alignItems: "center" },
-  input: { borderWidth: 1, borderRadius: 6, paddingHorizontal: 10, paddingVertical: 8, fontSize: 14 },
+  input: {
+    borderWidth: 1,
+    borderRadius: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    fontSize: 14,
+  },
   compactItem: { paddingVertical: 2, paddingHorizontal: 4 },
   compactRow: { flexDirection: "row", alignItems: "center" },
   compactEdit: {
@@ -78,7 +84,11 @@ export function Button({
 }) {
   const { colors } = theme;
   const background = primary ? colors.accent : danger ? colors.statusDanger : "transparent";
-  const foreground = primary ? colors.accentForeground : danger ? colors.surface0 : colors.foreground;
+  const foreground = primary
+    ? colors.accentForeground
+    : danger
+      ? colors.surface0
+      : colors.foreground;
   return (
     <Pressable
       accessibilityRole="button"
@@ -103,10 +113,15 @@ export function Button({
 /** Sets the native HTML `title` attribute on web hosts where React Native Web strips unknown props. */
 function useWebTitleRef(title: string) {
   // Stable per title, so re-renders (e.g. on hover) don't detach and re-attach the ref.
-  return useCallback((node: View | null) => {
-    const element = node as unknown as { setAttribute?(name: string, value: string): void } | null;
-    element?.setAttribute?.("title", title);
-  }, [title]);
+  return useCallback(
+    (node: View | null) => {
+      const element = node as unknown as {
+        setAttribute?(name: string, value: string): void;
+      } | null;
+      element?.setAttribute?.("title", title);
+    },
+    [title],
+  );
 }
 
 /**
@@ -199,7 +214,9 @@ export function IconButton({
         <Icon
           name={name}
           size={16}
-          color={active ? (danger ? colors.statusDanger : colors.foreground) : colors.foregroundMuted}
+          color={
+            active ? (danger ? colors.statusDanger : colors.foreground) : colors.foregroundMuted
+          }
         />
       )}
     </HoverPressable>
@@ -210,7 +227,15 @@ export function Row({ children }: { children: ReactNode }) {
   return <View style={base.row}>{children}</View>;
 }
 
-export function Notes({ theme, errors = [], warnings = [] }: { theme: Theme; errors?: string[]; warnings?: string[] }) {
+export function Notes({
+  theme,
+  errors = [],
+  warnings = [],
+}: {
+  theme: Theme;
+  errors?: string[];
+  warnings?: string[];
+}) {
   const styles = useStyles(theme);
   if (errors.length === 0 && warnings.length === 0) return null;
   return (

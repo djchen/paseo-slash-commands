@@ -1,7 +1,12 @@
 import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { displayDescription, getCommand } from "../shared/commands";
 import { expand } from "../shared/template";
-import { lastGoodSnapshot, requireCommand, runnableCommands, type CommandStore } from "./command-store";
+import {
+  lastGoodSnapshot,
+  requireCommand,
+  runnableCommands,
+  type CommandStore,
+} from "./command-store";
 
 interface Registration {
   description: string;
@@ -9,7 +14,10 @@ interface Registration {
 }
 
 /** Keeps agent command names registered while stale so a known command still reaches onSubmit. */
-export function createRegistrar(client: Pick<PluginClientContext, "addSlashCommand">, store: CommandStore) {
+export function createRegistrar(
+  client: Pick<PluginClientContext, "addSlashCommand">,
+  store: CommandStore,
+) {
   const registered = new Map<string, Registration>();
   const submitTails = new Map<string, Promise<void>>();
   let disposed = false;
@@ -39,13 +47,18 @@ export function createRegistrar(client: Pick<PluginClientContext, "addSlashComma
           const { command } = await rpc(getCommand, { name });
           if (disposed) throw new Error(`/${name} was removed`);
           requireCommand(store, name);
-          if (!command) throw new Error(`/${name} was removed or can't be read. See Slash Commands in Settings.`);
+          if (!command)
+            throw new Error(
+              `/${name} was removed or can't be read. See Slash Commands in Settings.`,
+            );
           const text = expand(name, command.template, args);
           await paseo.agents.ref(agentId).send(text, { activeTurnBehavior: "steer" });
         });
-        const tail = run.catch(() => {}).finally(() => {
-          if (submitTails.get(agentId) === tail) submitTails.delete(agentId);
-        });
+        const tail = run
+          .catch(() => {})
+          .finally(() => {
+            if (submitTails.get(agentId) === tail) submitTails.delete(agentId);
+          });
         submitTails.set(agentId, tail);
         return run;
       },
@@ -56,7 +69,9 @@ export function createRegistrar(client: Pick<PluginClientContext, "addSlashComma
   function sync() {
     const snapshot = lastGoodSnapshot(store.getState());
     const commands = snapshot ? runnableCommands(snapshot) : [];
-    const next = new Map(commands.map(({ name, description }) => [name, displayDescription(name, description)]));
+    const next = new Map(
+      commands.map(({ name, description }) => [name, displayDescription(name, description)]),
+    );
     for (const name of [...registered.keys()]) {
       if (!next.has(name)) unregister(name);
     }

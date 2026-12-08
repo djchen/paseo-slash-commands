@@ -1,8 +1,13 @@
 {
   "name": "paseo-slash-commands",
-  "private": true,
   "version": "0.0.1",
-  "type": "module",
+  "private": true,
+  "description": "Paseo plugin: save your go-to prompts as /commands and run them in any agent, on any provider",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/djchen/paseo-slash-commands.git"
+  },
   "files": [
     "paseo-plugin.json",
     "docs/images/icon.png",
@@ -15,8 +20,11 @@
     "server/",
     "shared/"
   ],
+  "type": "module",
   "scripts": {
     "typecheck": "tsc --noEmit && tsc --noEmit -p scripts",
+    "format": "oxfmt .",
+    "format:check": "oxfmt --check .",
     "test": "vitest run",
     "test:e2e": "node scripts/e2e.ts",
     "test:e2e:ui": "node scripts/e2e.ts --ui",
@@ -27,16 +35,17 @@
     "@playwright/test": "^1.65.2",
     "@types/node": "^22.0.0",
     "@types/react": "~19.2.0",
+    "oxfmt": "0.46.0",
     "react": "19.2.3",
     "react-native": "0.86.3",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2",
     "zod": "4.4.3"
   },
-  "description": "Paseo plugin: save your go-to prompts as /commands and run them in any agent, on any provider",
-  "license": "Apache-2.0",
-  "repository": {
-    "type": "git",
-    "url": "https://github.com/djchen/paseo-slash-commands.git"
+  "overrides": {
+    "i18next": {
+      "typescript": "$typescript"
+    },
+    "tinypool": "2.1.2"
   }
 }

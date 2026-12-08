@@ -1,8 +1,19 @@
 import { useRpc } from "@getpaseo/plugin/client";
-import { SettingsCard, SettingsRow, SettingsSection, TextInput, useToast } from "@getpaseo/plugin/client/ui";
+import {
+  SettingsCard,
+  SettingsRow,
+  SettingsSection,
+  TextInput,
+  useToast,
+} from "@getpaseo/plugin/client/ui";
 import { useCallback, useRef, useState } from "react";
 import { Text, View } from "react-native";
-import { displayDescription, saveCommand, type Command, type Snapshot } from "../../shared/commands";
+import {
+  displayDescription,
+  saveCommand,
+  type Command,
+  type Snapshot,
+} from "../../shared/commands";
 import { usesShellBlocks } from "../../shared/template";
 import { errorText, nameError, normalizeNameInput } from "./names";
 import { Button, Notes, Row, useStyles, type Theme } from "./ui";
@@ -21,7 +32,8 @@ export interface EditorTarget {
 
 const HINTS = [
   "$ARGUMENTS is replaced with what you type after the command.",
-  "Without $ARGUMENTS, what you type is appended after a blank line.",
+  "$1, $2, … are replaced with single words or quoted phrases; the highest one takes the rest.",
+  "Without $ARGUMENTS or $1, $2, …, what you type is appended after a blank line.",
   "Shell blocks (!`cmd`) aren't run, and a command that has one refuses to run.",
   "@file is sent as plain text.",
 ];
@@ -58,7 +70,8 @@ export function CommandEditor({
     original && !onDisk
       ? snapshot?.problems.find((problem) => problem.fileName === original.fileName)
       : undefined;
-  const changedOnDisk = snapshot !== null && !!original && (!onDisk || onDisk.revision !== original.revision);
+  const changedOnDisk =
+    snapshot !== null && !!original && (!onDisk || onDisk.revision !== original.revision);
 
   const descriptionEditable = original?.descriptionEditable !== false;
   const nameProblem = nameError(draft.name, snapshot, original?.name);
@@ -150,7 +163,11 @@ export function CommandEditor({
             // Empty falls back to the saved name, styled like the list row and the editable input's placeholder.
             <Text
               selectable
-              style={[styles.input, { minWidth: 220 }, draft.description.trim() ? null : styles.placeholder]}
+              style={[
+                styles.input,
+                { minWidth: 220 },
+                draft.description.trim() ? null : styles.placeholder,
+              ]}
             >
               {displayDescription(original?.name || draft.name, draft.description)}
             </Text>
@@ -172,7 +189,11 @@ export function CommandEditor({
           value={draft.template}
           onChangeText={(template) => update({ template })}
         />
-        <Notes theme={theme} errors={templateProblem ? [templateProblem] : []} warnings={templateWarnings} />
+        <Notes
+          theme={theme}
+          errors={templateProblem ? [templateProblem] : []}
+          warnings={templateWarnings}
+        />
         {HINTS.map((hint) => (
           <Text key={hint} style={styles.muted}>
             {hint}
@@ -190,14 +211,25 @@ export function CommandEditor({
           </Text>
           {onDisk ? (
             <Row>
-              <Button theme={theme} label="Load the version on disk" disabled={saving} onPress={reload} />
+              <Button
+                theme={theme}
+                label="Load the version on disk"
+                disabled={saving}
+                onPress={reload}
+              />
             </Row>
           ) : null}
         </View>
       ) : null}
       {error ? <Text style={styles.danger}>{error}</Text> : null}
       <Row>
-        <Button theme={theme} primary label={saving ? "Saving…" : "Save"} disabled={!canSave} onPress={submit} />
+        <Button
+          theme={theme}
+          primary
+          label={saving ? "Saving…" : "Save"}
+          disabled={!canSave}
+          onPress={submit}
+        />
         <Button
           theme={theme}
           label="Cancel"

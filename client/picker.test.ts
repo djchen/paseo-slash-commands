@@ -1,8 +1,17 @@
 import { expect, test } from "vitest";
 import type { Command } from "../shared/commands";
 import {
-  disarmHighlight, emptyCommandsMessage, filterCommands, firstHighlight, moveHighlight, parsedMatches, parsePickerQuery,
-  pickerAnnouncement, reconcileHighlight, stepHighlight, type PickerQuery,
+  disarmHighlight,
+  emptyCommandsMessage,
+  filterCommands,
+  firstHighlight,
+  moveHighlight,
+  parsedMatches,
+  parsePickerQuery,
+  pickerAnnouncement,
+  reconcileHighlight,
+  stepHighlight,
+  type PickerQuery,
 } from "./picker";
 import { pickerCmd } from "../test/fixtures";
 
@@ -49,7 +58,11 @@ test("starts from either end when nothing is highlighted", () => {
 });
 
 test("tracks the highlight by name and clears it, remembering the name, when it leaves the matches", () => {
-  const [audit, review, scan] = [pickerCmd("audit"), pickerCmd("review", "Find bugs"), pickerCmd("scan")];
+  const [audit, review, scan] = [
+    pickerCmd("audit"),
+    pickerCmd("review", "Find bugs"),
+    pickerCmd("scan"),
+  ];
   const first = firstHighlight([review, scan]);
   expect(first).toEqual({ name: "review", lost: null });
   expect(firstHighlight([])).toEqual({ name: null, lost: null });
@@ -77,8 +90,14 @@ test("highlights the first result once a query that matched nothing gains matche
 
 test("disarms the highlight without letting it come back by itself", () => {
   const [audit, review] = [pickerCmd("audit"), pickerCmd("review")];
-  expect(disarmHighlight([review], { name: "review", lost: null })).toEqual({ name: null, lost: "review" });
-  expect(disarmHighlight([review], { name: null, lost: "scan" })).toEqual({ name: null, lost: "scan" });
+  expect(disarmHighlight([review], { name: "review", lost: null })).toEqual({
+    name: null,
+    lost: "review",
+  });
+  expect(disarmHighlight([review], { name: null, lost: "scan" })).toEqual({
+    name: null,
+    lost: "scan",
+  });
   // Nothing was highlighted: remember a current command so reconcileHighlight doesn't re-arm Enter.
   const disarmed = disarmHighlight([review, audit], firstHighlight([]));
   expect(disarmed).toEqual({ name: null, lost: "review" });
@@ -87,43 +106,53 @@ test("disarms the highlight without letting it come back by itself", () => {
 });
 
 function search(commands: readonly Command[], query: string): PickerQuery {
-  return { mode: "search", matches: filterCommands(commands, query), hasWhitespace: /\s/.test(query.trim()) };
+  return {
+    mode: "search",
+    matches: filterCommands(commands, query),
+    hasWhitespace: /\s/.test(query.trim()),
+  };
 }
 
 test("announces the highlighted command, its position, or why nothing is highlighted", () => {
   const [audit, review] = [pickerCmd("audit"), pickerCmd("review", "Find  bugs")];
   const all = [audit, review];
-  expect(pickerAnnouncement(search(all, ""), { name: "review", lost: null }, all)).toBe("/review, Find bugs, 2 of 2");
-  expect(pickerAnnouncement(search(all, ""), { name: "audit", lost: null }, all)).toBe("/audit, 1 of 2");
+  expect(pickerAnnouncement(search(all, ""), { name: "review", lost: null }, all)).toBe(
+    "/review, Find bugs, 2 of 2",
+  );
+  expect(pickerAnnouncement(search(all, ""), { name: "audit", lost: null }, all)).toBe(
+    "/audit, 1 of 2",
+  );
   expect(pickerAnnouncement(search([audit], ""), { name: null, lost: "review" }, [audit])).toBe(
     "/review is no longer available. 1 command. Use the arrow keys to choose one.",
   );
   expect(pickerAnnouncement(search([], ""), { name: null, lost: "review" }, [])).toBe(
     "/review is no longer available. No matching commands",
   );
-  expect(pickerAnnouncement(search([], ""), { name: null, lost: null }, [])).toBe("No matching commands");
+  expect(pickerAnnouncement(search([], ""), { name: null, lost: null }, [])).toBe(
+    "No matching commands",
+  );
   // Without arrow keys (iOS and Android), don't tell people to use them.
-  expect(pickerAnnouncement(search(all, ""), { name: null, lost: "scan" }, all, { arrowKeys: false })).toBe(
-    "/scan is no longer available. 2 commands. Tap one to choose it.",
-  );
-  expect(pickerAnnouncement(search(all, ""), { name: "audit", lost: null }, all, { arrowKeys: false })).toBe(
-    "/audit, 1 of 2",
-  );
+  expect(
+    pickerAnnouncement(search(all, ""), { name: null, lost: "scan" }, all, { arrowKeys: false }),
+  ).toBe("/scan is no longer available. 2 commands. Tap one to choose it.");
+  expect(
+    pickerAnnouncement(search(all, ""), { name: "audit", lost: null }, all, { arrowKeys: false }),
+  ).toBe("/audit, 1 of 2");
 });
 
 test("reports a lost highlight as unavailable only when its command is really gone", () => {
   const [audit, review] = [pickerCmd("audit"), pickerCmd("review")];
   // `/review` still exists but no longer matches (say, a conflicting command was added).
-  expect(pickerAnnouncement(search([audit], ""), { name: null, lost: "review" }, [audit, review])).toBe(
-    "1 command. Use the arrow keys to choose one.",
-  );
+  expect(
+    pickerAnnouncement(search([audit], ""), { name: null, lost: "review" }, [audit, review]),
+  ).toBe("1 command. Use the arrow keys to choose one.");
 });
 
 test("suggests /name when a query with a space matches nothing, unless a command was just removed", () => {
   const review = pickerCmd("review");
-  expect(pickerAnnouncement(search([review], "no such"), { name: null, lost: null }, [review])).toBe(
-    "No matching commands. To add arguments, type /name first.",
-  );
+  expect(
+    pickerAnnouncement(search([review], "no such"), { name: null, lost: null }, [review]),
+  ).toBe("No matching commands. To add arguments, type /name first.");
   expect(pickerAnnouncement(search([review], "nosuch"), { name: null, lost: null }, [review])).toBe(
     "No matching commands",
   );
@@ -139,30 +168,41 @@ test("announces arguments mode without the arguments, so typing doesn't re-annou
   const highlight = { name: "review", lost: null };
   const first = pickerAnnouncement(parsePickerQuery(all, "/review a"), highlight, all);
   expect(first).toBe("/review selected. Type arguments, then press Enter.");
-  expect(pickerAnnouncement(parsePickerQuery(all, "/review a longer text"), highlight, all)).toBe(first);
-  expect(pickerAnnouncement(parsePickerQuery(all, "/review "), highlight, all, { arrowKeys: false })).toBe(
-    "/review selected. Type arguments, then tap /review.",
-  );
-  expect(pickerAnnouncement(parsePickerQuery(all, "/review x"), highlight, all, { hasMessage: true })).toBe(
-    "/review selected. Type arguments, then press Enter. Your message will be replaced.",
+  expect(pickerAnnouncement(parsePickerQuery(all, "/review a longer text"), highlight, all)).toBe(
+    first,
   );
   expect(
-    pickerAnnouncement(parsePickerQuery(all, "/review x"), highlight, all, { arrowKeys: false, hasMessage: true }),
+    pickerAnnouncement(parsePickerQuery(all, "/review "), highlight, all, { arrowKeys: false }),
+  ).toBe("/review selected. Type arguments, then tap /review.");
+  expect(
+    pickerAnnouncement(parsePickerQuery(all, "/review x"), highlight, all, { hasMessage: true }),
+  ).toBe("/review selected. Type arguments, then press Enter. Your message will be replaced.");
+  expect(
+    pickerAnnouncement(parsePickerQuery(all, "/review x"), highlight, all, {
+      arrowKeys: false,
+      hasMessage: true,
+    }),
   ).toBe("/review selected. Type arguments, then tap /review. Your message will be replaced.");
   // Without a highlight, arguments mode falls back to the search messages.
-  expect(pickerAnnouncement(parsePickerQuery(all, "/review x"), { name: null, lost: "gone" }, all)).toBe(
-    "/gone is no longer available. 1 command. Use the arrow keys to choose one.",
-  );
+  expect(
+    pickerAnnouncement(parsePickerQuery(all, "/review x"), { name: null, lost: "gone" }, all),
+  ).toBe("/gone is no longer available. 1 command. Use the arrow keys to choose one.");
 });
 
 test("parses `/name arguments`, and a bare name only when no other name contains it", () => {
   const [commit, review, ponytail, summarize] = [
-    pickerCmd("commit"), pickerCmd("review"), pickerCmd("ponytail-review"), pickerCmd("summarize"),
+    pickerCmd("commit"),
+    pickerCmd("review"),
+    pickerCmd("ponytail-review"),
+    pickerCmd("summarize"),
   ];
   const all = [commit, review, ponytail, summarize];
   const args = (query: string) => parsePickerQuery(all, query);
   const cases: Array<[string, PickerQuery]> = [
-    ["/ponytail-review uncommitted changes", { mode: "args", command: ponytail, args: "uncommitted changes" }],
+    [
+      "/ponytail-review uncommitted changes",
+      { mode: "args", command: ponytail, args: "uncommitted changes" },
+    ],
     ["ponytail-review x", { mode: "args", command: ponytail, args: "x" }],
     ["/review bugs", { mode: "args", command: review, args: "bugs" }],
     ["review bugs", { mode: "search", matches: [], hasWhitespace: true }],
@@ -176,15 +216,21 @@ test("parses `/name arguments`, and a bare name only when no other name contains
     ["  /commit fix", { mode: "args", command: commit, args: "fix" }],
     ["/commit\tfix", { mode: "args", command: commit, args: "fix" }],
     ["/commit\nfix\n", { mode: "args", command: commit, args: "fix" }],
-    ["summarize   the  Last\nCommit ", { mode: "args", command: summarize, args: "the  Last\nCommit" }],
+    [
+      "summarize   the  Last\nCommit ",
+      { mode: "args", command: summarize, args: "the  Last\nCommit" },
+    ],
     ["", { mode: "search", matches: all, hasWhitespace: false }],
   ];
-  for (const [query, expected] of cases) expect(args(query), JSON.stringify(query)).toEqual(expected);
+  for (const [query, expected] of cases)
+    expect(args(query), JSON.stringify(query)).toEqual(expected);
   expect(parsedMatches(args("/review x"))).toEqual([review]);
   expect(parsedMatches(args("revi"))).toEqual([review, ponytail]);
 });
 
 test("explains an empty list, suggesting /name when the query has a space", () => {
   expect(emptyCommandsMessage(false)).toBe("No matching commands");
-  expect(emptyCommandsMessage(true)).toBe("No matching commands. To add arguments, type /name first.");
+  expect(emptyCommandsMessage(true)).toBe(
+    "No matching commands. To add arguments, type /name first.",
+  );
 });

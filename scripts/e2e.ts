@@ -34,7 +34,11 @@ const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 
 function spawnPlaywright(args: string[], env: NodeJS.ProcessEnv): ChildProcess {
   // process.execPath, not the bin shebang, so Playwright runs on this Node.
-  return spawn(process.execPath, [PLAYWRIGHT_CLI, "test", ...args], { cwd: REPO_ROOT, stdio: "inherit", env });
+  return spawn(process.execPath, [PLAYWRIGHT_CLI, "test", ...args], {
+    cwd: REPO_ROOT,
+    stdio: "inherit",
+    env,
+  });
 }
 
 function waitForExit(child: ChildProcess): Promise<[number | null, NodeJS.Signals | null]> {
@@ -48,7 +52,8 @@ function exitCodeOf(code: number | null, signal: NodeJS.Signals | null): number 
 }
 
 async function main(): Promise<number> {
-  if (process.platform === "win32") throw new Error("npm run test:e2e supports Linux and macOS only.");
+  if (process.platform === "win32")
+    throw new Error("npm run test:e2e supports Linux and macOS only.");
   const args = process.argv.slice(2);
 
   if (args.some((arg) => PASSTHROUGH.has(arg))) {
@@ -64,7 +69,8 @@ async function main(): Promise<number> {
   let signalled: NodeJS.Signals | null = null;
   let stopping = false;
 
-  const isChildRunning = () => child !== null && child.exitCode === null && child.signalCode === null;
+  const isChildRunning = () =>
+    child !== null && child.exitCode === null && child.signalCode === null;
   const killChild = (signal: NodeJS.Signals) => {
     if (!isChildRunning()) return;
     try {
@@ -123,24 +129,33 @@ async function main(): Promise<number> {
 
     const mock = await waitFor(
       async () => {
-        const providers = await daemon!.paseoJson<Array<{ provider?: string; status?: string }>>(["provider", "ls"]);
+        const providers = await daemon!.paseoJson<Array<{ provider?: string; status?: string }>>([
+          "provider",
+          "ls",
+        ]);
         return providers.find((p) => p.provider === "mock" && p.status === "available");
       },
       { timeoutMs: 30_000, intervalMs: 500, signal: controller.signal },
     );
     if (signalled) throw new AbortedError();
-    if (!mock) throw new Error("mock provider unavailable; check PASEO_NODE_ENV=development reached the daemon");
+    if (!mock)
+      throw new Error(
+        "mock provider unavailable; check PASEO_NODE_ENV=development reached the daemon",
+      );
 
     const state: DaemonState = { ...daemon.state, workspaceId };
     console.log(`Daemon ready at ${state.baseUrl}; running Playwright`);
     if (args.includes("--ui")) {
-      console.log("Note: UI mode uses the plugin packed at startup; restart npm run test:e2e:ui after editing plugin code.");
+      console.log(
+        "Note: UI mode uses the plugin packed at startup; restart npm run test:e2e:ui after editing plugin code.",
+      );
     }
     child = spawnPlaywright(args, { ...process.env, PASEO_E2E_STATE: JSON.stringify(state) });
     const [code, signal] = await waitForExit(child);
     exitCode = exitCodeOf(code, signal);
   } catch (error) {
-    if (!(error instanceof AbortedError) || !signalled) console.error(`\nE2E setup failed: ${errorMessage(error)}`);
+    if (!(error instanceof AbortedError) || !signalled)
+      console.error(`\nE2E setup failed: ${errorMessage(error)}`);
     exitCode = 1;
   } finally {
     if (killTimer) clearTimeout(killTimer);
@@ -152,7 +167,8 @@ async function main(): Promise<number> {
       if (!(await daemon.stop({ keep })) && exitCode === 0) exitCode = 1;
     }
     await releaseLock();
-    if (signalled) exitCode = child ? exitCode || exitCodeOf(null, signalled) : exitCodeOf(null, signalled);
+    if (signalled)
+      exitCode = child ? exitCode || exitCodeOf(null, signalled) : exitCodeOf(null, signalled);
   }
   return exitCode;
 }

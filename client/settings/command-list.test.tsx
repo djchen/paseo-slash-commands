@@ -8,7 +8,14 @@ import type { Theme } from "./ui";
 import { cmd, controlIn } from "../../test/fixtures";
 
 const { usePaseo, remove, addExampleCommands, toast, modal } = vi.hoisted(() => ({
-  modal: { lastProps: null as { title?: string; open?: boolean; onOpenChange?: (open: boolean) => void; children?: ReactNode } | null },
+  modal: {
+    lastProps: null as {
+      title?: string;
+      open?: boolean;
+      onOpenChange?: (open: boolean) => void;
+      children?: ReactNode;
+    } | null,
+  },
   usePaseo: vi.fn(),
   remove: vi.fn(),
   addExampleCommands: vi.fn(),
@@ -41,21 +48,30 @@ vi.mock("react", async (importOriginal) => ({
   useState: (initial: unknown) => {
     const index = stateIndex++;
     if (index === state.length) state.push(initial);
-    return [state[index], (next: unknown) => {
-      state[index] = typeof next === "function" ? next(state[index]) : next;
-    }];
+    return [
+      state[index],
+      (next: unknown) => {
+        state[index] = typeof next === "function" ? next(state[index]) : next;
+      },
+    ];
   },
   useSyncExternalStore: (_subscribe: unknown, getSnapshot: () => unknown) => getSnapshot(),
 }));
 vi.mock("@getpaseo/plugin/client", () => ({
   usePaseo,
-  useRpc: (contract: { name?: string }) => (contract?.name === "commands.delete" ? remove : addExampleCommands),
+  useRpc: (contract: { name?: string }) =>
+    contract?.name === "commands.delete" ? remove : addExampleCommands,
 }));
 vi.mock("@getpaseo/plugin/client/ui", () => ({
   Icon: "Icon",
   Loading: "Loading",
   Modal: Object.assign(
-    (props: { title?: string; open?: boolean; onOpenChange?: (open: boolean) => void; children?: ReactNode }) => {
+    (props: {
+      title?: string;
+      open?: boolean;
+      onOpenChange?: (open: boolean) => void;
+      children?: ReactNode;
+    }) => {
       modal.lastProps = props;
       return props.open ? createElement("Modal", props) : null;
     },
@@ -106,33 +122,43 @@ function renderChildren(children: UiProps["children"]) {
 
 function elements(node: ReactNode): ReactElement<UiProps>[] {
   if (!isValidElement<UiProps>(node)) return [];
-  if (typeof node.type === "function") return elements((node.type as (props: UiProps) => ReactNode)(node.props));
+  if (typeof node.type === "function")
+    return elements((node.type as (props: UiProps) => ReactNode)(node.props));
   return [node, ...Children.toArray(renderChildren(node.props.children)).flatMap(elements)];
 }
 
 function renderSettings(state: CommandStoreState, colors: Partial<Theme["colors"]> = {}) {
   stateIndex = 0;
   refIndex = 0;
-  return elements(SlashCommandsSettings({
-    theme: { colors } as Theme,
-    host: { id: "host", label: "Host" },
-    layout: { compact: false, platform: "web" },
-    store: {
-      getState: () => state,
-      listen: () => () => {},
-      dispose: () => {},
-    },
-  }));
+  return elements(
+    SlashCommandsSettings({
+      theme: { colors } as Theme,
+      host: { id: "host", label: "Host" },
+      layout: { compact: false, platform: "web" },
+      store: {
+        getState: () => state,
+        listen: () => () => {},
+        dispose: () => {},
+      },
+    }),
+  );
 }
 
 function textOf(nodes: ReactElement<UiProps>[]) {
-  return nodes.filter(({ type }) => type === "Text")
-    .map(({ props }) => Children.toArray(renderChildren(props.children)).filter((child) => !isValidElement(child)).join("")).join("\n");
+  return nodes
+    .filter(({ type }) => type === "Text")
+    .map(({ props }) =>
+      Children.toArray(renderChildren(props.children))
+        .filter((child) => !isValidElement(child))
+        .join(""),
+    )
+    .join("\n");
 }
 
 it("uses the full runnable catalog with the checked inventory even when filtered or stale", async () => {
   const providers = ["A", "B", "C", "D"].map((label) => ({ provider: label, label }));
-  const snapshot = vi.fn()
+  const snapshot = vi
+    .fn()
     .mockRejectedValueOnce(new Error("not ready"))
     .mockResolvedValueOnce({ entries: providers })
     .mockRejectedValueOnce(new Error("offline"))
@@ -233,17 +259,22 @@ it("uses the full runnable catalog with the checked inventory even when filtered
 
 it("replaces stale conflicts when a recheck returns a provider error", async () => {
   const providers = { entries: [{ provider: "a", label: "A" }] };
-  const snapshot = vi.fn()
+  const snapshot = vi
+    .fn()
     .mockResolvedValueOnce(providers)
     .mockRejectedValueOnce(new Error("offline"))
     .mockResolvedValueOnce(providers);
-  const commands = vi.fn()
+  const commands = vi
+    .fn()
     .mockResolvedValueOnce({ commands: [{ name: "/review" }] })
     .mockResolvedValueOnce({ commands: [], error: "agent unavailable" });
   usePaseo.mockReturnValue({
     providers: { snapshot },
     agents: {
-      list: async () => ({ entries: [{ agent: { id: "agent", provider: "a", status: "idle" } }], pageInfo: {} }),
+      list: async () => ({
+        entries: [{ agent: { id: "agent", provider: "a", status: "idle" } }],
+        pageInfo: {},
+      }),
       ref: () => ({ commands }),
     },
   });
@@ -273,10 +304,28 @@ it("keeps problem rows visible and offers Delete only when marked deletable", ()
   const snapshot = SnapshotSchema.parse({
     commands: [],
     problems: [
-      { name: ".notes", fileName: ".notes.md", revision: "r", error: "Name not usable", deletable: false },
+      {
+        name: ".notes",
+        fileName: ".notes.md",
+        revision: "r",
+        error: "Name not usable",
+        deletable: false,
+      },
       { name: "team", fileName: "team.md", revision: "r", error: "Is a folder", deletable: false },
-      { name: "linked", fileName: "linked.md", revision: "r", error: "Is a folder", deletable: true },
-      { name: "dangling", fileName: "dangling.md", revision: "r", error: "Target is missing", deletable: true },
+      {
+        name: "linked",
+        fileName: "linked.md",
+        revision: "r",
+        error: "Is a folder",
+        deletable: true,
+      },
+      {
+        name: "dangling",
+        fileName: "dangling.md",
+        revision: "r",
+        error: "Target is missing",
+        deletable: true,
+      },
       { name: "legacy", fileName: "legacy.md", revision: "r", error: "Template is empty" },
     ],
   });
@@ -288,7 +337,9 @@ it("keeps problem rows visible and offers Delete only when marked deletable", ()
       const nodes = render();
       expect(textOf(nodes)).toContain(problem.fileName);
       expect(textOf(nodes)).toContain(problem.error);
-      expect(nodes.some(({ props }) => props.accessibilityLabel === `Delete ${problem.fileName}`)).toBe(problem.deletable === true);
+      expect(
+        nodes.some(({ props }) => props.accessibilityLabel === `Delete ${problem.fileName}`),
+      ).toBe(problem.deletable === true);
     }
   }
 });
@@ -296,7 +347,14 @@ it("keeps problem rows visible and offers Delete only when marked deletable", ()
 it("matches problem filenames with runs of whitespace", () => {
   const snapshot = SnapshotSchema.parse({
     commands: [],
-    problems: [{ name: "team  review", fileName: "team  review.md", revision: "r", error: "Name not usable" }],
+    problems: [
+      {
+        name: "team  review",
+        fileName: "team  review.md",
+        revision: "r",
+        error: "Name not usable",
+      },
+    ],
   });
   const render = () => renderSettings({ status: "ready", snapshot });
   const search = controlIn(render(), "Search commands");
@@ -307,7 +365,11 @@ it("matches problem filenames with runs of whitespace", () => {
 });
 
 it("shows the scan error in settings", () => {
-  const nodes = renderSettings({ status: "unreadable", error: "ENOTDIR: not a directory", lastGood: null });
+  const nodes = renderSettings({
+    status: "unreadable",
+    error: "ENOTDIR: not a directory",
+    lastGood: null,
+  });
   expect(textOf(nodes)).toContain("Couldn't read the commands folder: ENOTDIR: not a directory");
   expect(textOf(nodes)).not.toContain("No commands yet.");
 });
@@ -315,32 +377,48 @@ it("shows the scan error in settings", () => {
 it.each([
   { status: "error", message: "Couldn't load commands: unavailable. Retrying…" },
   { status: "unreadable", message: "Couldn't read the commands folder: unavailable" },
-] as const)("shows the last successful list and disables row actions when $status", ({ status, message }) => {
-  const lastGood = {
-    commands: [cmd("review", "Run it")],
-    problems: [{ name: "broken", fileName: "broken.md", revision: "r", error: "Empty template", deletable: true }],
-  };
-  const stale = renderSettings({ status, error: "unavailable", lastGood });
-  expect(textOf(stale)).toContain(message);
-  expect(textOf(stale)).toContain("Showing the last successful scan.");
-  expect(textOf(stale)).toContain("/review");
-  expect(textOf(stale)).toContain("broken.md");
-  const labels = ["Edit /review", "Duplicate /review", "Delete /review", "Delete broken.md"];
-  const actions = (nodes: typeof stale) => labels.map((label) => {
-    const props = controlIn(nodes, label);
-    return { disabled: props.disabled, stateDisabled: props.accessibilityState?.disabled };
-  });
-  expect(actions(stale)).toEqual(labels.map(() => ({ disabled: true, stateDisabled: true })));
-  expect(actions(renderSettings({ status: "ready", snapshot: lastGood }))).toEqual(
-    labels.map(() => ({ disabled: false, stateDisabled: false })),
-  );
-});
+] as const)(
+  "shows the last successful list and disables row actions when $status",
+  ({ status, message }) => {
+    const lastGood = {
+      commands: [cmd("review", "Run it")],
+      problems: [
+        {
+          name: "broken",
+          fileName: "broken.md",
+          revision: "r",
+          error: "Empty template",
+          deletable: true,
+        },
+      ],
+    };
+    const stale = renderSettings({ status, error: "unavailable", lastGood });
+    expect(textOf(stale)).toContain(message);
+    expect(textOf(stale)).toContain("Showing the last successful scan.");
+    expect(textOf(stale)).toContain("/review");
+    expect(textOf(stale)).toContain("broken.md");
+    const labels = ["Edit /review", "Duplicate /review", "Delete /review", "Delete broken.md"];
+    const actions = (nodes: typeof stale) =>
+      labels.map((label) => {
+        const props = controlIn(nodes, label);
+        return { disabled: props.disabled, stateDisabled: props.accessibilityState?.disabled };
+      });
+    expect(actions(stale)).toEqual(labels.map(() => ({ disabled: true, stateDisabled: true })));
+    expect(actions(renderSettings({ status: "ready", snapshot: lastGood }))).toEqual(
+      labels.map(() => ({ disabled: false, stateDisabled: false })),
+    );
+  },
+);
 
 it("ignores duplicate delete clicks and modal dismissal while a delete is in flight", async () => {
   const snapshot = { commands: [cmd("review", "Run it")], problems: [] };
   const render = () => renderSettings({ status: "ready", snapshot });
   let resolveDelete!: () => void;
-  remove.mockReturnValueOnce(new Promise<void>((resolve) => { resolveDelete = resolve; }));
+  remove.mockReturnValueOnce(
+    new Promise<void>((resolve) => {
+      resolveDelete = resolve;
+    }),
+  );
 
   controlIn(render(), "Delete /review").onPress!();
   const openModal = render();
@@ -373,17 +451,28 @@ it("ignores duplicate delete clicks and modal dismissal while a delete is in fli
 
 it("ignores rapid duplicate clicks on Check conflicts and Add example commands", async () => {
   let resolveProviders!: (value: { entries: { provider: string; label: string }[] }) => void;
-  const snapshot = vi.fn(() => new Promise<{ entries: { provider: string; label: string }[] }>((resolve) => {
-    resolveProviders = resolve;
-  }));
+  const snapshot = vi.fn(
+    () =>
+      new Promise<{ entries: { provider: string; label: string }[] }>((resolve) => {
+        resolveProviders = resolve;
+      }),
+  );
   usePaseo.mockReturnValue({
     providers: { snapshot },
     agents: { list: async () => ({ entries: [], pageInfo: {} }), ref: vi.fn() },
   });
   let resolveExamples!: (value: { results: { name: string; status: "added" }[] }) => void;
-  addExampleCommands.mockReturnValueOnce(new Promise((resolve) => { resolveExamples = resolve; }));
+  addExampleCommands.mockReturnValueOnce(
+    new Promise((resolve) => {
+      resolveExamples = resolve;
+    }),
+  );
 
-  const render = () => renderSettings({ status: "ready", snapshot: { commands: [cmd("review", "Run it")], problems: [] } });
+  const render = () =>
+    renderSettings({
+      status: "ready",
+      snapshot: { commands: [cmd("review", "Run it")], problems: [] },
+    });
   const initial = render();
   const check = controlIn(initial, "Check conflicts").onPress!;
   const add = controlIn(initial, "Add example commands").onPress!;
@@ -406,7 +495,9 @@ it("ignores rapid duplicate clicks on Check conflicts and Add example commands",
   const done = render();
   expect(controlIn(done, "Check conflicts").disabled).toBe(false);
   expect(controlIn(done, "Add example commands").disabled).toBe(false);
-  expect(toast.show).toHaveBeenCalledExactlyOnceWith("Added /ponytail-review", { variant: "success" });
+  expect(toast.show).toHaveBeenCalledExactlyOnceWith("Added /ponytail-review", {
+    variant: "success",
+  });
   expect(textOf(done)).not.toContain("/ponytail-review");
 });
 
@@ -458,7 +549,8 @@ it.each([
   "notifies Add example commands results when $label",
   async ({ results, show }) => {
     addExampleCommands.mockResolvedValueOnce({ results });
-    const render = () => renderSettings({ status: "ready", snapshot: { commands: [], problems: [] } });
+    const render = () =>
+      renderSettings({ status: "ready", snapshot: { commands: [], problems: [] } });
     await controlIn(render(), "Add example commands").onPress!();
 
     if (show) expect(toast.show).toHaveBeenCalledExactlyOnceWith(...show);
@@ -468,14 +560,18 @@ it.each([
     expect(rendered).not.toContain("already present");
     const failures = results
       .filter((result) => result.status === "failed")
-      .map((result) => `Couldn't add /${result.name}: ${("error" in result && result.error) || "unknown error"}`);
+      .map(
+        (result) =>
+          `Couldn't add /${result.name}: ${("error" in result && result.error) || "unknown error"}`,
+      );
     for (const failure of failures) expect(rendered).toContain(failure);
     if (failures.length === 0) expect(rendered).not.toContain("Couldn't add");
   },
 );
 
 it("keeps example failures inline until a later attempt returns results", async () => {
-  const render = () => renderSettings({ status: "ready", snapshot: { commands: [], problems: [] } });
+  const render = () =>
+    renderSettings({ status: "ready", snapshot: { commands: [], problems: [] } });
   addExampleCommands.mockResolvedValueOnce({
     results: [
       { name: "ponytail-review", status: "added" },
@@ -511,7 +607,9 @@ it("renders only the Commands section, after the catalog loads", () => {
   expect(loadingNodes.some(({ type }) => type === "SettingsSection")).toBe(false);
 
   const readyNodes = renderSettings({ status: "ready", snapshot: { commands: [], problems: [] } });
-  const sections = readyNodes.filter(({ type }) => type === "SettingsSection").map(({ props }) => props.title);
+  const sections = readyNodes
+    .filter(({ type }) => type === "SettingsSection")
+    .map(({ props }) => props.title);
   expect(sections).toEqual(["Commands"]);
 });
 
@@ -564,7 +662,9 @@ it("renders compact row semantics, icons, clamped text, and unclamped diagnostic
     snapshot: { commands: [documented, plain], problems: [problem] },
   });
 
-  const editReview = nodes.find(({ props }) => props.accessibilityLabel === "Edit /review, Check diffs for bugs")!;
+  const editReview = nodes.find(
+    ({ props }) => props.accessibilityLabel === "Edit /review, Check diffs for bugs",
+  )!;
   expect(editReview.props.accessibilityRole).toBe("button");
   expect(editReview.props.accessibilityHint).toBeUndefined();
 
@@ -573,11 +673,16 @@ it("renders compact row semantics, icons, clamped text, and unclamped diagnostic
   expect(editDeploy.props.accessibilityHint).toBeUndefined();
 
   const textNodeFor = (expected: string) =>
-    nodes.find(({ type, props }) =>
-      type === "Text" && Children.toArray(renderChildren(props.children)).join("") === expected)!;
+    nodes.find(
+      ({ type, props }) =>
+        type === "Text" && Children.toArray(renderChildren(props.children)).join("") === expected,
+    )!;
 
   expect(textNodeFor("/review").props).toMatchObject({ numberOfLines: 1, ellipsizeMode: "tail" });
-  expect(textNodeFor("Check diffs for bugs").props).toMatchObject({ numberOfLines: 1, ellipsizeMode: "tail" });
+  expect(textNodeFor("Check diffs for bugs").props).toMatchObject({
+    numberOfLines: 1,
+    ellipsizeMode: "tail",
+  });
   expect(textNodeFor("/deploy").props).toMatchObject({ numberOfLines: 1, ellipsizeMode: "tail" });
   expect(textNodeFor("deploy").props).toMatchObject({ numberOfLines: 1, ellipsizeMode: "tail" });
 
@@ -614,13 +719,15 @@ it("renders compact row semantics, icons, clamped text, and unclamped diagnostic
 it("matches search terms beyond the first line of a multiline description", () => {
   const review: Command = {
     ...cmd("review", "Run it"),
-    description: "Short summary on line one\nDetailed checklist mentioning security-audit on line two",
+    description:
+      "Short summary on line one\nDetailed checklist mentioning security-audit on line two",
   };
   const deploy: Command = {
     ...cmd("deploy", "Run it"),
     description: "Ship the latest build",
   };
-  const render = () => renderSettings({ status: "ready", snapshot: { commands: [review, deploy], problems: [] } });
+  const render = () =>
+    renderSettings({ status: "ready", snapshot: { commands: [review, deploy], problems: [] } });
 
   controlIn(render(), "Search commands").onChangeText!("security-audit");
   const filtered = textOf(render());
@@ -631,7 +738,8 @@ it("matches search terms beyond the first line of a multiline description", () =
 it("matches search terms across line breaks and repeated spaces in descriptions", () => {
   const review: Command = { ...cmd("review", "Run it"), description: "Check diffs\n  for   bugs" };
   const deploy: Command = { ...cmd("deploy", "Run it"), description: "Ship the latest build" };
-  const render = () => renderSettings({ status: "ready", snapshot: { commands: [review, deploy], problems: [] } });
+  const render = () =>
+    renderSettings({ status: "ready", snapshot: { commands: [review, deploy], problems: [] } });
 
   controlIn(render(), "Search commands").onChangeText!("  Diffs FOR bugs ");
   const filtered = textOf(render());
@@ -645,7 +753,8 @@ it("caps the description in the Edit label like the one-line preview", () => {
     status: "ready",
     snapshot: { commands: [{ ...cmd("review", "Run it"), description: long }], problems: [] },
   });
-  const label = nodes.find(({ props }) => props.accessibilityLabel?.startsWith("Edit /review, "))!.props.accessibilityLabel!;
+  const label = nodes.find(({ props }) => props.accessibilityLabel?.startsWith("Edit /review, "))!
+    .props.accessibilityLabel!;
   const spoken = label.slice("Edit /review, ".length);
   expect(Array.from(spoken)).toHaveLength(80);
   expect(spoken).toMatch(/^word word .*…$/);
@@ -663,14 +772,17 @@ it("highlights row controls and icons on hover when enabled", () => {
   const snapshot = { commands: [cmd("review", "Run it")], problems: [] };
   const render = (ready = true) =>
     renderSettings(
-      ready ? { status: "ready", snapshot } : { status: "error", error: "offline", lastGood: snapshot },
+      ready
+        ? { status: "ready", snapshot }
+        : { status: "error", error: "offline", lastGood: snapshot },
       colors,
     );
   const visualOf = (nodes: ReturnType<typeof render>, label: string) => {
     const node = nodes.find(({ props }) => props.accessibilityLabel === label)!;
-    const style = typeof node.props.style === "function"
-      ? (node.props.style as (state: { pressed: boolean }) => unknown[])({ pressed: false })
-      : [];
+    const style =
+      typeof node.props.style === "function"
+        ? (node.props.style as (state: { pressed: boolean }) => unknown[])({ pressed: false })
+        : [];
     const icon = elements(node).find(({ type }) => type === "Icon")!;
     return {
       bg: (style.at(-1) as { backgroundColor?: string }).backgroundColor,
@@ -701,7 +813,11 @@ it("highlights row controls and icons on hover when enabled", () => {
 });
 
 it("explains that deleting a symlink removes only the link", () => {
-  const render = () => renderSettings({ status: "ready", snapshot: { commands: [cmd("review", "Run it")], problems: [] } });
+  const render = () =>
+    renderSettings({
+      status: "ready",
+      snapshot: { commands: [cmd("review", "Run it")], problems: [] },
+    });
   controlIn(render(), "Delete /review").onPress!();
   const modal = render().find(({ type }) => type === "Modal")!;
   expect(textOf(elements(modal))).toContain(
@@ -725,7 +841,9 @@ it("keeps the delete confirmation title and message populated while the modal cl
   expect(render().some(({ type }) => type === "Modal")).toBe(false);
   expect(modal.lastProps?.open).toBe(false);
   expect(modal.lastProps?.title).toBe("Delete /review?");
-  expect(textOf(elements(modal.lastProps?.children))).toContain("This deletes review.md from the commands folder.");
+  expect(textOf(elements(modal.lastProps?.children))).toContain(
+    "This deletes review.md from the commands folder.",
+  );
 
   remove.mockResolvedValueOnce({ ok: true });
   controlIn(render(), "Delete /review").onPress!();
@@ -733,5 +851,7 @@ it("keeps the delete confirmation title and message populated while the modal cl
   expect(render().some(({ type }) => type === "Modal")).toBe(false);
   expect(modal.lastProps?.open).toBe(false);
   expect(modal.lastProps?.title).toBe("Delete /review?");
-  expect(textOf(elements(modal.lastProps?.children))).toContain("This deletes review.md from the commands folder.");
+  expect(textOf(elements(modal.lastProps?.children))).toContain(
+    "This deletes review.md from the commands folder.",
+  );
 });

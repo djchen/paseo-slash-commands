@@ -1,5 +1,17 @@
-import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType } from "react";
-import { useActionHandler, useComposer, type PluginComposer, type PluginComposerItemProps } from "@getpaseo/plugin/client";
+import {
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ComponentType,
+} from "react";
+import {
+  useActionHandler,
+  useComposer,
+  type PluginComposer,
+  type PluginComposerItemProps,
+} from "@getpaseo/plugin/client";
 import { Action, useToast } from "@getpaseo/plugin/client/ui";
 import { expand } from "../shared/template";
 import { CommandPickerModal } from "./command-picker-modal";
@@ -47,7 +59,11 @@ export function createComposerItem(store: CommandStore): ComponentType<PluginCom
     const openPicker = () => {
       const current = active.current;
       if (current?.scope !== scope || !current.enabled) return false;
-      const entry: OpenedPicker = { scope: current.scope, composer: current.composer, settled: false };
+      const entry: OpenedPicker = {
+        scope: current.scope,
+        composer: current.composer,
+        settled: false,
+      };
       setOpened(entry);
       // Focus is in the picker from here on, so a composer change before this fires is the late
       // publication of text typed just before opening; adopt it as the composer that opened the picker.
@@ -55,7 +71,11 @@ export function createComposerItem(store: CommandStore): ComponentType<PluginCom
         setOpened((prev) => {
           if (prev !== entry) return prev;
           const latest = active.current;
-          return { ...entry, composer: latest?.scope === entry.scope ? latest.composer : entry.composer, settled: true };
+          return {
+            ...entry,
+            composer: latest?.scope === entry.scope ? latest.composer : entry.composer,
+            settled: true,
+          };
         }),
       );
       return true;
@@ -81,7 +101,10 @@ export function createComposerItem(store: CommandStore): ComponentType<PluginCom
       if (!current || current.scope !== scope) return;
       const target = current.composer;
       const command = requireCommand(store, name);
-      const text = args === undefined ? expandPrompt(command, target.prompt, onlyIfInvoked) : expand(command.name, command.template, args);
+      const text =
+        args === undefined
+          ? expandPrompt(command, target.prompt, onlyIfInvoked)
+          : expand(command.name, command.template, args);
       if (text === null) return;
       target.setPrompt(text);
       // The prompt is already replaced; a composer that can't take focus isn't an error.
@@ -127,16 +150,23 @@ export function createComposerItem(store: CommandStore): ComponentType<PluginCom
               if (!current || current.scope !== scope || opened.scope !== current.scope) return;
               if (opened.settled && !unchangedSince(opened.composer, current.composer)) {
                 // Keep the picker and its query open against the new composer, so picking again inserts.
-                toast.show("Nothing was inserted because the composer changed. Pick again to insert.", {
-                  variant: "warning",
-                });
+                toast.show(
+                  "Nothing was inserted because the composer changed. Pick again to insert.",
+                  {
+                    variant: "warning",
+                  },
+                );
                 setOpened((prev) =>
-                  prev === opened ? { scope: current.scope, composer: current.composer, settled: true } : prev,
+                  prev === opened
+                    ? { scope: current.scope, composer: current.composer, settled: true }
+                    : prev,
                 );
                 return;
               }
               close();
-              void apply(name, false, args).catch((error: unknown) => toast.error(errorText(error)));
+              void apply(name, false, args).catch((error: unknown) =>
+                toast.error(errorText(error)),
+              );
             }}
           />
         ) : null}
@@ -170,5 +200,7 @@ function afterTypingPublishes(callback: () => void): void {
  */
 function unchangedSince(opener: PluginComposer, current: PluginComposer): boolean {
   if (opener === current) return true;
-  return opener.context === "agent" && current.context === "agent" && opener.prompt === current.prompt;
+  return (
+    opener.context === "agent" && current.context === "agent" && opener.prompt === current.prompt
+  );
 }

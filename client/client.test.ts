@@ -57,13 +57,22 @@ function setupRegistrar() {
   const { calls, subscribe } = fakeSubscribe();
   const store = createCommandStore({ subscribe });
   const remove = createRegistrar(client, store);
-  return { client, calls, remove, store, publish: (...commands: Command[]) => calls[0]!.onEvent(snap(...commands)) };
+  return {
+    client,
+    calls,
+    remove,
+    store,
+    publish: (...commands: Command[]) => calls[0]!.onEvent(snap(...commands)),
+  };
 }
 
 function submit(
   contribution: { onSubmit(input: any): Promise<void> },
   args: string,
-  rpc = vi.fn<(contract: typeof getCommand, input: { name: string }) => Promise<{ command: Command | null }>>()
+  rpc = vi
+    .fn<
+      (contract: typeof getCommand, input: { name: string }) => Promise<{ command: Command | null }>
+    >()
     .mockResolvedValue({ command: null }),
   { agentId = "agent-1", send = vi.fn(async () => {}) } = {},
 ) {
@@ -83,7 +92,11 @@ describe("registrar", () => {
   it("registers agent commands with the name as fallback description", () => {
     const { client, publish } = setupRegistrar();
     publish(cmd("review"), cmd("fix", "x", "Fix it"));
-    expect(client.active.get("review")).toMatchObject({ description: "review", argumentHint: "", context: "agent" });
+    expect(client.active.get("review")).toMatchObject({
+      description: "review",
+      argumentHint: "",
+      context: "agent",
+    });
     expect(client.active.get("fix").description).toBe("Fix it");
   });
 
@@ -104,13 +117,26 @@ describe("registrar", () => {
     expect(send).toHaveBeenCalledWith("Review the diff", { activeTurnBehavior: "steer" });
   });
 
+  it("fills positional placeholders from quoted arguments", async () => {
+    const { client, publish } = setupRegistrar();
+    publish(cmd("p", "One $1 two $2"));
+    const rpc = vi.fn().mockResolvedValue({ command: cmd("p", "One $1 two $2") });
+    const { promise, send } = submit(client.active.get("p"), '"a b" c d', rpc);
+    await promise;
+    expect(send).toHaveBeenCalledWith("One a b two c d", { activeTurnBehavior: "steer" });
+  });
+
   it("updates a template in place and re-adds on a description change", async () => {
     const { client, publish } = setupRegistrar();
     publish(cmd("a", "One"));
     const contribution = client.active.get("a");
     publish(cmd("a", "Two"));
     expect(client.log).toEqual(["add a"]);
-    const { promise, send } = submit(contribution, "", vi.fn().mockResolvedValue({ command: cmd("a", "Two") }));
+    const { promise, send } = submit(
+      contribution,
+      "",
+      vi.fn().mockResolvedValue({ command: cmd("a", "Two") }),
+    );
     await promise;
     expect(send).toHaveBeenCalledWith("Two", expect.anything());
     publish(cmd("a", "Two", "New description"));
@@ -123,36 +149,45 @@ describe("registrar", () => {
     const stale = client.active.get("a");
     publish();
     expect(client.active.size).toBe(0);
-    await expect(stale.onSubmit({ args: "", agent: { id: "x" }, paseo: {} })).rejects.toThrow("/a was removed");
+    await expect(stale.onSubmit({ args: "", agent: { id: "x" }, paseo: {} })).rejects.toThrow(
+      "/a was removed",
+    );
   });
 
-  it.each(["close", "scan error"] as const)("blocks queued submits after a %s and uses the recovered template", async (failure) => {
-    vi.useFakeTimers();
-    const { client, calls, publish, store } = setupRegistrar();
-    publish(cmd("a", "Old: $ARGUMENTS"));
-    const contribution = client.active.get("a");
-    if (failure === "close") {
-      calls[0]!.onClosed({ error: new Error("offline") });
-      await vi.advanceTimersByTimeAsync(1000);
-      calls[1]!.acknowledge();
-    } else {
-      calls[0]!.onEvent({ ...snap(), error: "denied" });
-    }
+  it.each(["close", "scan error"] as const)(
+    "blocks queued submits after a %s and uses the recovered template",
+    async (failure) => {
+      vi.useFakeTimers();
+      const { client, calls, publish, store } = setupRegistrar();
+      publish(cmd("a", "Old: $ARGUMENTS"));
+      const contribution = client.active.get("a");
+      if (failure === "close") {
+        calls[0]!.onClosed({ error: new Error("offline") });
+        await vi.advanceTimersByTimeAsync(1000);
+        calls[1]!.acknowledge();
+      } else {
+        calls[0]!.onEvent({ ...snap(), error: "denied" });
+      }
 
-    expect(client.active.get("a")).toBe(contribution);
-    const blocked = submit(contribution, "the diff");
-    await expect(blocked.promise).rejects.toThrow("Slash commands are unavailable");
-    expect(blocked.rpc).not.toHaveBeenCalled();
-    expect(blocked.ref).not.toHaveBeenCalled();
-    expect(blocked.send).not.toHaveBeenCalled();
+      expect(client.active.get("a")).toBe(contribution);
+      const blocked = submit(contribution, "the diff");
+      await expect(blocked.promise).rejects.toThrow("Slash commands are unavailable");
+      expect(blocked.rpc).not.toHaveBeenCalled();
+      expect(blocked.ref).not.toHaveBeenCalled();
+      expect(blocked.send).not.toHaveBeenCalled();
 
-    calls.at(-1)!.onEvent(snap(cmd("a", "New: $ARGUMENTS")));
-    expect(client.log).toEqual(["add a"]);
-    const recovered = submit(contribution, "the diff", vi.fn().mockResolvedValue({ command: cmd("a", "New: $ARGUMENTS") }));
-    await recovered.promise;
-    expect(recovered.send).toHaveBeenCalledWith("New: the diff", { activeTurnBehavior: "steer" });
-    store.dispose();
-  });
+      calls.at(-1)!.onEvent(snap(cmd("a", "New: $ARGUMENTS")));
+      expect(client.log).toEqual(["add a"]);
+      const recovered = submit(
+        contribution,
+        "the diff",
+        vi.fn().mockResolvedValue({ command: cmd("a", "New: $ARGUMENTS") }),
+      );
+      await recovered.promise;
+      expect(recovered.send).toHaveBeenCalledWith("New: the diff", { activeTurnBehavior: "steer" });
+      store.dispose();
+    },
+  );
 
   it("refuses shell blocks without sending", async () => {
     const { client, publish } = setupRegistrar();
@@ -177,14 +212,29 @@ describe("registrar", () => {
     publish(cmd("review"), cmd("fix"));
     let finishLookup!: (value: { command: Command }) => void;
     let failSend!: (error: Error) => void;
-    const firstRpc = vi.fn(() => new Promise<{ command: Command }>((resolve) => { finishLookup = resolve; }));
-    const send = vi.fn(() => new Promise<void>((_resolve, reject) => { failSend = reject; }));
+    const firstRpc = vi.fn(
+      () =>
+        new Promise<{ command: Command }>((resolve) => {
+          finishLookup = resolve;
+        }),
+    );
+    const send = vi.fn(
+      () =>
+        new Promise<void>((_resolve, reject) => {
+          failSend = reject;
+        }),
+    );
     const first = submit(client.active.get("review"), "", firstRpc, { send });
     const nextRpc = vi.fn().mockResolvedValue({ command: cmd("fix") });
     const next = submit(client.active.get("fix"), "", nextRpc);
-    const other = submit(client.active.get("fix"), "", vi.fn().mockResolvedValue({ command: cmd("fix") }), {
-      agentId: "agent-2",
-    });
+    const other = submit(
+      client.active.get("fix"),
+      "",
+      vi.fn().mockResolvedValue({ command: cmd("fix") }),
+      {
+        agentId: "agent-2",
+      },
+    );
 
     await other.promise;
     expect(other.send).toHaveBeenCalledTimes(1);
@@ -308,7 +358,11 @@ describe("command store", () => {
     });
     calls[2]!.onClosed({});
     await vi.advanceTimersByTimeAsync(1000);
-    expect(store.getState()).toEqual({ status: "error", error: "sync throw", lastGood: snap(cmd("new")) });
+    expect(store.getState()).toEqual({
+      status: "error",
+      error: "sync throw",
+      lastGood: snap(cmd("new")),
+    });
     await vi.advanceTimersByTimeAsync(2000);
     expect(calls).toHaveLength(4);
     store.dispose();
@@ -374,7 +428,9 @@ describe("loadError", () => {
   });
 
   it("reports a subscription failure and retry", () => {
-    expect(loadError({ status: "error", error: "offline", lastGood: null })).toBe("Couldn't load commands: offline. Retrying…");
+    expect(loadError({ status: "error", error: "offline", lastGood: null })).toBe(
+      "Couldn't load commands: offline. Retrying…",
+    );
   });
 
   it("has no error for a clean snapshot", () => {
@@ -398,7 +454,11 @@ describe("errorText", async () => {
   const { errorText } = await import("./settings/names");
   it("strips the transport wrapper", () => {
     expect(
-      errorText(new Error("Request failed: /x name exists requestType=plugin.rpc.invoke.request code=handler_error")),
+      errorText(
+        new Error(
+          "Request failed: /x name exists requestType=plugin.rpc.invoke.request code=handler_error",
+        ),
+      ),
     ).toBe("/x name exists");
     expect(errorText(new Error("plain"))).toBe("plain");
   });
@@ -409,7 +469,8 @@ describe("checkProviders", async () => {
 
   it("checks only the first loaded agent per enabled provider across pages", async () => {
     const first = { agent: { id: "claude-open", provider: "claude", status: "idle" } };
-    const list = vi.fn()
+    const list = vi
+      .fn()
       .mockResolvedValueOnce({
         entries: [
           { agent: { id: "claude-closed", provider: "claude", status: "closed" } },
@@ -422,7 +483,14 @@ describe("checkProviders", async () => {
         entries: [
           first,
           { agent: { id: "claude-other", provider: "claude", status: "running" } },
-          { agent: { id: "codex-archived", provider: "codex", status: "idle", archivedAt: "2026-01-01T00:00:00Z" } },
+          {
+            agent: {
+              id: "codex-archived",
+              provider: "codex",
+              status: "idle",
+              archivedAt: "2026-01-01T00:00:00Z",
+            },
+          },
           {
             agent: { id: "codex-open", provider: "codex", status: "running" },
             project: { projectName: "second project" },
@@ -439,9 +507,15 @@ describe("checkProviders", async () => {
       ],
     });
 
-    const checks = await checkProviders({ agents: { list, ref }, providers: { snapshot } } as unknown as PluginPaseoApi);
+    const checks = await checkProviders({
+      agents: { list, ref },
+      providers: { snapshot },
+    } as unknown as PluginPaseoApi);
 
-    const filter = { includeArchived: false, statuses: ["idle", "running", "error", "initializing"] };
+    const filter = {
+      includeArchived: false,
+      statuses: ["idle", "running", "error", "initializing"],
+    };
     expect(list.mock.calls).toEqual([
       [{ filter, page: { limit: 200 } }],
       [{ filter, page: { limit: 200, cursor: "page-2" } }],
@@ -449,24 +523,42 @@ describe("checkProviders", async () => {
     expect(ref.mock.calls).toEqual([["claude-open"], ["codex-open"]]);
     expect(checks).toEqual([
       { provider: "claude", label: "claude", status: "checked", commands: [] },
-      { provider: "codex", label: "codex", status: "checked", project: "second project", commands: [] },
+      {
+        provider: "codex",
+        label: "codex",
+        status: "checked",
+        project: "second project",
+        commands: [],
+      },
     ]);
   });
 });
 
 describe("provider check headlines without coverage", async () => {
   const { analyzeChecks } = await import("./settings/conflicts");
-  const failed = { provider: "a", label: "A", commands: [], status: "error" as const, error: "boom" };
+  const failed = {
+    provider: "a",
+    label: "A",
+    commands: [],
+    status: "error" as const,
+    error: "boom",
+  };
   const missing = { provider: "b", label: "B", commands: [], status: "not-checked" as const };
 
   it("reports no enabled providers even when the names list is empty", () => {
-    expect(analyzeChecks([], []).headline).toEqual({ tone: "muted", text: "No enabled providers." });
+    expect(analyzeChecks([], []).headline).toEqual({
+      tone: "muted",
+      text: "No enabled providers.",
+    });
   });
 
   it.each([
     { checks: [failed], text: "Couldn't check any provider." },
     { checks: [missing], text: "Nothing checked. Open an agent, then check again." },
-    { checks: [failed, missing], text: "Couldn't check any provider. Open an agent, then check again." },
+    {
+      checks: [failed, missing],
+      text: "Couldn't check any provider. Open an agent, then check again.",
+    },
   ])("reports when nothing was checked: $text", ({ checks, text }) => {
     expect(analyzeChecks(checks, []).headline).toEqual({ tone: "warning", text });
   });
@@ -477,7 +569,9 @@ describe("analyzeChecks", async () => {
 
   it("deduplicates identical conflict warnings while keeping command and skill warnings distinct", async () => {
     const inventories: Record<string, { commands: { name: string; kind?: string }[] }> = {
-      "a-1": { commands: [{ name: "/review" }, { name: "review" }, { name: "/review", kind: "skill" }] },
+      "a-1": {
+        commands: [{ name: "/review" }, { name: "review" }, { name: "/review", kind: "skill" }],
+      },
       "b-1": { commands: [{ name: "review" }] },
     };
     const checks = await checkProviders({
@@ -492,8 +586,14 @@ describe("analyzeChecks", async () => {
       agents: {
         list: async () => ({
           entries: [
-            { agent: { id: "a-1", provider: "a", status: "idle" }, project: { projectName: "Alpha" } },
-            { agent: { id: "b-1", provider: "b", status: "idle" }, project: { projectName: "Alpha" } },
+            {
+              agent: { id: "a-1", provider: "a", status: "idle" },
+              project: { projectName: "Alpha" },
+            },
+            {
+              agent: { id: "b-1", provider: "b", status: "idle" },
+              project: { projectName: "Alpha" },
+            },
           ],
           pageInfo: { hasMore: false, nextCursor: null },
         }),
@@ -506,7 +606,10 @@ describe("analyzeChecks", async () => {
       "Hides Shared's /review command (checked in Alpha)",
       "Hides Shared's /review skill (checked in Alpha)",
     ]);
-    expect(analysis.providers.map((provider) => provider.matches)).toEqual([["review"], ["review"]]);
+    expect(analysis.providers.map((provider) => provider.matches)).toEqual([
+      ["review"],
+      ["review"],
+    ]);
   });
 });
 

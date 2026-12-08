@@ -38,7 +38,10 @@ export interface TestFixtures {
   /** Plugin settings, loaded with the Commands section ready. */
   settingsPage: Page;
   /** Creates a mock agent in workspace `main` with a unique title starting with `prefix`. */
-  agent: (prefix: string, opts?: Partial<Pick<RunAgentOptions, "prompt" | "wait" | "waitTimeoutSec">>) => Promise<Agent>;
+  agent: (
+    prefix: string,
+    opts?: Partial<Pick<RunAgentOptions, "prompt" | "wait" | "waitTimeoutSec">>,
+  ) => Promise<Agent>;
   /** Opens an agent created with `agent` and returns its composer. */
   openAgent: (agent: Agent) => Promise<Locator>;
 }
@@ -84,7 +87,10 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
     await connectAuthenticatedHost(page, daemon.state);
     await use(page);
     if (errors.console.length) {
-      await testInfo.attach("console-errors", { body: errors.console.join("\n"), contentType: "text/plain" });
+      await testInfo.attach("console-errors", {
+        body: errors.console.join("\n"),
+        contentType: "text/plain",
+      });
     }
     expect(errors.fatal, "page errors or unexpected trust prompts").toEqual([]);
   },
@@ -114,7 +120,9 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
   },
 
   openAgent: async ({ page, daemon }, use) => {
-    await use((agent) => openAgent(page, { baseUrl: daemon.state.baseUrl, workspace: "main", title: agent.title }));
+    await use((agent) =>
+      openAgent(page, { baseUrl: daemon.state.baseUrl, workspace: "main", title: agent.title }),
+    );
   },
 });
 

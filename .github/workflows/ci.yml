@@ -28,6 +28,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run typecheck
+      - run: npm run format:check
 
   test:
     name: test (${{ matrix.os }}, node ${{ matrix.node }})
@@ -38,7 +39,7 @@ jobs:
       matrix:
         os: [ubuntu-latest]
         # README documents the supported minimums; keep this in sync.
-        node: ['22.13', 24, 26]
+        node: ["22.13", 24, 26]
         include:
           - os: macos-latest
             node: 24

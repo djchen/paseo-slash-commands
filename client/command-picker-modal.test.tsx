@@ -24,7 +24,11 @@ vi.mock("react", async (importOriginal) => ({
   useMemo: (factory: () => unknown, deps: readonly unknown[]) => {
     const index = memoIndex++;
     const previous = memos[index];
-    if (previous && previous.deps.length === deps.length && previous.deps.every((dep, i) => Object.is(dep, deps[i]))) {
+    if (
+      previous &&
+      previous.deps.length === deps.length &&
+      previous.deps.every((dep, i) => Object.is(dep, deps[i]))
+    ) {
       return previous.value;
     }
     memos[index] = { deps, value: factory() };
@@ -40,14 +44,19 @@ vi.mock("react", async (importOriginal) => ({
   useState: (initial: unknown) => {
     const index = stateIndex++;
     if (index === state.length) state.push(typeof initial === "function" ? initial() : initial);
-    return [state[index], (next: unknown) => {
-      state[index] = typeof next === "function" ? next(state[index]) : next;
-    }];
+    return [
+      state[index],
+      (next: unknown) => {
+        state[index] = typeof next === "function" ? next(state[index]) : next;
+      },
+    ];
   },
 }));
 vi.mock("@getpaseo/plugin/client/ui", () => ({
   FlatList: "FlatList",
-  Modal: Object.assign((props: { children?: ReactNode }) => props.children, { Content: "ModalContent" }),
+  Modal: Object.assign((props: { children?: ReactNode }) => props.children, {
+    Content: "ModalContent",
+  }),
   TextInput: "TextInput",
 }));
 vi.mock("react-native", () => ({
@@ -71,7 +80,13 @@ function elements(node: ReactNode): ReactElement<Props>[] {
 const onPick = vi.fn();
 const onOpenChange = vi.fn();
 
-type KeyOptions = { shiftKey?: boolean; altKey?: boolean; ctrlKey?: boolean; metaKey?: boolean; isComposing?: boolean };
+type KeyOptions = {
+  shiftKey?: boolean;
+  altKey?: boolean;
+  ctrlKey?: boolean;
+  metaKey?: boolean;
+  isComposing?: boolean;
+};
 
 /** Renders the modal (as Paseo would after any state change) and returns its controls. */
 function render(commands: readonly Command[], message = "") {
@@ -88,7 +103,9 @@ function render(commands: readonly Command[], message = "") {
   });
   const content = elements((tree as ReactElement<Props>).props.children);
   const input = content.find((element) => element.type === "TextInput")!.props;
-  const helper = content.find((element) => element.type === "Text" && element.props.nativeID !== undefined)!.props;
+  const helper = content.find(
+    (element) => element.type === "Text" && element.props.nativeID !== undefined,
+  )!.props;
   const status = content.find((element) => element.props.role === "status")!.props;
   expect(status["aria-live"]).toBe("polite");
   const list = content.find((element) => element.type === "FlatList")!.props;
@@ -106,7 +123,9 @@ function render(commands: readonly Command[], message = "") {
       addArguments: parts.find((element) => element.type === "IconButton")?.props,
     };
   });
-  const highlighted = rows.filter((row) => row.style.backgroundColor !== "transparent").map((row) => row.name);
+  const highlighted = rows
+    .filter((row) => row.style.backgroundColor !== "transparent")
+    .map((row) => row.name);
   const empty = list.ListEmptyComponent as ReactElement<Props> | null;
   return {
     rows,
@@ -150,7 +169,10 @@ beforeEach(() => {
   announce.mockReset();
   platform.OS = "web";
   vi.useFakeTimers();
-  vi.stubGlobal("requestAnimationFrame", vi.fn(() => 1));
+  vi.stubGlobal(
+    "requestAnimationFrame",
+    vi.fn(() => 1),
+  );
   vi.stubGlobal("cancelAnimationFrame", vi.fn());
 });
 
@@ -178,11 +200,19 @@ describe("command picker modal", () => {
     open(commands).key("ArrowDown");
     expect(render(commands).highlighted).toEqual(["/review"]);
 
-    const updated = render([pickerCmd("add"), pickerCmd("audit"), pickerCmd("review", "Review changes"), pickerCmd("scan")]);
+    const updated = render([
+      pickerCmd("add"),
+      pickerCmd("audit"),
+      pickerCmd("review", "Review changes"),
+      pickerCmd("scan"),
+    ]);
     expect(updated.highlighted).toEqual(["/review"]);
     expect(updated.status).toBe("/review, Review changes, 3 of 4");
     updated.key("ArrowDown");
-    expect(render([pickerCmd("add"), pickerCmd("audit"), pickerCmd("review"), pickerCmd("scan")]).highlighted).toEqual(["/scan"]);
+    expect(
+      render([pickerCmd("add"), pickerCmd("audit"), pickerCmd("review"), pickerCmd("scan")])
+        .highlighted,
+    ).toEqual(["/scan"]);
   });
 
   it("does not retarget Enter when the highlighted command disappears, until fresh navigation", () => {
@@ -191,12 +221,16 @@ describe("command picker modal", () => {
 
     const removed = render(remaining);
     expect(removed.highlighted).toEqual([]);
-    expect(removed.status).toBe("/review is no longer available. 2 commands. Use the arrow keys to choose one.");
+    expect(removed.status).toBe(
+      "/review is no longer available. 2 commands. Use the arrow keys to choose one.",
+    );
     removed.enter();
     expect(onPick).not.toHaveBeenCalled();
 
     // Still nothing highlighted on later renders, even if the command comes back.
-    expect(render([pickerCmd("audit"), pickerCmd("review"), pickerCmd("scan")]).highlighted).toEqual([]);
+    expect(
+      render([pickerCmd("audit"), pickerCmd("review"), pickerCmd("scan")]).highlighted,
+    ).toEqual([]);
 
     render(remaining).key("ArrowUp");
     const navigated = render(remaining);
@@ -240,7 +274,11 @@ describe("command picker modal", () => {
   });
 
   it("highlights the first result of a new query and reports empty results", () => {
-    const commands = [pickerCmd("audit"), pickerCmd("review", "Find bugs"), pickerCmd("scan", "Scan for bugs")];
+    const commands = [
+      pickerCmd("audit"),
+      pickerCmd("review", "Find bugs"),
+      pickerCmd("scan", "Scan for bugs"),
+    ];
     open(commands).key("ArrowUp");
     expect(render(commands).highlighted).toEqual(["/scan"]);
 
@@ -263,7 +301,11 @@ describe("command picker modal", () => {
   });
 
   it("names each row with its description unless the description only repeats the name", () => {
-    const opened = open([pickerCmd("audit"), pickerCmd("review", "  Find\n  bugs "), pickerCmd("scan", "scan")]);
+    const opened = open([
+      pickerCmd("audit"),
+      pickerCmd("review", "  Find\n  bugs "),
+      pickerCmd("scan", "scan"),
+    ]);
     expect(opened.rows.map((row) => row.label)).toEqual(["/audit", "/review, Find bugs", "/scan"]);
   });
 
@@ -273,11 +315,14 @@ describe("command picker modal", () => {
     ["web", false, false],
     ["ios", false, true],
     ["android", false, true],
-  ])("on %s with the search field mounted=%s, closes with restoreFocus=%s", (os, mounted, restoreFocus) => {
-    platform.OS = os;
-    open([pickerCmd("audit")]).close(mounted);
-    expect(onOpenChange).toHaveBeenCalledExactlyOnceWith(false, { restoreFocus });
-  });
+  ])(
+    "on %s with the search field mounted=%s, closes with restoreFocus=%s",
+    (os, mounted, restoreFocus) => {
+      platform.OS = os;
+      open([pickerCmd("audit")]).close(mounted);
+      expect(onOpenChange).toHaveBeenCalledExactlyOnceWith(false, { restoreFocus });
+    },
+  );
 
   it("exposes state through a polite status region, not row selection", () => {
     const web = open([pickerCmd("audit"), pickerCmd("review")]);
@@ -290,24 +335,27 @@ describe("command picker modal", () => {
     expect(announce).not.toHaveBeenCalled();
   });
 
-  it.each(["web", "android"])("mounts the %s status region empty, then announces the initial highlight", (os) => {
-    platform.OS = os;
-    const commands = [pickerCmd("audit"), pickerCmd("review")];
-    const mounted = render(commands);
-    expect(mounted.status).toBe("");
-    expect(mounted.highlighted).toEqual(["/audit"]);
+  it.each(["web", "android"])(
+    "mounts the %s status region empty, then announces the initial highlight",
+    (os) => {
+      platform.OS = os;
+      const commands = [pickerCmd("audit"), pickerCmd("review")];
+      const mounted = render(commands);
+      expect(mounted.status).toBe("");
+      expect(mounted.highlighted).toEqual(["/audit"]);
 
-    for (const effect of mounted.effects) effect.run();
-    expect(render(commands).status).toBe("");
-    vi.advanceTimersByTime(100);
-    const populated = render(commands);
-    expect(populated.status).toBe("/audit, 1 of 2");
+      for (const effect of mounted.effects) effect.run();
+      expect(render(commands).status).toBe("");
+      vi.advanceTimersByTime(100);
+      const populated = render(commands);
+      expect(populated.status).toBe("/audit, 1 of 2");
 
-    // Later changes update the same region directly.
-    populated.key("ArrowDown");
-    expect(render(commands).status).toBe("/review, 2 of 2");
-    expect(announce).not.toHaveBeenCalled();
-  });
+      // Later changes update the same region directly.
+      populated.key("ArrowDown");
+      expect(render(commands).status).toBe("/review, 2 of 2");
+      expect(announce).not.toHaveBeenCalled();
+    },
+  );
 
   it("cancels the pending first message when the picker closes first", () => {
     const mounted = render([pickerCmd("audit")]);
@@ -317,14 +365,17 @@ describe("command picker modal", () => {
     expect(render([pickerCmd("audit")]).status).toBe("");
   });
 
-  it.each(["ios", "android"])("doesn't mention arrow keys on %s, where the search field can't report them", (os) => {
-    platform.OS = os;
-    // Highlight /review (as a hardware keyboard on web would), then remove its file.
-    open([pickerCmd("audit"), pickerCmd("review"), pickerCmd("scan")]).key("ArrowDown");
-    expect(render([pickerCmd("audit"), pickerCmd("scan")]).status).toBe(
-      "/review is no longer available. 2 commands. Tap one to choose it.",
-    );
-  });
+  it.each(["ios", "android"])(
+    "doesn't mention arrow keys on %s, where the search field can't report them",
+    (os) => {
+      platform.OS = os;
+      // Highlight /review (as a hardware keyboard on web would), then remove its file.
+      open([pickerCmd("audit"), pickerCmd("review"), pickerCmd("scan")]).key("ArrowDown");
+      expect(render([pickerCmd("audit"), pickerCmd("scan")]).status).toBe(
+        "/review is no longer available. 2 commands. Tap one to choose it.",
+      );
+    },
+  );
 
   it("announces directly on iOS, where live regions aren't read", () => {
     platform.OS = "ios";
@@ -438,26 +489,39 @@ describe("command picker modal", () => {
       expect(render(commands).query).toBe("");
     });
 
-    it.each([0, 1])("adds arguments with → on row %i, moving the highlight and focusing the search", (index) => {
-      const opened = open(commands);
-      const focus = vi.fn();
-      opened.input.ref.current = { focus };
-      expect(opened.rows.map((row) => row.addArguments?.label)).toEqual([
-        "Add arguments to /audit", "Add arguments to /review", "Add arguments to /scan",
-      ]);
-      expect(opened.rows[index]!.addArguments!.name).toBe("ArrowRight");
-      opened.rows[index]!.addArguments!.onPress();
-      const added = render(commands);
-      const name = commands[index]!.name;
-      expect(added.query).toBe(`/${name} `);
-      expect(added.highlighted).toEqual([`/${name}`]);
-      expect(added.status).toBe(`/${name} selected. Type arguments, then press Enter.`);
-      expect(focus).toHaveBeenCalledOnce();
-    });
+    it.each([0, 1])(
+      "adds arguments with → on row %i, moving the highlight and focusing the search",
+      (index) => {
+        const opened = open(commands);
+        const focus = vi.fn();
+        opened.input.ref.current = { focus };
+        expect(opened.rows.map((row) => row.addArguments?.label)).toEqual([
+          "Add arguments to /audit",
+          "Add arguments to /review",
+          "Add arguments to /scan",
+        ]);
+        expect(opened.rows[index]!.addArguments!.name).toBe("ArrowRight");
+        opened.rows[index]!.addArguments!.onPress();
+        const added = render(commands);
+        const name = commands[index]!.name;
+        expect(added.query).toBe(`/${name} `);
+        expect(added.highlighted).toEqual([`/${name}`]);
+        expect(added.status).toBe(`/${name} selected. Type arguments, then press Enter.`);
+        expect(focus).toHaveBeenCalledOnce();
+      },
+    );
 
-    it.each([["web", false], ["ios", true], ["android", true]])("on %s, → is focusable=%s", (os, focusable) => {
+    it.each([
+      ["web", false],
+      ["ios", true],
+      ["android", true],
+    ])("on %s, → is focusable=%s", (os, focusable) => {
       platform.OS = os;
-      expect(open(commands).rows.map((row) => row.addArguments?.focusable)).toEqual([focusable, focusable, focusable]);
+      expect(open(commands).rows.map((row) => row.addArguments?.focusable)).toEqual([
+        focusable,
+        focusable,
+        focusable,
+      ]);
     });
 
     it.each([
@@ -471,20 +535,23 @@ describe("command picker modal", () => {
       ["web", " \n", "/review x", "Arguments are optional."],
       ["web", "fix it", "/review x", "Arguments are optional. Your message will be replaced."],
       ["android", "fix it", "/review ", "Arguments are optional. Your message will be replaced."],
-    ])("on %s with message %j and query %j, describes the search field as %j", (os, message, query, text) => {
-      platform.OS = os;
-      open(commands, message).type(query);
-      const rendered = render(commands, message);
-      expect(rendered.helper.children).toBe(text);
-      expect(rendered.helper.nativeID).toBe(":helper:");
-      if (os === "web") {
-        expect(rendered.input["aria-describedby"]).toBe(":helper:");
-        expect(rendered.input.accessibilityHint).toBeUndefined();
-      } else {
-        expect(rendered.input["aria-describedby"]).toBeUndefined();
-        expect(rendered.input.accessibilityHint).toBe(text);
-      }
-    });
+    ])(
+      "on %s with message %j and query %j, describes the search field as %j",
+      (os, message, query, text) => {
+        platform.OS = os;
+        open(commands, message).type(query);
+        const rendered = render(commands, message);
+        expect(rendered.helper.children).toBe(text);
+        expect(rendered.helper.nativeID).toBe(":helper:");
+        if (os === "web") {
+          expect(rendered.input["aria-describedby"]).toBe(":helper:");
+          expect(rendered.input.accessibilityHint).toBeUndefined();
+        } else {
+          expect(rendered.input["aria-describedby"]).toBeUndefined();
+          expect(rendered.input.accessibilityHint).toBe(text);
+        }
+      },
+    );
 
     it("mentions a message to be replaced in the arguments-mode status", () => {
       open(commands, "fix it").type("/scan x");
@@ -558,7 +625,10 @@ describe("command picker modal", () => {
       before.type("/scan ab");
       const after = render(commands);
       expect(after.extraData).not.toBe(before.extraData);
-      expect(after.extraData).toEqual({ highlighted: 0, parsed: { mode: "args", command: commands[2], args: "ab" } });
+      expect(after.extraData).toEqual({
+        highlighted: 0,
+        parsed: { mode: "args", command: commands[2], args: "ab" },
+      });
     });
   });
 });

@@ -25,22 +25,37 @@ export function defaultCommandsDir(): string {
 }
 
 type Entry =
-  | { kind: "command"; command: Command; raw: string; validUtf8: boolean; source: Stats; symlinkTarget?: Buffer; stat: Stats }
+  | {
+      kind: "command";
+      command: Command;
+      raw: string;
+      validUtf8: boolean;
+      source: Stats;
+      symlinkTarget?: Buffer;
+      stat: Stats;
+    }
   | { kind: "problem"; problem: Problem; source?: Stats; symlinkTarget?: Buffer; stat?: Stats };
 
 function sameMetadata(before: Stats, after: Stats): boolean {
-  return before.dev === after.dev && before.ino === after.ino && before.mode === after.mode &&
-    before.size === after.size && before.mtimeMs === after.mtimeMs && before.ctimeMs === after.ctimeMs;
+  return (
+    before.dev === after.dev &&
+    before.ino === after.ino &&
+    before.mode === after.mode &&
+    before.size === after.size &&
+    before.mtimeMs === after.mtimeMs &&
+    before.ctimeMs === after.ctimeMs
+  );
 }
 
 async function checkMetadata(file: string, checked: Entry, label: string): Promise<void> {
   const { source, symlinkTarget, stat } = checked;
   if (
-    !source || !sameMetadata(source, await fs.lstat(file)) ||
-    (symlinkTarget !== undefined && stat !== undefined && (
-      !(await fs.realpath(file, { encoding: "buffer" })).equals(symlinkTarget) ||
-      !sameMetadata(stat, await fs.stat(symlinkTarget))
-    ))
+    !source ||
+    !sameMetadata(source, await fs.lstat(file)) ||
+    (symlinkTarget !== undefined &&
+      stat !== undefined &&
+      (!(await fs.realpath(file, { encoding: "buffer" })).equals(symlinkTarget) ||
+        !sameMetadata(stat, await fs.stat(symlinkTarget))))
   ) {
     throw new Error(`${label} changed on disk`);
   }
@@ -77,7 +92,8 @@ function errorCode(error: unknown): string | undefined {
 function decodeSavePath(bytes: Buffer, label: string): string {
   const text = bytes.toString("utf8");
   // shortcut: saves need UTF-8 paths, use byte-safe path construction to support other filenames.
-  if (!bytes.equals(Buffer.from(text))) throw new Error(`${label} can't be saved: symlink path is not valid UTF-8`);
+  if (!bytes.equals(Buffer.from(text)))
+    throw new Error(`${label} can't be saved: symlink path is not valid UTF-8`);
   return text;
 }
 
@@ -133,11 +149,15 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
         problem: {
           fileName,
           name,
-          revision: revision ?? (entryStat
-            ? "l:" + hash(`${entryStat.dev}:${entryStat.ino}:${entryStat.size}:${entryStat.mtimeMs}`)
-            : "l:missing"),
+          revision:
+            revision ??
+            (entryStat
+              ? "l:" +
+                hash(`${entryStat.dev}:${entryStat.ino}:${entryStat.size}:${entryStat.mtimeMs}`)
+              : "l:missing"),
           error,
-          deletable: !!entryStat && !entryStat.isDirectory() && FileNameSchema.safeParse(fileName).success,
+          deletable:
+            !!entryStat && !entryStat.isDirectory() && FileNameSchema.safeParse(fileName).success,
         },
       };
     }
@@ -161,9 +181,10 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
     }
     if (stat.size > MAX_FILE_BYTES) return problem("File is over 256 KB");
 
-    const openFlags = process.platform === "win32"
-      ? "r"
-      : fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK ?? 0) | (fsConstants.O_NOFOLLOW ?? 0);
+    const openFlags =
+      process.platform === "win32"
+        ? "r"
+        : fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK ?? 0) | (fsConstants.O_NOFOLLOW ?? 0);
 
     let content: Buffer | null;
     try {
@@ -191,7 +212,10 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
     const raw = content.toString("utf8");
     const revision = hash(content, symlinkTarget);
     if (!isUsableName(name)) {
-      return problem("Name not usable in Paseo (use lowercase letters, digits, and dashes)", revision);
+      return problem(
+        "Name not usable in Paseo (use lowercase letters, digits, and dashes)",
+        revision,
+      );
     }
     const parsed = parseCommandFile(raw);
     if (!parsed.body) {
@@ -199,7 +223,9 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
     }
     const warnings = [...parsed.warnings];
     if (usesShellBlocks(parsed.body)) {
-      warnings.push("Uses shell blocks (!`cmd`), which Paseo doesn't run; the command refuses to run");
+      warnings.push(
+        "Uses shell blocks (!`cmd`), which Paseo doesn't run; the command refuses to run",
+      );
     }
     return {
       kind: "command",
@@ -223,11 +249,14 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
   async function listNames(): Promise<string[]> {
     try {
       // On POSIX, the literal /. requires search permission; readdir(dir) can succeed at mode 0600.
-      const entries = await fs.readdir(process.platform === "win32" ? dir : `${dir}/.`, { encoding: "buffer" });
+      const entries = await fs.readdir(process.platform === "win32" ? dir : `${dir}/.`, {
+        encoding: "buffer",
+      });
       const names: string[] = [];
       for (const bytes of entries) {
         const name = bytes.toString("utf8");
-        if (name.endsWith(".md") && name !== ".md" && bytes.equals(Buffer.from(name))) names.push(name);
+        if (name.endsWith(".md") && name !== ".md" && bytes.equals(Buffer.from(name)))
+          names.push(name);
       }
       return names;
     } catch (error) {
@@ -301,7 +330,11 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
     }
   }
 
-  async function discardStage(file: string, created: Stats | undefined, cause?: unknown): Promise<void> {
+  async function discardStage(
+    file: string,
+    created: Stats | undefined,
+    cause?: unknown,
+  ): Promise<void> {
     try {
       const current = await fs.lstat(file);
       if (!created) throw new Error("Couldn't identify the staging file");
@@ -309,14 +342,17 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
     } catch (error) {
       if (errorCode(error) === "ENOENT") return;
       const message = `Couldn't clean up ${file}: ${errorMessage(error)}`;
-      throw new Error(cause === undefined ? message : `${errorMessage(cause)}; ${message}`, { cause: cause ?? error });
+      throw new Error(cause === undefined ? message : `${errorMessage(cause)}; ${message}`, {
+        cause: cause ?? error,
+      });
     }
   }
 
   async function stageFile(target: string, content: string, mode?: number) {
     const file = path.join(path.dirname(target), `.paseo-${randomBytes(12).toString("hex")}.tmp`);
     const handle = await fs.open(file, "wx", mode).catch((error) => {
-      if (errorCode(error) === "EEXIST") throw new Error(`Temporary file already exists: ${file}`, { cause: error });
+      if (errorCode(error) === "EEXIST")
+        throw new Error(`Temporary file already exists: ${file}`, { cause: error });
       throw error;
     });
     let created: Stats | undefined;
@@ -345,7 +381,9 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
     const windows = os.platform() === "win32";
     // Windows can clear the shared read-only bit when unlinking a hard link.
     if (windows && mode !== undefined && (mode & 0o200) === 0) {
-      throw new Error("Can't safely rename a read-only command on Windows. Rename the Markdown file directly.");
+      throw new Error(
+        "Can't safely rename a read-only command on Windows. Rename the Markdown file directly.",
+      );
     }
     const { file, created } = await stageFile(filePath, content, mode);
     try {
@@ -361,8 +399,13 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
       const code = errorCode(error);
       if (code === "EEXIST") return "exists";
       // libuv maps Windows ERROR_INVALID_FUNCTION from CreateHardLinkW to EISDIR.
-      if (code === "EPERM" || code === "ENOTSUP" || code === "EOPNOTSUPP" ||
-          code === "ENOSYS" || (windows && code === "EISDIR")) {
+      if (
+        code === "EPERM" ||
+        code === "ENOTSUP" ||
+        code === "EOPNOTSUPP" ||
+        code === "ENOSYS" ||
+        (windows && code === "EISDIR")
+      ) {
         throw new Error(
           `Can't safely publish ${path.basename(filePath)}: hard link failed (${errorMessage(error)}). ` +
             "Create or rename the Markdown file directly.",
@@ -401,7 +444,11 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
     if (!(await listNames()).includes(fileName)) throw new Error(`${label} was deleted on disk`);
     const entry = await inspect(fileName);
     if (!entry) throw new Error(`${label} was deleted on disk`);
-    if (entry.kind === "command" ? entry.command.revision !== revision : entry.problem.revision !== revision) {
+    if (
+      entry.kind === "command"
+        ? entry.command.revision !== revision
+        : entry.problem.revision !== revision
+    ) {
       throw new Error(`${label} changed on disk`);
     }
     return entry;
@@ -416,25 +463,32 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
       const content = writeCommandFile(null, input.description, input.template);
       requireFits(content);
       await ensureDir();
-      if (await createExclusive(filePath, content) === "exists") throw new Error(`/${input.name} name exists`);
+      if ((await createExclusive(filePath, content)) === "exists")
+        throw new Error(`/${input.name} name exists`);
       return { revision: hash(content) };
     }
 
     const previousPath = filePathFor(input.previousName);
     const previousFile = input.previousName + ".md";
     const entry = await requireCurrent(previousFile, input.revision, label);
-    if (entry.kind !== "command") throw new Error(`${label} can't be edited: ${entry.problem.error}`);
+    if (entry.kind !== "command")
+      throw new Error(`${label} can't be edited: ${entry.problem.error}`);
     const renamed = previousPath !== filePath;
     const { source, symlinkTarget } = entry;
     const mode = entry.stat.mode & 0o7777;
     const symlink = symlinkTarget !== undefined;
     const target = symlink ? decodeSavePath(symlinkTarget, label) : previousPath;
-    const keepContents = renamed &&
+    const keepContents =
+      renamed &&
       collapseWhitespace(input.description) === entry.command.description &&
-      (input.template === entry.command.template || normalizeTemplate(input.template) === entry.command.template);
-    const content = keepContents ? entry.raw : writeCommandFile(entry.raw, input.description, input.template);
+      (input.template === entry.command.template ||
+        normalizeTemplate(input.template) === entry.command.template);
+    const content = keepContents
+      ? entry.raw
+      : writeCommandFile(entry.raw, input.description, input.template);
     const unchangedLinkRename = renamed && symlink && content === entry.raw;
-    if (!unchangedLinkRename && !entry.validUtf8) throw new Error(`${label} can't be saved: file contents are not valid UTF-8`);
+    if (!unchangedLinkRename && !entry.validUtf8)
+      throw new Error(`${label} can't be saved: file contents are not valid UTF-8`);
     if (!keepContents) requireFits(content);
     const revision = unchangedLinkRename ? entry.command.revision : hash(content, symlinkTarget);
 
@@ -442,7 +496,9 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
       const checked = await requireCurrent(previousFile, expected, label);
       if (
         checked.kind !== "command" ||
-        checked.source.ino !== source.ino || checked.source.dev !== source.dev || checked.source.mode !== source.mode ||
+        checked.source.ino !== source.ino ||
+        checked.source.dev !== source.dev ||
+        checked.source.mode !== source.mode ||
         (expectedMode !== undefined && (checked.stat.mode & 0o7777) !== expectedMode) ||
         (symlink && !checked.symlinkTarget?.equals(symlinkTarget))
       ) {
@@ -456,7 +512,11 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
       await checkMetadata(previousPath, checked, label);
     }
 
-    async function checkRename(sourceRevision: string | undefined, destinationRevision: string | undefined, expectedMode?: number) {
+    async function checkRename(
+      sourceRevision: string | undefined,
+      destinationRevision: string | undefined,
+      expectedMode?: number,
+    ) {
       const old = await checkSource(sourceRevision, expectedMode);
       const name = `/${input.name}`;
       const destination = await requireCurrent(input.name + ".md", destinationRevision, name);
@@ -492,7 +552,10 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
       if (!renamed) {
         await replaceFile(target, content, mode, () => checkSourceBeforeWrite(mode));
       } else if (!symlink) {
-        if (await createExclusive(filePath, content, mode, () => checkSourceBeforeWrite(mode)) === "exists") {
+        if (
+          (await createExclusive(filePath, content, mode, () => checkSourceBeforeWrite(mode))) ===
+          "exists"
+        ) {
           throw new Error(`/${input.name} name exists`);
         }
         published = true;
@@ -512,7 +575,8 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
       if (renamed) {
         const old = await checkRename(symlink ? revision : input.revision, revision);
         // shortcut: lstat and unlink aren't atomic, revisit if conditional unlink becomes available.
-        if (!sameMetadata(old.source, await fs.lstat(previousPath))) throw new Error(`${label} changed on disk`);
+        if (!sameMetadata(old.source, await fs.lstat(previousPath)))
+          throw new Error(`${label} changed on disk`);
         await fs.unlink(previousPath);
       }
     } catch (error) {
@@ -530,7 +594,8 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
       throw new Error("Invalid file name");
     }
     const entry = await requireCurrent(fileName, input.revision, fileName);
-    if (entry.kind === "problem" && !entry.problem.deletable) throw new Error(`${fileName} can't be deleted`);
+    if (entry.kind === "problem" && !entry.problem.deletable)
+      throw new Error(`${fileName} can't be deleted`);
     const filePath = path.join(dir, fileName);
     await checkMetadata(filePath, entry, fileName);
     // Removes a symlink itself, not its target.

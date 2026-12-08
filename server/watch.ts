@@ -110,9 +110,11 @@ export function createCommandsWatcher(options: WatcherOptions): CommandsWatcher 
     await activation.ready;
     if (active !== activation) return;
     if (!scanning) {
-      scanning = Promise.resolve().then(() => doScan(activation)).finally(() => {
-        scanning = null;
-      });
+      scanning = Promise.resolve()
+        .then(() => doScan(activation))
+        .finally(() => {
+          scanning = null;
+        });
       return scanning;
     }
     if (!activation.queued) {

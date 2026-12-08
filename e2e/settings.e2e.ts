@@ -3,11 +3,15 @@ import { SEL, commandMd, expect, test } from "./fixtures.ts";
 
 const editButton = (page: import("@playwright/test").Page, name: string, description?: string) =>
   page.getByRole("button", {
-    name: description === undefined ? new RegExp(`^Edit /${name}(,|$)`) : `Edit /${name}, ${description}`,
+    name:
+      description === undefined
+        ? new RegExp(`^Edit /${name}(,|$)`)
+        : `Edit /${name}, ${description}`,
     exact: description === undefined ? undefined : true,
   });
 
-const button = (page: import("@playwright/test").Page, name: string) => page.getByRole("button", { name, exact: true });
+const button = (page: import("@playwright/test").Page, name: string) =>
+  page.getByRole("button", { name, exact: true });
 
 test("T2: disk changes reach the UI", async ({ settingsPage: page, commands }) => {
   await commands.write("e2e-hello.md", commandMd("First", "Hello $ARGUMENTS"));
@@ -58,7 +62,9 @@ test("T3: UI changes reach the disk", async ({ settingsPage: page, commands }) =
   await expect(name).toHaveValue("e2e-greet-2");
   await commands.write("e2e-greet-2.md", commandMd("Changed elsewhere", "Changed $ARGUMENTS"));
   await expect(
-    page.getByText("This command changed on disk since you opened it. Saving will be refused.", { exact: true }),
+    page.getByText("This command changed on disk since you opened it. Saving will be refused.", {
+      exact: true,
+    }),
   ).toBeVisible();
   await button(page, "Cancel").click();
 
@@ -74,7 +80,9 @@ test("T4: reserved names", async ({ settingsPage: page, commands, daemon }) => {
   await commands.write("clear.md", clearMd);
   await commands.write("ok-cmd.md", commandMd("Fine", "Okay $ARGUMENTS"));
   await expect(
-    page.getByText("/clear is reserved by Paseo, so this command never runs. Rename it.", { exact: true }),
+    page.getByText("/clear is reserved by Paseo, so this command never runs. Rename it.", {
+      exact: true,
+    }),
   ).toBeVisible();
 
   await button(page, "New command").click();
@@ -103,7 +111,9 @@ test("T4: reserved names", async ({ settingsPage: page, commands, daemon }) => {
 test("T6: example commands", async ({ settingsPage: page, commands }) => {
   await button(page, "Add example commands").click();
   await expect(page.getByText(/Added \/ponytail-review/)).toBeVisible();
-  await expect.poll(() => commands.list()).toEqual(expect.arrayContaining(["ponytail-audit.md", "ponytail-review.md"]));
+  await expect
+    .poll(() => commands.list())
+    .toEqual(expect.arrayContaining(["ponytail-audit.md", "ponytail-review.md"]));
 
   await button(page, "Add example commands").click();
   await expect(page.getByText("Examples already present", { exact: true })).toBeVisible();

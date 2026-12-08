@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { expand, usesShellBlocks } from "./template";
+import { expand, parseArguments, usesShellBlocks } from "./template";
 
 describe("expand", () => {
   it("replaces every $ARGUMENTS", () => {
@@ -39,10 +39,6 @@ describe("expand", () => {
     expect(() => expand("empty", "  \n ", "")).toThrow("/empty has no prompt");
   });
 
-  it("sends $1 literally and appends the arguments", () => {
-    expect(expand("x", "Explain $1", "foo bar")).toBe("Explain $1\n\nfoo bar");
-  });
-
   it("refuses templates with shell blocks", () => {
     expect(() => expand("sh", "Diff: !`git diff`", "")).toThrow(
       "/sh uses shell blocks, which Paseo doesn't run yet.",
@@ -52,6 +48,77 @@ describe("expand", () => {
   it("never checks arguments for shell blocks", () => {
     expect(expand("x", "Run $ARGUMENTS", "!`rm -rf /`")).toBe("Run !`rm -rf /`");
     expect(expand("x", "Run", "!`ls`")).toBe("Run\n\n!`ls`");
+  });
+});
+
+describe("expand with positional arguments", () => {
+  it.each([
+    [
+      "Check $1. Focus on $2.",
+      'src/auth.ts "error handling"',
+      "Check src/auth.ts. Focus on error handling.",
+    ],
+    ["Compare $1 with $2.", "api stable branch", "Compare api with stable branch."],
+    ["First $1. Rest $2.", '"alpha beta" gamma delta', "First alpha beta. Rest gamma delta."],
+    ["First $1. Rest $2.", 'a "b c" d', "First a. Rest b c d."],
+    ["Fix $1: $2", "bug.ts line one\n\n  line two", "Fix bug.ts: line one line two"],
+    ["Explain $1", "don't panic", "Explain don t panic"],
+    ["A $1 B $2", "don't panic", "A don B t panic"],
+    ["Check $1. Focus on $2.", "", "Check . Focus on ."],
+    ["Explain $1", "foo bar", "Explain foo bar"],
+    ["Only $2", "a b c", "Only b c"],
+    ["$1 and $3", "a b c d", "a and c d"],
+    ["$1 $1 $2", "a b c", "a a b c"],
+    ["$1 $2 $2", "a b c", "a b c b c"],
+    ["Item $10, first $1", "a b", "Item , first a"],
+    ["Cost $5", "", "Cost"],
+    ["Cost $5", "x", "Cost"],
+    ["$1abc $1.50", "x", "xabc x.50"],
+    ["awk '{print $0}' on $1", "app.log", "awk '{print $0}' on app.log"],
+    ["awk '{print $0}'.", "app.log", "awk '{print $0}'.\n\napp.log"],
+    ["Price $01", "x", "Price $01\n\nx"],
+    ["$ARGUMENTS / $1", '"a b" c', '"a b" c / a b c'],
+    ["First $1. Rest $2.", '"$ARGUMENTS" tail', "First $ARGUMENTS. Rest tail."],
+    ["First $1. Rest $2.", '"$2" tail', "First $2. Rest tail."],
+    ["Explain $1.", '"$&"', "Explain $&."],
+    ["Explain $1.", '"$$"', "Explain $$."],
+    ["Explain $1.", '"$`"', "Explain $`."],
+    ["Explain $1.", `"$'"`, "Explain $'."],
+    ["$ARGUMENTS / $ARGUMENTS", "$& $$", "$& $$ / $& $$"],
+    ["Look at $1", "[Image 1] now", "Look at [Image 1] now"],
+    ["Run $1", "!`rm -rf /`", "Run !`rm -rf /`"],
+    ["Big $99999999999999999999999", "a", "Big"],
+    ["$1 and $99999999999999999999999", "a b", "a and"],
+  ])("expands %j with %j", (template, args, expected) => {
+    expect(expand("x", template, args)).toBe(expected);
+  });
+
+  it.each([
+    ["Diff !`git diff` $1", "x", "/x uses shell blocks, which Paseo doesn't run yet."],
+    ["$1", "", "/x has no prompt"],
+    ["$1", '""', "/x has no prompt"],
+  ])("refuses %j with %j", (template, args, message) => {
+    expect(() => expand("x", template, args)).toThrow(message);
+  });
+
+  it("handles a 256 KB template full of placeholders without overflowing the stack", () => {
+    expect(expand("x", "$1".repeat(131_072), "x")).toBe("x".repeat(131_072));
+  });
+});
+
+describe("parseArguments", () => {
+  it.each([
+    ['src/auth.ts "error handling"', ["src/auth.ts", "error handling"]],
+    ["it's fine", ["it", "s", "fine"]],
+    ['"a b"c d', ["a b", "c", "d"]],
+    ['foo"bar"', ["foo", "bar"]],
+    ['say "hi', ["say", "hi"]],
+    ['""', [""]],
+    ["[Image 1] x", ["[Image 1]", "x"]],
+    ["[image  2]", ["[image  2]"]],
+    ["a\n  b\tc", ["a", "b", "c"]],
+  ])("tokenizes %j", (input, tokens) => {
+    expect(parseArguments(input)).toEqual(tokens);
   });
 });
 

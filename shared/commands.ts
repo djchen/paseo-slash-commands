@@ -116,5 +116,10 @@ const LABEL_PREVIEW_CHARS = 80;
 /** Caps text for a spoken label, by code point so emoji and surrogate pairs aren't split. */
 export function previewLabel(text: string): string {
   const chars = Array.from(text);
-  return chars.length <= LABEL_PREVIEW_CHARS ? text : `${chars.slice(0, LABEL_PREVIEW_CHARS - 1).join("").trimEnd()}…`;
+  return chars.length <= LABEL_PREVIEW_CHARS
+    ? text
+    : `${chars
+        .slice(0, LABEL_PREVIEW_CHARS - 1)
+        .join("")
+        .trimEnd()}…`;
 }

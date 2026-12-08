@@ -9,7 +9,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createCommandStore as createClientCommandStore } from "../client/command-store";
 import { createRegistrar } from "../client/register";
 import contribute from "../index.server";
-import { deleteCommand, getCommand, saveCommand, watchCommands, type Command, type SaveInput, type Snapshot } from "../shared/commands";
+import {
+  deleteCommand,
+  getCommand,
+  saveCommand,
+  watchCommands,
+  type Command,
+  type SaveInput,
+  type Snapshot,
+} from "../shared/commands";
 import { createCommandStore, defaultCommandsDir, type CommandStore } from "./store";
 import * as commandWatch from "./watch";
 import { createCommandsWatcher, type CommandsWatcher } from "./watch";
@@ -30,7 +38,8 @@ let snapshots: Snapshot[];
 let release: () => void;
 
 const latest = () => snapshots.at(-1);
-const names = () => latest()?.commands.map((command) => `${command.name}:${command.template}`) ?? null;
+const names = () =>
+  latest()?.commands.map((command) => `${command.name}:${command.template}`) ?? null;
 
 async function waitFor(check: () => boolean, timeoutMs = 3000) {
   const start = Date.now();
@@ -108,43 +117,60 @@ describe("watcher", () => {
     expect(latest()).toEqual({ commands: [], problems: [] });
   });
 
-  it.skipIf(process.platform === "win32")("reports EACCES when the commands folder loses search permission and recovers", async ({ skip }) => {
-    const file = path.join(dir, "a.md");
-    await fs.writeFile(file, "A");
-    await watcher.refresh();
-    expect(names()).toEqual(["a:A"]);
-    const good = latest();
-    const mode = (await fs.stat(dir)).mode & 0o7777;
+  it.skipIf(process.platform === "win32")(
+    "reports EACCES when the commands folder loses search permission and recovers",
+    async ({ skip }) => {
+      const file = path.join(dir, "a.md");
+      await fs.writeFile(file, "A");
+      await watcher.refresh();
+      expect(names()).toEqual(["a:A"]);
+      const good = latest();
+      const mode = (await fs.stat(dir)).mode & 0o7777;
 
-    await fs.chmod(dir, 0o600);
-    try {
-      const listed = await fs.readdir(dir).then((files) => files.includes("a.md"), (error: NodeJS.ErrnoException) => {
-        if (error.code !== "EACCES") throw error;
-        return false;
-      });
-      if (!listed) return skip();
+      await fs.chmod(dir, 0o600);
+      try {
+        const listed = await fs.readdir(dir).then(
+          (files) => files.includes("a.md"),
+          (error: NodeJS.ErrnoException) => {
+            if (error.code !== "EACCES") throw error;
+            return false;
+          },
+        );
+        if (!listed) return skip();
 
-      const blocked = await fs.lstat(file).then(() => false, (error: NodeJS.ErrnoException) => {
-        if (error.code !== "EACCES") throw error;
-        return true;
-      });
-      if (!blocked) return skip();
+        const blocked = await fs.lstat(file).then(
+          () => false,
+          (error: NodeJS.ErrnoException) => {
+            if (error.code !== "EACCES") throw error;
+            return true;
+          },
+        );
+        if (!blocked) return skip();
+
+        await watcher.refresh();
+        expect(latest()).toEqual({
+          commands: [],
+          problems: [],
+          error: expect.stringContaining("EACCES"),
+        });
+      } finally {
+        await fs.chmod(dir, mode);
+      }
 
       await watcher.refresh();
-      expect(latest()).toEqual({ commands: [], problems: [], error: expect.stringContaining("EACCES") });
-    } finally {
-      await fs.chmod(dir, mode);
-    }
-
-    await watcher.refresh();
-    expect(latest()).toEqual(good);
-  });
+      expect(latest()).toEqual(good);
+    },
+  );
 
   it("reports ENOTDIR when the commands path is a file and recovers when it's a folder again", async () => {
     await fs.rmdir(dir);
     await fs.writeFile(dir, "Not a directory");
     await watcher.refresh();
-    expect(latest()).toEqual({ commands: [], problems: [], error: expect.stringContaining("ENOTDIR") });
+    expect(latest()).toEqual({
+      commands: [],
+      problems: [],
+      error: expect.stringContaining("ENOTDIR"),
+    });
     expect(logs).toEqual([expect.stringContaining("scan failed: ENOTDIR")]);
 
     await fs.unlink(dir);
@@ -160,14 +186,24 @@ describe("watcher", () => {
       scanError = new Error(message);
       await watcher.refresh();
     }
-    expect(snapshots.map((snapshot) => snapshot.error)).toEqual([undefined, denied, busy, denied, busy]);
+    expect(snapshots.map((snapshot) => snapshot.error)).toEqual([
+      undefined,
+      denied,
+      busy,
+      denied,
+      busy,
+    ]);
     expect(logs).toEqual([`scan failed: ${denied}`, `scan failed: ${busy}`]);
 
     scanError = undefined;
     await watcher.refresh();
     scanError = new Error(denied);
     await watcher.refresh();
-    expect(logs).toEqual([`scan failed: ${denied}`, `scan failed: ${busy}`, `scan failed: ${denied}`]);
+    expect(logs).toEqual([
+      `scan failed: ${denied}`,
+      `scan failed: ${busy}`,
+      `scan failed: ${denied}`,
+    ]);
   });
 
   it("sees an editor's rename-save", async () => {
@@ -270,7 +306,9 @@ describe("watcher with controlled polls", () => {
     vi.useRealTimers();
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
     const events: nodeFs.FSWatcher = Object.assign(new EventEmitter(), {
-      close() { events.removeAllListeners(); },
+      close() {
+        events.removeAllListeners();
+      },
       ref: () => events,
       unref: () => events,
     });
@@ -342,35 +380,53 @@ describe("watcher with controlled polls", () => {
     const watcherFactory = vi.spyOn(commandWatch, "createCommandsWatcher");
     const dispose = contribute(server as PluginServerContext);
     const liveWatcher = watcherFactory.mock.results[0]!.value as CommandsWatcher;
-    const watchHandler = handlers.get(watchCommands) as
-      (input: Record<string, never>, ctx: { push: (snapshot: Snapshot) => Promise<void>; signal: AbortSignal }) => void;
-    const saveHandler = handlers.get(saveCommand) as (input: SaveInput) => Promise<{ revision: string }>;
-    const deleteHandler = handlers.get(deleteCommand) as (input: { fileName: string; revision: string }) => Promise<{ ok: true }>;
-    const getHandler = handlers.get(getCommand) as (input: { name: string }) => Promise<{ command: Command | null }>;
+    const watchHandler = handlers.get(watchCommands) as (
+      input: Record<string, never>,
+      ctx: { push: (snapshot: Snapshot) => Promise<void>; signal: AbortSignal },
+    ) => void;
+    const saveHandler = handlers.get(saveCommand) as (
+      input: SaveInput,
+    ) => Promise<{ revision: string }>;
+    const deleteHandler = handlers.get(deleteCommand) as (input: {
+      fileName: string;
+      revision: string;
+    }) => Promise<{ ok: true }>;
+    const getHandler = handlers.get(getCommand) as (input: {
+      name: string;
+    }) => Promise<{ command: Command | null }>;
     const controller = new AbortController();
     const clientStore = createClientCommandStore({
       subscribe: vi.fn((_contract, _input, onEvent) => {
-        watchHandler({}, {
-          signal: controller.signal,
-          async push(snapshot) {
-            snapshots.push(snapshot);
-            onEvent(snapshot);
+        watchHandler(
+          {},
+          {
+            signal: controller.signal,
+            async push(snapshot) {
+              snapshots.push(snapshot);
+              onEvent(snapshot);
+            },
           },
-        });
+        );
         return Object.assign(() => {}, {
           ready: Promise.resolve(),
           release: async () => controller.abort(),
         });
       }),
     });
-    type AgentCommand = Extract<Parameters<PluginClientContext["addSlashCommand"]>[0], { context: "agent" }>;
+    type AgentCommand = Extract<
+      Parameters<PluginClientContext["addSlashCommand"]>[0],
+      { context: "agent" }
+    >;
     const registered = new Map<string, AgentCommand>();
-    const disposeRegistrar = createRegistrar({
-      addSlashCommand(command) {
-        if (command.context === "agent") registered.set(command.name, command);
-        return () => void registered.delete(command.name);
+    const disposeRegistrar = createRegistrar(
+      {
+        addSlashCommand(command) {
+          if (command.context === "agent") registered.set(command.name, command);
+          return () => void registered.delete(command.name);
+        },
       },
-    }, clientStore);
+      clientStore,
+    );
     const paused = gate();
     let pending: Promise<unknown> | undefined;
     async function whilePaused<T>(work: T | Promise<T>): Promise<T> {
@@ -393,12 +449,13 @@ describe("watcher with controlled polls", () => {
         expect(contract).toBe(getCommand);
         return getHandler(input);
       });
-      const submit = () => contribution.onSubmit({
-        args: "the diff",
-        agent: { id: "agent-1" },
-        paseo: { agents: { ref: () => ({ send }) } },
-        rpc,
-      } as unknown as Parameters<AgentCommand["onSubmit"]>[0]);
+      const submit = () =>
+        contribution.onSubmit({
+          args: "the diff",
+          agent: { id: "agent-1" },
+          paseo: { agents: { ref: () => ({ send }) } },
+          rpc,
+        } as unknown as Parameters<AgentCommand["onSubmit"]>[0]);
       // The stale poll differs from the previous snapshot, so deduplication can't hide a bad push.
       await fs.writeFile(slowTarget, "During poll");
       const open = fs.open.bind(fs);
@@ -413,16 +470,25 @@ describe("watcher with controlled polls", () => {
       });
       await vi.advanceTimersByTimeAsync(3000);
       await waitFor(() => blocked);
-      const { revision: savedRevision } = await whilePaused(saveHandler({
-        name: "linked", previousName: "linked", revision, description: "", template: "New: $ARGUMENTS",
-      }));
+      const { revision: savedRevision } = await whilePaused(
+        saveHandler({
+          name: "linked",
+          previousName: "linked",
+          revision,
+          description: "",
+          template: "New: $ARGUMENTS",
+        }),
+      );
       expect(await fs.readFile(target, "utf8")).toBe("New: $ARGUMENTS\n");
       expect(names()).toEqual(initial);
       await whilePaused(submit());
-      expect(send).toHaveBeenCalledExactlyOnceWith("New: the diff", { activeTurnBehavior: "steer" });
+      expect(send).toHaveBeenCalledExactlyOnceWith("New: the diff", {
+        activeTurnBehavior: "steer",
+      });
 
-      await expect(whilePaused(deleteHandler({ fileName: "linked.md", revision: savedRevision })))
-        .resolves.toEqual({ ok: true });
+      await expect(
+        whilePaused(deleteHandler({ fileName: "linked.md", revision: savedRevision })),
+      ).resolves.toEqual({ ok: true });
       expect(names()).toEqual(initial);
       await expect(whilePaused(submit())).rejects.toThrow("/linked was removed or can't be read");
       expect(send).toHaveBeenCalledTimes(1);
@@ -438,8 +504,9 @@ describe("watcher with controlled polls", () => {
         dispose();
       }
     }
-    expect(snapshots.map(({ commands }) => commands.map(({ name, template }) => `${name}:${template}`)))
-      .toEqual([["linked:Old", "slow:Before poll"], ["slow:During poll"]]);
+    expect(
+      snapshots.map(({ commands }) => commands.map(({ name, template }) => `${name}:${template}`)),
+    ).toEqual([["linked:Old", "slow:Before poll"], ["slow:During poll"]]);
   });
 
   it("polls for changes even when the folder watch cannot attach", async () => {
@@ -454,7 +521,9 @@ describe("watcher with controlled polls", () => {
     expect(logs).toEqual(["watch failed: watch unavailable"]);
 
     const events: nodeFs.FSWatcher = Object.assign(new EventEmitter(), {
-      close() { events.removeAllListeners(); },
+      close() {
+        events.removeAllListeners();
+      },
       ref: () => events,
       unref: () => events,
     });
@@ -471,7 +540,9 @@ describe("watcher with controlled polls", () => {
 
   it("logs a rejected send once without retrying an unchanged snapshot", async () => {
     await startWatcher();
-    const send = vi.fn<(snapshot: Snapshot) => Promise<void>>().mockRejectedValue(new Error("push failed"));
+    const send = vi
+      .fn<(snapshot: Snapshot) => Promise<void>>()
+      .mockRejectedValue(new Error("push failed"));
     watcher.subscribe(send);
     await waitFor(() => send.mock.calls.length === 1);
     const before = scans;
@@ -484,48 +555,56 @@ describe("watcher with controlled polls", () => {
     expect(logs).toEqual(["snapshot delivery failed: push failed"]);
   });
 
-  it.each(["resolves", "rejects"])("sends a slow subscriber the latest result as soon as its pending send %s", async (outcome) => {
-    await startWatcher();
-    const first = gate();
-    const send = vi.fn<(snapshot: Snapshot) => void | Promise<void>>()
-      .mockImplementationOnce(() => first.pending);
-    watcher.subscribe(send);
-    await waitFor(() => send.mock.calls.length === 1);
-    const initial = latest();
+  it.each(["resolves", "rejects"])(
+    "sends a slow subscriber the latest result as soon as its pending send %s",
+    async (outcome) => {
+      await startWatcher();
+      const first = gate();
+      const send = vi
+        .fn<(snapshot: Snapshot) => void | Promise<void>>()
+        .mockImplementationOnce(() => first.pending);
+      watcher.subscribe(send);
+      await waitFor(() => send.mock.calls.length === 1);
+      const initial = latest();
 
-    for (const body of ["Intermediate", "Latest"]) {
-      await fs.writeFile(path.join(dir, "a.md"), body);
+      for (const body of ["Intermediate", "Latest"]) {
+        await fs.writeFile(path.join(dir, "a.md"), body);
+        await watcher.refresh();
+        expect(names()).toEqual([`a:${body}`]);
+        expect(send).toHaveBeenCalledTimes(1);
+      }
+
+      if (outcome === "rejects") first.fail(new Error("push failed"));
+      else first.open();
+      await waitFor(() => send.mock.calls.length === 2);
+      expect(send.mock.calls).toEqual([[initial], [latest()]]);
+      expect(snapshots).toHaveLength(3);
+      expect(logs).toEqual(outcome === "rejects" ? ["snapshot delivery failed: push failed"] : []);
+    },
+  );
+
+  it.each(["resolves", "rejects"])(
+    "waits for a removed listener's pending send before delivering to its replacement when it %s",
+    async (outcome) => {
+      await startWatcher();
+      const first = gate();
+      const send = vi
+        .fn<(snapshot: Snapshot) => void | Promise<void>>()
+        .mockImplementationOnce(() => first.pending);
+      const off = watcher.subscribe(send);
+      await waitFor(() => send.mock.calls.length === 1);
+      off();
+      watcher.subscribe(send);
+      off();
       await watcher.refresh();
-      expect(names()).toEqual([`a:${body}`]);
       expect(send).toHaveBeenCalledTimes(1);
-    }
 
-    if (outcome === "rejects") first.fail(new Error("push failed"));
-    else first.open();
-    await waitFor(() => send.mock.calls.length === 2);
-    expect(send.mock.calls).toEqual([[initial], [latest()]]);
-    expect(snapshots).toHaveLength(3);
-    expect(logs).toEqual(outcome === "rejects" ? ["snapshot delivery failed: push failed"] : []);
-  });
-
-  it.each(["resolves", "rejects"])("waits for a removed listener's pending send before delivering to its replacement when it %s", async (outcome) => {
-    await startWatcher();
-    const first = gate();
-    const send = vi.fn<(snapshot: Snapshot) => void | Promise<void>>()
-      .mockImplementationOnce(() => first.pending);
-    const off = watcher.subscribe(send);
-    await waitFor(() => send.mock.calls.length === 1);
-    off();
-    watcher.subscribe(send);
-    off();
-    await watcher.refresh();
-    expect(send).toHaveBeenCalledTimes(1);
-
-    if (outcome === "rejects") first.fail(new Error("push failed"));
-    else first.open();
-    await waitFor(() => send.mock.calls.length === 2);
-    expect(send.mock.calls).toEqual([[latest()], [latest()]]);
-  });
+      if (outcome === "rejects") first.fail(new Error("push failed"));
+      else first.open();
+      await waitFor(() => send.mock.calls.length === 2);
+      expect(send.mock.calls).toEqual([[latest()], [latest()]]);
+    },
+  );
 
   it("does not deliver a queued snapshot after a rejected listener is released", async () => {
     await startWatcher();
@@ -543,27 +622,30 @@ describe("watcher with controlled polls", () => {
     expect(send).toHaveBeenCalledTimes(1);
   });
 
-  it.each(["release", "close"])("does not attach or scan when %s interrupts startup", async (stop) => {
-    const paused = gate();
-    const folder = await fs.stat(dir);
-    const stat = vi.spyOn(fs, "stat").mockImplementationOnce(async () => {
-      await paused.pending;
-      return folder;
-    });
-    const off = watcher.subscribe(() => {});
-    await waitFor(() => stat.mock.calls.length === 1);
-    const refresh = watcher.refresh();
-    if (stop === "release") off();
-    else watcher.close();
+  it.each(["release", "close"])(
+    "does not attach or scan when %s interrupts startup",
+    async (stop) => {
+      const paused = gate();
+      const folder = await fs.stat(dir);
+      const stat = vi.spyOn(fs, "stat").mockImplementationOnce(async () => {
+        await paused.pending;
+        return folder;
+      });
+      const off = watcher.subscribe(() => {});
+      await waitFor(() => stat.mock.calls.length === 1);
+      const refresh = watcher.refresh();
+      if (stop === "release") off();
+      else watcher.close();
 
-    paused.open();
-    await refresh;
-    await fs.writeFile(path.join(dir, "a.md"), "A");
-    await vi.advanceTimersByTimeAsync(pollMs);
-    expect(vi.getTimerCount()).toBe(0);
-    expect(nodeFs.watch).not.toHaveBeenCalled();
-    expect(scans).toBe(0);
-  });
+      paused.open();
+      await refresh;
+      await fs.writeFile(path.join(dir, "a.md"), "A");
+      await vi.advanceTimersByTimeAsync(pollMs);
+      expect(vi.getTimerCount()).toBe(0);
+      expect(nodeFs.watch).not.toHaveBeenCalled();
+      expect(scans).toBe(0);
+    },
+  );
 
   it("can restart while an old folder attachment is still pending", async () => {
     const paused = gate();
@@ -587,10 +669,12 @@ describe("watcher with controlled polls", () => {
   it("discards a pending scan from a previous activation", async () => {
     const paused = gate();
     const stale: Snapshot = { commands: [], problems: [], error: "stale" };
-    const scan = vi.fn(() => store.scan()).mockImplementationOnce(async () => {
-      await paused.pending;
-      return stale;
-    });
+    const scan = vi
+      .fn(() => store.scan())
+      .mockImplementationOnce(async () => {
+        await paused.pending;
+        return stale;
+      });
     watcher = createCommandsWatcher({ dir, scan, pollMs });
     const off = watcher.subscribe(() => {});
     await waitFor(() => scan.mock.calls.length === 1);

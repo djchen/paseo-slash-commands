@@ -24,20 +24,31 @@ export const SEL = {
     page.getByTestId(/^sidebar-project-row-/).filter({ hasText: name }),
   sidebarNewWorkspace: (row: Locator) => row.getByTestId(/^sidebar-project-new-worktree-/),
   sidebarWorkspace: (page: Page, name: string) =>
-    page.getByTestId(/^sidebar-workspace-title-/).filter({ hasText: new RegExp(`^${escapeRegExp(name)}$`) }),
-  workspaceNewTab: (page: Page) => page.getByTestId("workspace-new-tab-button").filter({ visible: true }),
+    page
+      .getByTestId(/^sidebar-workspace-title-/)
+      .filter({ hasText: new RegExp(`^${escapeRegExp(name)}$`) }),
+  workspaceNewTab: (page: Page) =>
+    page.getByTestId("workspace-new-tab-button").filter({ visible: true }),
   workspaceNewAgent: (page: Page) => page.getByTestId("workspace-new-tab-menu-agent"),
   activeDraftTab: (page: Page) =>
-    page.getByTestId(/^workspace-tab-draft_/).and(page.locator('[aria-selected="true"]')).filter({ visible: true }),
+    page
+      .getByTestId(/^workspace-tab-draft_/)
+      .and(page.locator('[aria-selected="true"]'))
+      .filter({ visible: true }),
   /** An agent's tab in its workspace; agent titles must be unique. */
   agentTab: (page: Page, title: string) => page.getByRole("button", { name: title, exact: true }),
   /** The visible composer input, on the new-workspace page or an agent. */
-  composerInput: (page: Page) => page.getByPlaceholder(/^Message the agent/).filter({ visible: true }),
-  composerBox: (page: Page) => page.getByTestId("message-input-root").filter({ visible: true }).first(),
+  composerInput: (page: Page) =>
+    page.getByPlaceholder(/^Message the agent/).filter({ visible: true }),
+  composerBox: (page: Page) =>
+    page.getByTestId("message-input-root").filter({ visible: true }).first(),
   slashCommandSearch: (page: Page) => page.getByLabel("Search slash commands", { exact: true }),
   /** The picker's live status: the highlighted command, or why nothing is highlighted. */
   slashCommandStatus: (page: Page) =>
-    page.getByRole("dialog").filter({ has: SEL.slashCommandSearch(page) }).getByRole("status"),
+    page
+      .getByRole("dialog")
+      .filter({ has: SEL.slashCommandSearch(page) })
+      .getByRole("status"),
   /**
    * A picker row, named `/name` or `/name, description`, or in arguments mode
    * `/name, arguments: …` or `/name, no arguments`.
@@ -53,17 +64,25 @@ export const SEL = {
       .getByRole("dialog")
       .filter({ has: SEL.slashCommandSearch(page) })
       .getByRole("button", { name: `Add arguments to /${name}`, exact: true }),
-  commandCenterInput: (page: Page) => page.getByTestId("command-center-input").filter({ visible: true }),
-  commandCenterResults: (page: Page) => page.getByTestId("command-center-results").filter({ visible: true }),
+  commandCenterInput: (page: Page) =>
+    page.getByTestId("command-center-input").filter({ visible: true }),
+  commandCenterResults: (page: Page) =>
+    page.getByTestId("command-center-results").filter({ visible: true }),
   commandCenterSlashCommand: (page: Page) =>
     SEL.commandCenterResults(page).getByRole("button", { name: /^Insert slash command\b/ }),
-  autocomplete: (page: Page) => page.getByTestId("composer-autocomplete-popover").filter({ visible: true }).first(),
+  autocomplete: (page: Page) =>
+    page.getByTestId("composer-autocomplete-popover").filter({ visible: true }).first(),
   /** Toasts and timeline messages render as plain text. */
   text: (page: Page, text: string) => page.getByText(text, { exact: true }),
 };
 
 /** Console errors that are expected noise from the web UI probing other endpoints. */
-export const IGNORED_CONSOLE: readonly RegExp[] = [/:6767\b/, /ERR_FAILED/, /WebSocket/i, /Failed to load resource/];
+export const IGNORED_CONSOLE: readonly RegExp[] = [
+  /:6767\b/,
+  /ERR_FAILED/,
+  /WebSocket/i,
+  /Failed to load resource/,
+];
 
 export interface PageErrors {
   /** Page errors and unexpected trust prompts. */
@@ -84,7 +103,9 @@ async function visible(locator: Locator, label: string, timeout = 15_000): Promi
   try {
     await locator.waitFor({ state: "visible", timeout });
   } catch (error) {
-    throw new Error(`timed out waiting for ${label}: ${error instanceof Error ? error.message.split("\n")[0] : error}`);
+    throw new Error(
+      `timed out waiting for ${label}: ${error instanceof Error ? error.message.split("\n")[0] : error}`,
+    );
   }
   return locator;
 }
@@ -95,10 +116,16 @@ async function visible(locator: Locator, label: string, timeout = 15_000): Promi
  * :6767. Call before any page exists; routes miss service-worker traffic, so create the context with
  * `serviceWorkers: "block"`.
  */
-export async function installContextGuards(context: BrowserContext, { port }: { port: number }): Promise<void> {
+export async function installContextGuards(
+  context: BrowserContext,
+  { port }: { port: number },
+): Promise<void> {
   const blocked = (url: URL) => {
     if (!/^(https?|wss?):$/.test(url.protocol)) return false;
-    return !((url.hostname === "127.0.0.1" || url.hostname === "localhost") && url.port === String(port));
+    return !(
+      (url.hostname === "127.0.0.1" || url.hostname === "localhost") &&
+      url.port === String(port)
+    );
   };
   await context.routeWebSocket(blocked, (ws) => ws.close());
   // shortcut: context.route() checks initial request URLs only, not HTTP 3xx redirect hops
@@ -152,7 +179,10 @@ export async function connectAuthenticatedHost(
 }
 
 /** Opens this plugin's settings page on the throwaway daemon and waits for its header. */
-export async function openPluginSettings(page: Page, { baseUrl, serverId }: { baseUrl: string; serverId: string }): Promise<void> {
+export async function openPluginSettings(
+  page: Page,
+  { baseUrl, serverId }: { baseUrl: string; serverId: string },
+): Promise<void> {
   await page.goto(`${baseUrl}/settings/hosts/${encodeURIComponent(serverId)}/plugins/${PLUGIN_ID}`);
   if (!page.url().includes(encodeURIComponent(serverId))) {
     throw new Error(`landed on ${page.url()}, not the throwaway daemon ${serverId}`);
@@ -166,9 +196,15 @@ export async function openNewWorkspaceComposer(
   { baseUrl, project }: { baseUrl: string; project: string },
 ): Promise<Locator> {
   await page.goto(baseUrl);
-  const row = await visible(SEL.sidebarProject(page, project), `sidebar project "${project}"`, 30_000);
+  const row = await visible(
+    SEL.sidebarProject(page, project),
+    `sidebar project "${project}"`,
+    30_000,
+  );
   await row.hover();
-  await (await visible(SEL.sidebarNewWorkspace(row), 'sidebar "+" (new workspace) button', 5_000)).click();
+  await (
+    await visible(SEL.sidebarNewWorkspace(row), 'sidebar "+" (new workspace) button', 5_000)
+  ).click();
   const composer = await visible(SEL.composerInput(page), "new-workspace composer");
   await visible(page.getByRole("button", { name: "Commands", exact: true }), "Commands button");
   return composer;
@@ -180,7 +216,9 @@ export async function openWorkspace(
   { baseUrl, workspace }: { baseUrl: string; workspace: string },
 ): Promise<Locator> {
   await page.goto(baseUrl);
-  await (await visible(SEL.sidebarWorkspace(page, workspace), `sidebar workspace "${workspace}"`, 30_000)).click();
+  await (
+    await visible(SEL.sidebarWorkspace(page, workspace), `sidebar workspace "${workspace}"`, 30_000)
+  ).click();
   return visible(SEL.composerInput(page), "agent composer", 30_000);
 }
 
