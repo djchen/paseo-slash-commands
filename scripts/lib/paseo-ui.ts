@@ -184,3 +184,13 @@ export async function openWorkspace(
   await (await visible(SEL.sidebarWorkspace(page, workspace), `sidebar workspace "${workspace}"`, 30_000)).click();
   return visible(SEL.composerInput(page), "agent composer", 30_000);
 }
+
+/** Opens the agent titled `title` in `workspace`; resolves with its composer. */
+export async function openAgent(
+  page: Page,
+  { baseUrl, workspace, title }: { baseUrl: string; workspace: string; title: string },
+): Promise<Locator> {
+  await openWorkspace(page, { baseUrl, workspace });
+  await (await visible(SEL.agentTab(page, title), `agent tab "${title}"`, 30_000)).click();
+  return visible(SEL.composerInput(page), "agent composer", 30_000);
+}

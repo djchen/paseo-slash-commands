@@ -18,6 +18,8 @@
   "scripts": {
     "typecheck": "tsc --noEmit && tsc --noEmit -p scripts",
     "test": "vitest run",
+    "test:e2e": "node scripts/e2e.ts",
+    "test:e2e:ui": "node scripts/e2e.ts --ui",
     "screenshots": "node scripts/screenshots.ts"
   },
   "devDependencies": {
