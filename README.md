@@ -76,6 +76,11 @@ its owner.
   **Commands** picker (existing draft text becomes the arguments) or **Expand /name** after typing
   a command to expand it into the prompt before sending.
 
+Where the toolbar shows **Commands**, press **Mod+Alt+/** (⌘⌥/ on macOS, Ctrl+Alt+/ elsewhere)
+to open the searchable picker. This works in drafts and New workspace, and in existing agents when
+**Show command picker in existing agents** is on. You can also choose **Insert slash command** from
+the Command Center where available. Rebind or unassign the shortcut in **Settings → Shortcuts**.
+
 ![Commands picker in a new-workspace composer, with "the last commit" as draft text](docs/images/new-agent-picker.png)
 
 ## Manage in Settings
@@ -108,6 +113,19 @@ Differences:
 
 ## Known limits
 
+- **Picker shortcut:** The shortcut is unavailable in compact or narrow composers (for running
+  agents, about 800px wide or narrower) or when **Commands** moves into toolbar overflow. In
+  toolbar overflow, the Command Center may still list **Insert slash command**, but choosing it
+  does nothing; use **Commands** from the overflow menu instead. If two composers are active, the
+  shortcut may target a different composer than the one you last focused; a command inserted
+  there uses that composer's draft as its arguments. Each composer's **Commands** button always
+  inserts into its own composer. New workspace does not
+  list **Insert slash command** in the Command Center.
+- **Picker cancelled by changes:** If the prompt changes while the searchable picker is open,
+  choosing a command does nothing and a toast asks you to reopen the picker. Your draft is kept as
+  is. In drafts and New workspace, other composer changes cancel the pick too, such as a different
+  model or mode, or a command being added, removed, renamed, or given a new description. Edits to
+  a command's prompt alone don't cancel it; the latest prompt is used.
 - **Input cleared on failure:** In existing agents, Paseo clears the composer before running a
   slash command. If it fails, a toast explains why, and the typed text isn't restored.
 - **Prompts starting with `/`:** If a template starts with `/name` or `$ARGUMENTS`, the expanded
