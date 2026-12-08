@@ -441,7 +441,7 @@ const paseoHome = homeIdx >= 0 ? args[homeIdx + 1] : process.env.PASEO_HOME;
   }
 
   /**
-   * A fake detached worker: writes its pid to `<PASEO_HOME>/worker.pid` (and `pidFile`, if given), then
+   * A fake detached worker: writes its pid to `pidFile` (if given), then atomically to `<PASEO_HOME>/worker.pid`, then
    * lingers for `lingerMs` after its supervisor is gone, like the real worker's heartbeat fallback. The
    * supervisor is its parent, or FAKE_SUPERVISOR_PID when spawned through an intermediate process.
    */
@@ -450,8 +450,10 @@ const paseoHome = homeIdx >= 0 ? args[homeIdx + 1] : process.env.PASEO_HOME;
 const fs = require("node:fs");
 const path = require("node:path");
 const parent = Number(process.env.FAKE_SUPERVISOR_PID) || process.ppid;
-fs.writeFileSync(path.join(process.env.PASEO_HOME, "worker.pid"), String(process.pid));
 ${opts.pidFile ? `fs.writeFileSync(${JSON.stringify(opts.pidFile)}, String(process.pid));` : ""}
+const workerFile = path.join(process.env.PASEO_HOME, "worker.pid");
+fs.writeFileSync(workerFile + ".tmp", String(process.pid));
+fs.renameSync(workerFile + ".tmp", workerFile);
 const poll = setInterval(() => {
   try {
     process.kill(parent, 0);
@@ -481,6 +483,7 @@ setTimeout(() => process.exit(0), 30000);
    * config.json, and fails closed if the daemon can see PASEO_PASSWORD; otherwise it wrongly accepts anyone.
    * With `workerSrc`, it first spawns a detached worker (its own process group), like the real supervisor;
    * with `orphanWorker`, through a short-lived intermediate, so `ps` can't trace the worker to the group.
+   * It listens only once the worker has written worker.pid, as the real one waits for its worker.
    */
   function fakeSupervisor(opts: { checkAuth: boolean; workerSrc?: string; orphanWorker?: boolean }): string {
     return `
@@ -499,10 +502,21 @@ const server = http.createServer((req, res) => {
   res.writeHead(ok ? 200 : 401);
   res.end(ok ? "{}" : "unauthorized");
 });
-server.listen(0, "127.0.0.1", () => {
-  const { port } = server.address();
-  fs.writeFileSync(pidFile, JSON.stringify({ pid: process.pid, listen: "127.0.0.1:" + port }));
-});
+const listen = () =>
+  server.listen(0, "127.0.0.1", () => {
+    const { port } = server.address();
+    fs.writeFileSync(pidFile, JSON.stringify({ pid: process.pid, listen: "127.0.0.1:" + port }));
+  });
+${
+  opts.workerSrc
+    ? `const wait = setInterval(() => {
+  if (fs.existsSync(path.join(process.env.PASEO_HOME, "worker.pid"))) {
+    clearInterval(wait);
+    listen();
+  }
+}, 20);`
+    : "listen();"
+}
 process.on("SIGTERM", () => {
   fs.rmSync(pidFile, { force: true });
   process.exit(0);
@@ -813,11 +827,10 @@ else if (args[0] === "plugin" && args[1] === "install") {
 
   it("waits for the worker reported as workerPid before removing tmp", async () => {
     const work = await makeTempDir();
-    const workerPidFile = path.join(work, "worker.pid");
     const paseo = await writeFakePaseo(
       work,
       `${FAKE_DAEMON_STOP}
-${fakeDaemonRun(fakeSupervisor({ checkAuth: true, workerSrc: fakeWorker({ lingerMs: 1_500, pidFile: workerPidFile }), orphanWorker: true }))}
+${fakeDaemonRun(fakeSupervisor({ checkAuth: true, workerSrc: fakeWorker({ lingerMs: 1_500 }), orphanWorker: true }))}
 else if (args[0] === "daemon" && args[1] === "stop") {
   fakeDaemonStop();
   process.exit(0);
@@ -830,7 +843,7 @@ else if (args[0] === "daemon" && args[1] === "stop") {
       tmpPrefix: uniquePrefix("worker"),
       signal: new AbortController().signal,
     });
-    const workerPid = Number(await fsp.readFile(workerPidFile, "utf8"));
+    const workerPid = Number(await fsp.readFile(path.join(daemon.state.paseoHome, "worker.pid"), "utf8"));
     expect(isAlive(workerPid)).toBe(true);
     // Not traceable through ps (its parent exited), so only the reported workerPid makes stop wait.
     expect(await daemon.stop()).toBe(true);
@@ -861,13 +874,19 @@ else if (args[0] === "daemon" && args[1] === "stop") {
 
     const controller = new AbortController();
     const startPromise = startThrowawayDaemon({ paseo, tmpPrefix: prefix, signal: controller.signal });
-    const spawned = await waitFor(async () => fs.existsSync(workerPidFile), { timeoutMs: 5_000, intervalMs: 25 });
-    expect(spawned).toBe(true);
-    const workerPid = Number(await fsp.readFile(workerPidFile, "utf8"));
-    expect(workerPid).toBeGreaterThan(0);
+    startPromise.catch(() => {}); // Asserted below; startup may reject while we poll.
+    // The pid file can exist before the worker's write lands, so wait for a real pid.
+    const workerPid = await waitFor(
+      async () => {
+        const pid = Number(await fsp.readFile(workerPidFile, "utf8").catch(() => ""));
+        return Number.isInteger(pid) && pid > 0 ? pid : null;
+      },
+      { timeoutMs: 5_000, intervalMs: 25 },
+    );
     controller.abort();
-
+    // Await cleanup first so a timeout can't race afterEach, and a real startup error isn't masked.
     await expect(startPromise).rejects.toBeInstanceOf(AbortedError);
+    if (!workerPid) throw new Error("worker never wrote its pid");
     expect(isAlive(workerPid)).toBe(false);
     expect(await tmpEntries(prefix)).toEqual([]);
   }, 20_000);
