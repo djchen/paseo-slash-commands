@@ -21,7 +21,8 @@ export interface EditorTarget {
 
 const HINTS = [
   "$ARGUMENTS is replaced with what you type after the command.",
-  "Without $ARGUMENTS, what you type is appended after a blank line.",
+  "$1, $2, … are replaced with single words or quoted phrases; the highest one takes the rest.",
+  "Without $ARGUMENTS or $1, $2, …, what you type is appended after a blank line.",
   "Shell blocks (!`cmd`) aren't run, and a command that has one refuses to run.",
   "@file is sent as plain text.",
 ];

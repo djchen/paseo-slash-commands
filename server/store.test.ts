@@ -1412,6 +1412,7 @@ describe("addExamples", () => {
       expect(entry.warnings).toEqual([]);
       expect(entry.description).not.toBe("");
       expect(entry.template).not.toContain("$ARGUMENTS");
+      expect(entry.template).not.toMatch(/\$[1-9]\d*/);
     }
   });
 

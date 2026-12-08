@@ -1,11 +1,20 @@
-// Template expansion, following OpenCode's evaluateTemplate()
-// (packages/core/src/config/plugin/command.ts) minus positional arguments and shell execution.
+// Template expansion, following OpenCode's evaluateTemplate() (packages/core/src/config/plugin/command.ts)
+// and parseArguments() (packages/core/src/command.ts), minus shell execution.
 
 /** OpenCode's shell interpolation pattern: `!` + backtick, non-empty content, backtick. */
 const SHELL_BLOCK = /!`([^`]+)`/;
+const ARGUMENT_TOKEN = /(?:\[Image\s+\d+\]|"[^"]*"|'[^']*'|[^\s"']+)/gi;
+const QUOTE_TRIM = /^["']|["']$/g;
+const ARGUMENT = /\$(?:ARGUMENTS|([1-9]\d*))/g;
+const PLACEHOLDER = /\$([1-9]\d*)/g;
 
 export function usesShellBlocks(template: string): boolean {
   return SHELL_BLOCK.test(template);
+}
+
+/** Splits arguments into words and quoted phrases (quotes removed), as OpenCode does. */
+export function parseArguments(input: string): string[] {
+  return (input.match(ARGUMENT_TOKEN) ?? []).map((argument) => argument.replace(QUOTE_TRIM, ""));
 }
 
 /**
@@ -16,10 +25,22 @@ export function expand(name: string, template: string, args: string): string {
   if (usesShellBlocks(template)) {
     throw new Error(`/${name} uses shell blocks, which Paseo doesn't run yet.`);
   }
+  // A loop, not Math.max(...spread): a 256 KB template can hold 131,072 `$1` placeholders, which
+  // overflows the call stack.
+  let last = 0;
+  for (const match of template.matchAll(PLACEHOLDER)) last = Math.max(last, Number(match[1]));
   let text: string;
-  if (template.includes("$ARGUMENTS")) {
-    // A callback keeps `$&`, `$$`, etc. in the arguments literal.
-    text = template.replaceAll("$ARGUMENTS", () => args);
+  if (last || template.includes("$ARGUMENTS")) {
+    const tokens = last ? parseArguments(args) : [];
+    // The highest placeholder takes its token and everything after it.
+    const rest = last && last <= tokens.length ? tokens.slice(last - 1).join(" ") : "";
+    // One pass with a callback: argument text is never re-scanned, and `$&`, `$$`, etc. stay literal.
+    text = template.replaceAll(ARGUMENT, (_match, index: string | undefined) => {
+      if (index === undefined) return args; // $ARGUMENTS
+      const position = Number(index);
+      if (position === last) return rest;
+      return tokens[position - 1] ?? "";
+    });
   } else if (args.trim()) {
     text = `${template}\n\n${args}`;
   } else {

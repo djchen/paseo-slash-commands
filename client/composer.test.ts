@@ -83,6 +83,27 @@ describe("expandPrompt", () => {
   it("refuses shell blocks", () => {
     expect(() => expandPrompt(cmd("sh", "Run !`ls`"), "")).toThrow(/shell blocks/);
   });
+
+  const check = cmd("check", "Check $1. Focus on $2.");
+
+  it("fills positional placeholders from the arguments after the command", () => {
+    expect(expandPrompt(check, '/check src/a.ts "error handling"')).toBe("Check src/a.ts. Focus on error handling.");
+  });
+
+  it("joins the rest of a multi-line pick onto one line", () => {
+    expect(expandPrompt(cmd("fix", "Fix $1: $2"), "src/a.ts\nplease look at\n  the cache")).toBe(
+      "Fix src/a.ts: please look at the cache",
+    );
+  });
+
+  it("leaves positional placeholders empty for a pick on an empty draft", () => {
+    expect(expandPrompt(check, "")).toBe("Check . Focus on .");
+  });
+
+  it("fills positional placeholders on Quick Expand only when invoked", () => {
+    expect(expandPrompt(check, "/check a b c", true)).toBe("Check a. Focus on b c.");
+    expect(expandPrompt(check, "a b c", true)).toBeNull();
+  });
 });
 
 describe("composer picker", () => {
@@ -375,6 +396,13 @@ describe("composer picker", () => {
       expect(setPrompt).toHaveBeenCalledExactlyOnceWith(expected);
       expect(focus).toHaveBeenLastCalledWith({ selection: { start: expected.length, end: expected.length } });
     }
+  });
+
+  it("fills positional placeholders from quoted picker arguments", () => {
+    const { render, openFromButton, setPrompt } = picker();
+    render([cmd("check", "Check $1 then $2")], "the diff");
+    openFromButton("the diff").props.onPick("check", '"a b" c d');
+    expect(setPrompt).toHaveBeenCalledExactlyOnceWith("Check a b then c d");
   });
 
   it.each([

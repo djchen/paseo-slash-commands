@@ -53,8 +53,13 @@ Running `/review-change the last commit` sends:
 
 Rules:
 
-- **`$ARGUMENTS`** is replaced by whatever you type after the command. Without it, your text is
-  appended after a blank line.
+- **`$ARGUMENTS`** is replaced by whatever you type after the command.
+- **`$1`, `$2`, …** are replaced by single words or quoted phrases; the highest-numbered one takes
+  everything after it, joined by single spaces. Missing ones become empty. Any `$` followed by a
+  digit 1–9 is a placeholder (there's no escape), so write amounts like `5 USD`. Example: with
+  `Check $1. Focus on $2.`, `/check src/auth.ts "error handling"` sends
+  `Check src/auth.ts. Focus on error handling.`
+- Without `$ARGUMENTS` or `$1`, `$2`, …, your text is appended after a blank line.
 - **`description`** is optional and appears in autocomplete (falls back to the command name).
 - **Names** use lowercase letters, digits, and dashes, starting with a letter. `/exit`, `/quit`,
   `/q`, `/clear`, and `/new` are reserved by Paseo.
@@ -81,7 +86,9 @@ its owner.
 
 - **Search** by name or description, then press Enter or click a command. Name matches are listed
   before description matches, so typing a name highlights that command. A plain pick uses your
-  message as the command's arguments.
+  message as the command's arguments. With `$1`, `$2`, …, words and quoted phrases fill the
+  placeholders, and the highest one gets the rest on one line; use `$ARGUMENTS` to keep line
+  breaks. An empty message leaves the placeholders empty.
 - **Add arguments** by typing `/name arguments` and pressing Enter. Press Tab (or tap →) to fill
   in `/name ` for the highlighted command. Typed arguments are used as is, even when empty, so
   your message isn't used. As a shortcut, a bare `name arguments` works too when no other command
@@ -106,15 +113,15 @@ checked.
 
 ## Coming from OpenCode?
 
-Files are based on the [OpenCode command format](https://opencode.ai/docs/commands/), so many
-commands work as-is. Copy them into `~/.config/paseo-commands/`, or symlink them to share one file
+Files are based on the [OpenCode command format](https://opencode.ai/docs/commands/) (including
+`$ARGUMENTS` and positional `$1`, `$2`, … placeholders), so many commands work as-is. Copy them into `~/.config/paseo-commands/`, or symlink them to share one file
 between both tools.
 
 Differences:
 
 - Only the prompt and `description` are used; `agent`, `model`, `subtask`, and other header fields
   are ignored (and preserved on save).
-- Positional placeholders (`$1`) and `@file` references are sent as plain text.
+- `@file` references are sent as plain text.
 - Commands containing shell blocks (`` !`cmd` ``) refuse to run.
 - Only `~/.config/paseo-commands/` is read, not `.opencode/commands/` or `opencode.json`.
 
@@ -135,10 +142,10 @@ Differences:
   given a new description. Edits to a command's prompt alone don't, and the latest prompt is used.
 - **Input cleared on failure:** In existing agents, Paseo clears the composer before running a
   slash command. If it fails, a toast explains why, and the typed text isn't restored.
-- **Prompts starting with `/`:** If a template starts with `/name` or `$ARGUMENTS`, the expanded
-  prompt can itself be read as a slash command: by Paseo when sent from the composer, or by the
-  agent's provider (e.g. Claude Code, Codex, OpenCode) in any case. Start templates with plain text
-  to avoid this.
+- **Prompts starting with `/`:** If a template starts with `/name`, `$ARGUMENTS`, or a positional
+  placeholder (`$1`, …), the expanded prompt can itself be read as a slash command: by Paseo when
+  sent from the composer, or by the agent's provider (e.g. Claude Code, Codex, OpenCode) in any
+  case. Start templates with plain text to avoid this.
 - **Reconnects and unreadable folders:** Autocomplete may briefly show a stale list after
   reconnecting, and commands won't run while the list is refreshing or the folder can't be read.
 - **Filesystems without hard links:** Creating, duplicating, adding examples, and renaming regular
@@ -194,7 +201,7 @@ changes.
 - Example commands from [DietrichGebert/ponytail](https://github.com/DietrichGebert/ponytail)
   (`skills/ponytail-review` and `skills/ponytail-audit`), MIT License. See
   [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES).
-- Template expansion follows OpenCode's `evaluateTemplate()`
+- Template expansion follows OpenCode's `evaluateTemplate()` and `parseArguments()`
   ([anomalyco/opencode](https://github.com/anomalyco/opencode), MIT License).
 
 ## License

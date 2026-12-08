@@ -20,7 +20,9 @@ export function parseInvocation(
 
 /**
  * The prompt with `command` expanded. Arguments are what follows `/name` when the prompt invokes
- * this command. An explicit pick otherwise uses the whole prompt; Quick Expand leaves it alone.
+ * this command. An explicit pick otherwise uses the whole trimmed prompt, so `$1` is its first word
+ * and the highest placeholder gets the remaining words joined by single spaces (line breaks are not
+ * kept; `$ARGUMENTS` keeps the text as typed). Quick Expand leaves an uninvoked prompt alone.
  * Throws a user-facing message when the command can't run.
  */
 export function expandPrompt(command: Command, prompt: string, onlyIfInvoked = false): string | null {

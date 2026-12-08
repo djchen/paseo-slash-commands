@@ -35,6 +35,12 @@ test("T7: typed /cmd sends the expanded template", async ({ page, daemon, comman
   await typeCommand(page, composer, "foo");
   await composer.press("Enter");
   await expect.poll(async () => (await userMessages(daemon, demo.agentId)).at(-1)).toBe("Check foo twice");
+
+  // Positional placeholders: the quoted phrase in $1 confirms Paseo passes typed quotes through.
+  await commands.write("review-change.md", commandMd("Review a change for bugs", "Check $1 then $2"));
+  await typeCommand(page, composer, '"a b" c d');
+  await composer.press("Enter");
+  await expect.poll(async () => (await userMessages(daemon, demo.agentId)).at(-1)).toBe("Check a b then c d");
 });
 
 test.describe("T8: unreadable commands folder", () => {

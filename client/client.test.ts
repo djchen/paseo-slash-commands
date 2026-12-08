@@ -104,6 +104,15 @@ describe("registrar", () => {
     expect(send).toHaveBeenCalledWith("Review the diff", { activeTurnBehavior: "steer" });
   });
 
+  it("fills positional placeholders from quoted arguments", async () => {
+    const { client, publish } = setupRegistrar();
+    publish(cmd("p", "One $1 two $2"));
+    const rpc = vi.fn().mockResolvedValue({ command: cmd("p", "One $1 two $2") });
+    const { promise, send } = submit(client.active.get("p"), '"a b" c d', rpc);
+    await promise;
+    expect(send).toHaveBeenCalledWith("One a b two c d", { activeTurnBehavior: "steer" });
+  });
+
   it("updates a template in place and re-adds on a description change", async () => {
     const { client, publish } = setupRegistrar();
     publish(cmd("a", "One"));
