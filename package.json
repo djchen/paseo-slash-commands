@@ -43,6 +43,9 @@
     "zod": "4.4.3"
   },
   "overrides": {
+    "i18next": {
+      "typescript": "$typescript"
+    },
     "tinypool": "2.1.2"
   }
 }
