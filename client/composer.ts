@@ -25,7 +25,11 @@ export function parseInvocation(
  * kept; `$ARGUMENTS` keeps the text as typed). Quick Expand leaves an uninvoked prompt alone.
  * Throws a user-facing message when the command can't run.
  */
-export function expandPrompt(command: Command, prompt: string, onlyIfInvoked = false): string | null {
+export function expandPrompt(
+  command: Command,
+  prompt: string,
+  onlyIfInvoked = false,
+): string | null {
   const invoked = parseInvocation(prompt, [command]);
   if (onlyIfInvoked && !invoked) return null;
   return expand(command.name, command.template, invoked ? invoked.args : prompt.trim());

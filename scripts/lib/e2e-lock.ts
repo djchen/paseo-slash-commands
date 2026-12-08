@@ -29,7 +29,9 @@ export async function acquireLock(lockDir: string): Promise<() => Promise<void>>
     if (holder === null) continue;
     const pid = Number(holder.split(":")[0]);
     if (isAlive(pid)) {
-      throw new Error(`Another E2E run (pid ${pid}) is using this checkout. Wait for it, or remove ${lock} if it is stale.`);
+      throw new Error(
+        `Another E2E run (pid ${pid}) is using this checkout. Wait for it, or remove ${lock} if it is stale.`,
+      );
     }
     // shortcut: stale-lock removal isn't serialized against a second run seeing the same dead lock; fine for one developer per checkout.
     await fsp.unlink(lock).catch(() => {});

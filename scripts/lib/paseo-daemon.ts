@@ -173,10 +173,17 @@ const NodeAbortSignal = AbortSignal as typeof AbortSignal & {
 };
 
 /** fetch with a 10 s timeout that also aborts with `signal`. */
-async function fetchWithTimeout(url: string, init: RequestInit, signal: AbortSignal): Promise<Response> {
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit,
+  signal: AbortSignal,
+): Promise<Response> {
   if (signal.aborted) throw new AbortedError();
   try {
-    return await fetch(url, { ...init, signal: NodeAbortSignal.any([signal, NodeAbortSignal.timeout(10_000)]) });
+    return await fetch(url, {
+      ...init,
+      signal: NodeAbortSignal.any([signal, NodeAbortSignal.timeout(10_000)]),
+    });
   } catch (error) {
     if (signal.aborted) throw new AbortedError();
     throw error;
@@ -262,8 +269,12 @@ export function isGroupAlive(pgid: number | undefined): boolean {
  */
 function readPidInfo(paseoHome: string): { pid: number | null; listen: string | null } {
   try {
-    const data = JSON.parse(fs.readFileSync(path.join(paseoHome, "paseo.pid"), "utf8")) as { pid?: unknown; listen?: unknown };
-    const pid = Number.isInteger(data.pid) && (data.pid as number) > 0 ? (data.pid as number) : null;
+    const data = JSON.parse(fs.readFileSync(path.join(paseoHome, "paseo.pid"), "utf8")) as {
+      pid?: unknown;
+      listen?: unknown;
+    };
+    const pid =
+      Number.isInteger(data.pid) && (data.pid as number) > 0 ? (data.pid as number) : null;
     const listen = typeof data.listen === "string" && data.listen !== "" ? data.listen : null;
     return { pid, listen };
   } catch {
@@ -280,7 +291,8 @@ function logTail(paseoHome: string, lines = 30): string {
   for (const name of ["daemon.log", "daemon-run.log"]) {
     try {
       const text = fs.readFileSync(path.join(paseoHome, name), "utf8").trimEnd();
-      if (text) out += `\n${name} (last ${lines} lines):\n${text.split("\n").slice(-lines).join("\n")}`;
+      if (text)
+        out += `\n${name} (last ${lines} lines):\n${text.split("\n").slice(-lines).join("\n")}`;
     } catch {}
   }
   return out;
@@ -326,15 +338,26 @@ function createRunner(): Runner {
       const child = execFile(
         command,
         args,
-        { env: opts.env, cwd: opts.cwd, timeout: timeoutMs, killSignal: "SIGKILL", maxBuffer: 64 * 1024 * 1024 },
+        {
+          env: opts.env,
+          cwd: opts.cwd,
+          timeout: timeoutMs,
+          killSignal: "SIGKILL",
+          maxBuffer: 64 * 1024 * 1024,
+        },
         (error, stdout, stderr) => {
           if (!error) return resolve({ stdout, stderr });
           const code = (error as { code?: unknown }).code;
-          if (typeof code === "string" && code !== "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") return reject(error);
+          if (typeof code === "string" && code !== "ERR_CHILD_PROCESS_STDIO_MAXBUFFER")
+            return reject(error);
           if (aborted && !opts.duringShutdown) return reject(new AbortedError());
           if (error.killed) return reject(new Error(`${label} timed out after ${timeoutMs}ms`));
           const detail = (stderr.trim() || stdout.trim()).split("\n").slice(-20).join("\n");
-          reject(new Error(`${label} exited with ${error.signal ?? code}${detail ? `:\n${detail}` : ""}`));
+          reject(
+            new Error(
+              `${label} exited with ${error.signal ?? code}${detail ? `:\n${detail}` : ""}`,
+            ),
+          );
         },
       );
       child.stdin?.end();
@@ -380,7 +403,9 @@ function baseEnv(home: string): Record<string, string> {
   }
   // Resolve node/npm (and the paseo shebang) to the running Node rather than version-manager shims
   // that would look under the sandboxed HOME.
-  env.PATH = [path.dirname(process.execPath), process.env.PATH ?? ""].filter(Boolean).join(path.delimiter);
+  env.PATH = [path.dirname(process.execPath), process.env.PATH ?? ""]
+    .filter(Boolean)
+    .join(path.delimiter);
   env.HOME = home;
   env.XDG_CONFIG_HOME = path.join(home, ".config");
   env.XDG_DATA_HOME = path.join(home, ".local", "share");
@@ -429,7 +454,10 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-export function buildConfig(passwordHash: string, opts: { mockProvider?: boolean } = {}): Record<string, unknown> {
+export function buildConfig(
+  passwordHash: string,
+  opts: { mockProvider?: boolean } = {},
+): Record<string, unknown> {
   return {
     version: 1,
     daemon: {
@@ -440,7 +468,9 @@ export function buildConfig(passwordHash: string, opts: { mockProvider?: boolean
     pluginsEnabled: true,
     features: { webUi: { enabled: true } },
     agents: {
-      ...(opts.mockProvider ? { providers: { mock: { options: { mockAssistantResponse: "ok" } } } } : {}),
+      ...(opts.mockProvider
+        ? { providers: { mock: { options: { mockAssistantResponse: "ok" } } } }
+        : {}),
       skills: { selection: { mode: "custom", skills: [] } },
     },
   };
@@ -452,7 +482,10 @@ export function buildConfig(passwordHash: string, opts: { mockProvider?: boolean
 /** PASEO_BIN (from the parent env) or `paseo` on PATH, pinned to its real path, plus its version and bundled password hasher. */
 export async function resolvePaseo(): Promise<PaseoInstall> {
   const found = process.env.PASEO_BIN || which("paseo");
-  if (!found) throw new Error("`paseo` not found on PATH (or set PASEO_BIN). Install Paseo (see README → Install).");
+  if (!found)
+    throw new Error(
+      "`paseo` not found on PATH (or set PASEO_BIN). Install Paseo (see README → Install).",
+    );
   // Pin the resolved CLI so a concurrent global npm relink (or version-manager shim churn) can't break a run midway.
   const bin = fs.realpathSync(found);
   // The daemon would also accept PASEO_PASSWORD from its environment, but `paseo daemon run` doesn't strip
@@ -462,15 +495,24 @@ export async function resolvePaseo(): Promise<PaseoInstall> {
   try {
     authModule = createRequire(bin).resolve("@getpaseo/server/auth");
   } catch (error) {
-    throw new Error(`Could not resolve @getpaseo/server/auth next to ${bin}: ${errorMessage(error)}`);
+    throw new Error(
+      `Could not resolve @getpaseo/server/auth next to ${bin}: ${errorMessage(error)}`,
+    );
   }
-  const { hashDaemonPassword } = (await import(pathToFileURL(authModule).href)) as { hashDaemonPassword?: unknown };
-  if (typeof hashDaemonPassword !== "function") throw new Error(`${authModule} does not export hashDaemonPassword`);
+  const { hashDaemonPassword } = (await import(pathToFileURL(authModule).href)) as {
+    hashDaemonPassword?: unknown;
+  };
+  if (typeof hashDaemonPassword !== "function")
+    throw new Error(`${authModule} does not export hashDaemonPassword`);
   const { stdout } = await createRunner().run(bin, ["--version"], {
     env: { PATH: baseEnv(os.tmpdir()).PATH ?? "" },
     timeoutMs: 30_000,
   });
-  return { bin, version: stdout.trim(), hashDaemonPassword: hashDaemonPassword as (password: string) => string };
+  return {
+    bin,
+    version: stdout.trim(),
+    hashDaemonPassword: hashDaemonPassword as (password: string) => string,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -491,7 +533,9 @@ function createClient(
   }
 
   async function agentTimeline(agentId: string): Promise<TimelineItem[]> {
-    const result = await paseoJson<{ items?: TimelineItem[] } | TimelineItem[]>(["logs", agentId], { timeoutMs: 30_000 });
+    const result = await paseoJson<{ items?: TimelineItem[] } | TimelineItem[]>(["logs", agentId], {
+      timeoutMs: 30_000,
+    });
     const items = Array.isArray(result) ? result : result?.items;
     if (!Array.isArray(items)) throw new Error(`paseo logs ${agentId} returned no items`);
     return items;
@@ -500,7 +544,15 @@ function createClient(
   async function runAgent(opts: RunAgentOptions): Promise<Turn> {
     const wait = opts.wait ?? true;
     const waitTimeoutSec = opts.waitTimeoutSec ?? 120;
-    const args = ["run", "--workspace", opts.workspaceId, "--provider", opts.provider, "--title", opts.title];
+    const args = [
+      "run",
+      "--workspace",
+      opts.workspaceId,
+      "--provider",
+      opts.provider,
+      "--title",
+      opts.title,
+    ];
     if (opts.mode) args.push("--mode", opts.mode);
     if (opts.thinking) args.push("--thinking", opts.thinking);
     args.push(...(wait ? ["--wait-timeout", `${waitTimeoutSec}s`] : ["--no-wait"]));
@@ -511,7 +563,9 @@ function createClient(
     // `paseo run` exits 0 on a failed, timed-out, or permission-blocked turn and reports it only in `status`.
     const expected = wait ? "completed" : "running";
     if (!turn?.agentId || turn.status !== expected) {
-      throw new Error(`${opts.provider} agent "${opts.title}" ended with status ${JSON.stringify(turn?.status)} (expected ${expected})`);
+      throw new Error(
+        `${opts.provider} agent "${opts.title}" ended with status ${JSON.stringify(turn?.status)} (expected ${expected})`,
+      );
     }
     return { agentId: turn.agentId, status: turn.status };
   }
@@ -559,7 +613,8 @@ export async function startThrowawayDaemon(options: ThrowawayDaemonOptions): Pro
   const { PASEO_PASSWORD: _password, ...daemonRunEnv } = env;
   // `paseo daemon run` wrapper: leader of its own process group, which also holds the supervisor.
   let daemonChild: ChildProcess | undefined;
-  let daemonExit: { code: number | null; signal: NodeJS.Signals | null; error?: Error } | null = null;
+  let daemonExit: { code: number | null; signal: NodeJS.Signals | null; error?: Error } | null =
+    null;
   // Latched once the group is known empty after the wrapper exited, so a reused PGID is never signalled.
   let groupEmpty = false;
   let workerPid: number | undefined;
@@ -578,7 +633,9 @@ export async function startThrowawayDaemon(options: ThrowawayDaemonOptions): Pro
     try {
       killGroup(pgid, sig);
     } catch (error) {
-      console.error(`cleanup: could not send ${sig} to daemon process group ${pgid}: ${errorMessage(error)}`);
+      console.error(
+        `cleanup: could not send ${sig} to daemon process group ${pgid}: ${errorMessage(error)}`,
+      );
     }
   }
 
@@ -604,7 +661,10 @@ export async function startThrowawayDaemon(options: ThrowawayDaemonOptions): Pro
         .trim()
         .split("\n")
         .map((line) => line.trim().split(/\s+/).map(Number))
-        .filter((row): row is [number, number, number] => row.length === 3 && row.every((n) => Number.isInteger(n) && n > 0));
+        .filter(
+          (row): row is [number, number, number] =>
+            row.length === 3 && row.every((n) => Number.isInteger(n) && n > 0),
+        );
       const members = new Set(rows.filter(([, , g]) => g === pgid).map(([pid]) => pid));
       return rows.filter(([, ppid, g]) => g !== pgid && members.has(ppid)).map(([pid]) => pid);
     } catch (error) {
@@ -620,12 +680,18 @@ export async function startThrowawayDaemon(options: ThrowawayDaemonOptions): Pro
   async function currentWorkerPid(): Promise<number | undefined> {
     if (workerPid === undefined || groupEmpty) return workerPid; // never ready, or the daemon is already gone
     try {
-      const { stdout } = await runner.run(state.paseoBin, ["daemon", "status", "--home", paseoHome, "--json"], {
-        env,
-        timeoutMs: 5_000,
-        duringShutdown: true,
-      });
-      return parseWorkerPid(parseJson<{ workerPid?: unknown }>(stdout, "paseo daemon status").workerPid);
+      const { stdout } = await runner.run(
+        state.paseoBin,
+        ["daemon", "status", "--home", paseoHome, "--json"],
+        {
+          env,
+          timeoutMs: 5_000,
+          duringShutdown: true,
+        },
+      );
+      return parseWorkerPid(
+        parseJson<{ workerPid?: unknown }>(stdout, "paseo daemon status").workerPid,
+      );
     } catch (error) {
       console.error(`cleanup: could not refresh the daemon worker pid: ${errorMessage(error)}`);
       return workerPid;
@@ -635,11 +701,15 @@ export async function startThrowawayDaemon(options: ThrowawayDaemonOptions): Pro
   /** `paseo daemon stop --force`: graceful first, then a tree-kill that reaches the detached worker; reaps terminal workers. */
   async function forceStop(): Promise<boolean> {
     try {
-      await runner.run(state.paseoBin, ["daemon", "stop", "--home", paseoHome, "--timeout", "10", "--force"], {
-        env,
-        timeoutMs: 30_000,
-        duringShutdown: true,
-      });
+      await runner.run(
+        state.paseoBin,
+        ["daemon", "stop", "--home", paseoHome, "--timeout", "10", "--force"],
+        {
+          env,
+          timeoutMs: 30_000,
+          duringShutdown: true,
+        },
+      );
       return true;
     } catch (error) {
       console.error(`cleanup: daemon stop failed: ${errorMessage(error)}`);
@@ -650,7 +720,8 @@ export async function startThrowawayDaemon(options: ThrowawayDaemonOptions): Pro
   async function stopDaemon(): Promise<boolean> {
     const pgid = daemonChild?.pid;
     if (pgid === undefined) return true; // never spawned, or spawn failed
-    const groupGone = (ms: number) => waitFor(async () => !daemonGroupAlive(pgid), { timeoutMs: ms, intervalMs: 100 });
+    const groupGone = (ms: number) =>
+      waitFor(async () => !daemonGroupAlive(pgid), { timeoutMs: ms, intervalMs: 100 });
     const workers = new Set(await detachedChildren(pgid));
     const reportedWorker = await currentWorkerPid();
     if (reportedWorker !== undefined) workers.add(reportedWorker);
@@ -680,7 +751,8 @@ export async function startThrowawayDaemon(options: ThrowawayDaemonOptions): Pro
     );
     if (!gone) {
       const alive = [...workers].filter(isAlive);
-      if (alive.length > 0) console.error(`cleanup: daemon worker process(es) still running: ${alive.join(", ")}`);
+      if (alive.length > 0)
+        console.error(`cleanup: daemon worker process(es) still running: ${alive.join(", ")}`);
     }
     return swept && Boolean(gone);
   }
@@ -698,22 +770,29 @@ export async function startThrowawayDaemon(options: ThrowawayDaemonOptions): Pro
       // The group, not the wrapper: if only the wrapper died, the supervisor in its group may still be serving.
       const running = daemonChild?.pid !== undefined && daemonGroupAlive(daemonChild.pid);
       if (!running) {
-        console.warn(`\nkeep: the throwaway daemon is not running${daemonExit ? ` (exited with ${describeExit(daemonExit)})` : ""}; preserved its files`);
+        console.warn(
+          `\nkeep: the throwaway daemon is not running${daemonExit ? ` (exited with ${describeExit(daemonExit)})` : ""}; preserved its files`,
+        );
         console.warn(`  temp dir:    ${tmp}`);
         console.warn(`  paseo home:  ${paseoHome}`);
         console.warn(`  clean up with: ${stopCommand}`);
-        if (credentialHomes.has(home)) console.warn("  (contains copied Claude credentials under home/)");
+        if (credentialHomes.has(home))
+          console.warn("  (contains copied Claude credentials under home/)");
         return false;
       }
       const pwFile = path.join(tmp, "daemon-password");
       await fsp.writeFile(pwFile, `${password}\n`, { mode: 0o600 }).catch(() => {});
       console.log(`\nkeep: throwaway daemon left running at ${state.baseUrl || "(not started)"}`);
-      if (daemonExit) console.log(`  (its \`paseo daemon run\` wrapper exited with ${describeExit(daemonExit)}; the supervisor is still running)`);
+      if (daemonExit)
+        console.log(
+          `  (its \`paseo daemon run\` wrapper exited with ${describeExit(daemonExit)}; the supervisor is still running)`,
+        );
       console.log(`  temp dir:    ${tmp}`);
       console.log(`  paseo home:  ${paseoHome}`);
       console.log(`  password:    ${pwFile} (0600)`);
       console.log(`  stop it with: ${stopCommand}`);
-      if (credentialHomes.has(home)) console.log("  (contains copied Claude credentials under home/)");
+      if (credentialHomes.has(home))
+        console.log("  (contains copied Claude credentials under home/)");
       return ok;
     }
     // Stop the daemon even if a CLI helper is stuck: it isn't a runner child, so nothing else would.
@@ -723,12 +802,16 @@ export async function startThrowawayDaemon(options: ThrowawayDaemonOptions): Pro
     for (const file of credentialHomes.has(home) ? credentialFiles(home) : []) {
       await fsp.unlink(file).catch((error: unknown) => {
         if (errnoCode(error) === "ENOENT") return;
-        console.error(`cleanup: could not remove copied credential file ${file}: ${errorMessage(error)}`);
+        console.error(
+          `cleanup: could not remove copied credential file ${file}: ${errorMessage(error)}`,
+        );
         ok = false;
       });
     }
     if (!daemonGone) {
-      console.error(`cleanup: daemon exit not confirmed; preserved ${tmp}. Stop it with: ${stopCommand}`);
+      console.error(
+        `cleanup: daemon exit not confirmed; preserved ${tmp}. Stop it with: ${stopCommand}`,
+      );
       return false;
     }
     if (!childrenExited) {
@@ -753,14 +836,22 @@ export async function startThrowawayDaemon(options: ThrowawayDaemonOptions): Pro
       const packDir = path.join(tmp, "pack");
       await fsp.mkdir(packDir);
       // The allowlisted environment, so npm lifecycle scripts don't see the parent's.
-      const { stdout } = await runner.run("npm", ["pack", "--pack-destination", packDir, "--silent"], {
-        env: childEnv,
-        cwd: repoDir,
-        timeoutMs: 120_000,
-      });
+      const { stdout } = await runner.run(
+        "npm",
+        ["pack", "--pack-destination", packDir, "--silent"],
+        {
+          env: childEnv,
+          cwd: repoDir,
+          timeoutMs: 120_000,
+        },
+      );
       const tarball = stdout.trim().split("\n").pop() ?? "";
-      if (!tarball.endsWith(".tgz")) throw new Error(`npm pack printed no tarball name:\n${stdout}`);
-      await runner.run("tar", ["-xzf", path.join(packDir, tarball), "-C", packDir], { env: childEnv, timeoutMs: 60_000 });
+      if (!tarball.endsWith(".tgz"))
+        throw new Error(`npm pack printed no tarball name:\n${stdout}`);
+      await runner.run("tar", ["-xzf", path.join(packDir, tarball), "-C", packDir], {
+        env: childEnv,
+        timeoutMs: 60_000,
+      });
       return path.join(packDir, "package");
     },
 
@@ -769,7 +860,10 @@ export async function startThrowawayDaemon(options: ThrowawayDaemonOptions): Pro
       pluginInstalled = true;
       const entry = await waitFor(
         async () => {
-          const list = await client.paseoJson<PluginEntry[] | { plugins?: PluginEntry[] }>(["plugin", "ls"]);
+          const list = await client.paseoJson<PluginEntry[] | { plugins?: PluginEntry[] }>([
+            "plugin",
+            "ls",
+          ]);
           const entries = Array.isArray(list) ? list : (list.plugins ?? []);
           const found = entries.find((p) => p.id === id);
           return found?.status === "running" || found?.status === "failed" ? found : null;
@@ -777,9 +871,10 @@ export async function startThrowawayDaemon(options: ThrowawayDaemonOptions): Pro
         { timeoutMs: 60_000, intervalMs: 500 },
       );
       if (entry?.status !== "running") {
-        const logs = await client
-          .paseo(["plugin", "logs", id], { timeoutMs: 30_000 })
-          .then((r) => r.stdout, (error: unknown) => errorMessage(error));
+        const logs = await client.paseo(["plugin", "logs", id], { timeoutMs: 30_000 }).then(
+          (r) => r.stdout,
+          (error: unknown) => errorMessage(error),
+        );
         throw new Error(`Plugin ${id} is ${entry?.status ?? "not running"}. Logs:\n${logs}`);
       }
       return entry;
@@ -788,7 +883,8 @@ export async function startThrowawayDaemon(options: ThrowawayDaemonOptions): Pro
     async createDemoRepo() {
       const repo = path.join(tmp, "demo-app");
       await fsp.mkdir(repo);
-      for (const [file, content] of Object.entries(DEMO_FILES)) await fsp.writeFile(path.join(repo, file), content);
+      for (const [file, content] of Object.entries(DEMO_FILES))
+        await fsp.writeFile(path.join(repo, file), content);
       // No password or credentials for git; fixed identity and dates keep the repo reproducible.
       const gitEnv = {
         ...childEnv,
@@ -798,7 +894,15 @@ export async function startThrowawayDaemon(options: ThrowawayDaemonOptions): Pro
       const git = (...args: string[]) =>
         runner.run(
           "git",
-          ["-c", "commit.gpgsign=false", "-c", "user.name=demo", "-c", "user.email=demo@example.com", ...args],
+          [
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "user.name=demo",
+            "-c",
+            "user.email=demo@example.com",
+            ...args,
+          ],
           { env: gitEnv, cwd: repo },
         );
       await git("init", "-q", "-b", "main");
@@ -808,10 +912,23 @@ export async function startThrowawayDaemon(options: ThrowawayDaemonOptions): Pro
     },
 
     async createWorkspace(repoPath) {
-      const { projectId } = await client.paseoJson<{ projectId?: string }>(["project", "create", repoPath]);
+      const { projectId } = await client.paseoJson<{ projectId?: string }>([
+        "project",
+        "create",
+        repoPath,
+      ]);
       if (!projectId) throw new Error("paseo project create returned no projectId");
       const { workspaceId } = await client.paseoJson<{ workspaceId?: string }>([
-        "workspace", "create", "--isolation", "local", "--path", repoPath, "--project", projectId, "--title", "main",
+        "workspace",
+        "create",
+        "--isolation",
+        "local",
+        "--path",
+        repoPath,
+        "--project",
+        projectId,
+        "--title",
+        "main",
       ]);
       if (!workspaceId) throw new Error("paseo workspace create returned no workspaceId");
       return workspaceId;
@@ -820,7 +937,9 @@ export async function startThrowawayDaemon(options: ThrowawayDaemonOptions): Pro
     async collectLogs(destDir) {
       try {
         await fsp.mkdir(destDir, { recursive: true });
-        await fsp.copyFile(path.join(paseoHome, "daemon.log"), path.join(destDir, "daemon.log")).catch(() => {});
+        await fsp
+          .copyFile(path.join(paseoHome, "daemon.log"), path.join(destDir, "daemon.log"))
+          .catch(() => {});
         // CLI wrapper output: captures failures before the supervisor starts writing daemon.log.
         const wrapperLog = path.join(paseoHome, "daemon-run.log");
         if ((await fsp.stat(wrapperLog).catch(() => null))?.size) {
@@ -828,8 +947,15 @@ export async function startThrowawayDaemon(options: ThrowawayDaemonOptions): Pro
         }
         if (pluginInstalled && !stopPromise) {
           const logs = await runner
-            .run(state.paseoBin, ["plugin", "logs", PLUGIN_ID, "--home", paseoHome], { env, timeoutMs: 30_000, duringShutdown: true })
-            .then(({ stdout }) => stdout, (error: unknown) => `(unavailable: ${errorMessage(error)})`);
+            .run(state.paseoBin, ["plugin", "logs", PLUGIN_ID, "--home", paseoHome], {
+              env,
+              timeoutMs: 30_000,
+              duringShutdown: true,
+            })
+            .then(
+              ({ stdout }) => stdout,
+              (error: unknown) => `(unavailable: ${errorMessage(error)})`,
+            );
           await fsp.writeFile(path.join(destDir, `plugin-${PLUGIN_ID}.log`), logs);
         }
       } catch (error) {
@@ -852,10 +978,17 @@ export async function startThrowawayDaemon(options: ThrowawayDaemonOptions): Pro
     await fsp.mkdir(paseoHome, { recursive: true });
     await fsp.writeFile(
       path.join(paseoHome, "config.json"),
-      JSON.stringify(buildConfig(options.paseo.hashDaemonPassword(password), { mockProvider: options.mockProvider }), null, 2) + "\n",
+      JSON.stringify(
+        buildConfig(options.paseo.hashDaemonPassword(password), {
+          mockProvider: options.mockProvider,
+        }),
+        null,
+        2,
+      ) + "\n",
     );
     for (const [fileName, contents] of Object.entries(options.commands ?? {})) {
-      if (path.basename(fileName) !== fileName) throw new Error(`commands key must be a bare file name: ${fileName}`);
+      if (path.basename(fileName) !== fileName)
+        throw new Error(`commands key must be a bare file name: ${fileName}`);
       await fsp.writeFile(path.join(commandsDir, fileName), contents);
     }
     await options.prepare?.({ tmp, home });
@@ -902,16 +1035,19 @@ export async function startThrowawayDaemon(options: ThrowawayDaemonOptions): Pro
       throw new Error(`Daemon not ready after 30s${logTail(paseoHome)}`);
     }
 
-    const status = await client.paseoJson<{ listen?: string; serverId?: string; hostname?: string; workerPid?: unknown }>(
-      ["daemon", "status"],
-      { timeoutMs: 10_000 },
-    );
+    const status = await client.paseoJson<{
+      listen?: string;
+      serverId?: string;
+      hostname?: string;
+      workerPid?: unknown;
+    }>(["daemon", "status"], { timeoutMs: 10_000 });
     workerPid = parseWorkerPid(status.workerPid);
     const listen = status.listen ?? "";
     const port = Number(/^127\.0\.0\.1:(\d+)$/.exec(listen)?.[1]);
     if (!port) throw new Error(`Unexpected daemon listen address: ${listen}`);
     if (port === 6767) throw new Error("Throwaway daemon bound to 6767; refusing to continue");
-    if (!status.serverId || !status.hostname) throw new Error("paseo daemon status is missing serverId/hostname");
+    if (!status.serverId || !status.hostname)
+      throw new Error("paseo daemon status is missing serverId/hostname");
     state.port = port;
     state.baseUrl = `http://${listen}`;
     state.serverId = status.serverId;
@@ -922,10 +1058,17 @@ export async function startThrowawayDaemon(options: ThrowawayDaemonOptions): Pro
     const statusUrl = `${state.baseUrl}/api/status`;
     const anonymous = await fetchWithTimeout(statusUrl, {}, signal);
     if (anonymous.status !== 401) {
-      throw new Error(`Throwaway daemon accepted an unauthenticated request (HTTP ${anonymous.status}); refusing to continue`);
+      throw new Error(
+        `Throwaway daemon accepted an unauthenticated request (HTTP ${anonymous.status}); refusing to continue`,
+      );
     }
-    const authed = await fetchWithTimeout(statusUrl, { headers: { authorization: `Bearer ${password}` } }, signal);
-    if (!authed.ok) throw new Error(`Throwaway daemon rejected its password (HTTP ${authed.status})`);
+    const authed = await fetchWithTimeout(
+      statusUrl,
+      { headers: { authorization: `Bearer ${password}` } },
+      signal,
+    );
+    if (!authed.ok)
+      throw new Error(`Throwaway daemon rejected its password (HTTP ${authed.status})`);
     if (signal.aborted) throw new AbortedError();
   } catch (error) {
     signal.removeEventListener("abort", onAbort);
@@ -955,7 +1098,10 @@ function credentialFiles(home: string): string[] {
  * the environment (forward them with `passEnv`) or were copied, false if none were found.
  * Copies are removed by `stop()`.
  */
-export async function copyClaudeCredentials(home: string, opts: { inheritAnthropicEnv: boolean }): Promise<boolean> {
+export async function copyClaudeCredentials(
+  home: string,
+  opts: { inheritAnthropicEnv: boolean },
+): Promise<boolean> {
   if (
     process.env.CLAUDE_CODE_OAUTH_TOKEN ||
     process.env.ANTHROPIC_API_KEY ||
@@ -968,7 +1114,9 @@ export async function copyClaudeCredentials(home: string, opts: { inheritAnthrop
   const configDir = customConfigDir ?? path.join(realHome, ".claude");
   const credsFile = path.join(configDir, ".credentials.json");
   const configJson = customConfigDir
-    ? [path.join(customConfigDir, ".claude.json"), path.join(realHome, ".claude.json")].find((p) => fs.existsSync(p))
+    ? [path.join(customConfigDir, ".claude.json"), path.join(realHome, ".claude.json")].find((p) =>
+        fs.existsSync(p),
+      )
     : path.join(realHome, ".claude.json");
   const hasCreds = fs.existsSync(credsFile);
   const hasConfig = Boolean(configJson && fs.existsSync(configJson));

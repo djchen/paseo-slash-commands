@@ -53,7 +53,12 @@ export async function checkProviders(paseo: PluginPaseoApi): Promise<ProviderChe
       try {
         const result = await paseo.agents.ref(target.agentId).commands();
         if (result.error != null) {
-          return { ...base, status: "error", project: target.project, error: message(result.error) };
+          return {
+            ...base,
+            status: "error",
+            project: target.project,
+            error: message(result.error),
+          };
         }
         return {
           ...base,
@@ -118,14 +123,17 @@ function summarizeChecks(
     const headline = checks.some((check) => check.status === "error")
       ? "Couldn't check any provider."
       : "Nothing checked.";
-    const hint = checks.some((check) => check.status === "not-checked") ? " Open an agent, then check again." : "";
+    const hint = checks.some((check) => check.status === "not-checked")
+      ? " Open an agent, then check again."
+      : "";
     return { tone: "warning", text: headline + hint };
   }
   if (!hasCommands) return { tone: "muted", text: "No commands to check." };
   const partial = checked.length < checks.length;
   const coverage = partial ? ` (${checked.length} of ${checks.length} providers checked)` : "";
   if (conflicting.length > 0) {
-    const count = conflicting.length === 1 ? "1 command conflicts" : `${conflicting.length} commands conflict`;
+    const count =
+      conflicting.length === 1 ? "1 command conflicts" : `${conflicting.length} commands conflict`;
     return {
       tone: "warning",
       indicator: "⚠",

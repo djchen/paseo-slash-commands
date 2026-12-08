@@ -1,8 +1,13 @@
 {
   "name": "paseo-slash-commands",
-  "private": true,
   "version": "0.0.1",
-  "type": "module",
+  "private": true,
+  "description": "Paseo plugin: save your go-to prompts as /commands and run them in any agent, on any provider",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/djchen/paseo-slash-commands.git"
+  },
   "files": [
     "paseo-plugin.json",
     "docs/images/icon.png",
@@ -15,6 +20,7 @@
     "server/",
     "shared/"
   ],
+  "type": "module",
   "scripts": {
     "typecheck": "tsc --noEmit && tsc --noEmit -p scripts",
     "format": "oxfmt .",
@@ -38,11 +44,5 @@
   },
   "overrides": {
     "tinypool": "2.1.2"
-  },
-  "description": "Paseo plugin: save your go-to prompts as /commands and run them in any agent, on any provider",
-  "license": "Apache-2.0",
-  "repository": {
-    "type": "git",
-    "url": "https://github.com/djchen/paseo-slash-commands.git"
   }
 }

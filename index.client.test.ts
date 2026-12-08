@@ -28,10 +28,17 @@ test("registers the picker action before its keybinding and Command Center row, 
   const dispose = contribute(client as unknown as PluginClientContext);
 
   expect(client.addAction).toHaveBeenCalledExactlyOnceWith(
-    expect.objectContaining({ id: "picker.open", title: "Insert slash command", context: "global" }),
+    expect.objectContaining({
+      id: "picker.open",
+      title: "Insert slash command",
+      context: "global",
+    }),
   );
   expect(client.addAction.mock.calls[0]![0]).not.toHaveProperty("run");
-  expect(client.addKeybinding).toHaveBeenCalledExactlyOnceWith({ action: "picker.open", combo: "Mod+Alt+/" });
+  expect(client.addKeybinding).toHaveBeenCalledExactlyOnceWith({
+    action: "picker.open",
+    combo: "Mod+Alt+/",
+  });
   expect(client.addCommandCenterItem).toHaveBeenCalledExactlyOnceWith(
     expect.objectContaining({ id: "insert-command", action: "picker.open" }),
   );

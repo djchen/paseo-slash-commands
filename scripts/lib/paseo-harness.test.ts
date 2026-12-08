@@ -198,10 +198,15 @@ describe("copyClaudeCredentials", () => {
     vi.stubEnv("CLAUDE_CONFIG_DIR", customDir);
 
     await fsp.writeFile(path.join(customDir, ".credentials.json"), '{"from":"custom"}\n');
-    await fsp.writeFile(path.join(customDir, ".claude.json"), JSON.stringify({ userID: "custom", mcpServers: {} }));
+    await fsp.writeFile(
+      path.join(customDir, ".claude.json"),
+      JSON.stringify({ userID: "custom", mcpServers: {} }),
+    );
 
     expect(await copyClaudeCredentials(sandboxHome, { inheritAnthropicEnv: false })).toBe(true);
-    expect(JSON.parse(await fsp.readFile(path.join(sandboxHome, ".claude.json"), "utf8"))).toEqual({ userID: "custom" });
+    expect(JSON.parse(await fsp.readFile(path.join(sandboxHome, ".claude.json"), "utf8"))).toEqual({
+      userID: "custom",
+    });
   });
 
   it("falls back to ~/.claude/.credentials.json when CLAUDE_CONFIG_DIR is empty", async () => {
@@ -213,12 +218,22 @@ describe("copyClaudeCredentials", () => {
     clearClaudeEnv(realHome);
     vi.stubEnv("CLAUDE_CONFIG_DIR", "");
 
-    await fsp.writeFile(path.join(realHome, ".claude", ".credentials.json"), '{"from":"default"}\n');
-    await fsp.writeFile(path.join(realHome, ".claude.json"), JSON.stringify({ userID: "u-default", mcpServers: {} }));
+    await fsp.writeFile(
+      path.join(realHome, ".claude", ".credentials.json"),
+      '{"from":"default"}\n',
+    );
+    await fsp.writeFile(
+      path.join(realHome, ".claude.json"),
+      JSON.stringify({ userID: "u-default", mcpServers: {} }),
+    );
 
     expect(await copyClaudeCredentials(sandboxHome, { inheritAnthropicEnv: false })).toBe(true);
-    expect(await fsp.readFile(path.join(sandboxHome, ".claude", ".credentials.json"), "utf8")).toBe('{"from":"default"}\n');
-    expect(JSON.parse(await fsp.readFile(path.join(sandboxHome, ".claude.json"), "utf8"))).toEqual({ userID: "u-default" });
+    expect(await fsp.readFile(path.join(sandboxHome, ".claude", ".credentials.json"), "utf8")).toBe(
+      '{"from":"default"}\n',
+    );
+    expect(JSON.parse(await fsp.readFile(path.join(sandboxHome, ".claude.json"), "utf8"))).toEqual({
+      userID: "u-default",
+    });
   });
 });
 
@@ -234,7 +249,10 @@ describe("installContextGuards", () => {
         httpMatcher = matcher;
         httpHandler = handler;
       },
-      async routeWebSocket(matcher: (url: URL) => boolean, handler: (ws: { close: () => void }) => void) {
+      async routeWebSocket(
+        matcher: (url: URL) => boolean,
+        handler: (ws: { close: () => void }) => void,
+      ) {
         wsMatcher = matcher;
         wsHandler = handler;
       },
@@ -355,7 +373,9 @@ describe("installPageGuards", () => {
     await fake.triggerHandler("testid:plugin-execution-approval-allow", allowButton);
 
     expect(allowButton.click).not.toHaveBeenCalled();
-    expect(errors.fatal).toEqual(["unexpected plugin trust prompt (not Slash Commands); not approving it"]);
+    expect(errors.fatal).toEqual([
+      "unexpected plugin trust prompt (not Slash Commands); not approving it",
+    ]);
   });
 
   it("records pageerror and real console errors while ignoring IGNORED_CONSOLE", async () => {
@@ -365,7 +385,10 @@ describe("installPageGuards", () => {
 
     fake.emit("pageerror", new Error("boom"));
     fake.emit("console", { type: () => "warning", text: () => "ignored warning" });
-    fake.emit("console", { type: () => "error", text: () => "connect http://127.0.0.1:6767/api failed" });
+    fake.emit("console", {
+      type: () => "error",
+      text: () => "connect http://127.0.0.1:6767/api failed",
+    });
     fake.emit("console", { type: () => "error", text: () => "net::ERR_FAILED" });
     fake.emit("console", { type: () => "error", text: () => "WebSocket connection closed" });
     fake.emit("console", { type: () => "error", text: () => "Failed to load resource: 404" });
@@ -380,13 +403,15 @@ describe("waitFor", () => {
   it("rejects immediately when signal is already aborted or aborts mid-sleep", async () => {
     const already = new AbortController();
     already.abort();
-    await expect(waitFor(async () => false, { timeoutMs: 1_000, signal: already.signal })).rejects.toBeInstanceOf(AbortedError);
+    await expect(
+      waitFor(async () => false, { timeoutMs: 1_000, signal: already.signal }),
+    ).rejects.toBeInstanceOf(AbortedError);
 
     const mid = new AbortController();
     setTimeout(() => mid.abort(), 20);
-    await expect(waitFor(async () => false, { timeoutMs: 5_000, intervalMs: 2_000, signal: mid.signal })).rejects.toBeInstanceOf(
-      AbortedError,
-    );
+    await expect(
+      waitFor(async () => false, { timeoutMs: 5_000, intervalMs: 2_000, signal: mid.signal }),
+    ).rejects.toBeInstanceOf(AbortedError);
   });
 });
 
@@ -485,7 +510,11 @@ setTimeout(() => process.exit(0), 30000);
    * with `orphanWorker`, through a short-lived intermediate, so `ps` can't trace the worker to the group.
    * It listens only once the worker has written worker.pid, as the real one waits for its worker.
    */
-  function fakeSupervisor(opts: { checkAuth: boolean; workerSrc?: string; orphanWorker?: boolean }): string {
+  function fakeSupervisor(opts: {
+    checkAuth: boolean;
+    workerSrc?: string;
+    orphanWorker?: boolean;
+  }): string {
     return `
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
@@ -572,7 +601,11 @@ function fakeDaemonStop() {
 
   it("does not leak a temp dir when passEnv is invalid", async () => {
     const prefix = uniquePrefix("leak");
-    const paseo: PaseoInstall = { bin: "/nonexistent", version: "0.0.0", hashDaemonPassword: (pw) => pw };
+    const paseo: PaseoInstall = {
+      bin: "/nonexistent",
+      version: "0.0.0",
+      hashDaemonPassword: (pw) => pw,
+    };
 
     await expect(
       startThrowawayDaemon({
@@ -595,18 +628,16 @@ function fakeDaemonStop() {
     expect(await tmpEntries(prefix)).toEqual([]);
   });
 
-  it(
-    "stops the wrapper and supervisor when aborted before paseo.pid exists",
-    async () => {
-      const work = await makeTempDir();
-      const wrapperPidFile = path.join(work, "wrapper.pid");
-      const childPidFile = path.join(work, "child.pid");
-      const sentinel = path.join(work, "supervisor-survived");
-      const prefix = uniquePrefix("prepid");
+  it("stops the wrapper and supervisor when aborted before paseo.pid exists", async () => {
+    const work = await makeTempDir();
+    const wrapperPidFile = path.join(work, "wrapper.pid");
+    const childPidFile = path.join(work, "child.pid");
+    const sentinel = path.join(work, "supervisor-survived");
+    const prefix = uniquePrefix("prepid");
 
-      // No SIGTERM handler: dies on the group SIGTERM. Survivors would write the sentinel, then paseo.pid,
-      // after more than 3.5 s (longer than the old 2 s late-pid window).
-      const supervisor = `
+    // No SIGTERM handler: dies on the group SIGTERM. Survivors would write the sentinel, then paseo.pid,
+    // after more than 3.5 s (longer than the old 2 s late-pid window).
+    const supervisor = `
 const fs = require("node:fs");
 const path = require("node:path");
 setTimeout(() => {
@@ -615,9 +646,9 @@ setTimeout(() => {
 }, 4000);
 setTimeout(() => {}, 30000);
 `;
-      const paseo = await writeFakePaseo(
-        work,
-        `${FAKE_DAEMON_STOP}
+    const paseo = await writeFakePaseo(
+      work,
+      `${FAKE_DAEMON_STOP}
 if (args[0] === "daemon" && args[1] === "run") {
   fs.writeFileSync(${JSON.stringify(wrapperPidFile)}, String(process.pid));
   const child = spawn(process.execPath, ["-e", ${JSON.stringify(supervisor)}], {
@@ -633,40 +664,43 @@ if (args[0] === "daemon" && args[1] === "run") {
   process.exit(0);
 }
 `,
-      );
+    );
 
-      const controller = new AbortController();
-      const startPromise = startThrowawayDaemon({ paseo, tmpPrefix: prefix, signal: controller.signal });
-      const spawned = await waitFor(async () => fs.existsSync(wrapperPidFile) && fs.existsSync(childPidFile), {
+    const controller = new AbortController();
+    const startPromise = startThrowawayDaemon({
+      paseo,
+      tmpPrefix: prefix,
+      signal: controller.signal,
+    });
+    const spawned = await waitFor(
+      async () => fs.existsSync(wrapperPidFile) && fs.existsSync(childPidFile),
+      {
         timeoutMs: 5_000,
         intervalMs: 25,
-      });
-      expect(spawned).toBe(true);
-      controller.abort();
+      },
+    );
+    expect(spawned).toBe(true);
+    controller.abort();
 
-      await expect(startPromise).rejects.toBeInstanceOf(AbortedError);
-      const wrapperPid = Number(await fsp.readFile(wrapperPidFile, "utf8"));
-      const childPid = Number(await fsp.readFile(childPidFile, "utf8"));
-      expect(wrapperPid).toBeGreaterThan(0);
-      expect(childPid).toBeGreaterThan(0);
-      expect(isAlive(wrapperPid)).toBe(false);
-      expect(isAlive(childPid)).toBe(false);
-      expect(await tmpEntries(prefix)).toEqual([]);
-      // Give a surviving supervisor time to show itself.
-      await new Promise((resolve) => setTimeout(resolve, 4_500));
-      expect(fs.existsSync(sentinel)).toBe(false);
-    },
-    15_000,
-  );
+    await expect(startPromise).rejects.toBeInstanceOf(AbortedError);
+    const wrapperPid = Number(await fsp.readFile(wrapperPidFile, "utf8"));
+    const childPid = Number(await fsp.readFile(childPidFile, "utf8"));
+    expect(wrapperPid).toBeGreaterThan(0);
+    expect(childPid).toBeGreaterThan(0);
+    expect(isAlive(wrapperPid)).toBe(false);
+    expect(isAlive(childPid)).toBe(false);
+    expect(await tmpEntries(prefix)).toEqual([]);
+    // Give a surviving supervisor time to show itself.
+    await new Promise((resolve) => setTimeout(resolve, 4_500));
+    expect(fs.existsSync(sentinel)).toBe(false);
+  }, 15_000);
 
-  it(
-    "fails fast with the exit code and daemon.log tail when the daemon exits before ready",
-    async () => {
-      const work = await makeTempDir();
-      const prefix = uniquePrefix("early-exit");
-      const paseo = await writeFakePaseo(
-        work,
-        `${FAKE_DAEMON_STOP}
+  it("fails fast with the exit code and daemon.log tail when the daemon exits before ready", async () => {
+    const work = await makeTempDir();
+    const prefix = uniquePrefix("early-exit");
+    const paseo = await writeFakePaseo(
+      work,
+      `${FAKE_DAEMON_STOP}
 if (args[0] === "daemon" && args[1] === "run") {
   fs.appendFileSync(path.join(paseoHome, "daemon.log"), "fatal: invalid config for test\\n");
   process.exit(1);
@@ -675,27 +709,23 @@ if (args[0] === "daemon" && args[1] === "run") {
   process.exit(0);
 }
 `,
-      );
+    );
 
-      const started = Date.now();
-      await expect(
-        startThrowawayDaemon({ paseo, tmpPrefix: prefix, signal: new AbortController().signal }),
-      ).rejects.toThrow(/Daemon exited before ready \(code 1\)[\s\S]*fatal: invalid config for test/);
-      expect(Date.now() - started).toBeLessThan(5_000);
-      expect(await tmpEntries(prefix)).toEqual([]);
-    },
-    15_000,
-  );
+    const started = Date.now();
+    await expect(
+      startThrowawayDaemon({ paseo, tmpPrefix: prefix, signal: new AbortController().signal }),
+    ).rejects.toThrow(/Daemon exited before ready \(code 1\)[\s\S]*fatal: invalid config for test/);
+    expect(Date.now() - started).toBeLessThan(5_000);
+    expect(await tmpEntries(prefix)).toEqual([]);
+  }, 15_000);
 
-  it(
-    "reports and collects wrapper output when the CLI fails before daemon.log exists",
-    async () => {
-      const work = await makeTempDir();
-      const logDir = path.join(work, "collected-logs");
-      const prefix = uniquePrefix("wrapper-exit");
-      const paseo = await writeFakePaseo(
-        work,
-        `${FAKE_DAEMON_STOP}
+  it("reports and collects wrapper output when the CLI fails before daemon.log exists", async () => {
+    const work = await makeTempDir();
+    const logDir = path.join(work, "collected-logs");
+    const prefix = uniquePrefix("wrapper-exit");
+    const paseo = await writeFakePaseo(
+      work,
+      `${FAKE_DAEMON_STOP}
 if (args[0] === "daemon" && args[1] === "run") {
   console.error("Error: Cannot find module '@getpaseo/server'");
   process.exit(2);
@@ -704,17 +734,24 @@ if (args[0] === "daemon" && args[1] === "run") {
   process.exit(0);
 }
 `,
-      );
+    );
 
-      await expect(
-        startThrowawayDaemon({ paseo, tmpPrefix: prefix, signal: new AbortController().signal, logDir }),
-      ).rejects.toThrow(/\(code 2\)[\s\S]*daemon-run\.log[\s\S]*Cannot find module '@getpaseo\/server'/);
-      expect(await fsp.readFile(path.join(logDir, "daemon-run.log"), "utf8")).toContain("Cannot find module");
-      expect(fs.existsSync(path.join(logDir, "daemon.log"))).toBe(false);
-      expect(await tmpEntries(prefix)).toEqual([]);
-    },
-    15_000,
-  );
+    await expect(
+      startThrowawayDaemon({
+        paseo,
+        tmpPrefix: prefix,
+        signal: new AbortController().signal,
+        logDir,
+      }),
+    ).rejects.toThrow(
+      /\(code 2\)[\s\S]*daemon-run\.log[\s\S]*Cannot find module '@getpaseo\/server'/,
+    );
+    expect(await fsp.readFile(path.join(logDir, "daemon-run.log"), "utf8")).toContain(
+      "Cannot find module",
+    );
+    expect(fs.existsSync(path.join(logDir, "daemon.log"))).toBe(false);
+    expect(await tmpEntries(prefix)).toEqual([]);
+  }, 15_000);
 
   it("copies daemon.log without invoking plugin logs when startup fails with logDir", async () => {
     const work = await makeTempDir();
@@ -741,10 +778,17 @@ else if (args[0] === "plugin" && args[1] === "logs") {
     );
 
     await expect(
-      startThrowawayDaemon({ paseo, tmpPrefix: prefix, signal: new AbortController().signal, logDir }),
+      startThrowawayDaemon({
+        paseo,
+        tmpPrefix: prefix,
+        signal: new AbortController().signal,
+        logDir,
+      }),
     ).rejects.toThrow(/unauthenticated request \(HTTP 200\)/);
 
-    expect(await fsp.readFile(path.join(logDir, "daemon.log"), "utf8")).toBe("daemon startup line\n");
+    expect(await fsp.readFile(path.join(logDir, "daemon.log"), "utf8")).toBe(
+      "daemon startup line\n",
+    );
     expect(fs.existsSync(path.join(logDir, "plugin-slash-commands.log"))).toBe(false);
     expect(fs.existsSync(eventsFile)).toBe(false);
     expect(await tmpEntries(prefix)).toEqual([]);
@@ -801,11 +845,16 @@ else if (args[0] === "plugin" && args[1] === "install") {
       const installed = await daemon.installPlugin(work, { id: "slash-commands" });
       expect(installed.status).toBe("running");
 
-      const daemonPid = JSON.parse(await fsp.readFile(path.join(daemon.state.paseoHome, "paseo.pid"), "utf8")).pid as number;
+      const daemonPid = JSON.parse(
+        await fsp.readFile(path.join(daemon.state.paseoHome, "paseo.pid"), "utf8"),
+      ).pid as number;
       const wrapperPid = Number(await fsp.readFile(wrapperPidFile, "utf8"));
       expect(isAlive(wrapperPid)).toBe(true);
       const stopping = daemon.stop();
-      const entered = await waitFor(async () => fs.existsSync(stopEnteredFile), { timeoutMs: 5_000, intervalMs: 15 });
+      const entered = await waitFor(async () => fs.existsSync(stopEnteredFile), {
+        timeoutMs: 5_000,
+        intervalMs: 15,
+      });
       expect(entered).toBe(true);
 
       // Calling abort() while daemon stop is running must not kill daemon stop.
@@ -843,7 +892,9 @@ else if (args[0] === "daemon" && args[1] === "stop") {
       tmpPrefix: uniquePrefix("worker"),
       signal: new AbortController().signal,
     });
-    const workerPid = Number(await fsp.readFile(path.join(daemon.state.paseoHome, "worker.pid"), "utf8"));
+    const workerPid = Number(
+      await fsp.readFile(path.join(daemon.state.paseoHome, "worker.pid"), "utf8"),
+    );
     expect(isAlive(workerPid)).toBe(true);
     // Not traceable through ps (its parent exited), so only the reported workerPid makes stop wait.
     expect(await daemon.stop()).toBe(true);
@@ -873,7 +924,11 @@ else if (args[0] === "daemon" && args[1] === "stop") {
     );
 
     const controller = new AbortController();
-    const startPromise = startThrowawayDaemon({ paseo, tmpPrefix: prefix, signal: controller.signal });
+    const startPromise = startThrowawayDaemon({
+      paseo,
+      tmpPrefix: prefix,
+      signal: controller.signal,
+    });
     startPromise.catch(() => {}); // Asserted below; startup may reject while we poll.
     // The pid file can exist before the worker's write lands, so wait for a real pid.
     const workerPid = await waitFor(
@@ -910,7 +965,9 @@ if (args[0] === "daemon" && args[1] === "run") {
 
     await expect(
       startThrowawayDaemon({ paseo, tmpPrefix: prefix, signal: new AbortController().signal }),
-    ).rejects.toThrow(/daemon\.log[\s\S]*supervisor: starting[\s\S]*daemon-run\.log[\s\S]*at wrapperFrame/);
+    ).rejects.toThrow(
+      /daemon\.log[\s\S]*supervisor: starting[\s\S]*daemon-run\.log[\s\S]*at wrapperFrame/,
+    );
     expect(await tmpEntries(prefix)).toEqual([]);
   }, 15_000);
 
@@ -918,7 +975,9 @@ if (args[0] === "daemon" && args[1] === "run") {
     const work = await makeTempDir();
     const prefix = uniquePrefix("stale-worker");
     // Stands in for an unrelated process that reused the first worker's pid.
-    const unrelated = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)"], { stdio: "ignore" });
+    const unrelated = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)"], {
+      stdio: "ignore",
+    });
     try {
       const paseo = await writeFakePaseo(
         work,
@@ -972,16 +1031,22 @@ else if (args[0] === "daemon" && args[1] === "stop") {
       signal: new AbortController().signal,
     });
     const wrapperPid = Number(await fsp.readFile(wrapperPidFile, "utf8"));
-    const supervisorPid = JSON.parse(await fsp.readFile(path.join(daemon.state.paseoHome, "paseo.pid"), "utf8")).pid as number;
+    const supervisorPid = JSON.parse(
+      await fsp.readFile(path.join(daemon.state.paseoHome, "paseo.pid"), "utf8"),
+    ).pid as number;
     const log = vi.spyOn(console, "log").mockImplementation(() => {});
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     try {
       process.kill(wrapperPid, "SIGKILL");
-      expect(await waitFor(async () => !isAlive(wrapperPid), { timeoutMs: 5_000, intervalMs: 25 })).toBe(true);
+      expect(
+        await waitFor(async () => !isAlive(wrapperPid), { timeoutMs: 5_000, intervalMs: 25 }),
+      ).toBe(true);
       expect(isAlive(supervisorPid)).toBe(true);
 
       expect(await daemon.stop({ keep: true })).toBe(true);
-      expect(log.mock.calls.flat().join("\n")).toMatch(/left running[\s\S]*wrapper exited with signal SIGKILL/);
+      expect(log.mock.calls.flat().join("\n")).toMatch(
+        /left running[\s\S]*wrapper exited with signal SIGKILL/,
+      );
       expect(warn.mock.calls.flat().join("\n")).not.toContain("not running");
       expect(fs.existsSync(path.join(daemon.state.tmp, "daemon-password"))).toBe(true);
     } finally {

@@ -1,20 +1,53 @@
 import { FlatList, Modal, TextInput } from "@getpaseo/plugin/client/ui";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
-  AccessibilityInfo, Platform, Pressable, Text, View, useWindowDimensions,
-  type FlatList as NativeFlatList, type TextInput as NativeTextInput,
+  AccessibilityInfo,
+  Platform,
+  Pressable,
+  Text,
+  View,
+  useWindowDimensions,
+  type FlatList as NativeFlatList,
+  type TextInput as NativeTextInput,
 } from "react-native";
-import { collapseWhitespace, displayDescription, previewLabel, type Command } from "../shared/commands";
 import {
-  disarmHighlight, emptyCommandsMessage, firstHighlight, highlightIndex, parsedMatches, parsePickerQuery, pickerAnnouncement,
-  reconcileHighlight, stepHighlight, type Highlight, type PickerQuery,
+  collapseWhitespace,
+  displayDescription,
+  previewLabel,
+  type Command,
+} from "../shared/commands";
+import {
+  disarmHighlight,
+  emptyCommandsMessage,
+  firstHighlight,
+  highlightIndex,
+  parsedMatches,
+  parsePickerQuery,
+  pickerAnnouncement,
+  reconcileHighlight,
+  stepHighlight,
+  type Highlight,
+  type PickerQuery,
 } from "./picker";
 import { IconButton, useStyles, type Theme } from "./settings/ui";
 
 // Clipped rather than hidden so web screen readers and Android TalkBack still read the live region.
-const visuallyHidden = { position: "absolute", width: 1, height: 1, margin: -1, overflow: "hidden" } as const;
+const visuallyHidden = {
+  position: "absolute",
+  width: 1,
+  height: 1,
+  margin: -1,
+  overflow: "hidden",
+} as const;
 
-type KeyEvent = { key: string; isComposing?: boolean; shiftKey?: boolean; altKey?: boolean; ctrlKey?: boolean; metaKey?: boolean };
+type KeyEvent = {
+  key: string;
+  isComposing?: boolean;
+  shiftKey?: boolean;
+  altKey?: boolean;
+  ctrlKey?: boolean;
+  metaKey?: boolean;
+};
 
 export function CommandPickerModal({
   onOpenChange,
@@ -37,16 +70,25 @@ export function CommandPickerModal({
   const parsed = useMemo(() => parsePickerQuery(commands, query), [commands, query]);
   // Arguments mode's single row is memoized on its command, so typing arguments or an unrelated
   // render doesn't rerun the scroll effect (extraData still re-renders the row's arguments).
-  const matches = useMemo(() => parsedMatches(parsed), [parsed.mode === "args" ? parsed.command : parsed]);
+  const matches = useMemo(
+    () => parsedMatches(parsed),
+    [parsed.mode === "args" ? parsed.command : parsed],
+  );
   // Catalog updates keep the highlighted command by name; if it's gone, or the same query now
   // means search instead of arguments (or the reverse), Enter needs fresh navigation.
   const modeChanged = parsed.mode !== search.mode;
-  const highlight = modeChanged ? disarmHighlight(matches, search.highlight) : reconcileHighlight(matches, search.highlight);
-  if (modeChanged || highlight !== search.highlight) setSearch({ query, mode: parsed.mode, highlight });
+  const highlight = modeChanged
+    ? disarmHighlight(matches, search.highlight)
+    : reconcileHighlight(matches, search.highlight);
+  if (modeChanged || highlight !== search.highlight)
+    setSearch({ query, mode: parsed.mode, highlight });
   const highlighted = highlightIndex(matches, highlight);
   const hasMessage = message.trim() !== "";
   const web = Platform.OS === "web";
-  const announcement = pickerAnnouncement(parsed, highlight, commands, { arrowKeys: web, hasMessage });
+  const announcement = pickerAnnouncement(parsed, highlight, commands, {
+    arrowKeys: web,
+    hasMessage,
+  });
   // Every query change highlights its first result, so a stale highlight isn't reported as lost.
   const updateQuery = (next: string) => setSearch(searchFor(commands, next));
   const pick = (name: string) => onPick(name, parsed.mode === "args" ? parsed.args : undefined);
@@ -117,7 +159,8 @@ export function CommandPickerModal({
             blurOnSubmit={false}
             submitBehavior="submit"
             onKeyPress={(event) => {
-              const { key, isComposing, shiftKey, altKey, ctrlKey, metaKey } = event.nativeEvent as KeyEvent;
+              const { key, isComposing, shiftKey, altKey, ctrlKey, metaKey } =
+                event.nativeEvent as KeyEvent;
               // Modified keys keep their usual meaning, such as Shift+Tab or Shift+ArrowUp to select text.
               if (isComposing || shiftKey || altKey || ctrlKey || metaKey) return;
               if (key === "Tab") {
@@ -133,11 +176,17 @@ export function CommandPickerModal({
               event.preventDefault();
               setSearch((current) => ({
                 ...current,
-                highlight: stepHighlight(matches, reconcileHighlight(matches, current.highlight), key === "ArrowDown" ? 1 : -1),
+                highlight: stepHighlight(
+                  matches,
+                  reconcileHighlight(matches, current.highlight),
+                  key === "ArrowDown" ? 1 : -1,
+                ),
               }));
             }}
             onSubmitEditing={(event) => {
-              const { isComposing } = event.nativeEvent as typeof event.nativeEvent & { isComposing?: boolean };
+              const { isComposing } = event.nativeEvent as typeof event.nativeEvent & {
+                isComposing?: boolean;
+              };
               const command = matches[highlighted];
               if (!isComposing && command) pick(command.name);
             }}
@@ -158,7 +207,9 @@ export function CommandPickerModal({
           keyExtractor={({ name }) => name}
           getItemLayout={(_, index) => ({ length: rowHeight, offset: rowHeight * index, index })}
           ListEmptyComponent={
-            parsed.mode === "search" ? <Text style={styles.muted}>{emptyCommandsMessage(parsed.hasWhitespace)}</Text> : null
+            parsed.mode === "search" ? (
+              <Text style={styles.muted}>{emptyCommandsMessage(parsed.hasWhitespace)}</Text>
+            ) : null
           }
           renderItem={({ item: { name, description }, index }) => (
             <View
@@ -174,7 +225,13 @@ export function CommandPickerModal({
                 accessibilityRole="button"
                 accessibilityLabel={rowLabel(name, description, parsed)}
                 onPress={() => pick(name)}
-                style={{ flex: 1, minWidth: 0, height: "100%", justifyContent: "center", paddingHorizontal: 12 }}
+                style={{
+                  flex: 1,
+                  minWidth: 0,
+                  height: "100%",
+                  justifyContent: "center",
+                  paddingHorizontal: 12,
+                }}
               >
                 <Text style={styles.title} numberOfLines={1}>
                   /{name}
@@ -220,7 +277,9 @@ function searchFor(commands: readonly Command[], query: string): SearchState {
 /** The helper line below the search field: how arguments work in the current state. */
 function helperText(parsed: PickerQuery, hasMessage: boolean, web: boolean): string {
   if (parsed.mode === "args") {
-    return hasMessage ? "Arguments are optional. Your message will be replaced." : "Arguments are optional.";
+    return hasMessage
+      ? "Arguments are optional. Your message will be replaced."
+      : "Arguments are optional.";
   }
   if (hasMessage) return "Picking a command uses your message as its arguments.";
   return web ? "Press Tab to add arguments." : "Tap → to add arguments.";

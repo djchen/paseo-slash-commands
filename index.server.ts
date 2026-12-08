@@ -1,5 +1,11 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
-import { addExamples, deleteCommand, getCommand, saveCommand, watchCommands } from "./shared/commands";
+import {
+  addExamples,
+  deleteCommand,
+  getCommand,
+  saveCommand,
+  watchCommands,
+} from "./shared/commands";
 import { createCommandStore, defaultCommandsDir } from "./server/store";
 import { createCommandsWatcher } from "./server/watch";
 

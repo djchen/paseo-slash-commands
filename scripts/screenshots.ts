@@ -99,7 +99,9 @@ function parseCli(argv: string[]): Options {
     throw new Error("--only autocomplete needs the agent; drop --skip-agent.");
   }
   if (!/^claude\/[\w.:[\]-]+$/.test(values.provider)) {
-    throw new Error(`--provider must be a Claude model like "${DEFAULT_PROVIDER}", got "${values.provider}"`);
+    throw new Error(
+      `--provider must be a Claude model like "${DEFAULT_PROVIDER}", got "${values.provider}"`,
+    );
   }
   const selected = SHOTS.filter((name) => only.length === 0 || only.includes(name));
   return {
@@ -130,7 +132,9 @@ function cleanup(): Promise<boolean> {
   cleanupPromise ??= (async () => {
     let ok = true;
     if (run.browser) {
-      await run.browser.close().catch((error: unknown) => console.error(`cleanup: closing browser failed: ${error}`));
+      await run.browser
+        .close()
+        .catch((error: unknown) => console.error(`cleanup: closing browser failed: ${error}`));
     }
     if (run.daemon) ok = await run.daemon.stop({ keep: run.opts?.keep ?? false });
     if (run.outDir) await fsp.rm(run.outDir, { recursive: true, force: true }).catch(() => {});
@@ -154,7 +158,9 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
 
 function fatal(error: unknown): void {
   if (interrupted) return;
-  console.error(`\nScreenshots crashed at step "${run.step}": ${error instanceof Error ? error.stack : error}`);
+  console.error(
+    `\nScreenshots crashed at step "${run.step}": ${error instanceof Error ? error.stack : error}`,
+  );
   void cleanup().finally(() => process.exit(1));
 }
 process.on("uncaughtException", fatal);
@@ -173,7 +179,9 @@ async function setup(opts: Options): Promise<void> {
     ? [
         "CLAUDE_CODE_OAUTH_TOKEN",
         "ANTHROPIC_API_KEY",
-        ...(opts.inheritAnthropicEnv ? Object.keys(process.env).filter((key) => key.startsWith("ANTHROPIC_")) : []),
+        ...(opts.inheritAnthropicEnv
+          ? Object.keys(process.env).filter((key) => key.startsWith("ANTHROPIC_"))
+          : []),
         // Claude Code's macOS Keychain lookup is keyed to the login user.
         ...(process.platform === "darwin" ? ["USER"] : []),
       ]
@@ -193,9 +201,13 @@ async function setup(opts: Options): Promise<void> {
       if (!(await copyClaudeCredentials(home, { inheritAnthropicEnv: opts.inheritAnthropicEnv }))) {
         opts.selected = opts.selected.filter((name) => name !== "autocomplete");
         if (opts.selected.length === 0) {
-          throw new Error("autocomplete requires CLAUDE_CODE_OAUTH_TOKEN, ANTHROPIC_API_KEY, or a local Claude Code login.");
+          throw new Error(
+            "autocomplete requires CLAUDE_CODE_OAUTH_TOKEN, ANTHROPIC_API_KEY, or a local Claude Code login.",
+          );
         }
-        console.warn("warning: no CLAUDE_CODE_OAUTH_TOKEN, ANTHROPIC_API_KEY, or local Claude Code login found; behaving as --skip-agent");
+        console.warn(
+          "warning: no CLAUDE_CODE_OAUTH_TOKEN, ANTHROPIC_API_KEY, or local Claude Code login found; behaving as --skip-agent",
+        );
         wantAgent = false;
       }
       run.step = "daemon-start";
@@ -225,7 +237,9 @@ async function setup(opts: Options): Promise<void> {
         prompt: "Reply with one word: ready. Do not use tools.",
       });
     } catch (error) {
-      throw new Error(`${error instanceof Error ? error.message : error}; check the provider login`);
+      throw new Error(
+        `${error instanceof Error ? error.message : error}; check the provider login`,
+      );
     }
   }
 }
@@ -266,7 +280,8 @@ async function redactHost(page: Page): Promise<void> {
       for (let node = walker.nextNode(); node; node = walker.nextNode()) {
         if (node.nodeValue && node.nodeValue.includes(hostname)) hits.push(node);
       }
-      for (const node of hits) node.nodeValue = (node.nodeValue ?? "").split(hostname).join(replacement);
+      for (const node of hits)
+        node.nodeValue = (node.nodeValue ?? "").split(hostname).join(replacement);
     },
     { hostname, replacement: REDACTED_HOST },
   );
@@ -288,26 +303,41 @@ async function assertNoPersonalText(page: Page, clip: Clip): Promise<void> {
     { kind: "username", value: os.userInfo().username, exempt: FIXTURE_LABELS },
     { kind: "home directory", value: os.homedir() },
     { kind: "daemon password", value: password },
-  ].filter((entry): entry is { kind: string; value: string; exempt?: string[] } => Boolean(entry.value && entry.value.length >= 3));
+  ].filter((entry): entry is { kind: string; value: string; exempt?: string[] } =>
+    Boolean(entry.value && entry.value.length >= 3),
+  );
   const found = await page.evaluate(
     ({ clip, forbidden }) => {
       const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
       const strip = (text: string, labels: string[]) =>
-        labels.reduce((t, label) => t.replace(new RegExp(`(?<![\\w-])${escape(label)}(?![\\w-])`, "g"), " "), text);
+        labels.reduce(
+          (t, label) => t.replace(new RegExp(`(?<![\\w-])${escape(label)}(?![\\w-])`, "g"), " "),
+          text,
+        );
       const hits: string[] = [];
       const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
       const texts: Array<[Node, string]> = [];
-      for (let node = walker.nextNode(); node; node = walker.nextNode()) texts.push([node, node.nodeValue ?? ""]);
-      for (const field of document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("input, textarea")) {
+      for (let node = walker.nextNode(); node; node = walker.nextNode())
+        texts.push([node, node.nodeValue ?? ""]);
+      for (const field of document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
+        "input, textarea",
+      )) {
         texts.push([field, field.value ?? ""]);
       }
       for (const [node, text] of texts) {
-        const match = forbidden.find(({ value, exempt }) => (exempt ? strip(text, exempt) : text).includes(value));
+        const match = forbidden.find(({ value, exempt }) =>
+          (exempt ? strip(text, exempt) : text).includes(value),
+        );
         if (!match) continue;
         const element = node.nodeType === Node.TEXT_NODE ? node.parentElement : (node as Element);
         if (!element) continue;
         const style = getComputedStyle(element);
-        if (style.visibility === "hidden" || style.display === "none" || Number(style.opacity) === 0) continue;
+        if (
+          style.visibility === "hidden" ||
+          style.display === "none" ||
+          Number(style.opacity) === 0
+        )
+          continue;
         let rects: ArrayLike<DOMRect>;
         if (node.nodeType === Node.TEXT_NODE) {
           const range = document.createRange();
@@ -318,7 +348,12 @@ async function assertNoPersonalText(page: Page, clip: Clip): Promise<void> {
         }
         for (const r of Array.from(rects)) {
           if (r.width === 0 || r.height === 0) continue;
-          if (r.right > clip.x && r.left < clip.x + clip.width && r.bottom > clip.y && r.top < clip.y + clip.height) {
+          if (
+            r.right > clip.x &&
+            r.left < clip.x + clip.width &&
+            r.bottom > clip.y &&
+            r.top < clip.y + clip.height
+          ) {
             // Name the category, never the value: the error ends up in terminal and CI logs.
             hits.push(match.kind);
             break;
@@ -329,11 +364,17 @@ async function assertNoPersonalText(page: Page, clip: Clip): Promise<void> {
     },
     { clip, forbidden },
   );
-  if (found.length) throw new Error(`[${run.step}] personal details visible in crop: ${[...new Set(found)].join(", ")}`);
+  if (found.length)
+    throw new Error(
+      `[${run.step}] personal details visible in crop: ${[...new Set(found)].join(", ")}`,
+    );
 }
 
 function assertNoPageErrors(): void {
-  const errors = [...pageErrors.fatal.splice(0), ...pageErrors.console.splice(0).map((text) => `console: ${text}`)];
+  const errors = [
+    ...pageErrors.fatal.splice(0),
+    ...pageErrors.console.splice(0).map((text) => `console: ${text}`),
+  ];
   if (errors.length) throw new Error(`[${run.step}] page errors:\n  ${errors.join("\n  ")}`);
 }
 
@@ -362,18 +403,32 @@ async function shot(page: Page, name: ShotName, locators: Locator[], pad: Pad = 
   const y0 = Math.max(0, Math.min(...boxes.map((b) => b.y)) - p.top);
   const x1 = Math.min(VIEWPORT.width, Math.max(...boxes.map((b) => b.x + b.width)) + p.right);
   const y1 = Math.min(VIEWPORT.height, Math.max(...boxes.map((b) => b.y + b.height)) + p.bottom);
-  const clip = { x: Math.round(x0), y: Math.round(y0), width: Math.round(x1 - x0), height: Math.round(y1 - y0) };
-  if (clip.width < 300 || clip.height < 100) throw new Error(`[${run.step}] crop collapsed to ${clip.width}x${clip.height}`);
+  const clip = {
+    x: Math.round(x0),
+    y: Math.round(y0),
+    width: Math.round(x1 - x0),
+    height: Math.round(y1 - y0),
+  };
+  if (clip.width < 300 || clip.height < 100)
+    throw new Error(`[${run.step}] crop collapsed to ${clip.width}x${clip.height}`);
   await assertNoPersonalText(page, clip);
   assertNoPageErrors();
-  await page.screenshot({ path: path.join(run.outDir!, `${name}.png`), clip, animations: "disabled" });
+  await page.screenshot({
+    path: path.join(run.outDir!, `${name}.png`),
+    clip,
+    animations: "disabled",
+  });
   console.log(`  captured ${name} (${clip.width}x${clip.height} CSS px)`);
 }
 
 async function launchBrowser(): Promise<Page> {
   run.step = "browser";
   if (interrupted) throw new AbortedError();
-  run.browser = await chromium.launch({ handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false });
+  run.browser = await chromium.launch({
+    handleSIGINT: false,
+    handleSIGTERM: false,
+    handleSIGHUP: false,
+  });
   if (interrupted) throw new AbortedError();
   const context = await run.browser.newContext({
     viewport: VIEWPORT,
@@ -401,13 +456,23 @@ async function sharedPrep(page: Page): Promise<void> {
 
   run.step = "prep-theme";
   await page.goto(`${state.baseUrl}/settings/appearance`);
-  const dark = await waitVisible(page.getByRole("radio", { name: "Dark" }), "Appearance → Theme → Dark", 30_000);
+  const dark = await waitVisible(
+    page.getByRole("radio", { name: "Dark" }),
+    "Appearance → Theme → Dark",
+    30_000,
+  );
   if ((await dark.getAttribute("aria-checked")) !== "true") await dark.click();
-  await waitFor(async () => (await dark.getAttribute("aria-checked")) === "true", { timeoutMs: 5_000 });
+  await waitFor(async () => (await dark.getAttribute("aria-checked")) === "true", {
+    timeoutMs: 5_000,
+  });
 
   run.step = "prep-plugin-page";
   await openPluginSettings(page, state);
-  const addExamples = await waitVisible(page.getByRole("button", { name: "Add example commands" }), "Add example commands", 30_000);
+  const addExamples = await waitVisible(
+    page.getByRole("button", { name: "Add example commands" }),
+    "Add example commands",
+    30_000,
+  );
   await addExamples.click();
   const rows = page.getByRole("button", { name: /^Edit \// });
   const three = await waitFor(async () => (await rows.count()) === 3, { timeoutMs: 15_000 });
@@ -422,14 +487,28 @@ const captures: Record<ShotName, (page: Page) => Promise<void>> = {
     // The whole row, including the duplicate/delete icons the edit button stops short of.
     const lastRow = page.getByTestId("slash-command-row").last();
     // Stop above "Details" (plugin source path).
-    await shot(page, "settings", [header, lastRow, SEL.settingsSearch(page)], { top: 20, right: 16, bottom: 12, left: 16 });
+    await shot(page, "settings", [header, lastRow, SEL.settingsSearch(page)], {
+      top: 20,
+      right: 16,
+      bottom: 12,
+      left: 16,
+    });
   },
 
   async editor(page) {
     await page.getByRole("button", { name: /^Edit \/review-change(,|$)/ }).click();
-    const title = await waitVisible(page.getByText("Edit /review-change", { exact: true }), '"Edit /review-change" title');
-    const cancel = await waitVisible(page.getByRole("button", { name: "Cancel", exact: true }), "Cancel button");
-    const save = await waitVisible(page.getByRole("button", { name: "Save", exact: true }), "Save button");
+    const title = await waitVisible(
+      page.getByText("Edit /review-change", { exact: true }),
+      '"Edit /review-change" title',
+    );
+    const cancel = await waitVisible(
+      page.getByRole("button", { name: "Cancel", exact: true }),
+      "Cancel button",
+    );
+    const save = await waitVisible(
+      page.getByRole("button", { name: "Save", exact: true }),
+      "Save button",
+    );
     await shot(page, "editor", [title, cancel, save, SEL.editorBody(page)]);
     await cancel.click();
     await waitHidden(page.getByText("Edit /review-change", { exact: true }), "editor");
@@ -441,17 +520,34 @@ const captures: Record<ShotName, (page: Page) => Promise<void>> = {
     const search = await waitVisible(SEL.slashCommandSearch(page), "slash command search");
     // Arguments mode: the picker narrows to the named command and previews the arguments.
     await search.pressSequentially("/review-change the last commit");
-    const row = await waitVisible(SEL.slashCommandRow(page, "review-change"), "/review-change in picker");
-    await waitVisible(page.getByText("Arguments: the last commit", { exact: true }), "arguments preview");
+    const row = await waitVisible(
+      SEL.slashCommandRow(page, "review-change"),
+      "/review-change in picker",
+    );
+    await waitVisible(
+      page.getByText("Arguments: the last commit", { exact: true }),
+      "arguments preview",
+    );
     const dialog = page.getByRole("dialog").filter({ has: search });
-    const title = await waitVisible(dialog.getByText("Slash commands", { exact: true }), '"Slash commands" title');
+    const title = await waitVisible(
+      dialog.getByText("Slash commands", { exact: true }),
+      '"Slash commands" title',
+    );
     // The modal has a fixed height; crop off the empty list below the single row.
-    await shot(page, "new-agent-picker", [title, search, row], { top: 28, right: 28, bottom: 24, left: 28 });
+    await shot(page, "new-agent-picker", [title, search, row], {
+      top: 28,
+      right: 28,
+      bottom: 24,
+      left: 28,
+    });
     await page.keyboard.press("Escape");
   },
 
   async autocomplete(page) {
-    const composer = await openWorkspace(page, { baseUrl: daemonState().baseUrl, workspace: "main" });
+    const composer = await openWorkspace(page, {
+      baseUrl: daemonState().baseUrl,
+      workspace: "main",
+    });
     await composer.click();
     await composer.pressSequentially("/review");
     const popup = await waitVisible(SEL.autocomplete(page), "autocomplete popup");
@@ -484,7 +580,10 @@ async function publish(opts: Options): Promise<void> {
   for (const name of opts.selected) {
     if (interrupted) throw new AbortedError();
     // Stage next to the destination so the rename is atomic (os.tmpdir() may be another filesystem).
-    const tmp = path.join(IMAGES_DIR, `.${name}.${process.pid}.${randomBytes(6).toString("hex")}.png.tmp`);
+    const tmp = path.join(
+      IMAGES_DIR,
+      `.${name}.${process.pid}.${randomBytes(6).toString("hex")}.png.tmp`,
+    );
     try {
       await fsp.copyFile(path.join(run.outDir!, `${name}.png`), tmp, fs.constants.COPYFILE_EXCL);
       if (interrupted) throw new AbortedError();
@@ -507,7 +606,9 @@ async function saveDebug(): Promise<void> {
     await run.page.screenshot({ path: file, fullPage: true, timeout: 10_000 });
     console.error(`Debug screenshot (unredacted, may show host name and paths): ${file}`);
   } catch (error) {
-    console.error(`Could not save debug screenshot: ${error instanceof Error ? error.message : error}`);
+    console.error(
+      `Could not save debug screenshot: ${error instanceof Error ? error.message : error}`,
+    );
     if (dir) await fsp.rm(dir, { recursive: true, force: true }).catch(() => {});
   }
 }
@@ -530,7 +631,9 @@ async function main(): Promise<void> {
   } catch (error) {
     if (!interrupted) {
       process.exitCode = 1;
-      console.error(`\nScreenshots failed at step "${run.step}": ${error instanceof Error ? error.message : error}`);
+      console.error(
+        `\nScreenshots failed at step "${run.step}": ${error instanceof Error ? error.message : error}`,
+      );
       await saveDebug();
     }
   } finally {

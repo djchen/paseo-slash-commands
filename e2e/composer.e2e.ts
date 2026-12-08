@@ -4,18 +4,25 @@ import { REVIEW_CHANGE_MD, SEL, agentCount, commandMd, expect, test } from "./fi
 test("T5: new-workspace picker expands without sending", async ({ page, daemon, commands }) => {
   await commands.write("review-change.md", REVIEW_CHANGE_MD);
   const agentsBefore = await agentCount(daemon);
-  const composer = await openNewWorkspaceComposer(page, { baseUrl: daemon.state.baseUrl, project: "demo-app" });
+  const composer = await openNewWorkspaceComposer(page, {
+    baseUrl: daemon.state.baseUrl,
+    project: "demo-app",
+  });
 
   await composer.fill("the last commit");
   await page.getByRole("button", { name: "Commands", exact: true }).click();
   await SEL.slashCommandRow(page, "review-change").click();
-  await expect(composer).toHaveValue("Review the last commit for bugs and suggest the smallest fix for each finding.");
+  await expect(composer).toHaveValue(
+    "Review the last commit for bugs and suggest the smallest fix for each finding.",
+  );
   await expect(composer).toBeFocused();
 
   // $& and $$ in arguments stay literal.
   await composer.fill("/review-change HEAD~1 $& $$");
   await page.getByRole("button", { name: "Expand /review-change", exact: true }).click();
-  await expect(composer).toHaveValue("Review HEAD~1 $& $$ for bugs and suggest the smallest fix for each finding.");
+  await expect(composer).toHaveValue(
+    "Review HEAD~1 $& $$ for bugs and suggest the smallest fix for each finding.",
+  );
 
   // Nothing was sent by either path.
   expect(new URL(page.url()).pathname).toBe("/new");
@@ -23,7 +30,11 @@ test("T5: new-workspace picker expands without sending", async ({ page, daemon, 
 });
 
 for (const surface of ["new workspace", "workspace draft"] as const) {
-  test(`keyboard picker expands in ${surface} without sending`, async ({ page, daemon, commands }) => {
+  test(`keyboard picker expands in ${surface} without sending`, async ({
+    page,
+    daemon,
+    commands,
+  }) => {
     await commands.write("review-change.md", REVIEW_CHANGE_MD);
     await commands.write("scan-change.md", commandMd("Scan a change for bugs", "Scan $ARGUMENTS"));
     await commands.write("summarize.md", commandMd("Summarize a change", "Summarize $ARGUMENTS"));
@@ -52,7 +63,8 @@ for (const surface of ["new workspace", "workspace draft"] as const) {
     await search.fill("nosuchcommand");
     await expect(status).toHaveText("No matching commands");
     // The empty list, not the status region that repeats it.
-    const emptyList = (text: string) => dialog.getByText(text, { exact: true }).and(page.locator(":not([role=status])"));
+    const emptyList = (text: string) =>
+      dialog.getByText(text, { exact: true }).and(page.locator(":not([role=status])"));
     await expect(emptyList("No matching commands")).toBeVisible();
     await search.fill("no such command");
     const hint = "No matching commands. To add arguments, type /name first.";
@@ -101,7 +113,10 @@ test("keyboard picker keeps its highlight across catalog updates and drops it wh
 }) => {
   await commands.write("review-change.md", REVIEW_CHANGE_MD);
   await commands.write("scan-change.md", commandMd("Scan a change for bugs", "Scan $ARGUMENTS"));
-  const composer = await openNewWorkspaceComposer(page, { baseUrl: daemon.state.baseUrl, project: "demo-app" });
+  const composer = await openNewWorkspaceComposer(page, {
+    baseUrl: daemon.state.baseUrl,
+    project: "demo-app",
+  });
   const search = SEL.slashCommandSearch(page);
   const status = SEL.slashCommandStatus(page);
   const added = SEL.slashCommandRow(page, "audit-change");
@@ -122,10 +137,14 @@ test("keyboard picker keeps its highlight across catalog updates and drops it wh
 
   // Removing the highlighted command leaves nothing for Enter until the user navigates again.
   await commands.remove("scan-change.md");
-  await expect(status).toHaveText("/scan-change is no longer available. 2 commands. Use the arrow keys to choose one.");
+  await expect(status).toHaveText(
+    "/scan-change is no longer available. 2 commands. Use the arrow keys to choose one.",
+  );
   await page.keyboard.press("Enter");
   await expect(search).toBeFocused();
-  await expect(status).toHaveText("/scan-change is no longer available. 2 commands. Use the arrow keys to choose one.");
+  await expect(status).toHaveText(
+    "/scan-change is no longer available. 2 commands. Use the arrow keys to choose one.",
+  );
   await expect(composer).toHaveValue("the last commit");
 
   await page.keyboard.press("ArrowUp");
@@ -134,18 +153,23 @@ test("keyboard picker keeps its highlight across catalog updates and drops it wh
   // The catalog change gave the composer a new snapshot, so the pick inserts nothing; the picker
   // stays open against the new snapshot, and picking again inserts.
   await page.keyboard.press("Enter");
-  await expect(SEL.text(page, "Nothing was inserted because the composer changed. Pick again to insert.")).toBeVisible();
+  await expect(
+    SEL.text(page, "Nothing was inserted because the composer changed. Pick again to insert."),
+  ).toBeVisible();
   await expect(search).toBeVisible();
   await expect(search).toBeFocused();
   await expect(composer).toHaveValue("the last commit");
   await expect(status).toHaveText("/review-change, Review a change for bugs, 2 of 2");
   await page.keyboard.press("Enter");
   await expect(search).toBeHidden();
-  await expect(composer).toHaveValue("Review the last commit for bugs and suggest the smallest fix for each finding.");
+  await expect(composer).toHaveValue(
+    "Review the last commit for bugs and suggest the smallest fix for each finding.",
+  );
 });
 
 test.describe("picker arguments", () => {
-  const reviewExpanded = (args: string) => `Review ${args} for bugs and suggest the smallest fix for each finding.`;
+  const reviewExpanded = (args: string) =>
+    `Review ${args} for bugs and suggest the smallest fix for each finding.`;
 
   test.beforeEach(async ({ commands }) => {
     await commands.write("review-change.md", REVIEW_CHANGE_MD);
@@ -153,9 +177,15 @@ test.describe("picker arguments", () => {
     await commands.write("summarize.md", commandMd("Summarize a change", "Summarize $ARGUMENTS"));
   });
 
-  test("/name arguments, a unique bare name, Tab, and → insert without sending", async ({ page, daemon }) => {
+  test("/name arguments, a unique bare name, Tab, and → insert without sending", async ({
+    page,
+    daemon,
+  }) => {
     const agentsBefore = await agentCount(daemon);
-    const composer = await openNewWorkspaceComposer(page, { baseUrl: daemon.state.baseUrl, project: "demo-app" });
+    const composer = await openNewWorkspaceComposer(page, {
+      baseUrl: daemon.state.baseUrl,
+      project: "demo-app",
+    });
     const search = SEL.slashCommandSearch(page);
     const status = SEL.slashCommandStatus(page);
     const open = async () => {
@@ -167,7 +197,9 @@ test.describe("picker arguments", () => {
     await composer.fill("");
     await open();
     await search.fill("/review-change some args");
-    await expect(SEL.slashCommandRow(page, "review-change")).toHaveAccessibleName("/review-change, arguments: some args");
+    await expect(SEL.slashCommandRow(page, "review-change")).toHaveAccessibleName(
+      "/review-change, arguments: some args",
+    );
     await expect(SEL.slashCommandRow(page, "summarize")).toHaveCount(0);
     await expect(status).toHaveText("/review-change selected. Type arguments, then press Enter.");
     await page.keyboard.press("Enter");
@@ -178,7 +210,9 @@ test.describe("picker arguments", () => {
     await composer.fill("");
     await open();
     await search.fill("summarize some args");
-    await expect(SEL.slashCommandRow(page, "summarize")).toHaveAccessibleName("/summarize, arguments: some args");
+    await expect(SEL.slashCommandRow(page, "summarize")).toHaveAccessibleName(
+      "/summarize, arguments: some args",
+    );
     await page.keyboard.press("Enter");
     await expect(search).toBeHidden();
     await expect(composer).toHaveValue("Summarize some args");
@@ -222,13 +256,21 @@ test.describe("picker arguments", () => {
     expect(await agentCount(daemon)).toBe(agentsBefore);
   });
 
-  test("`/name ` with no arguments replaces the message instead of using it", async ({ page, daemon }) => {
-    const composer = await openNewWorkspaceComposer(page, { baseUrl: daemon.state.baseUrl, project: "demo-app" });
+  test("`/name ` with no arguments replaces the message instead of using it", async ({
+    page,
+    daemon,
+  }) => {
+    const composer = await openNewWorkspaceComposer(page, {
+      baseUrl: daemon.state.baseUrl,
+      project: "demo-app",
+    });
     const search = SEL.slashCommandSearch(page);
     await composer.fill("the last commit");
     await composer.press("ControlOrMeta+Alt+Slash");
     await search.fill("/summarize ");
-    await expect(SEL.slashCommandRow(page, "summarize")).toHaveAccessibleName("/summarize, no arguments");
+    await expect(SEL.slashCommandRow(page, "summarize")).toHaveAccessibleName(
+      "/summarize, no arguments",
+    );
     await expect(SEL.slashCommandStatus(page)).toHaveText(
       "/summarize selected. Type arguments, then press Enter. Your message will be replaced.",
     );
@@ -238,7 +280,10 @@ test.describe("picker arguments", () => {
   });
 
   test("the search field describes how arguments work", async ({ page, daemon }) => {
-    const composer = await openNewWorkspaceComposer(page, { baseUrl: daemon.state.baseUrl, project: "demo-app" });
+    const composer = await openNewWorkspaceComposer(page, {
+      baseUrl: daemon.state.baseUrl,
+      project: "demo-app",
+    });
     const search = SEL.slashCommandSearch(page);
     const description = async () => {
       const id = await search.getAttribute("aria-describedby");
@@ -259,10 +304,16 @@ test.describe("picker arguments", () => {
 
     await composer.fill("the last commit");
     await composer.press("ControlOrMeta+Alt+Slash");
-    await expect(await description()).toHaveText("Picking a command uses your message as its arguments.");
+    await expect(await description()).toHaveText(
+      "Picking a command uses your message as its arguments.",
+    );
     await search.fill("/summarize x");
-    await expect(await description()).toHaveText("Arguments are optional. Your message will be replaced.");
+    await expect(await description()).toHaveText(
+      "Arguments are optional. Your message will be replaced.",
+    );
     await search.fill("summ");
-    await expect(await description()).toHaveText("Picking a command uses your message as its arguments.");
+    await expect(await description()).toHaveText(
+      "Picking a command uses your message as its arguments.",
+    );
   });
 });

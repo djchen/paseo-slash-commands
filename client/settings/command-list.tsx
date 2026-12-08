@@ -1,5 +1,14 @@
 import { usePaseo, useRpc, type PluginSurfaceProps } from "@getpaseo/plugin/client";
-import { Icon, Loading, Modal, SettingsCard, SettingsSection, TextInput, useToast, type ToastApi } from "@getpaseo/plugin/client/ui";
+import {
+  Icon,
+  Loading,
+  Modal,
+  SettingsCard,
+  SettingsSection,
+  TextInput,
+  useToast,
+  type ToastApi,
+} from "@getpaseo/plugin/client/ui";
 import { Fragment, useCallback, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Text, View } from "react-native";
 import {
@@ -16,12 +25,7 @@ import {
 import { isReserved } from "../../shared/reserved";
 import { lastGoodSnapshot, loadError, runnableCommands, type CommandStore } from "../command-store";
 import { CommandEditor, type EditorTarget } from "./command-editor";
-import {
-  analyzeChecks,
-  checkProviders,
-  checkedCount,
-  type ProviderCheck,
-} from "./conflicts";
+import { analyzeChecks, checkProviders, checkedCount, type ProviderCheck } from "./conflicts";
 import { copyName, errorText, formatCommandNames } from "./names";
 import { Button, HoverPressable, IconButton, Notes, Row, useStyles, type Theme } from "./ui";
 
@@ -29,7 +33,10 @@ const EMPTY: Snapshot = { commands: [], problems: [] };
 
 type PendingDelete = { label: string; fileName: string; revision: string };
 
-export function SlashCommandsSettings({ theme, store }: PluginSurfaceProps & { store: CommandStore }) {
+export function SlashCommandsSettings({
+  theme,
+  store,
+}: PluginSurfaceProps & { store: CommandStore }) {
   const styles = useStyles(theme);
   const state = useSyncExternalStore(store.listen, store.getState, store.getState);
   const current = state.status === "ready" ? state.snapshot : null;
@@ -46,7 +53,12 @@ export function SlashCommandsSettings({ theme, store }: PluginSurfaceProps & { s
       ) : state.status === "loading" ? (
         <Loading />
       ) : (
-        <CommandList theme={theme} snapshot={listed ?? EMPTY} ready={current !== null} onEdit={setEditor} />
+        <CommandList
+          theme={theme}
+          snapshot={listed ?? EMPTY}
+          ready={current !== null}
+          onEdit={setEditor}
+        />
       )}
     </View>
   );
@@ -78,7 +90,9 @@ function CommandList({
   // Toasts expire; keep the last attempt's failures visible while the list is open. Opening the
   // editor unmounts the list, which clears them.
   const [exampleFailures, setExampleFailures] = useState<ExampleResult[]>([]);
-  const [result, setResult] = useState<{ checks: ProviderCheck[]; failure: string | null } | null>(null);
+  const [result, setResult] = useState<{ checks: ProviderCheck[]; failure: string | null } | null>(
+    null,
+  );
   const [checking, setChecking] = useState(false);
   // Events can still reach the previous render's handlers before the controls update.
   const deletePending = useRef(false);
@@ -86,7 +100,13 @@ function CommandList({
   const checkPending = useRef(false);
   const checks = result?.checks;
   const report = useMemo(
-    () => ready && checks ? analyzeChecks(checks, runnableCommands(snapshot).map(({ name }) => name)) : null,
+    () =>
+      ready && checks
+        ? analyzeChecks(
+            checks,
+            runnableCommands(snapshot).map(({ name }) => name),
+          )
+        : null,
     [ready, checks, snapshot],
   );
 
@@ -94,8 +114,12 @@ function CommandList({
   // filenames can contain runs of spaces; descriptions are shown collapsed.
   const needle = normalizeSearch(query);
   const matches = (name: string, description = "") =>
-    !needle || normalizeSearch(name).includes(needle) || normalizeSearch(description).includes(needle);
-  const commands = snapshot.commands.filter((command) => matches(command.name, command.description));
+    !needle ||
+    normalizeSearch(name).includes(needle) ||
+    normalizeSearch(description).includes(needle);
+  const commands = snapshot.commands.filter((command) =>
+    matches(command.name, command.description),
+  );
   const problems = snapshot.problems.filter((problem) => matches(problem.fileName, problem.name));
 
   const askDelete = (label: string, { fileName, revision }: Command | Problem) => {
@@ -204,7 +228,9 @@ function CommandList({
         {exampleFailures.length > 0 ? (
           <Notes
             theme={theme}
-            errors={exampleFailures.map((item) => `Couldn't add /${item.name}: ${item.error?.trim() || "unknown error"}`)}
+            errors={exampleFailures.map(
+              (item) => `Couldn't add /${item.name}: ${item.error?.trim() || "unknown error"}`,
+            )}
           />
         ) : null}
         {result && report ? (
@@ -257,8 +283,8 @@ function CommandList({
       >
         <Modal.Content>
           <Text style={styles.text}>
-            This deletes {deleteTarget?.fileName} from the commands folder. If it's a symlink, only the link is removed,
-            not what it points to.
+            This deletes {deleteTarget?.fileName} from the commands folder. If it's a symlink, only
+            the link is removed, not what it points to.
           </Text>
           <Row>
             <Button
@@ -268,12 +294,7 @@ function CommandList({
               disabled={deleting || !ready}
               onPress={confirmDelete}
             />
-            <Button
-              theme={theme}
-              label="Cancel"
-              disabled={deleting}
-              onPress={closeDelete}
-            />
+            <Button theme={theme} label="Cancel" disabled={deleting} onPress={closeDelete} />
           </Row>
         </Modal.Content>
       </Modal>
@@ -316,7 +337,9 @@ function CommandRow({
         <HoverPressable
           theme={theme}
           title={editLabel}
-          accessibilityLabel={hasDescription ? `${editLabel}, ${previewLabel(description)}` : editLabel}
+          accessibilityLabel={
+            hasDescription ? `${editLabel}, ${previewLabel(description)}` : editLabel
+          }
           disabled={disabled}
           onPress={onEdit}
           style={styles.compactEdit}
@@ -368,7 +391,12 @@ function CommandRow({
   );
 }
 
-function ProblemRow({ theme, problem, disabled, onDelete }: {
+function ProblemRow({
+  theme,
+  problem,
+  disabled,
+  onDelete,
+}: {
   theme: Theme;
   problem: Problem;
   disabled: boolean;
@@ -403,7 +431,9 @@ function normalizeSearch(text: string): string {
 
 /** Summarizes in a toast; failure reasons stay in the inline notes, which outlast it. */
 function notifyExampleResults(toast: ToastApi, results: readonly ExampleResult[]): void {
-  const added = formatCommandNames(results.filter((result) => result.status === "added").map(({ name }) => name));
+  const added = formatCommandNames(
+    results.filter((result) => result.status === "added").map(({ name }) => name),
+  );
   if (added) {
     toast.show(`Added ${added}`, { variant: "success" });
   } else if (results.length > 0 && results.every((result) => result.status === "exists")) {
@@ -424,18 +454,21 @@ function ProviderChecks({
   const styles = useStyles(theme);
   const { providers, headline, hasCommands } = report;
   const staleSuccess = failure !== null && headline.tone === "success";
-  if (providers.length === 0 && failure === null) return <Text style={styles.muted}>{headline.text}</Text>;
+  if (providers.length === 0 && failure === null)
+    return <Text style={styles.muted}>{headline.text}</Text>;
 
   return (
     <View style={styles.stack}>
       {failure !== null ? (
         <Text style={styles.warning}>
-          Latest check failed: {failure}. Conflict totals, provider details, and row warnings use provider inventories
-          from the previous check.
+          Latest check failed: {failure}. Conflict totals, provider details, and row warnings use
+          provider inventories from the previous check.
         </Text>
       ) : null}
       <Text style={[styles[staleSuccess ? "muted" : headline.tone], styles.heading]}>
-        {!staleSuccess && headline.indicator ? <Text aria-hidden>{headline.indicator} </Text> : null}
+        {!staleSuccess && headline.indicator ? (
+          <Text aria-hidden>{headline.indicator} </Text>
+        ) : null}
         {headline.text}
       </Text>
       {providers.map((check) => {
@@ -465,7 +498,9 @@ function ProviderChecks({
         );
       })}
       {providers.length > 0 ? (
-        <Text style={styles.muted}>Command lists vary by project, so a conflict elsewhere may not show here.</Text>
+        <Text style={styles.muted}>
+          Command lists vary by project, so a conflict elsewhere may not show here.
+        </Text>
       ) : null}
     </View>
   );

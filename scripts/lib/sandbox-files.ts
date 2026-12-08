@@ -22,7 +22,8 @@ function resolveExisting(p: string): string {
  */
 export function assertSandbox(state: { tmp: string; commandsDir: string }): void {
   const root = fs.realpathSync(state.tmp);
-  if (!path.basename(root).startsWith("paseo-e2e-")) throw new Error(`Not an E2E run folder: ${root}`);
+  if (!path.basename(root).startsWith("paseo-e2e-"))
+    throw new Error(`Not an E2E run folder: ${root}`);
   const rel = path.relative(root, resolveExisting(state.commandsDir));
   if (!rel || rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
     throw new Error(`${state.commandsDir} is not strictly inside ${root}`);

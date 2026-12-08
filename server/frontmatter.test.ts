@@ -7,17 +7,30 @@ const desc = (text: string) => parse(text).description;
 describe("parseCommandFile: header detection", () => {
   it("reads a file with no header as all template", () => {
     expect(parse("Review this.\n")).toEqual({
-      description: "", descriptionEditable: true, body: "Review this.", warnings: [],
+      description: "",
+      descriptionEditable: true,
+      body: "Review this.",
+      warnings: [],
     });
   });
 
   it("strips a BOM and accepts CRLF", () => {
     const parsed = parse("\uFEFF---\r\ndescription: Hi\r\n---\r\nLine 1\r\nLine 2\r\n");
-    expect(parsed).toEqual({ description: "Hi", descriptionEditable: true, body: "Line 1\nLine 2", warnings: [] });
+    expect(parsed).toEqual({
+      description: "Hi",
+      descriptionEditable: true,
+      body: "Line 1\nLine 2",
+      warnings: [],
+    });
   });
 
   it("accepts empty and comment-only headers", () => {
-    expect(parse("---\n---\nBody")).toEqual({ description: "", descriptionEditable: true, body: "Body", warnings: [] });
+    expect(parse("---\n---\nBody")).toEqual({
+      description: "",
+      descriptionEditable: true,
+      body: "Body",
+      warnings: [],
+    });
     expect(parse("---\n# just a note\n---\nBody")).toEqual({
       description: "",
       descriptionEditable: true,
@@ -82,7 +95,9 @@ describe("parseCommandFile: description values", () => {
 
   it("reads > and | blocks with indicators and comments", () => {
     const block = (indicator: string) =>
-      desc(`---\nname: x\ndescription: ${indicator}\n  First line\n  second line.\n\n  Third.\nmodel: y\n---\nB`);
+      desc(
+        `---\nname: x\ndescription: ${indicator}\n  First line\n  second line.\n\n  Third.\nmodel: y\n---\nB`,
+      );
     for (const indicator of [">", "|", ">-", "|+", ">2", "|-  # folded"]) {
       expect(block(indicator)).toBe("First line second line. Third.");
     }
@@ -93,14 +108,18 @@ describe("parseCommandFile: description values", () => {
   });
 
   it("reads plain continuation lines", () => {
-    expect(desc("---\ndescription:\n  on the next line\nmodel: x\n---\nB")).toBe("on the next line");
+    expect(desc("---\ndescription:\n  on the next line\nmodel: x\n---\nB")).toBe(
+      "on the next line",
+    );
   });
 
   it("reads a next-line value without offering to rewrite it", () => {
     const original = "---\ndescription: # key note\n  # keep me\n\n  Old value\nmodel: x\n---\nB\n";
     expect(parse(original)).toMatchObject({ description: "Old value", descriptionEditable: false });
     expect(writeCommandFile(original, "Old value", "B")).toBe(original);
-    expect(() => writeCommandFile(original, "New", "B")).toThrow("Edit the description in the Markdown file");
+    expect(() => writeCommandFile(original, "New", "B")).toThrow(
+      "Edit the description in the Markdown file",
+    );
   });
 
   it.each([
@@ -115,8 +134,13 @@ describe("parseCommandFile: description values", () => {
   it("excludes comments from plain continuations and refuses to rewrite them", () => {
     const header = "description: Review\n  the diff # inline\n\n  # keep me\nmodel: x";
     const original = `---\n${header}\n---\nB`;
-    expect(parse(original)).toMatchObject({ description: "Review the diff", descriptionEditable: false });
-    expect(() => writeCommandFile(original, "New", "B")).toThrow("Edit the description in the Markdown file");
+    expect(parse(original)).toMatchObject({
+      description: "Review the diff",
+      descriptionEditable: false,
+    });
+    expect(() => writeCommandFile(original, "New", "B")).toThrow(
+      "Edit the description in the Markdown file",
+    );
   });
 
   it("uses the last of duplicate keys, with a warning", () => {
@@ -140,11 +164,13 @@ describe("writeCommandFile", () => {
     parse(writeCommandFile(null, description, "Body")).description;
 
   it("writes a new file with a JSON-quoted description", () => {
-    expect(writeCommandFile(null, "Review it", "Body")).toBe('---\ndescription: "Review it"\n---\nBody\n');
+    expect(writeCommandFile(null, "Review it", "Body")).toBe(
+      '---\ndescription: "Review it"\n---\nBody\n',
+    );
   });
 
   it("round-trips : # quotes and backslashes", () => {
-    for (const value of ['a: b', "x # y", 'say "hi"', "it's", "back\\slash", "#start"]) {
+    for (const value of ["a: b", "x # y", 'say "hi"', "it's", "back\\slash", "#start"]) {
       expect(roundTrip(value)).toBe(value);
     }
   });
@@ -161,9 +187,15 @@ describe("writeCommandFile", () => {
   });
 
   it("refuses to rewrite a block value", () => {
-    const original = "---\nname: x\ndescription: >\n  old\n  # text\n # keep me\nmodel: a/b\n---\nOld body\n";
-    expect(parse(original)).toMatchObject({ description: "old # text", descriptionEditable: false });
-    expect(() => writeCommandFile(original, "new", "New body")).toThrow("Edit the description in the Markdown file");
+    const original =
+      "---\nname: x\ndescription: >\n  old\n  # text\n # keep me\nmodel: a/b\n---\nOld body\n";
+    expect(parse(original)).toMatchObject({
+      description: "old # text",
+      descriptionEditable: false,
+    });
+    expect(() => writeCommandFile(original, "new", "New body")).toThrow(
+      "Edit the description in the Markdown file",
+    );
   });
 
   it.each([
@@ -175,7 +207,9 @@ describe("writeCommandFile", () => {
     const original = header + "Old body\n";
     expect(parse(original)).toMatchObject({ description, descriptionEditable: false });
     expect(writeCommandFile(original, description, "New body")).toBe(header + "New body\n");
-    expect(() => writeCommandFile(original, "New", "New body")).toThrow("Edit the description in the Markdown file");
+    expect(() => writeCommandFile(original, "New", "New body")).toThrow(
+      "Edit the description in the Markdown file",
+    );
   });
 
   it("keeps an empty header on a body-only edit", () => {
@@ -184,21 +218,33 @@ describe("writeCommandFile", () => {
 
   it("refuses to rewrite duplicate descriptions", () => {
     const original = "---\na: 1\ndescription: one\nb: 2\ndescription: two\n---\nB";
-    expect(() => writeCommandFile(original, "three", "B")).toThrow("Edit the description in the Markdown file");
+    expect(() => writeCommandFile(original, "three", "B")).toThrow(
+      "Edit the description in the Markdown file",
+    );
   });
 
   it.each([
     "model: |-\n  anthropic/claude-sonnet\ndescription:\n  # Shown in autocomplete\n  Review the diff",
     'model: x\n"description": Old',
     "description: &summary Old\nmodel: *summary",
-  ])("keeps ambiguous headers on a body-only save, and refuses description rewrites (%s)", (header) => {
-    const original = `---\n${header}\n---\nB\n`;
-    const { description, descriptionEditable } = parse(original);
-    expect(descriptionEditable).toBe(false);
-    expect(writeCommandFile(original, description, "New body")).toBe(`---\n${header}\n---\nNew body\n`);
-    expect(() => writeCommandFile(original, "New description", "B")).toThrow("Edit the description in the Markdown file");
-    if (description) expect(() => writeCommandFile(original, "", "B")).toThrow("Edit the description in the Markdown file");
-  });
+  ])(
+    "keeps ambiguous headers on a body-only save, and refuses description rewrites (%s)",
+    (header) => {
+      const original = `---\n${header}\n---\nB\n`;
+      const { description, descriptionEditable } = parse(original);
+      expect(descriptionEditable).toBe(false);
+      expect(writeCommandFile(original, description, "New body")).toBe(
+        `---\n${header}\n---\nNew body\n`,
+      );
+      expect(() => writeCommandFile(original, "New description", "B")).toThrow(
+        "Edit the description in the Markdown file",
+      );
+      if (description)
+        expect(() => writeCommandFile(original, "", "B")).toThrow(
+          "Edit the description in the Markdown file",
+        );
+    },
+  );
 
   it("removes an inline entry for an empty description, keeping other lines", () => {
     const original = "---\nagent: x\ndescription: one\n---\nB";
@@ -210,7 +256,9 @@ describe("writeCommandFile", () => {
   });
 
   it("adds the description to a header that had none, at the top", () => {
-    expect(writeCommandFile("---\nmodel: x\n---\nB", "d", "B")).toBe('---\ndescription: "d"\nmodel: x\n---\nB\n');
+    expect(writeCommandFile("---\nmodel: x\n---\nB", "d", "B")).toBe(
+      '---\ndescription: "d"\nmodel: x\n---\nB\n',
+    );
   });
 
   it("adds a header to a file without one", () => {
@@ -229,19 +277,29 @@ describe("writeCommandFile", () => {
     ["model: x\ndescription: Old # note\nsubtask: true\n", "# note\n"],
     // Clearing leaves a column-0 `#` that ends the preceding block scalar. Without it, `|-`
     // would read the indented comment as scalar text and `|+` would keep the blank line.
-    ["model: |-\n  anthropic/claude-sonnet\ndescription: Old\n  # Standalone comment\nsubtask: true\n", "#\n"],
+    [
+      "model: |-\n  anthropic/claude-sonnet\ndescription: Old\n  # Standalone comment\nsubtask: true\n",
+      "#\n",
+    ],
     ["model: |+\n  anthropic/claude-sonnet\ndescription: Old\n\nsubtask: true\n", "#\n"],
     ["meta:\n  description: Nested\ndescription: Old\n", ""],
-  ])("preserves the header when replacing or clearing an inline description (%s)", (header, clearedLine) => {
-    const original = `---\n${header}---\nB\n`;
-    expect(parse(original).descriptionEditable).toBe(true);
-    const edited = header.replace("description: Old", 'description: "New # literal"');
-    const cleared = header.replace(/^description: Old.*\n/m, clearedLine);
-    expect(writeCommandFile(original, "New # literal", "New body")).toBe(`---\n${edited}---\nNew body\n`);
-    expect(writeCommandFile(original, "", "New body")).toBe(`---\n${cleared}---\nNew body\n`);
-  });
+  ])(
+    "preserves the header when replacing or clearing an inline description (%s)",
+    (header, clearedLine) => {
+      const original = `---\n${header}---\nB\n`;
+      expect(parse(original).descriptionEditable).toBe(true);
+      const edited = header.replace("description: Old", 'description: "New # literal"');
+      const cleared = header.replace(/^description: Old.*\n/m, clearedLine);
+      expect(writeCommandFile(original, "New # literal", "New body")).toBe(
+        `---\n${edited}---\nNew body\n`,
+      );
+      expect(writeCommandFile(original, "", "New body")).toBe(`---\n${cleared}---\nNew body\n`);
+    },
+  );
 
   it("treats an unclosed header as body when rewriting", () => {
-    expect(writeCommandFile("---\nmodel: x\nBody", "d", "Body")).toBe('---\ndescription: "d"\n---\nBody\n');
+    expect(writeCommandFile("---\nmodel: x\nBody", "d", "Body")).toBe(
+      '---\ndescription: "d"\n---\nBody\n',
+    );
   });
 });

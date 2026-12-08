@@ -18,7 +18,9 @@ export function lastGoodSnapshot(state: CommandStoreState): CommandList | null {
 
 export function loadError(state: CommandStoreState): string | null {
   if (state.status === "loading" || state.status === "ready") return null;
-  const stale = state.lastGood ? " Showing the last successful scan. Slash commands are unavailable." : "";
+  const stale = state.lastGood
+    ? " Showing the last successful scan. Slash commands are unavailable."
+    : "";
   if (state.status === "error") return `Couldn't load commands: ${state.error}. Retrying…${stale}`;
   return `Couldn't read the commands folder: ${state.error}${stale}`;
 }
@@ -31,17 +33,23 @@ export interface CommandStore {
 
 /** The commands Paseo can run: usable names that aren't reserved. */
 export function runnableCommands(snapshot: Pick<Snapshot, "commands">): Command[] {
-  return snapshot.commands.filter((command) => isUsableName(command.name) && !isReserved(command.name));
+  return snapshot.commands.filter(
+    (command) => isUsableName(command.name) && !isReserved(command.name),
+  );
 }
 
 /** Resolve queued invocations against the current catalog, never the last good list. */
 export function requireCommand(store: CommandStore, name: string): Command {
   const state = store.getState();
   if (state.status === "unreadable") {
-    throw new Error("Slash commands are unavailable because the commands folder couldn't be read. See Slash Commands in Settings.");
+    throw new Error(
+      "Slash commands are unavailable because the commands folder couldn't be read. See Slash Commands in Settings.",
+    );
   }
   if (state.status !== "ready") {
-    throw new Error("Slash commands are unavailable. Wait for the command list to refresh and try again.");
+    throw new Error(
+      "Slash commands are unavailable. Wait for the command list to refresh and try again.",
+    );
   }
   const command = runnableCommands(state.snapshot).find((candidate) => candidate.name === name);
   if (!command) throw new Error(`/${name} was removed`);

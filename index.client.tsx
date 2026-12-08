@@ -14,7 +14,10 @@ export default function contribute(client: PluginClientContext) {
     icon: "SquareSlash",
     context: "global",
   });
-  const removePickerKeybinding = client.addKeybinding({ action: PICKER_ACTION, combo: "Mod+Alt+/" });
+  const removePickerKeybinding = client.addKeybinding({
+    action: PICKER_ACTION,
+    combo: "Mod+Alt+/",
+  });
   const removePickerCommandCenterItem = client.addCommandCenterItem({
     id: "insert-command",
     action: PICKER_ACTION,

@@ -53,7 +53,11 @@ describe("expand", () => {
 
 describe("expand with positional arguments", () => {
   it.each([
-    ["Check $1. Focus on $2.", 'src/auth.ts "error handling"', "Check src/auth.ts. Focus on error handling."],
+    [
+      "Check $1. Focus on $2.",
+      'src/auth.ts "error handling"',
+      "Check src/auth.ts. Focus on error handling.",
+    ],
     ["Compare $1 with $2.", "api stable branch", "Compare api with stable branch."],
     ["First $1. Rest $2.", '"alpha beta" gamma delta', "First alpha beta. Rest gamma delta."],
     ["First $1. Rest $2.", 'a "b c" d', "First a. Rest b c d."],

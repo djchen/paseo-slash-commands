@@ -43,7 +43,11 @@ interface Entry {
 }
 
 /** Stops at comments less indented than the scalar. Undefined infers block indentation. */
-function continuationEnd(lines: string[], start: number, commentIndent: number | undefined): number {
+function continuationEnd(
+  lines: string[],
+  start: number,
+  commentIndent: number | undefined,
+): number {
   let end = start + 1;
   for (let i = start + 1; i < lines.length; i++) {
     const line = lines[i]!;
@@ -120,7 +124,9 @@ function readScalar(lines: string[], start: number, raw: string): Pick<Entry, "e
   const commentIndent = blockIndent ? Number(blockIndent) : undefined;
   const end = continuationEnd(lines, start, block ? commentIndent : Infinity);
   const continuation = lines.slice(start + 1, end).map((line) => line.trimStart());
-  const value = block ? continuation.join("\n") : [raw, ...continuation].map(stripComment).join(" ");
+  const value = block
+    ? continuation.join("\n")
+    : [raw, ...continuation].map(stripComment).join(" ");
   return { end, value };
 }
 
@@ -200,36 +206,49 @@ function editableDescriptionComment(header: string[], entries: Entry[]): string 
 }
 
 /** Replaces the template and copies the original header except for a safely editable description. */
-export function writeCommandFile(original: string | null, description: string, template: string): string {
+export function writeCommandFile(
+  original: string | null,
+  description: string,
+  template: string,
+): string {
   const split = original === null ? null : splitFile(original);
   const eol = split?.crlf ? "\r\n" : "\n";
   const bom = original?.startsWith("\uFEFF") ? "\uFEFF" : "";
   const header = split?.header ?? [];
-  const rows = original !== null && split?.header
-    ? original.slice(bom.length).split(/(?<=\n)/, header.length + 2)
-    : [FENCE + eol, FENCE + eol];
+  const rows =
+    original !== null && split?.header
+      ? original.slice(bom.length).split(/(?<=\n)/, header.length + 2)
+      : [FENCE + eol, FENCE + eol];
   const entries = findEntries(header);
   const value = collapseWhitespace(description);
   const unchanged = value === collapseWhitespace(entries.at(-1)?.value ?? "");
   if (!unchanged) {
     const comment = editableDescriptionComment(header, entries);
     if (comment === null) {
-      throw new Error("This description can't be safely changed in Paseo. Edit the description in the Markdown file.");
+      throw new Error(
+        "This description can't be safely changed in Paseo. Edit the description in the Markdown file.",
+      );
     }
 
     const entry = entries[0];
     const row = (entry?.start ?? 0) + 1;
     const lineEnding = rows[entry ? row : 0]!.endsWith("\r\n") ? "\r\n" : "\n";
-    let line = value ? `description: ${JSON.stringify(value)}${comment ? " " + comment.trimStart() : ""}` : comment.trimStart();
+    let line = value
+      ? `description: ${JSON.stringify(value)}${comment ? " " + comment.trimStart() : ""}`
+      : comment.trimStart();
     // Keep a root-level separator if removing the key could extend a preceding block scalar.
     const following = header[row];
-    if (!line && entry && entry.start > 0 && following !== undefined && /^[ \t]|^$/.test(following)) line = "#";
+    if (!line && entry && entry.start > 0 && following !== undefined && /^[ \t]|^$/.test(following))
+      line = "#";
     rows.splice(row, entry ? 1 : 0, ...(line ? [line + lineEnding] : []));
   }
 
   const body = normalizeTemplate(template);
   // A template that opens with `---` needs a header so it isn't read as one.
-  const writeHeader = (unchanged && split?.header != null) || rows.length > 2 || body.split("\n")[0] === FENCE;
+  const writeHeader =
+    (unchanged && split?.header != null) || rows.length > 2 || body.split("\n")[0] === FENCE;
   const prefix = writeHeader ? rows.join("") : "";
-  return bom + prefix + (prefix && !prefix.endsWith("\n") ? eol : "") + body.replace(/\n/g, eol) + eol;
+  return (
+    bom + prefix + (prefix && !prefix.endsWith("\n") ? eol : "") + body.replace(/\n/g, eol) + eol
+  );
 }
