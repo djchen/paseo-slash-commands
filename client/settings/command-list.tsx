@@ -43,14 +43,10 @@ export function SlashCommandsSettings({ theme, store }: PluginSurfaceProps & { s
       {error !== null ? <Text style={styles.danger}>{error}</Text> : null}
       {editor ? (
         <CommandEditor theme={theme} snapshot={current} target={editor} onClose={closeEditor} />
+      ) : state.status === "loading" ? (
+        <Loading />
       ) : (
-        <Fragment>
-          {state.status === "loading" ? (
-            <Loading />
-          ) : (
-            <CommandList theme={theme} snapshot={listed ?? EMPTY} ready={current !== null} onEdit={setEditor} />
-          )}
-        </Fragment>
+        <CommandList theme={theme} snapshot={listed ?? EMPTY} ready={current !== null} onEdit={setEditor} />
       )}
     </View>
   );

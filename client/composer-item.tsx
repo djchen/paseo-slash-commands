@@ -108,7 +108,6 @@ export function createComposerItem(store: CommandStore): ComponentType<PluginCom
         />
         {opened ? (
           <CommandPickerModal
-            open
             theme={theme}
             commands={commands}
             message={composer.prompt}

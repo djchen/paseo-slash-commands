@@ -17,14 +17,12 @@ const visuallyHidden = { position: "absolute", width: 1, height: 1, margin: -1, 
 type KeyEvent = { key: string; isComposing?: boolean; shiftKey?: boolean; altKey?: boolean; ctrlKey?: boolean; metaKey?: boolean };
 
 export function CommandPickerModal({
-  open,
   onOpenChange,
   commands,
   message,
   onPick,
   theme,
 }: {
-  open: boolean;
   /** `restoreFocus` is false when Paseo closed the picker because its panel was hidden. */
   onOpenChange(open: boolean, options: { restoreFocus: boolean }): void;
   commands: readonly Command[];
@@ -62,24 +60,24 @@ export function CommandPickerModal({
   const rowHeight = Math.ceil(56 * Math.max(1, fontScale));
   const styles = useStyles(theme);
   useEffect(() => {
-    if (!open || Platform.OS !== "web") return;
+    if (Platform.OS !== "web") return;
     // The Command Center can restore focus to its opener in the same commit as autoFocus.
     const frame = requestAnimationFrame(() => input.current?.focus());
     return () => cancelAnimationFrame(frame);
-  }, [open]);
+  }, []);
   // Live regions announce changes, not content they mount with, so on web and Android the status
   // mounts empty and gets its first message once assistive tech has registered it (as React Aria's
   // announcer does). Focus stays in the search field throughout.
   const [liveReady, setLiveReady] = useState(Platform.OS === "ios");
   useEffect(() => {
-    if (!open || Platform.OS === "ios") return;
+    if (Platform.OS === "ios") return;
     const timer = setTimeout(() => setLiveReady(true), 100);
     return () => clearTimeout(timer);
-  }, [open]);
+  }, []);
   useEffect(() => {
     // iOS ignores live regions; focus stays in the search field, so announce changes directly.
-    if (open && Platform.OS === "ios") AccessibilityInfo.announceForAccessibility(announcement);
-  }, [open, announcement]);
+    if (Platform.OS === "ios") AccessibilityInfo.announceForAccessibility(announcement);
+  }, [announcement]);
   useLayoutEffect(() => {
     if (highlighted >= 0) {
       list.current?.scrollToIndex({ index: highlighted, viewPosition: 0.5, animated: false });
@@ -89,7 +87,7 @@ export function CommandPickerModal({
   return (
     <Modal
       title="Slash commands"
-      open={open}
+      open
       onOpenChange={(next) =>
         // On web, Paseo also closes the modal when its panel is hidden (switching tabs, navigating),
         // after removing the content. Escape, the backdrop, and the close button leave the search

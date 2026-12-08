@@ -83,7 +83,6 @@ function render(commands: readonly Command[], message = "") {
   memoIndex = 0;
   effects.length = 0;
   const tree = CommandPickerModal({
-    open: true,
     onOpenChange,
     commands,
     message,

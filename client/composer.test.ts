@@ -258,7 +258,7 @@ describe("composer picker", () => {
 
     expect(typed.binding![1]({ action: "picker.open" })).toBeUndefined();
     const { modal } = renderCurrent("/review the diff", "agent");
-    expect(modal?.props.open).toBe(true);
+    expect(modal).toBeDefined();
     modal!.props.onPick("review");
     expect(setPrompt).toHaveBeenCalledExactlyOnceWith("Review the diff");
     expect(focus).toHaveBeenCalledExactlyOnceWith({ selection: { start: 15, end: 15 } });
@@ -326,12 +326,12 @@ describe("composer picker", () => {
     const review = cmd("review", "Review $ARGUMENTS");
     const audit = cmd("audit");
     const { binding, modal: closed } = render([review, audit, cmd("clear")], "the diff");
-    expect(closed?.props.open ?? false).toBe(false);
+    expect(closed).toBeUndefined();
     expect(binding).toEqual(["picker.open", expect.any(Function), expect.objectContaining({ enabled: true })]);
 
     expect(binding![1]({ action: "picker.open" })).toBeUndefined();
     const { modal } = renderCurrent("the diff");
-    expect(modal?.props.open).toBe(true);
+    expect(modal).toBeDefined();
     expect(modal?.props.commands).toEqual([audit, review]);
     modal!.props.onPick("review");
 
@@ -340,7 +340,7 @@ describe("composer picker", () => {
     expect(setPrompt.mock.invocationCallOrder[0]).toBeLessThan(focus.mock.invocationCallOrder[0]!);
     expect(toast.show).not.toHaveBeenCalled();
     expect(toast.error).not.toHaveBeenCalled();
-    expect(renderCurrent("the diff").modal?.props.open ?? false).toBe(false);
+    expect(renderCurrent("the diff").modal).toBeUndefined();
   });
 
   it("opens the same modal from the Commands button, passing the live message", () => {
@@ -348,7 +348,6 @@ describe("composer picker", () => {
     const review = cmd("review", "Review $ARGUMENTS");
     render([review], "the diff");
     const modal = openFromButton("the diff");
-    expect(modal.props.open).toBe(true);
     expect(modal.props.commands).toEqual([review]);
     expect(modal.props.message).toBe("the diff");
     expect(renderCurrent("the diff, edited").modal?.props.message).toBe("the diff, edited");
@@ -407,11 +406,11 @@ describe("composer picker", () => {
     const { binding } = render([cmd("review", "Review $ARGUMENTS")], "the diff");
     await binding![1]({ action: "picker.open" });
     const { modal } = renderCurrent("the diff");
-    expect(modal?.props.open).toBe(true);
+    expect(modal).toBeDefined();
     await settle();
 
     const latest = renderCurrent(prompt, "draft", options);
-    expect(latest.modal?.props.open).toBe(true);
+    expect(latest.modal).toBeDefined();
     latest.modal!.props.onPick("review");
 
     expect(toast.show).toHaveBeenCalledExactlyOnceWith(
@@ -424,7 +423,7 @@ describe("composer picker", () => {
     if (options.setPrompt) expect(options.setPrompt).not.toHaveBeenCalled();
 
     const rebased = renderCurrent(prompt, "draft", options);
-    expect(rebased.modal?.props.open).toBe(true);
+    expect(rebased.modal).toBeDefined();
     rebased.modal!.props.onPick("review");
     expect(options.setPrompt ?? setPrompt).toHaveBeenCalledExactlyOnceWith(expected);
     expect(toast.show).toHaveBeenCalledOnce();
@@ -439,7 +438,7 @@ describe("composer picker", () => {
     // The shortcut fires before Paseo publishes the text typed just before it.
     const { binding } = render([cmd("review", "Review $ARGUMENTS")], "");
     await binding![1]({ action: "picker.open" });
-    expect(renderCurrent("").modal?.props.open).toBe(true);
+    expect(renderCurrent("").modal).toBeDefined();
     renderCurrent("the last commit");
     if (!pickEarly) await settle();
 
@@ -455,7 +454,7 @@ describe("composer picker", () => {
       const { render, renderCurrent, setPrompt, toast } = picker();
       const { binding } = render([cmd("review", "Review $ARGUMENTS")], "the diff", "agent");
       await binding![1]({ action: "picker.open" });
-      expect(renderCurrent("the diff", "agent").modal?.props.open).toBe(true);
+      expect(renderCurrent("the diff", "agent").modal).toBeDefined();
       await settle();
 
       // A new snapshot, as when the running agent's metadata or model changes.
@@ -469,7 +468,7 @@ describe("composer picker", () => {
         expect(latestSetPrompt).not.toHaveBeenCalled();
         expect(toast.show).toHaveBeenCalledOnce();
         const rebased = renderCurrent(prompt, "agent", { setPrompt: latestSetPrompt });
-        expect(rebased.modal?.props.open).toBe(true);
+        expect(rebased.modal).toBeDefined();
         rebased.modal!.props.onPick("review");
         expect(latestSetPrompt).toHaveBeenCalledExactlyOnceWith("Review the diff, edited");
       } else {
@@ -489,7 +488,7 @@ describe("composer picker", () => {
 
       expect(binding![1]({ action: "picker.open" })).toEqual({ handled: false });
       if (change === "host") {
-        expect(renderCurrent("the diff", "draft", { hostId: "other-host" }).modal?.props.open ?? false).toBe(false);
+        expect(renderCurrent("the diff", "draft", { hostId: "other-host" }).modal).toBeUndefined();
       }
     },
   );
@@ -499,20 +498,20 @@ describe("composer picker", () => {
     const { binding } = render([cmd("review")], "the diff");
     await binding![1]({ action: "picker.open" });
     const { modal } = renderCurrent("the diff");
-    expect(modal?.props.open).toBe(true);
+    expect(modal).toBeDefined();
 
     modal!.props.onOpenChange(true, { restoreFocus: true });
-    expect(renderCurrent("the diff").modal?.props.open).toBe(true);
+    expect(renderCurrent("the diff").modal).toBeDefined();
     expect(focus).not.toHaveBeenCalled();
     modal!.props.onOpenChange(false, { restoreFocus: true });
     const dismissed = renderCurrent("the diff");
-    expect(dismissed.modal?.props.open ?? false).toBe(false);
+    expect(dismissed.modal).toBeUndefined();
     expect(setPrompt).not.toHaveBeenCalled();
     // Without a selection, so the cursor stays where it was.
     expect(focus).toHaveBeenCalledExactlyOnceWith();
 
     await dismissed.binding![1]({ action: "picker.open" });
-    expect(renderCurrent("the diff").modal?.props.open).toBe(true);
+    expect(renderCurrent("the diff").modal).toBeDefined();
   });
 
   it("closes without refocusing when Paseo hides the picker's panel", async () => {
@@ -522,7 +521,7 @@ describe("composer picker", () => {
     const { modal } = renderCurrent("the diff");
 
     modal!.props.onOpenChange(false, { restoreFocus: false });
-    expect(renderCurrent("the diff").modal?.props.open ?? false).toBe(false);
+    expect(renderCurrent("the diff").modal).toBeUndefined();
     expect(setPrompt).not.toHaveBeenCalled();
     // Focusing an agent's composer would reopen the tab the user just left.
     expect(focus).not.toHaveBeenCalled();
@@ -533,11 +532,11 @@ describe("composer picker", () => {
     const { binding } = render([cmd("review")], "the diff");
     await binding![1]({ action: "picker.open" });
     const { modal } = renderCurrent("the diff");
-    expect(modal?.props.open).toBe(true);
+    expect(modal).toBeDefined();
 
     const options = { hostId: "other-host" };
     renderCurrent("other prompt", "draft", options);
-    expect(renderCurrent("other prompt", "draft", options).modal?.props.open ?? false).toBe(false);
+    expect(renderCurrent("other prompt", "draft", options).modal).toBeUndefined();
     modal!.props.onPick("review");
     modal!.props.onOpenChange(false, { restoreFocus: true });
 
@@ -553,7 +552,7 @@ describe("composer picker", () => {
     const { binding } = render([cmd("review"), cmd("audit")], "Keep my prompt");
     await binding![1]({ action: "picker.open" });
     const { modal } = renderCurrent("Keep my prompt");
-    expect(modal?.props.open).toBe(true);
+    expect(modal).toBeDefined();
     setState({ status: "ready", snapshot: { commands: [cmd("audit")], problems: [] } });
 
     modal!.props.onPick("review");
@@ -562,7 +561,7 @@ describe("composer picker", () => {
     expect(toast.error).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("/review was removed"));
     expect(setPrompt).not.toHaveBeenCalled();
     expect(focus).not.toHaveBeenCalled();
-    expect(renderCurrent("Keep my prompt").modal?.props.open ?? false).toBe(false);
+    expect(renderCurrent("Keep my prompt").modal).toBeUndefined();
   });
 
   it("reads the latest watched snapshot on a pick", () => {
