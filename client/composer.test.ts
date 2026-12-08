@@ -230,6 +230,8 @@ describe("composer picker", () => {
   }
 
   const flush = () => new Promise((resolve) => setImmediate(resolve));
+  /** Lets the picker adopt text typed just before it opened (Paseo publishes it after the next paint). */
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
 
   it.each(["draft", "new-workspace"] as const)("renders controls in %s without a live prompt getter", (context) => {
     const { render } = picker();
@@ -406,6 +408,7 @@ describe("composer picker", () => {
     await binding![1]({ action: "picker.open" });
     const { modal } = renderCurrent("the diff");
     expect(modal?.props.open).toBe(true);
+    await settle();
 
     const latest = renderCurrent(prompt, "draft", options);
     expect(latest.modal?.props.open).toBe(true);
@@ -428,12 +431,32 @@ describe("composer picker", () => {
     expect(renderCurrent(prompt, "draft", options).modal).toBeUndefined();
   });
 
+  it.each([
+    { when: "picking before it settles", pickEarly: true },
+    { when: "after it settles", pickEarly: false },
+  ])("adopts text published right after opening, $when", async ({ pickEarly }) => {
+    const { render, renderCurrent, setPrompt, toast } = picker();
+    // The shortcut fires before Paseo publishes the text typed just before it.
+    const { binding } = render([cmd("review", "Review $ARGUMENTS")], "");
+    await binding![1]({ action: "picker.open" });
+    expect(renderCurrent("").modal?.props.open).toBe(true);
+    renderCurrent("the last commit");
+    if (!pickEarly) await settle();
+
+    renderCurrent("the last commit").modal!.props.onPick("review");
+
+    expect(toast.show).not.toHaveBeenCalled();
+    expect(setPrompt).toHaveBeenCalledExactlyOnceWith("Review the last commit");
+    expect(renderCurrent("the last commit").modal).toBeUndefined();
+  });
+
   it("keeps an agent pick when only something other than the prompt changed, and rebases on a prompt edit", async () => {
     for (const edited of [false, true]) {
       const { render, renderCurrent, setPrompt, toast } = picker();
       const { binding } = render([cmd("review", "Review $ARGUMENTS")], "the diff", "agent");
       await binding![1]({ action: "picker.open" });
       expect(renderCurrent("the diff", "agent").modal?.props.open).toBe(true);
+      await settle();
 
       // A new snapshot, as when the running agent's metadata or model changes.
       const latestSetPrompt = vi.fn();

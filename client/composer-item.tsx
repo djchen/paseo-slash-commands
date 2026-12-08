@@ -10,6 +10,8 @@ import { errorText } from "./settings/names";
 
 type ActiveComposer = { scope: object; composer: PluginComposer };
 type CurrentComposer = ActiveComposer & { enabled: boolean };
+/** `settled` turns true once text typed before opening has reached the composer snapshot. */
+type OpenedPicker = ActiveComposer & { settled: boolean };
 
 /**
  * The Commands button and slash command picker for drafts, the New workspace screen, and existing
@@ -33,7 +35,7 @@ export function createComposerItem(store: CommandStore): ComponentType<PluginCom
     const enabled = commands.length > 0;
     const scope = useMemo(() => ({}), [composer.context, host.id]);
     const active = useRef<CurrentComposer | null>(null);
-    const [opened, setOpened] = useState<ActiveComposer | null>(null);
+    const [opened, setOpened] = useState<OpenedPicker | null>(null);
     useLayoutEffect(() => {
       active.current = { scope, composer, enabled };
       return () => {
@@ -45,7 +47,17 @@ export function createComposerItem(store: CommandStore): ComponentType<PluginCom
     const openPicker = () => {
       const current = active.current;
       if (current?.scope !== scope || !current.enabled) return false;
-      setOpened({ scope: current.scope, composer: current.composer });
+      const entry: OpenedPicker = { scope: current.scope, composer: current.composer, settled: false };
+      setOpened(entry);
+      // Focus is in the picker from here on, so a composer change before this fires is the late
+      // publication of text typed just before opening; adopt it as the composer that opened the picker.
+      afterTypingPublishes(() =>
+        setOpened((prev) => {
+          if (prev !== entry) return prev;
+          const latest = active.current;
+          return { ...entry, composer: latest?.scope === entry.scope ? latest.composer : entry.composer, settled: true };
+        }),
+      );
       return true;
     };
     useActionHandler(
@@ -114,12 +126,14 @@ export function createComposerItem(store: CommandStore): ComponentType<PluginCom
             onPick={(name, args) => {
               const current = active.current;
               if (!current || current.scope !== scope || opened.scope !== current.scope) return;
-              if (!unchangedSince(opened.composer, current.composer)) {
+              if (opened.settled && !unchangedSince(opened.composer, current.composer)) {
                 // Keep the picker and its query open against the new composer, so picking again inserts.
                 toast.show("Nothing was inserted because the composer changed. Pick again to insert.", {
                   variant: "warning",
                 });
-                setOpened((prev) => (prev === opened ? { scope: current.scope, composer: current.composer } : prev));
+                setOpened((prev) =>
+                  prev === opened ? { scope: current.scope, composer: current.composer, settled: true } : prev,
+                );
                 return;
               }
               close();
@@ -130,6 +144,18 @@ export function createComposerItem(store: CommandStore): ComponentType<PluginCom
       </>
     );
   };
+}
+
+/**
+ * Runs `callback` once text typed into a draft or New workspace composer has reached its snapshot.
+ * On web, Paseo publishes typed text after the next paint (an animation frame, then a timeout), so
+ * a shortcut pressed right after typing opens the picker with the previous prompt. The extra timeout
+ * runs after Paseo's, whose store update React has committed by then.
+ */
+function afterTypingPublishes(callback: () => void): void {
+  const later = () => setTimeout(() => setTimeout(callback, 0), 0);
+  if (typeof requestAnimationFrame === "function") requestAnimationFrame(later);
+  else later();
 }
 
 /**
