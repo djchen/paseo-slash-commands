@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import os from "node:os";
@@ -9,6 +10,8 @@ import {
   buildConfig,
   copyClaudeCredentials,
   durationMs,
+  isGroupAlive,
+  killGroup,
   paseoEnv,
   startThrowawayDaemon,
   waitFor,
@@ -102,7 +105,7 @@ describe("paseoEnv", () => {
   });
 
   it("rejects forbidden sandbox keys in passEnv and extraEnv", () => {
-    const forbidden = ["HOME", "PATH", "PASEO_HOME", "PASEO_PASSWORD", "PASEO_PORT", "XDG_CONFIG_HOME", "GIT_CONFIG_GLOBAL"];
+    const forbidden = ["HOME", "PATH", "PORT", "PASEO_HOME", "PASEO_PASSWORD", "PASEO_PORT", "XDG_CONFIG_HOME", "GIT_CONFIG_GLOBAL"];
     for (const key of forbidden) {
       expect(() => paseoEnv(baseState, { passEnv: [key] })).toThrow(`passEnv may not set ${key}`);
       expect(() => paseoEnv(baseState, { extraEnv: { [key]: "x" } })).toThrow(`extraEnv may not set ${key}`);
@@ -455,20 +458,174 @@ describe("waitFor", () => {
   });
 });
 
+describe("killGroup / isGroupAlive", () => {
+  it("never signals an invalid or special process group", () => {
+    const kill = vi.spyOn(process, "kill").mockImplementation(() => true);
+    try {
+      for (const pgid of [0, 1, -1, -5, 1.5, Number.NaN, undefined]) {
+        killGroup(pgid, "SIGTERM");
+        expect(isGroupAlive(pgid)).toBe(false);
+      }
+      expect(kill).not.toHaveBeenCalled();
+
+      killGroup(4242, "SIGTERM");
+      expect(kill).toHaveBeenLastCalledWith(-4242, "SIGTERM");
+      expect(isGroupAlive(4242)).toBe(true);
+      expect(kill).toHaveBeenLastCalledWith(-4242, 0);
+    } finally {
+      kill.mockRestore();
+    }
+  });
+
+  it("ignores ESRCH and reports an empty group as not alive", () => {
+    const esrch = Object.assign(new Error("ESRCH"), { code: "ESRCH" });
+    const kill = vi.spyOn(process, "kill").mockImplementation(() => {
+      throw esrch;
+    });
+    try {
+      expect(() => killGroup(4242, "SIGKILL")).not.toThrow();
+      expect(isGroupAlive(4242)).toBe(false);
+    } finally {
+      kill.mockRestore();
+    }
+  });
+});
+
 describe("startThrowawayDaemon lifecycle", () => {
+  /** Fake `paseo` CLI. The script sees `args`, `paseoHome`, `fs`, `path`, and `spawn`. */
   async function writeFakePaseo(dir: string, script: string): Promise<PaseoInstall> {
     const bin = path.join(dir, "fake-paseo.mjs");
-    await fsp.writeFile(bin, `#!/usr/bin/env node\n${script}`, { mode: 0o755 });
-    return {
-      bin,
-      version: "0.0.0-test",
-      hashDaemonPassword: (pw) => `plain:${pw}`,
-    };
+    const prelude = `#!/usr/bin/env node
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+
+const args = process.argv.slice(2);
+const homeIdx = args.indexOf("--home");
+const paseoHome = homeIdx >= 0 ? args[homeIdx + 1] : process.env.PASEO_HOME;
+`;
+    await fsp.writeFile(bin, prelude + script, { mode: 0o755 });
+    return { bin, version: "0.0.0-test", hashDaemonPassword: (pw) => `fake-hash:${pw}` };
+  }
+
+  /**
+   * A fake detached worker: writes its pid to `<PASEO_HOME>/worker.pid` (and `pidFile`, if given), then
+   * lingers for `lingerMs` after its supervisor is gone, like the real worker's heartbeat fallback. The
+   * supervisor is its parent, or FAKE_SUPERVISOR_PID when spawned through an intermediate process.
+   */
+  function fakeWorker(opts: { lingerMs: number; pidFile?: string }): string {
+    return `
+const fs = require("node:fs");
+const path = require("node:path");
+const parent = Number(process.env.FAKE_SUPERVISOR_PID) || process.ppid;
+fs.writeFileSync(path.join(process.env.PASEO_HOME, "worker.pid"), String(process.pid));
+${opts.pidFile ? `fs.writeFileSync(${JSON.stringify(opts.pidFile)}, String(process.pid));` : ""}
+const poll = setInterval(() => {
+  try {
+    process.kill(parent, 0);
+  } catch {
+    clearInterval(poll);
+    setTimeout(() => process.exit(0), ${opts.lingerMs});
+  }
+}, 50);
+process.on("SIGTERM", () => {});
+setTimeout(() => process.exit(0), 30000);
+`;
+  }
+
+  function spawnWorker(workerSrc: string, orphan: boolean): string {
+    const direct = `spawn(process.execPath, ["-e", ${JSON.stringify(workerSrc)}], { detached: true, stdio: "ignore" }).unref();`;
+    if (!orphan) return direct;
+    const intermediate = `const { spawn } = require("node:child_process"); ${direct}`;
+    return `spawn(process.execPath, ["-e", ${JSON.stringify(intermediate)}], {
+  stdio: "ignore",
+  env: { ...process.env, FAKE_SUPERVISOR_PID: String(process.pid) },
+});`;
+  }
+
+  /**
+   * A fake supervisor (`node -e`) that serves /api/status and writes paseo.pid with `listen` once bound,
+   * like the real one. With `checkAuth`, /api/status requires the password whose fake hash is in
+   * config.json, and fails closed if the daemon can see PASEO_PASSWORD; otherwise it wrongly accepts anyone.
+   * With `workerSrc`, it first spawns a detached worker (its own process group), like the real supervisor;
+   * with `orphanWorker`, through a short-lived intermediate, so `ps` can't trace the worker to the group.
+   */
+  function fakeSupervisor(opts: { checkAuth: boolean; workerSrc?: string; orphanWorker?: boolean }): string {
+    return `
+const { spawn } = require("node:child_process");
+const fs = require("node:fs");
+const http = require("node:http");
+const path = require("node:path");
+const pidFile = path.join(process.env.PASEO_HOME, "paseo.pid");
+${opts.workerSrc ? spawnWorker(opts.workerSrc, opts.orphanWorker ?? false) : ""}
+const config = JSON.parse(fs.readFileSync(path.join(process.env.PASEO_HOME, "config.json"), "utf8"));
+const hash = config.daemon.auth.password;
+const server = http.createServer((req, res) => {
+  const ok =
+    !${opts.checkAuth} ||
+    (process.env.PASEO_PASSWORD === undefined && "fake-hash:" + (req.headers.authorization ?? "").replace(/^Bearer /, "") === hash);
+  res.writeHead(ok ? 200 : 401);
+  res.end(ok ? "{}" : "unauthorized");
+});
+server.listen(0, "127.0.0.1", () => {
+  const { port } = server.address();
+  fs.writeFileSync(pidFile, JSON.stringify({ pid: process.pid, listen: "127.0.0.1:" + port }));
+});
+process.on("SIGTERM", () => {
+  fs.rmSync(pidFile, { force: true });
+  process.exit(0);
+});
+setTimeout(() => process.exit(0), 30000);
+`;
+  }
+
+  /**
+   * Like `paseo daemon run`: a non-detached supervisor child (so it shares the wrapper's process group),
+   * SIGTERM forwarded to it, and the wrapper exits with the supervisor's code. `daemon status` reports the
+   * supervisor as `pid` and the worker (if any) as `workerPid`, like the real CLI.
+   */
+  function fakeDaemonRun(supervisorSrc: string, opts: { wrapperPidFile?: string } = {}): string {
+    return `
+if (args[0] === "daemon" && args[1] === "run") {
+  ${opts.wrapperPidFile ? `fs.writeFileSync(${JSON.stringify(opts.wrapperPidFile)}, String(process.pid));` : ""}
+  const child = spawn(process.execPath, ["-e", ${JSON.stringify(supervisorSrc)}], {
+    stdio: "ignore",
+    env: { ...process.env, PASEO_HOME: paseoHome },
+  });
+  process.on("SIGTERM", () => child.kill("SIGTERM"));
+  child.once("exit", (code) => process.exit(code ?? 1));
+} else if (args[0] === "daemon" && args[1] === "status") {
+  const info = JSON.parse(fs.readFileSync(path.join(paseoHome, "paseo.pid"), "utf8"));
+  const workerFile = path.join(paseoHome, "worker.pid");
+  const workerPid = fs.existsSync(workerFile) ? Number(fs.readFileSync(workerFile, "utf8")) : null;
+  console.log(JSON.stringify({ listen: info.listen, serverId: "srv-test", hostname: "test-host", pid: info.pid, workerPid }));
+  process.exit(0);
+}
+`;
+  }
+
+  /** `paseo daemon stop`: SIGTERM the paseo.pid process (if any) and release the lock; idempotent. */
+  const FAKE_DAEMON_STOP = `
+function fakeDaemonStop() {
+  const pidFile = path.join(paseoHome, "paseo.pid");
+  try {
+    const { pid } = JSON.parse(fs.readFileSync(pidFile, "utf8"));
+    process.kill(pid, "SIGTERM");
+  } catch {}
+  fs.rmSync(pidFile, { force: true });
+}
+`;
+
+  async function tmpEntries(prefix: string): Promise<string[]> {
+    return (await fsp.readdir(os.tmpdir())).filter((name) => name.startsWith(prefix));
+  }
+
+  function uniquePrefix(name: string): string {
+    return `paseo-harness-${name}-${process.pid}-${Date.now()}-`;
   }
 
   it("does not leak a temp dir when passEnv or extraEnv is invalid", async () => {
-    const prefix = `paseo-harness-leak-${process.pid}-${Date.now()}-`;
-    const before = (await fsp.readdir(os.tmpdir())).filter((name) => name.startsWith(prefix));
+    const prefix = uniquePrefix("leak");
     const paseo: PaseoInstall = { bin: "/nonexistent", version: "0.0.0", hashDaemonPassword: (pw) => pw };
 
     await expect(
@@ -489,168 +646,160 @@ describe("startThrowawayDaemon lifecycle", () => {
       }),
     ).rejects.toThrow("passEnv may not set HOME");
 
-    const after = (await fsp.readdir(os.tmpdir())).filter((name) => name.startsWith(prefix));
-    expect(after).toEqual(before);
+    expect(await tmpEntries(prefix)).toEqual([]);
   });
 
-  it("waits for a late paseo.pid when aborted mid-start and stops the detached daemon", async () => {
-    const work = await makeTempDir();
-    const eventsFile = path.join(work, "events.log");
-    const pidOutFile = path.join(work, "late-pid.txt");
-    const startedFile = path.join(work, "start-entered");
+  it(
+    "stops the wrapper and supervisor when aborted before paseo.pid exists",
+    async () => {
+      const work = await makeTempDir();
+      const wrapperPidFile = path.join(work, "wrapper.pid");
+      const childPidFile = path.join(work, "child.pid");
+      const sentinel = path.join(work, "supervisor-survived");
+      const prefix = uniquePrefix("prepid");
 
-    const paseo = await writeFakePaseo(
-      work,
-      `
-import { spawn } from "node:child_process";
-import fs from "node:fs";
-import path from "node:path";
-
-const args = process.argv.slice(2);
-const homeIdx = args.indexOf("--home");
-const paseoHome = homeIdx >= 0 ? args[homeIdx + 1] : process.env.PASEO_HOME;
-const eventsFile = ${JSON.stringify(eventsFile)};
-const pidOutFile = ${JSON.stringify(pidOutFile)};
-const startedFile = ${JSON.stringify(startedFile)};
-
-if (args[0] === "start") {
-  // Spawn a detached sleeper that writes paseo.pid 250ms later, after start is killed.
-  const child = spawn(
-    process.execPath,
-    [
-      "-e",
-      \`
-      const fs = require("node:fs");
-      const path = require("node:path");
-      setTimeout(() => {
-        fs.writeFileSync(path.join(\${JSON.stringify(paseoHome)}, "paseo.pid"), JSON.stringify({ pid: process.pid }));
-        fs.writeFileSync(\${JSON.stringify(pidOutFile)}, String(process.pid));
-      }, 250);
-      setTimeout(() => process.exit(0), 15000);
-      \`,
-    ],
-    { detached: true, stdio: "ignore" },
-  );
-  child.unref();
-  fs.writeFileSync(startedFile, "1");
-  setTimeout(() => process.exit(0), 15000);
+      // No SIGTERM handler: dies on the group SIGTERM. Survivors would write the sentinel, then paseo.pid,
+      // after more than 3.5 s (longer than the old 2 s late-pid window).
+      const supervisor = `
+const fs = require("node:fs");
+const path = require("node:path");
+setTimeout(() => {
+  fs.writeFileSync(${JSON.stringify(sentinel)}, "1");
+  fs.writeFileSync(path.join(process.env.PASEO_HOME, "paseo.pid"), JSON.stringify({ pid: process.pid }));
+}, 4000);
+setTimeout(() => {}, 30000);
+`;
+      const paseo = await writeFakePaseo(
+        work,
+        `${FAKE_DAEMON_STOP}
+if (args[0] === "daemon" && args[1] === "run") {
+  fs.writeFileSync(${JSON.stringify(wrapperPidFile)}, String(process.pid));
+  const child = spawn(process.execPath, ["-e", ${JSON.stringify(supervisor)}], {
+    stdio: "ignore",
+    env: { ...process.env, PASEO_HOME: paseoHome },
+  });
+  fs.writeFileSync(${JSON.stringify(childPidFile)}, String(child.pid));
+  // Deliberately does not forward SIGTERM: only a process-group signal reaches the supervisor.
+  process.on("SIGTERM", () => {});
+  child.once("exit", (code) => process.exit(code ?? 1));
 } else if (args[0] === "daemon" && args[1] === "stop") {
-  const pidFile = path.join(paseoHome, "paseo.pid");
-  const hasPid = fs.existsSync(pidFile);
-  fs.appendFileSync(eventsFile, \`stop:hasPid=\${hasPid}\\n\`);
-  if (hasPid) {
-    const { pid } = JSON.parse(fs.readFileSync(pidFile, "utf8"));
-    try { process.kill(pid, "SIGTERM"); } catch {}
-    fs.rmSync(pidFile, { force: true });
-  }
+  fakeDaemonStop();
   process.exit(0);
 }
 `,
-    );
+      );
 
-    const controller = new AbortController();
-    const startPromise = startThrowawayDaemon({
-      paseo,
-      tmpPrefix: "paseo-harness-midstart-",
-      signal: controller.signal,
-    });
+      const controller = new AbortController();
+      const startPromise = startThrowawayDaemon({ paseo, tmpPrefix: prefix, signal: controller.signal });
+      const spawned = await waitFor(async () => fs.existsSync(wrapperPidFile) && fs.existsSync(childPidFile), {
+        timeoutMs: 5_000,
+        intervalMs: 25,
+      });
+      expect(spawned).toBe(true);
+      controller.abort();
 
-    const entered = await waitFor(async () => fs.existsSync(startedFile), { timeoutMs: 5_000, intervalMs: 25 });
-    expect(entered).toBe(true);
-    controller.abort();
+      await expect(startPromise).rejects.toBeInstanceOf(AbortedError);
+      const wrapperPid = Number(await fsp.readFile(wrapperPidFile, "utf8"));
+      const childPid = Number(await fsp.readFile(childPidFile, "utf8"));
+      expect(isAlive(wrapperPid)).toBe(false);
+      expect(isAlive(childPid)).toBe(false);
+      expect(await tmpEntries(prefix)).toEqual([]);
+      // Give a surviving supervisor time to show itself.
+      await new Promise((resolve) => setTimeout(resolve, 4_500));
+      expect(fs.existsSync(sentinel)).toBe(false);
+    },
+    15_000,
+  );
 
-    await expect(startPromise).rejects.toBeInstanceOf(AbortedError);
+  it(
+    "fails fast with the exit code and daemon.log tail when the daemon exits before ready",
+    async () => {
+      const work = await makeTempDir();
+      const prefix = uniquePrefix("early-exit");
+      const paseo = await writeFakePaseo(
+        work,
+        `${FAKE_DAEMON_STOP}
+if (args[0] === "daemon" && args[1] === "run") {
+  fs.appendFileSync(path.join(paseoHome, "daemon.log"), "fatal: invalid config for test\\n");
+  process.exit(1);
+} else if (args[0] === "daemon" && args[1] === "stop") {
+  fakeDaemonStop();
+  process.exit(0);
+}
+`,
+      );
 
-    const events = await fsp.readFile(eventsFile, "utf8");
-    expect(events).toContain("stop:hasPid=true");
+      const started = Date.now();
+      await expect(
+        startThrowawayDaemon({ paseo, tmpPrefix: prefix, signal: new AbortController().signal }),
+      ).rejects.toThrow(/Daemon exited before ready \(code 1\)[\s\S]*fatal: invalid config for test/);
+      expect(Date.now() - started).toBeLessThan(5_000);
+      expect(await tmpEntries(prefix)).toEqual([]);
+    },
+    15_000,
+  );
 
-    const latePid = Number((await fsp.readFile(pidOutFile, "utf8")).trim());
-    expect(Number.isInteger(latePid)).toBe(true);
-    expect(isAlive(latePid)).toBe(false);
-  });
+  it(
+    "reports and collects wrapper output when the CLI fails before daemon.log exists",
+    async () => {
+      const work = await makeTempDir();
+      const logDir = path.join(work, "collected-logs");
+      const prefix = uniquePrefix("wrapper-exit");
+      const paseo = await writeFakePaseo(
+        work,
+        `${FAKE_DAEMON_STOP}
+if (args[0] === "daemon" && args[1] === "run") {
+  console.error("Error: Cannot find module '@getpaseo/server'");
+  process.exit(2);
+} else if (args[0] === "daemon" && args[1] === "stop") {
+  fakeDaemonStop();
+  process.exit(0);
+}
+`,
+      );
+
+      await expect(
+        startThrowawayDaemon({ paseo, tmpPrefix: prefix, signal: new AbortController().signal, logDir }),
+      ).rejects.toThrow(/\(code 2\)[\s\S]*daemon-run\.log[\s\S]*Cannot find module '@getpaseo\/server'/);
+      expect(await fsp.readFile(path.join(logDir, "daemon-run.log"), "utf8")).toContain("Cannot find module");
+      expect(fs.existsSync(path.join(logDir, "daemon.log"))).toBe(false);
+      expect(await tmpEntries(prefix)).toEqual([]);
+    },
+    15_000,
+  );
 
   it("copies daemon.log without invoking plugin logs when startup fails with logDir", async () => {
     const work = await makeTempDir();
     const logDir = path.join(work, "collected-logs");
     const eventsFile = path.join(work, "events.log");
+    const prefix = uniquePrefix("logdir");
 
     const paseo = await writeFakePaseo(
       work,
-      `
-import { spawn } from "node:child_process";
-import fs from "node:fs";
-import path from "node:path";
-
-const args = process.argv.slice(2);
-const homeIdx = args.indexOf("--home");
-const paseoHome = homeIdx >= 0 ? args[homeIdx + 1] : process.env.PASEO_HOME;
-const eventsFile = ${JSON.stringify(eventsFile)};
-const serverInfoFile = path.join(paseoHome, "server.json");
-
-if (args[0] === "start") {
+      `${FAKE_DAEMON_STOP}
+if (args[0] === "daemon" && args[1] === "run") {
   fs.writeFileSync(path.join(paseoHome, "daemon.log"), "daemon startup line\\n");
-  // Spawn a server that wrongly accepts unauthenticated /api/status (HTTP 200) so startThrowawayDaemon fails closed.
-  const child = spawn(
-    process.execPath,
-    [
-      "-e",
-      \`
-      const fs = require("node:fs");
-      const http = require("node:http");
-      const path = require("node:path");
-      const server = http.createServer((req, res) => {
-        res.writeHead(200, { "content-type": "application/json" });
-        res.end(JSON.stringify({ ok: true }));
-      });
-      server.listen(0, "127.0.0.1", () => {
-        const { port } = server.address();
-        fs.writeFileSync(path.join(\${JSON.stringify(paseoHome)}, "paseo.pid"), JSON.stringify({ pid: process.pid }));
-        fs.writeFileSync(\${JSON.stringify(serverInfoFile)}, JSON.stringify({ port }));
-      });
-      setTimeout(() => process.exit(0), 20000);
-      \`,
-    ],
-    { detached: true, stdio: "ignore" },
-  );
-  child.unref();
-  const deadline = Date.now() + 5000;
-  while (!fs.existsSync(serverInfoFile) && Date.now() < deadline) {
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
-  }
-  console.log(JSON.stringify({ ok: true }));
-  process.exit(0);
-} else if (args[0] === "daemon" && args[1] === "status") {
-  const { port } = JSON.parse(fs.readFileSync(serverInfoFile, "utf8"));
-  console.log(JSON.stringify({ listen: \`127.0.0.1:\${port}\`, serverId: "srv-test", hostname: "test-host" }));
-  process.exit(0);
-} else if (args[0] === "plugin" && args[1] === "logs") {
-  fs.appendFileSync(eventsFile, "plugin:logs\\n");
+}
+${fakeDaemonRun(fakeSupervisor({ checkAuth: false }))}
+else if (args[0] === "plugin" && args[1] === "logs") {
+  fs.appendFileSync(${JSON.stringify(eventsFile)}, "plugin:logs\\n");
   console.log("unexpected plugin logs");
   process.exit(0);
 } else if (args[0] === "daemon" && args[1] === "stop") {
-  const pidFile = path.join(paseoHome, "paseo.pid");
-  if (fs.existsSync(pidFile)) {
-    const { pid } = JSON.parse(fs.readFileSync(pidFile, "utf8"));
-    try { process.kill(pid, "SIGTERM"); } catch {}
-    fs.rmSync(pidFile, { force: true });
-  }
+  fakeDaemonStop();
   process.exit(0);
 }
 `,
     );
 
     await expect(
-      startThrowawayDaemon({
-        paseo,
-        tmpPrefix: "paseo-harness-logdir-",
-        signal: new AbortController().signal,
-        logDir,
-      }),
+      startThrowawayDaemon({ paseo, tmpPrefix: prefix, signal: new AbortController().signal, logDir }),
     ).rejects.toThrow(/unauthenticated request \(HTTP 200\)/);
 
     expect(await fsp.readFile(path.join(logDir, "daemon.log"), "utf8")).toBe("daemon startup line\n");
     expect(fs.existsSync(path.join(logDir, "plugin-slash-commands.log"))).toBe(false);
     expect(fs.existsSync(eventsFile)).toBe(false);
+    expect(await tmpEntries(prefix)).toEqual([]);
   });
 
   it("ignores the startup signal in installPlugin and does not kill daemon stop on abort()", async () => {
@@ -658,71 +807,14 @@ if (args[0] === "start") {
     const eventsFile = path.join(work, "events.log");
     const stopEnteredFile = path.join(work, "stop-entered");
     const stopReleaseFile = path.join(work, "stop-release");
+    const wrapperPidFile = path.join(work, "wrapper.pid");
 
     const paseo = await writeFakePaseo(
       work,
-      `
-import { spawn } from "node:child_process";
-import fs from "node:fs";
-import path from "node:path";
-
-const args = process.argv.slice(2);
-const homeIdx = args.indexOf("--home");
-const paseoHome = homeIdx >= 0 ? args[homeIdx + 1] : process.env.PASEO_HOME;
-const eventsFile = ${JSON.stringify(eventsFile)};
-const stopEnteredFile = ${JSON.stringify(stopEnteredFile)};
-const stopReleaseFile = ${JSON.stringify(stopReleaseFile)};
-const serverInfoFile = path.join(paseoHome, "server.json");
+      `${FAKE_DAEMON_STOP}
 const lsCountFile = path.join(paseoHome, "ls-count");
-
-if (args[0] === "start") {
-  const cfg = JSON.parse(fs.readFileSync(path.join(paseoHome, "config.json"), "utf8"));
-  const password = String(cfg.daemon.auth.password).replace(/^plain:/, "");
-  const child = spawn(
-    process.execPath,
-    [
-      "-e",
-      \`
-      const fs = require("node:fs");
-      const http = require("node:http");
-      const path = require("node:path");
-      const server = http.createServer((req, res) => {
-        if (req.url === "/api/status") {
-          const auth = req.headers.authorization;
-          if (auth === "Bearer " + \${JSON.stringify(password)}) {
-            res.writeHead(200, { "content-type": "application/json" });
-            res.end(JSON.stringify({ ok: true }));
-          } else {
-            res.writeHead(401);
-            res.end("unauthorized");
-          }
-          return;
-        }
-        res.writeHead(404);
-        res.end();
-      });
-      server.listen(0, "127.0.0.1", () => {
-        const { port } = server.address();
-        fs.writeFileSync(path.join(\${JSON.stringify(paseoHome)}, "paseo.pid"), JSON.stringify({ pid: process.pid }));
-        fs.writeFileSync(\${JSON.stringify(serverInfoFile)}, JSON.stringify({ port }));
-      });
-      setTimeout(() => process.exit(0), 20000);
-      \`,
-    ],
-    { detached: true, stdio: "ignore" },
-  );
-  child.unref();
-  const deadline = Date.now() + 5000;
-  while (!fs.existsSync(serverInfoFile) && Date.now() < deadline) {
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
-  }
-  console.log(JSON.stringify({ ok: true }));
-  process.exit(0);
-} else if (args[0] === "daemon" && args[1] === "status") {
-  const { port } = JSON.parse(fs.readFileSync(serverInfoFile, "utf8"));
-  console.log(JSON.stringify({ listen: \`127.0.0.1:\${port}\`, serverId: "srv-test", hostname: "test-host" }));
-  process.exit(0);
-} else if (args[0] === "plugin" && args[1] === "install") {
+${fakeDaemonRun(fakeSupervisor({ checkAuth: true }), { wrapperPidFile })}
+else if (args[0] === "plugin" && args[1] === "install") {
   process.exit(0);
 } else if (args[0] === "plugin" && args[1] === "ls") {
   const n = fs.existsSync(lsCountFile) ? Number(fs.readFileSync(lsCountFile, "utf8")) : 0;
@@ -732,21 +824,16 @@ if (args[0] === "start") {
   process.exit(0);
 } else if (args[0] === "daemon" && args[1] === "stop") {
   process.on("SIGTERM", () => {
-    fs.appendFileSync(eventsFile, "stop:killed-by-sigterm\\n");
+    fs.appendFileSync(${JSON.stringify(eventsFile)}, "stop:killed-by-sigterm\\n");
     process.exit(143);
   });
-  fs.writeFileSync(stopEnteredFile, "1");
+  fs.writeFileSync(${JSON.stringify(stopEnteredFile)}, "1");
   const deadline = Date.now() + 5000;
   const poll = setInterval(() => {
-    if (!fs.existsSync(stopReleaseFile) && Date.now() < deadline) return;
+    if (!fs.existsSync(${JSON.stringify(stopReleaseFile)}) && Date.now() < deadline) return;
     clearInterval(poll);
-    const pidFile = path.join(paseoHome, "paseo.pid");
-    if (fs.existsSync(pidFile)) {
-      const { pid } = JSON.parse(fs.readFileSync(pidFile, "utf8"));
-      try { process.kill(pid, "SIGTERM"); } catch {}
-      fs.rmSync(pidFile, { force: true });
-    }
-    fs.appendFileSync(eventsFile, "stop:completed\\n");
+    fakeDaemonStop();
+    fs.appendFileSync(${JSON.stringify(eventsFile)}, "stop:completed\\n");
     process.exit(0);
   }, 15);
 }
@@ -756,7 +843,7 @@ if (args[0] === "start") {
     const startupController = new AbortController();
     const daemon = await startThrowawayDaemon({
       paseo,
-      tmpPrefix: "paseo-harness-lifecycle-",
+      tmpPrefix: uniquePrefix("lifecycle"),
       signal: startupController.signal,
     });
 
@@ -767,6 +854,8 @@ if (args[0] === "start") {
       expect(installed.status).toBe("running");
 
       const daemonPid = JSON.parse(await fsp.readFile(path.join(daemon.state.paseoHome, "paseo.pid"), "utf8")).pid as number;
+      const wrapperPid = Number(await fsp.readFile(wrapperPidFile, "utf8"));
+      expect(isAlive(wrapperPid)).toBe(true);
       const stopping = daemon.stop();
       const entered = await waitFor(async () => fs.existsSync(stopEnteredFile), { timeoutMs: 5_000, intervalMs: 15 });
       expect(entered).toBe(true);
@@ -780,10 +869,174 @@ if (args[0] === "start") {
       expect(events).toContain("stop:completed");
       expect(events).not.toContain("stop:killed-by-sigterm");
       expect(isAlive(daemonPid)).toBe(false);
+      expect(isAlive(wrapperPid)).toBe(false);
       expect(fs.existsSync(daemon.state.tmp)).toBe(false);
     } finally {
       await fsp.writeFile(stopReleaseFile, "1").catch(() => {});
       await daemon.stop().catch(() => {});
     }
   });
+
+  it("waits for the worker reported as workerPid before removing tmp", async () => {
+    const work = await makeTempDir();
+    const workerPidFile = path.join(work, "worker.pid");
+    const paseo = await writeFakePaseo(
+      work,
+      `${FAKE_DAEMON_STOP}
+${fakeDaemonRun(fakeSupervisor({ checkAuth: true, workerSrc: fakeWorker({ lingerMs: 1_500, pidFile: workerPidFile }), orphanWorker: true }))}
+else if (args[0] === "daemon" && args[1] === "stop") {
+  fakeDaemonStop();
+  process.exit(0);
+}
+`,
+    );
+
+    const daemon = await startThrowawayDaemon({
+      paseo,
+      tmpPrefix: uniquePrefix("worker"),
+      signal: new AbortController().signal,
+    });
+    const workerPid = Number(await fsp.readFile(workerPidFile, "utf8"));
+    expect(isAlive(workerPid)).toBe(true);
+    // Not traceable through ps (its parent exited), so only the reported workerPid makes stop wait.
+    expect(await daemon.stop()).toBe(true);
+    expect(isAlive(workerPid)).toBe(false);
+    expect(fs.existsSync(daemon.state.tmp)).toBe(false);
+  }, 20_000);
+
+  it("waits for a detached worker whose pid was never reported when aborted before ready", async () => {
+    const work = await makeTempDir();
+    const workerPidFile = path.join(work, "worker.pid");
+    const prefix = uniquePrefix("worker-prepid");
+    // Spawns the worker but never writes paseo.pid, so `daemon status` never runs.
+    const supervisor = `
+const { spawn } = require("node:child_process");
+${spawnWorker(fakeWorker({ lingerMs: 1_500, pidFile: workerPidFile }), false)}
+setTimeout(() => {}, 30000);
+`;
+    const paseo = await writeFakePaseo(
+      work,
+      `${FAKE_DAEMON_STOP}
+${fakeDaemonRun(supervisor)}
+else if (args[0] === "daemon" && args[1] === "stop") {
+  fakeDaemonStop();
+  process.exit(0);
+}
+`,
+    );
+
+    const controller = new AbortController();
+    const startPromise = startThrowawayDaemon({ paseo, tmpPrefix: prefix, signal: controller.signal });
+    const spawned = await waitFor(async () => fs.existsSync(workerPidFile), { timeoutMs: 5_000, intervalMs: 25 });
+    expect(spawned).toBe(true);
+    const workerPid = Number(await fsp.readFile(workerPidFile, "utf8"));
+    controller.abort();
+
+    await expect(startPromise).rejects.toBeInstanceOf(AbortedError);
+    expect(isAlive(workerPid)).toBe(false);
+    expect(await tmpEntries(prefix)).toEqual([]);
+  }, 20_000);
+
+  it("includes both daemon.log and wrapper output when the daemon exits before ready", async () => {
+    const work = await makeTempDir();
+    const prefix = uniquePrefix("both-logs");
+    const paseo = await writeFakePaseo(
+      work,
+      `${FAKE_DAEMON_STOP}
+if (args[0] === "daemon" && args[1] === "run") {
+  fs.appendFileSync(path.join(paseoHome, "daemon.log"), "supervisor: starting\\n");
+  console.error("Error: boom\\n    at wrapperFrame (cli.js:1:1)");
+  process.exit(1);
+} else if (args[0] === "daemon" && args[1] === "stop") {
+  fakeDaemonStop();
+  process.exit(0);
+}
+`,
+    );
+
+    await expect(
+      startThrowawayDaemon({ paseo, tmpPrefix: prefix, signal: new AbortController().signal }),
+    ).rejects.toThrow(/daemon\.log[\s\S]*supervisor: starting[\s\S]*daemon-run\.log[\s\S]*at wrapperFrame/);
+    expect(await tmpEntries(prefix)).toEqual([]);
+  }, 15_000);
+
+  it("refreshes a stale workerPid at stop instead of waiting on a reused pid", async () => {
+    const work = await makeTempDir();
+    const prefix = uniquePrefix("stale-worker");
+    // Stands in for an unrelated process that reused the first worker's pid.
+    const unrelated = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)"], { stdio: "ignore" });
+    try {
+      const paseo = await writeFakePaseo(
+        work,
+        `${FAKE_DAEMON_STOP}
+${fakeDaemonRun(fakeSupervisor({ checkAuth: true }))}
+else if (args[0] === "daemon" && args[1] === "stop") {
+  fakeDaemonStop();
+  process.exit(0);
+}
+`,
+      );
+      // The first `daemon status` reports the unrelated pid as the worker.
+      const daemon = await startThrowawayDaemon({
+        paseo,
+        tmpPrefix: prefix,
+        signal: new AbortController().signal,
+        prepare: async ({ tmp }) => {
+          await fsp.writeFile(path.join(tmp, "paseo", "worker.pid"), String(unrelated.pid));
+        },
+      });
+      // The worker "restarted" and is gone; status now reports no worker.
+      await fsp.rm(path.join(daemon.state.paseoHome, "worker.pid"));
+
+      const started = Date.now();
+      expect(await daemon.stop()).toBe(true);
+      expect(Date.now() - started).toBeLessThan(8_000);
+      expect(isAlive(unrelated.pid as number)).toBe(true);
+      expect(await tmpEntries(prefix)).toEqual([]);
+    } finally {
+      unrelated.kill("SIGKILL");
+    }
+  }, 20_000);
+
+  it("keep reports the daemon as running when only the wrapper died", async () => {
+    const work = await makeTempDir();
+    const wrapperPidFile = path.join(work, "wrapper.pid");
+    const paseo = await writeFakePaseo(
+      work,
+      `${FAKE_DAEMON_STOP}
+${fakeDaemonRun(fakeSupervisor({ checkAuth: true }), { wrapperPidFile })}
+else if (args[0] === "daemon" && args[1] === "stop") {
+  fakeDaemonStop();
+  process.exit(0);
+}
+`,
+    );
+
+    const daemon = await startThrowawayDaemon({
+      paseo,
+      tmpPrefix: uniquePrefix("keep-wrapper"),
+      signal: new AbortController().signal,
+    });
+    const wrapperPid = Number(await fsp.readFile(wrapperPidFile, "utf8"));
+    const supervisorPid = JSON.parse(await fsp.readFile(path.join(daemon.state.paseoHome, "paseo.pid"), "utf8")).pid as number;
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      process.kill(wrapperPid, "SIGKILL");
+      expect(await waitFor(async () => !isAlive(wrapperPid), { timeoutMs: 5_000, intervalMs: 25 })).toBe(true);
+      expect(isAlive(supervisorPid)).toBe(true);
+
+      expect(await daemon.stop({ keep: true })).toBe(true);
+      expect(log.mock.calls.flat().join("\n")).toMatch(/left running[\s\S]*wrapper exited with signal SIGKILL/);
+      expect(warn.mock.calls.flat().join("\n")).not.toContain("not running");
+      expect(fs.existsSync(path.join(daemon.state.tmp, "daemon-password"))).toBe(true);
+    } finally {
+      log.mockRestore();
+      warn.mockRestore();
+      try {
+        process.kill(supervisorPid, "SIGKILL");
+      } catch {}
+      await fsp.rm(daemon.state.tmp, { recursive: true, force: true });
+    }
+  }, 20_000);
 });
