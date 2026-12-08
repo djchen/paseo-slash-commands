@@ -165,6 +165,7 @@ Tests require Node.js 22.13+, 24.3+, or 26+. `npm run screenshots` and `npm run 
 npm ci
 npm test
 npm run typecheck
+npm run format:check   # npm run format to fix
 paseo plugin install .
 ```
 
