@@ -13,13 +13,12 @@ const NameSchema = z.string().regex(COMMAND_NAME, "name not allowed");
 /** A bare `*.md` file name inside the commands folder. */
 export const FileNameSchema = z
   .string()
-  .min(4)
   .refine((value) => value.endsWith(".md"), "must end in .md")
   .refine(
     (value) => !value.includes("/") && !value.includes("\\") && !value.includes("\0"),
     "must be a bare file name",
   )
-  .refine((value) => value !== ".md" && !value.startsWith("."), "must be a bare file name");
+  .refine((value) => !value.startsWith("."), "must be a bare file name");
 
 export const CommandSchema = z.object({
   name: z.string(),

@@ -1,4 +1,5 @@
 import { isUsableName, type Snapshot } from "../../shared/commands";
+import { errorMessage } from "../../shared/errors";
 import { isReserved } from "../../shared/reserved";
 
 /** Lowercases and turns spaces into dashes as the name is typed. */
@@ -34,7 +35,7 @@ export function copyName(name: string, snapshot: Snapshot): string {
 
 /** The server's message without the transport's `Request failed: … requestType=… code=…` wrapper. */
 export function errorText(error: unknown): string {
-  const text = error instanceof Error ? error.message : String(error);
+  const text = errorMessage(error);
   return text
     .replace(/^Request failed:\s*/, "")
     .replace(/\s+requestType=\S+(\s+code=\S+)?\s*$/, "")

@@ -1,5 +1,6 @@
 import type { PluginClientContext, PluginSubscriptionHandle } from "@getpaseo/plugin/client";
 import { isUsableName, watchCommands, type Command, type Snapshot } from "../shared/commands";
+import { errorMessage } from "../shared/errors";
 import { isReserved } from "../shared/reserved";
 
 type CommandList = Pick<Snapshot, "commands" | "problems">;
@@ -74,10 +75,6 @@ export function createCommandStore(client: Pick<PluginClientContext, "subscribe"
     }
   }
 
-  function message(error: unknown): string {
-    return error instanceof Error ? error.message : String(error);
-  }
-
   function fail(current: number, error: unknown) {
     if (disposed || current !== attempt) return;
     attempt++;
@@ -88,7 +85,7 @@ export function createCommandStore(client: Pick<PluginClientContext, "subscribe"
       start();
     }, retryMs);
     retryMs = Math.min(retryMs * 2, MAX_RETRY_MS);
-    setState({ status: "error", error: message(error), lastGood: lastGoodSnapshot(state) });
+    setState({ status: "error", error: errorMessage(error), lastGood: lastGoodSnapshot(state) });
     void old?.release().catch(() => {});
   }
 
