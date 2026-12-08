@@ -31,14 +31,38 @@ export const SEL = {
   sidebarNewWorkspace: (row: Locator) => row.getByTestId(/^sidebar-project-new-worktree-/),
   sidebarWorkspace: (page: Page, name: string) =>
     page.getByTestId(/^sidebar-workspace-title-/).filter({ hasText: new RegExp(`^${escapeRegExp(name)}$`) }),
+  workspaceNewTab: (page: Page) => page.getByTestId("workspace-new-tab-button").filter({ visible: true }),
+  workspaceNewAgent: (page: Page) => page.getByTestId("workspace-new-tab-menu-agent"),
+  activeDraftTab: (page: Page) =>
+    page.getByTestId(/^workspace-tab-draft_/).and(page.locator('[aria-selected="true"]')).filter({ visible: true }),
   /** An agent's tab in its workspace; agent titles must be unique. */
   agentTab: (page: Page, title: string) => page.getByRole("button", { name: title, exact: true }),
   /** The visible composer input, on the new-workspace page or an agent. */
   composerInput: (page: Page) => page.getByPlaceholder(/^Message the agent/).filter({ visible: true }),
   composerBox: (page: Page) => page.getByTestId("message-input-root").filter({ visible: true }).first(),
-  picker: (page: Page) => page.getByTestId("combobox-desktop-container").filter({ visible: true }).first(),
-  pickerOption: (page: Page, name: string) =>
-    SEL.picker(page).getByRole("option", { name, exact: true }),
+  slashCommandSearch: (page: Page) => page.getByLabel("Search slash commands", { exact: true }),
+  /** The picker's live status: the highlighted command, or why nothing is highlighted. */
+  slashCommandStatus: (page: Page) =>
+    page.getByRole("dialog").filter({ has: SEL.slashCommandSearch(page) }).getByRole("status"),
+  /**
+   * A picker row, named `/name` or `/name, description`, or in arguments mode
+   * `/name, arguments: …` or `/name, no arguments`.
+   */
+  slashCommandRow: (page: Page, name: string) =>
+    page
+      .getByRole("dialog")
+      .filter({ has: SEL.slashCommandSearch(page) })
+      .getByRole("button", { name: new RegExp(`^/${escapeRegExp(name)}(,|$)`) }),
+  /** A picker row's → button, which starts `/name ` in the search field. */
+  addArgumentsButton: (page: Page, name: string) =>
+    page
+      .getByRole("dialog")
+      .filter({ has: SEL.slashCommandSearch(page) })
+      .getByRole("button", { name: `Add arguments to /${name}`, exact: true }),
+  commandCenterInput: (page: Page) => page.getByTestId("command-center-input").filter({ visible: true }),
+  commandCenterResults: (page: Page) => page.getByTestId("command-center-results").filter({ visible: true }),
+  commandCenterSlashCommand: (page: Page) =>
+    SEL.commandCenterResults(page).getByRole("button", { name: /^Insert slash command\b/ }),
   autocomplete: (page: Page) => page.getByTestId("composer-autocomplete-popover").filter({ visible: true }).first(),
   /** Toasts and timeline messages render as plain text. */
   text: (page: Page, text: string) => page.getByText(text, { exact: true }),

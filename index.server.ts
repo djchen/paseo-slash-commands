@@ -1,12 +1,9 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { addExamples, deleteCommand, getCommand, saveCommand, watchCommands } from "./shared/commands";
-import { composerSettings } from "./shared/settings";
 import { createCommandStore, defaultCommandsDir } from "./server/store";
 import { createCommandsWatcher } from "./server/watch";
 
 export default function contribute(server: PluginServerContext) {
-  server.registerSettings(composerSettings);
-
   const dir = defaultCommandsDir();
   const log = (message: string) => console.error(`[slash-commands] ${message}`);
   const store = createCommandStore(dir, {

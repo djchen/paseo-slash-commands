@@ -1,9 +1,8 @@
-import fs from "node:fs";
 import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { assertSandbox, commandFiles, writeComposerSettings } from "./sandbox-files.ts";
+import { assertSandbox, commandFiles } from "./sandbox-files.ts";
 
 let tmp: string;
 
@@ -93,20 +92,5 @@ describe("commandFiles", () => {
     await files.write("a.md", "x");
     await files.chmod(0o000);
     await expect(files.exists("a.md")).rejects.toMatchObject({ code: "EACCES" });
-  });
-});
-
-describe("writeComposerSettings", () => {
-  it("creates the folder and file, and deletes the file for empty values", async () => {
-    const dir = path.join(tmp, "plugin-settings", "slash-commands");
-    await writeComposerSettings(dir, {});
-    expect(fs.existsSync(dir)).toBe(false);
-    await writeComposerSettings(dir, { alwaysShowPicker: true });
-    expect(JSON.parse(await fsp.readFile(path.join(dir, "composer.json"), "utf8"))).toEqual({
-      version: 1,
-      values: { alwaysShowPicker: true },
-    });
-    await writeComposerSettings(dir, {});
-    expect(fs.existsSync(path.join(dir, "composer.json"))).toBe(false);
   });
 });

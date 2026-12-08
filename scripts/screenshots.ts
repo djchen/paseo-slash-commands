@@ -436,14 +436,17 @@ const captures: Record<ShotName, (page: Page) => Promise<void>> = {
   },
 
   async "new-agent-picker"(page) {
-    const composer = await openNewWorkspaceComposer(page, { baseUrl: daemonState().baseUrl, project: "demo-app" });
-    await composer.click();
-    await composer.pressSequentially("the last commit");
+    await openNewWorkspaceComposer(page, { baseUrl: daemonState().baseUrl, project: "demo-app" });
     await page.getByRole("button", { name: "Commands", exact: true }).click();
-    const popup = await waitVisible(SEL.picker(page), "Commands picker");
-    await waitVisible(SEL.pickerOption(page, "/review-change"), "/review-change in picker");
-    const title = await waitVisible(SEL.newWorkspaceTitle(page), '"New workspace" title');
-    await shot(page, "new-agent-picker", [title, popup, SEL.composerBox(page)], { top: 16, right: 16, bottom: 8, left: 16 });
+    const search = await waitVisible(SEL.slashCommandSearch(page), "slash command search");
+    // Arguments mode: the picker narrows to the named command and previews the arguments.
+    await search.pressSequentially("/review-change the last commit");
+    const row = await waitVisible(SEL.slashCommandRow(page, "review-change"), "/review-change in picker");
+    await waitVisible(page.getByText("Arguments: the last commit", { exact: true }), "arguments preview");
+    const dialog = page.getByRole("dialog").filter({ has: search });
+    const title = await waitVisible(dialog.getByText("Slash commands", { exact: true }), '"Slash commands" title');
+    // The modal has a fixed height; crop off the empty list below the single row.
+    await shot(page, "new-agent-picker", [title, search, row], { top: 28, right: 28, bottom: 24, left: 28 });
     await page.keyboard.press("Escape");
   },
 

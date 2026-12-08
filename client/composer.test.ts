@@ -1,21 +1,19 @@
 import {
+  useActionHandler,
   useComposer,
-  useSettings,
   type PluginComposer,
   type PluginComposerItemProps,
-  type SettingsState,
 } from "@getpaseo/plugin/client";
-import { Action, Select, type ActionProps, type SelectProps } from "@getpaseo/plugin/client/ui";
+import { Action, useToast, type ActionProps } from "@getpaseo/plugin/client/ui";
 import {
-  Children, isValidElement, useLayoutEffect, useMemo, useRef,
-  type DependencyList, type FunctionComponent, type ReactElement, type ReactNode,
+  Children, isValidElement, useLayoutEffect, useMemo, useRef, useState,
+  type ComponentProps, type DependencyList, type FunctionComponent, type ReactElement, type ReactNode,
 } from "react";
 import { describe, expect, it, vi } from "vitest";
 import type { Command } from "../shared/commands";
-import { composerSettings } from "../shared/settings";
+import { CommandPickerModal } from "./command-picker-modal";
 import { runnableCommands, type CommandStoreState } from "./command-store";
 import { createComposerItem } from "./composer-item";
-import { makeSettings, type ComposerSettingsState } from "./composer-settings.fixture";
 import { expandPrompt, parseInvocation } from "./composer";
 
 vi.mock("react", async (importOriginal) => ({
@@ -23,19 +21,16 @@ vi.mock("react", async (importOriginal) => ({
   useLayoutEffect: vi.fn(),
   useMemo: vi.fn(),
   useRef: vi.fn(),
+  useState: vi.fn(),
   useSyncExternalStore: (_subscribe: unknown, getSnapshot: () => unknown) => getSnapshot(),
 }));
-vi.mock("@getpaseo/plugin/client", () => ({ useComposer: vi.fn(), useSettings: vi.fn() }));
-vi.mock("@getpaseo/plugin/client/ui", () => ({ Action: () => null, Select: () => null }));
-
-describe("composerSettings", () => {
-  it("defines a host-scoped setting that defaults alwaysShowPicker to false", () => {
-    expect(composerSettings.id).toBe("composer");
-    expect(composerSettings.scope).toBe("host");
-    expect(composerSettings.version).toBe(1);
-    expect(composerSettings.schema.parse({})).toEqual({ alwaysShowPicker: false });
-  });
-});
+vi.mock("@getpaseo/plugin/client", () => ({
+  useActionHandler: vi.fn(), useComposer: vi.fn(),
+}));
+vi.mock("@getpaseo/plugin/client/ui", () => ({
+  Action: () => null, Modal: () => null, useToast: vi.fn(),
+}));
+vi.mock("./command-picker-modal", () => ({ CommandPickerModal: () => null }));
 
 function cmd(name: string, template = "Do it", description = ""): Command {
   return { name, fileName: `${name}.md`, revision: "r", description, template, warnings: [] };
@@ -94,13 +89,15 @@ describe("expandPrompt", () => {
 });
 
 describe("composer picker", () => {
-  function picker(initialSettings = makeSettings()) {
+  function picker() {
     let state: CommandStoreState = { status: "loading" };
-    let settings = initialSettings;
     const setPrompt = vi.fn();
     const focus = vi.fn(async () => {});
-    const memos: { deps: DependencyList; value: unknown }[] = [];
+    const toast = { show: vi.fn(), error: vi.fn() };
+    let opened: unknown = null;
+    let lastComposer: PluginComposer | undefined;
     const activeRef = { current: null };
+    const memos: { deps: DependencyList; value: unknown }[] = [];
     let effectDeps: DependencyList | undefined;
     let cleanup: (() => void) | void;
     const Picker = createComposerItem({
@@ -118,15 +115,29 @@ describe("composer picker", () => {
         focus?: PluginComposer["focus"];
       } = {},
     ) {
-      const composer: Pick<PluginComposer, "context" | "prompt" | "setPrompt" | "focus"> = {
+      const fields: Pick<PluginComposer, "context" | "prompt" | "setPrompt" | "focus"> = {
         context,
         prompt,
         setPrompt: options.setPrompt ?? setPrompt,
         focus: options.focus ?? focus,
       };
-      vi.mocked(useComposer).mockReturnValue(composer as PluginComposer);
-      vi.mocked(useSettings).mockReturnValue(settings as SettingsState<any>);
+      // Like the host, hand out the exact same snapshot until something in it changes.
+      const unchanged =
+        lastComposer !== undefined &&
+        (Object.keys(fields) as (keyof typeof fields)[]).every((key) => Object.is(lastComposer![key], fields[key]));
+      const composer = unchanged ? lastComposer! : (fields as PluginComposer);
+      lastComposer = composer;
+      vi.mocked(useComposer).mockReturnValue(composer);
+      vi.mocked(useToast).mockReturnValue(toast);
+      const actionHandler = vi.mocked(useActionHandler);
+      actionHandler.mockClear();
       vi.mocked(useRef).mockReturnValue(activeRef);
+      vi.mocked(useState).mockImplementation(<S,>() => [
+        opened as S,
+        (next) => {
+          opened = typeof next === "function" ? (next as (prev: S) => S)(opened as S) : next;
+        },
+      ]);
       let memoIndex = 0;
       vi.mocked(useMemo).mockImplementation(<T,>(factory: () => T, deps: DependencyList) => {
         const index = memoIndex++;
@@ -158,7 +169,19 @@ describe("composer picker", () => {
         layout: { compact: false, platform: "web" },
       });
       commit?.();
-      return tree;
+      const children = isValidElement<{ children: ReactNode }>(tree) ? Children.toArray(tree.props.children) : [];
+      const actions = children.filter((child): child is ReactElement<ActionProps> =>
+        isValidElement<ActionProps>(child) && child.type === Action,
+      );
+      const modal = children.find((child): child is ReactElement<ComponentProps<typeof CommandPickerModal>> =>
+        isValidElement<ComponentProps<typeof CommandPickerModal>>(child) && child.type === CommandPickerModal,
+      );
+      return {
+        commandsButton: actions.find((action) => action.props.title === "Commands"),
+        expandButton: actions.find((action) => action.props.title.startsWith("Expand /")),
+        modal,
+        binding: actionHandler.mock.lastCall,
+      };
     }
 
     function render(
@@ -168,137 +191,118 @@ describe("composer picker", () => {
       options?: Parameters<typeof renderCurrent>[2],
     ) {
       state = { status: "ready", snapshot: { commands: nextCommands, problems: [] } };
-      const tree = renderCurrent(prompt, context, options);
-      if (!isValidElement<{ children: ReactNode }>(tree)) throw new Error("Missing composer controls");
-      const children = Children.toArray(tree.props.children);
-      const action = children.find((child): child is ReactElement<ActionProps> =>
-        isValidElement<ActionProps>(child) && child.type === Action,
-      );
-      const select = children.find((child): child is ReactElement<SelectProps> =>
-        isValidElement<SelectProps>(child) && child.type === Select,
-      );
-      if (!select) throw new Error("Missing command picker");
-      return { action, select };
+      return renderCurrent(prompt, context, options);
+    }
+
+    /** Opens the picker from the Commands button, then renders it. */
+    function openFromButton(prompt = "", context?: PluginComposer["context"], options?: Parameters<typeof renderCurrent>[2]) {
+      const { commandsButton } = renderCurrent(prompt, context, options);
+      if (!commandsButton) throw new Error("Missing Commands button");
+      void commandsButton.props.onPress({});
+      const { modal } = renderCurrent(prompt, context, options);
+      if (!modal) throw new Error("Commands button didn't open the picker");
+      return modal;
     }
 
     return {
       render,
       renderCurrent,
+      openFromButton,
       setPrompt,
       focus,
+      toast,
       setState: (next: CommandStoreState) => {
         state = next;
       },
-      setSettings: (next: ComposerSettingsState) => {
-        settings = next;
-      },
-      unmount: () => {
-        const runCleanup = cleanup;
-        cleanup = undefined;
-        effectDeps = undefined;
-        runCleanup?.();
-      },
+      unmount: () => cleanup?.(),
     };
   }
+
+  type Controls = ReturnType<ReturnType<typeof picker>["renderCurrent"]>;
+
+  /** No controls, and the shortcut and Command Center item are disabled. */
+  function expectUnavailable(controls: Controls) {
+    expect(controls.expandButton).toBeUndefined();
+    expect(controls.commandsButton).toBeUndefined();
+    expect(controls.binding).toEqual([
+      "picker.open", expect.any(Function), expect.objectContaining({ enabled: false }),
+    ]);
+  }
+
+  const flush = () => new Promise((resolve) => setImmediate(resolve));
 
   it.each(["draft", "new-workspace"] as const)("renders controls in %s without a live prompt getter", (context) => {
     const { render } = picker();
     const commands = [cmd("review", "Review $ARGUMENTS")];
 
     const idle = render(commands, "the diff", context);
-    expect(idle.action).toBeUndefined();
-    expect(idle.select.props.value).toBe("");
+    expect(idle.expandButton).toBeUndefined();
+    expect(idle.commandsButton?.props.title).toBe("Commands");
+    expect(idle.commandsButton?.props.icon).toBe("SquareSlash");
+    expect(idle.binding?.[2]?.enabled).toBe(true);
 
     const invoked = render(commands, "/review the diff", context);
-    expect(invoked.action?.props.title).toBe("Expand /review");
-    expect(invoked.select.props.value).toBe("review");
+    expect(invoked.expandButton?.props.title).toBe("Expand /review");
+    expect(invoked.commandsButton?.props.title).toBe("Commands");
   });
 
-  it.each([
-    { label: "disabled", next: makeSettings() },
-    { label: "loading", next: makeSettings({ status: "loading" }) },
-    { label: "error", next: makeSettings({ status: "error", error: "offline" }) },
-    { label: "invalid", next: makeSettings({ status: "invalid", error: "bad", revision: "r0" }) },
-  ])("hides controls in an existing agent when settings are $label", ({ next }) => {
-    const { renderCurrent, setState } = picker(next);
-    setState({ status: "ready", snapshot: { commands: [cmd("review")], problems: [] } });
+  it("shows Commands without Expand in an existing agent, and the shortcut expands into it", () => {
+    const { render, renderCurrent, setPrompt, focus } = picker();
+    const typed = render([cmd("review", "Review $ARGUMENTS")], "/review the diff", "agent");
+    expect(typed.expandButton).toBeUndefined();
+    expect(typed.commandsButton?.props.title).toBe("Commands");
+    expect(typed.binding?.[2]?.enabled).toBe(true);
+    expect(typed.modal).toBeUndefined();
 
-    expect(renderCurrent("/review the diff", "agent")).toBeNull();
+    expect(typed.binding![1]({ action: "picker.open" })).toBeUndefined();
+    const { modal } = renderCurrent("/review the diff", "agent");
+    expect(modal?.props.open).toBe(true);
+    modal!.props.onPick("review");
+    expect(setPrompt).toHaveBeenCalledExactlyOnceWith("Review the diff");
+    expect(focus).toHaveBeenCalledExactlyOnceWith({ selection: { start: 15, end: 15 } });
+    expect(renderCurrent("/review the diff", "agent").modal).toBeUndefined();
   });
 
-  it("shows only a stable Commands picker in an existing agent when enabled and expands prompts in place", async () => {
-    const { render, renderCurrent, setState, setPrompt, focus } = picker(
-      makeSettings({ values: { alwaysShowPicker: true } }),
-    );
+  it("expands prompts in place from the Commands button in an existing agent", () => {
+    const { render, renderCurrent, openFromButton, setState, setPrompt, focus } = picker();
     const commands = [cmd("review", "Review $ARGUMENTS"), cmd("audit", "Audit $ARGUMENTS")];
 
     const typed = render(commands, "/review the diff", "agent");
-    expect(typed.action).toBeUndefined();
-    expect(typed.select.props.title).toBe("Commands");
-    expect(typed.select.props.value).toBe("");
+    expect(typed.expandButton).toBeUndefined();
+    expect(typed.commandsButton?.props.title).toBe("Commands");
+    expect(typed.binding?.[2]?.enabled).toBe(true);
 
-    await typed.select.props.onValueChange({ value: "review" });
+    openFromButton("/review the diff", "agent").props.onPick("review");
     expect(setPrompt).toHaveBeenCalledExactlyOnceWith("Review the diff");
     expect(focus).toHaveBeenCalledExactlyOnceWith({ selection: { start: 15, end: 15 } });
 
     setPrompt.mockClear();
     focus.mockClear();
     const plain = render(commands, "the diff", "agent");
-    expect(plain.action).toBeUndefined();
-    expect(plain.select.props.value).toBe("");
-
-    await plain.select.props.onValueChange({ value: "audit" });
+    expect(plain.expandButton).toBeUndefined();
+    openFromButton("the diff", "agent").props.onPick("audit");
     expect(setPrompt).toHaveBeenCalledExactlyOnceWith("Audit the diff");
     expect(focus).toHaveBeenCalledExactlyOnceWith({ selection: { start: 14, end: 14 } });
 
-    // Empty or stale catalogs still hide the agent picker when enabled.
+    // Empty or stale catalogs hide the button and disable the shortcut.
     setState({ status: "ready", snapshot: { commands: [], problems: [] } });
-    expect(renderCurrent("", "agent")).toBeNull();
+    expectUnavailable(renderCurrent("", "agent"));
     setState({ status: "unreadable", error: "denied", lastGood: { commands, problems: [] } });
-    expect(renderCurrent("", "agent")).toBeNull();
+    expectUnavailable(renderCurrent("", "agent"));
   });
 
-  it.each(["draft", "new-workspace"] as const)(
-    "keeps Expand and selected value in %s regardless of the existing-agent setting",
-    (context) => {
-      const { render } = picker(makeSettings({ values: { alwaysShowPicker: true } }));
-      const invoked = render([cmd("review", "Review $ARGUMENTS")], "/review the diff", context);
-      expect(invoked.action?.props.title).toBe("Expand /review");
-      expect(invoked.select.props.value).toBe("review");
-    },
-  );
-
-  it("hides the agent picker and ignores delayed callbacks when the setting is turned off or becomes non-ready", async () => {
-    const { render, renderCurrent, setSettings, setPrompt, focus } = picker(
-      makeSettings({ values: { alwaysShowPicker: true } }),
-    );
-    const { select } = render([cmd("review", "Review $ARGUMENTS")], "/review the diff", "agent");
-
-    setSettings(makeSettings());
-    expect(renderCurrent("/review the diff", "agent")).toBeNull();
-    await select.props.onValueChange({ value: "review" });
-    expect(setPrompt).not.toHaveBeenCalled();
-    expect(focus).not.toHaveBeenCalled();
-
-    setSettings(makeSettings({ values: { alwaysShowPicker: true } }));
-    const reenabled = render([cmd("review", "Review $ARGUMENTS")], "/review the diff", "agent");
-    setSettings(makeSettings({ status: "loading" }));
-    expect(renderCurrent("/review the diff", "agent")).toBeNull();
-    await reenabled.select.props.onValueChange({ value: "review" });
-    expect(setPrompt).not.toHaveBeenCalled();
-    expect(focus).not.toHaveBeenCalled();
-  });
-
-  it("invalidates stale draft callbacks after transitioning to an existing agent when enabled", async () => {
-    const { render, renderCurrent, setPrompt, focus } = picker(
-      makeSettings({ values: { alwaysShowPicker: true } }),
-    );
-    const { action, select } = render([cmd("review", "Review $ARGUMENTS")], "/review the diff", "draft");
+  it("invalidates stale draft callbacks after transitioning to an existing agent", async () => {
+    const { render, renderCurrent, openFromButton, setPrompt, focus } = picker();
+    const { expandButton, commandsButton } = render([cmd("review", "Review $ARGUMENTS")], "/review the diff", "draft");
+    const modal = openFromButton("/review the diff", "draft");
 
     renderCurrent("agent prompt", "agent");
-    await action!.props.onPress({});
-    await select.props.onValueChange({ value: "review" });
+    expect(renderCurrent("agent prompt", "agent").modal).toBeUndefined();
+    await expandButton!.props.onPress({});
+    void commandsButton!.props.onPress({});
+    modal.props.onPick("review", "x");
 
+    expect(renderCurrent("agent prompt", "agent").modal).toBeUndefined();
     expect(setPrompt).not.toHaveBeenCalled();
     expect(focus).not.toHaveBeenCalled();
   });
@@ -306,51 +310,249 @@ describe("composer picker", () => {
   it("hides controls while loading or when there are no runnable commands", () => {
     const { renderCurrent, setState } = picker();
 
-    expect(renderCurrent("", "draft")).toBeNull();
+    expectUnavailable(renderCurrent("", "draft"));
 
     setState({ status: "ready", snapshot: { commands: [], problems: [] } });
-    expect(renderCurrent("", "draft")).toBeNull();
+    expectUnavailable(renderCurrent("", "draft"));
 
     setState({ status: "ready", snapshot: { commands: [cmd("clear"), cmd("Bad_name")], problems: [] } });
-    expect(renderCurrent("", "new-workspace")).toBeNull();
+    expectUnavailable(renderCurrent("", "new-workspace"));
   });
 
-  it("provides sorted synchronous options and reflects the displayed command in the select value", () => {
-    const { render } = picker();
-    const commands = [cmd("review", "Review $ARGUMENTS", " Review \n changes "), cmd("audit"), cmd("clear")];
-    const { select, action } = render(commands, "the diff");
+  it("opens the sorted modal from the action and expands into the unchanged composer that opened it", () => {
+    const { render, renderCurrent, setPrompt, focus, toast } = picker();
+    const review = cmd("review", "Review $ARGUMENTS");
+    const audit = cmd("audit");
+    const { binding, modal: closed } = render([review, audit, cmd("clear")], "the diff");
+    expect(closed?.props.open ?? false).toBe(false);
+    expect(binding).toEqual(["picker.open", expect.any(Function), expect.objectContaining({ enabled: true })]);
 
-    expect(action).toBeUndefined();
-    expect(select.props.title).toBe("Commands");
-    expect(select.props.value).toBe("");
-    expect(select.props.options).toEqual([
-      { value: "audit", label: "/audit", description: "audit" },
-      { value: "review", label: "/review", description: "Review changes" },
-    ]);
-    expect(render(commands, "/review the diff").select.props.value).toBe("review");
+    expect(binding![1]({ action: "picker.open" })).toBeUndefined();
+    const { modal } = renderCurrent("the diff");
+    expect(modal?.props.open).toBe(true);
+    expect(modal?.props.commands).toEqual([audit, review]);
+    modal!.props.onPick("review");
+
+    expect(setPrompt).toHaveBeenCalledExactlyOnceWith("Review the diff");
+    expect(focus).toHaveBeenCalledExactlyOnceWith({ selection: { start: 15, end: 15 } });
+    expect(setPrompt.mock.invocationCallOrder[0]).toBeLessThan(focus.mock.invocationCallOrder[0]!);
+    expect(toast.show).not.toHaveBeenCalled();
+    expect(toast.error).not.toHaveBeenCalled();
+    expect(renderCurrent("the diff").modal?.props.open ?? false).toBe(false);
   });
 
-  it("reuses memoized options across prompt updates while the snapshot is unchanged", () => {
-    const { render, renderCurrent } = picker();
-    const { select } = render([cmd("review", "Review $ARGUMENTS", "Review changes")], "a");
-    const nextTree = renderCurrent("ab");
-    if (!isValidElement<{ children: ReactNode }>(nextTree)) throw new Error("Missing composer controls");
-    const nextSelect = Children.toArray(nextTree.props.children).find((child): child is ReactElement<SelectProps> =>
-      isValidElement<SelectProps>(child) && child.type === Select,
+  it("opens the same modal from the Commands button, passing the live message", () => {
+    const { render, renderCurrent, openFromButton } = picker();
+    const review = cmd("review", "Review $ARGUMENTS");
+    render([review], "the diff");
+    const modal = openFromButton("the diff");
+    expect(modal.props.open).toBe(true);
+    expect(modal.props.commands).toEqual([review]);
+    expect(modal.props.message).toBe("the diff");
+    expect(renderCurrent("the diff, edited").modal?.props.message).toBe("the diff, edited");
+  });
+
+  it("ignores a Commands press after the catalog empties", () => {
+    const { render, renderCurrent, setState } = picker();
+    const { commandsButton } = render([cmd("review")], "the diff");
+    setState({ status: "ready", snapshot: { commands: [], problems: [] } });
+    expectUnavailable(renderCurrent("the diff"));
+    void commandsButton!.props.onPress({});
+    expect(renderCurrent("the diff").modal).toBeUndefined();
+  });
+
+  it("uses picker arguments as typed instead of the message", () => {
+    const { render, openFromButton, setPrompt, focus } = picker();
+    const review = cmd("review", "Review $ARGUMENTS");
+    for (const [args, expected] of [
+      ["the last commit", "Review the last commit"],
+      // Empty arguments still override a non-empty message.
+      ["", "Review"],
+      // Arguments that look like an invocation stay literal.
+      ["/review foo", "Review /review foo"],
+    ] as const) {
+      setPrompt.mockClear();
+      render([review], "/review the diff");
+      openFromButton("/review the diff").props.onPick("review", args);
+      expect(setPrompt).toHaveBeenCalledExactlyOnceWith(expected);
+      expect(focus).toHaveBeenLastCalledWith({ selection: { start: expected.length, end: expected.length } });
+    }
+  });
+
+  it.each([
+    { label: "empty arguments for an $ARGUMENTS-only template", command: cmd("only", "$ARGUMENTS"), args: "", error: "/only has no prompt" },
+    { label: "a shell block", command: cmd("sh", "Run !`ls`"), args: "x", error: "/sh uses shell blocks, which Paseo doesn't run yet." },
+  ])("closes the picker and reports $label", async ({ command, args, error }) => {
+    const { render, renderCurrent, openFromButton, setPrompt, toast } = picker();
+    render([command], "the diff");
+    openFromButton("the diff").props.onPick(command.name, args);
+    await flush();
+    expect(toast.error).toHaveBeenCalledExactlyOnceWith(error);
+    expect(setPrompt).not.toHaveBeenCalled();
+    expect(renderCurrent("the diff").modal).toBeUndefined();
+  });
+
+  it.each([
+    { change: "a newer prompt", prompt: "a newer prompt", options: {}, expected: "Review a newer prompt" },
+    {
+      change: "a new snapshot with the same prompt",
+      prompt: "the diff",
+      options: { setPrompt: vi.fn() },
+      expected: "Review the diff",
+    },
+  ])("keeps the picker open after $change, inserting on the next pick", async ({ prompt, options, expected }) => {
+    const { render, renderCurrent, setPrompt, focus, toast } = picker();
+    const { binding } = render([cmd("review", "Review $ARGUMENTS")], "the diff");
+    await binding![1]({ action: "picker.open" });
+    const { modal } = renderCurrent("the diff");
+    expect(modal?.props.open).toBe(true);
+
+    const latest = renderCurrent(prompt, "draft", options);
+    expect(latest.modal?.props.open).toBe(true);
+    latest.modal!.props.onPick("review");
+
+    expect(toast.show).toHaveBeenCalledExactlyOnceWith(
+      "Nothing was inserted because the composer changed. Pick again to insert.",
+      { variant: "warning" },
     );
-    expect(nextSelect?.props.options).toBe(select.props.options);
+    expect(toast.error).not.toHaveBeenCalled();
+    expect(setPrompt).not.toHaveBeenCalled();
+    expect(focus).not.toHaveBeenCalled();
+    if (options.setPrompt) expect(options.setPrompt).not.toHaveBeenCalled();
+
+    const rebased = renderCurrent(prompt, "draft", options);
+    expect(rebased.modal?.props.open).toBe(true);
+    rebased.modal!.props.onPick("review");
+    expect(options.setPrompt ?? setPrompt).toHaveBeenCalledExactlyOnceWith(expected);
+    expect(toast.show).toHaveBeenCalledOnce();
+    expect(renderCurrent(prompt, "draft", options).modal).toBeUndefined();
   });
 
-  it("reads the latest watched snapshot on click, even when re-selecting the displayed command", async () => {
-    const { render, setState, setPrompt, focus } = picker();
+  it("keeps an agent pick when only something other than the prompt changed, and rebases on a prompt edit", async () => {
+    for (const edited of [false, true]) {
+      const { render, renderCurrent, setPrompt, toast } = picker();
+      const { binding } = render([cmd("review", "Review $ARGUMENTS")], "the diff", "agent");
+      await binding![1]({ action: "picker.open" });
+      expect(renderCurrent("the diff", "agent").modal?.props.open).toBe(true);
+
+      // A new snapshot, as when the running agent's metadata or model changes.
+      const latestSetPrompt = vi.fn();
+      const prompt = edited ? "the diff, edited" : "the diff";
+      const latest = renderCurrent(prompt, "agent", { setPrompt: latestSetPrompt });
+      latest.modal!.props.onPick("review");
+
+      expect(setPrompt).not.toHaveBeenCalled();
+      if (edited) {
+        expect(latestSetPrompt).not.toHaveBeenCalled();
+        expect(toast.show).toHaveBeenCalledOnce();
+        const rebased = renderCurrent(prompt, "agent", { setPrompt: latestSetPrompt });
+        expect(rebased.modal?.props.open).toBe(true);
+        rebased.modal!.props.onPick("review");
+        expect(latestSetPrompt).toHaveBeenCalledExactlyOnceWith("Review the diff, edited");
+      } else {
+        expect(latestSetPrompt).toHaveBeenCalledExactlyOnceWith("Review the diff");
+        expect(toast.show).not.toHaveBeenCalled();
+      }
+    }
+  });
+
+  it.each(["host", "unmount"] as const)(
+    "declines the action from an obsolete handler after a change to %s",
+    (change) => {
+      const { render, renderCurrent, unmount } = picker();
+      const { binding } = render([cmd("review")], "the diff");
+      if (change === "host") renderCurrent("the diff", "draft", { hostId: "other-host" });
+      if (change === "unmount") unmount();
+
+      expect(binding![1]({ action: "picker.open" })).toEqual({ handled: false });
+      if (change === "host") {
+        expect(renderCurrent("the diff", "draft", { hostId: "other-host" }).modal?.props.open ?? false).toBe(false);
+      }
+    },
+  );
+
+  it("closes the modal on dismissal, refocusing the composer without touching the prompt, and reopens from the action", async () => {
+    const { render, renderCurrent, setPrompt, focus } = picker();
+    const { binding } = render([cmd("review")], "the diff");
+    await binding![1]({ action: "picker.open" });
+    const { modal } = renderCurrent("the diff");
+    expect(modal?.props.open).toBe(true);
+
+    modal!.props.onOpenChange(true, { restoreFocus: true });
+    expect(renderCurrent("the diff").modal?.props.open).toBe(true);
+    expect(focus).not.toHaveBeenCalled();
+    modal!.props.onOpenChange(false, { restoreFocus: true });
+    const dismissed = renderCurrent("the diff");
+    expect(dismissed.modal?.props.open ?? false).toBe(false);
+    expect(setPrompt).not.toHaveBeenCalled();
+    // Without a selection, so the cursor stays where it was.
+    expect(focus).toHaveBeenCalledExactlyOnceWith();
+
+    await dismissed.binding![1]({ action: "picker.open" });
+    expect(renderCurrent("the diff").modal?.props.open).toBe(true);
+  });
+
+  it("closes without refocusing when Paseo hides the picker's panel", async () => {
+    const { render, renderCurrent, setPrompt, focus } = picker();
+    const { binding } = render([cmd("review")], "the diff");
+    await binding![1]({ action: "picker.open" });
+    const { modal } = renderCurrent("the diff");
+
+    modal!.props.onOpenChange(false, { restoreFocus: false });
+    expect(renderCurrent("the diff").modal?.props.open ?? false).toBe(false);
+    expect(setPrompt).not.toHaveBeenCalled();
+    // Focusing an agent's composer would reopen the tab the user just left.
+    expect(focus).not.toHaveBeenCalled();
+  });
+
+  it("closes the modal when the scope changes and ignores a pick queued in the old scope", async () => {
+    const { render, renderCurrent, setPrompt, focus, toast } = picker();
+    const { binding } = render([cmd("review")], "the diff");
+    await binding![1]({ action: "picker.open" });
+    const { modal } = renderCurrent("the diff");
+    expect(modal?.props.open).toBe(true);
+
+    const options = { hostId: "other-host" };
+    renderCurrent("other prompt", "draft", options);
+    expect(renderCurrent("other prompt", "draft", options).modal?.props.open ?? false).toBe(false);
+    modal!.props.onPick("review");
+    modal!.props.onOpenChange(false, { restoreFocus: true });
+
+    expect(setPrompt).not.toHaveBeenCalled();
+    // Neither a pick nor a dismissal from the old scope moves focus.
+    expect(focus).not.toHaveBeenCalled();
+    expect(toast.error).not.toHaveBeenCalled();
+    expect(toast.show).not.toHaveBeenCalled();
+  });
+
+  it("shows a toast and preserves the prompt when a command is removed before a modal pick", async () => {
+    const { render, renderCurrent, setState, setPrompt, focus, toast } = picker();
+    const { binding } = render([cmd("review"), cmd("audit")], "Keep my prompt");
+    await binding![1]({ action: "picker.open" });
+    const { modal } = renderCurrent("Keep my prompt");
+    expect(modal?.props.open).toBe(true);
+    setState({ status: "ready", snapshot: { commands: [cmd("audit")], problems: [] } });
+
+    modal!.props.onPick("review");
+    await flush();
+
+    expect(toast.error).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("/review was removed"));
+    expect(setPrompt).not.toHaveBeenCalled();
+    expect(focus).not.toHaveBeenCalled();
+    expect(renderCurrent("Keep my prompt").modal?.props.open ?? false).toBe(false);
+  });
+
+  it("reads the latest watched snapshot on a pick", () => {
+    const { render, openFromButton, setState, setPrompt, focus } = picker();
     const review = cmd("review", "Old: $ARGUMENTS");
-    const { select } = render([review], "/review the diff");
+    render([review], "/review the diff");
+    const modal = openFromButton("/review the diff");
     setState({
       status: "ready",
       snapshot: { commands: [{ ...review, template: "New: $ARGUMENTS" }], problems: [] },
     });
 
-    await select.props.onValueChange({ value: select.props.value });
+    modal.props.onPick("review");
 
     expect(setPrompt).toHaveBeenCalledExactlyOnceWith("New: the diff");
     expect(focus).toHaveBeenCalledExactlyOnceWith({ selection: { start: 13, end: 13 } });
@@ -363,17 +565,17 @@ describe("composer picker", () => {
     const staleFocus = vi.fn(async () => {});
     const latestSetPrompt = vi.fn();
     const latestFocus = vi.fn(async () => {});
-    const { action } = render([review], "/review the diff", "draft", {
+    const { expandButton } = render([review], "/review the diff", "draft", {
       setPrompt: staleSetPrompt,
       focus: staleFocus,
     });
-    expect(action!.props.title).toBe("Expand /review");
+    expect(expandButton!.props.title).toBe("Expand /review");
 
     renderCurrent("/review the latest diff", "draft", {
       setPrompt: latestSetPrompt,
       focus: latestFocus,
     });
-    await action!.props.onPress({});
+    await expandButton!.props.onPress({});
 
     expect(staleSetPrompt).not.toHaveBeenCalled();
     expect(staleFocus).not.toHaveBeenCalled();
@@ -389,13 +591,13 @@ describe("composer picker", () => {
       const staleFocus = vi.fn(async () => {});
       const latestSetPrompt = vi.fn();
       const latestFocus = vi.fn(async () => {});
-      const { action } = render([cmd("review"), cmd("fix")], "/review the diff", "draft", {
+      const { expandButton } = render([cmd("review"), cmd("fix")], "/review the diff", "draft", {
         setPrompt: staleSetPrompt,
         focus: staleFocus,
       });
 
       renderCurrent(nextPrompt, "draft", { setPrompt: latestSetPrompt, focus: latestFocus });
-      await action!.props.onPress({});
+      await expandButton!.props.onPress({});
 
       expect(staleSetPrompt).not.toHaveBeenCalled();
       expect(staleFocus).not.toHaveBeenCalled();
@@ -404,85 +606,66 @@ describe("composer picker", () => {
     },
   );
 
-  it("expands a stale select click against the latest committed prompt and composer methods", async () => {
-    const { render, renderCurrent } = picker();
-    const staleSetPrompt = vi.fn();
-    const staleFocus = vi.fn(async () => {});
-    const latestSetPrompt = vi.fn();
-    const latestFocus = vi.fn(async () => {});
-    const { select } = render([cmd("review", "Review $ARGUMENTS")], "/review the diff", "draft", {
-      setPrompt: staleSetPrompt,
-      focus: staleFocus,
-    });
+  it("refuses commands with shell blocks without touching the prompt", async () => {
+    const { render, openFromButton, renderCurrent, setPrompt, focus, toast } = picker();
+    const { expandButton } = render([cmd("sh", "Run !`ls`")], "/sh args");
 
-    renderCurrent("/fix the latest diff", "draft", {
-      setPrompt: latestSetPrompt,
-      focus: latestFocus,
-    });
-    await select.props.onValueChange({ value: "review" });
-
-    expect(staleSetPrompt).not.toHaveBeenCalled();
-    expect(staleFocus).not.toHaveBeenCalled();
-    expect(latestSetPrompt).toHaveBeenCalledExactlyOnceWith("Review /fix the latest diff");
-    expect(latestFocus).toHaveBeenCalledExactlyOnceWith({ selection: { start: 27, end: 27 } });
-  });
-
-  it("rejects selecting a removed command without touching the prompt", async () => {
-    const { render, setState, setPrompt, focus } = picker();
-    const { select } = render([cmd("review")], "Keep my prompt");
-    setState({ status: "ready", snapshot: { commands: [cmd("audit")], problems: [] } });
-
-    await expect(select.props.onValueChange({ value: "review" })).rejects.toThrow("/review was removed");
+    await expect(expandButton!.props.onPress({})).rejects.toThrow(/shell blocks/);
+    openFromButton("/sh args").props.onPick("sh");
+    await flush();
+    expect(toast.error).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/shell blocks/));
+    expect(renderCurrent("/sh args").modal).toBeUndefined();
     expect(setPrompt).not.toHaveBeenCalled();
     expect(focus).not.toHaveBeenCalled();
   });
 
-  it("rejects commands with shell blocks without touching the prompt", async () => {
-    const { render, setPrompt, focus } = picker();
-    const { select } = render([cmd("sh", "Run !`ls`")], "args");
-
-    await expect(select.props.onValueChange({ value: "sh" })).rejects.toThrow(/shell blocks/);
-    expect(setPrompt).not.toHaveBeenCalled();
-    expect(focus).not.toHaveBeenCalled();
-  });
-
-  it("rejects without calling focus when setPrompt throws synchronously", async () => {
-    const { render, setPrompt, focus } = picker();
+  it("reports without calling focus when setPrompt throws synchronously", async () => {
+    const { render, openFromButton, setPrompt, focus, toast } = picker();
     setPrompt.mockImplementation(() => {
       throw new Error("Composer is locked");
     });
-    const { select } = render([cmd("review", "Review $ARGUMENTS")], "the diff");
+    render([cmd("review", "Review $ARGUMENTS")], "the diff");
 
-    await expect(select.props.onValueChange({ value: "review" })).rejects.toThrow("Composer is locked");
+    openFromButton("the diff").props.onPick("review");
+    await flush();
+    expect(toast.error).toHaveBeenCalledExactlyOnceWith("Composer is locked");
     expect(focus).not.toHaveBeenCalled();
   });
 
   it("swallows focus rejection after replacing the prompt", async () => {
-    const { render, setPrompt, focus } = picker();
+    const { render, openFromButton, setPrompt, focus, toast } = picker();
     focus.mockRejectedValue(new Error("Focus unavailable"));
-    const { select } = render([cmd("review", "Review $ARGUMENTS")], "the diff");
+    render([cmd("review", "Review $ARGUMENTS")], "the diff");
 
-    await expect(select.props.onValueChange({ value: "review" })).resolves.toBeUndefined();
+    openFromButton("the diff").props.onPick("review");
+    await flush();
     expect(setPrompt).toHaveBeenCalledExactlyOnceWith("Review the diff");
     expect(focus).toHaveBeenCalledExactlyOnceWith({ selection: { start: 15, end: 15 } });
+    expect(toast.error).not.toHaveBeenCalled();
   });
 
   it.each(["context", "host", "unmount"] as const)(
     "ignores obsolete callbacks after a change to %s",
     async (change) => {
-      const { render, renderCurrent, unmount, setPrompt, focus } = picker();
+      const { render, renderCurrent, openFromButton, unmount, setPrompt, focus, toast } = picker();
       const review = cmd("review", "Review $ARGUMENTS");
-      const { action, select } = render([review], "/review the diff");
+      const { expandButton, commandsButton } = render([review], "/review the diff");
+      const modal = openFromButton("/review the diff");
 
       if (change === "context") renderCurrent("", "new-workspace");
       if (change === "host") renderCurrent("", "draft", { hostId: "other-host" });
       if (change === "unmount") unmount();
 
-      await action!.props.onPress({});
-      await select.props.onValueChange({ value: "review" });
+      await expandButton!.props.onPress({});
+      void commandsButton!.props.onPress({});
+      modal.props.onPick("review", "x");
 
+      if (change === "context") expect(renderCurrent("", "new-workspace").modal).toBeUndefined();
+      if (change === "host") expect(renderCurrent("", "draft", { hostId: "other-host" }).modal).toBeUndefined();
       expect(setPrompt).not.toHaveBeenCalled();
       expect(focus).not.toHaveBeenCalled();
+      expect(toast.show).not.toHaveBeenCalled();
+      expect(toast.error).not.toHaveBeenCalled();
     },
   );
 
@@ -491,20 +674,27 @@ describe("composer picker", () => {
     { context: "new-workspace", status: "error" },
   ] as const)("hides the $context picker when $status and refuses queued clicks until recovery", async ({ context, status }) => {
     const prompt = "/review the diff";
-    const { render, renderCurrent, setState, setPrompt, focus } = picker();
+    const { render, renderCurrent, openFromButton, setState, setPrompt, focus, toast } = picker();
     const review = cmd("review", "Old: $ARGUMENTS");
     const lastGood = { commands: [review], problems: [] };
-    const { action, select } = render([review], prompt, context);
+    const { expandButton, commandsButton } = render([review], prompt, context);
+    const modal = openFromButton(prompt, context);
 
     setState({ status, error: "unavailable", lastGood });
-    expect(renderCurrent(prompt, context)).toBeNull();
-    await expect(action!.props.onPress({})).rejects.toThrow("Slash commands are unavailable");
-    await expect(select.props.onValueChange({ value: "review" })).rejects.toThrow("Slash commands are unavailable");
+    const unavailable = renderCurrent(prompt, context);
+    expectUnavailable(unavailable);
+    expect(unavailable.modal).toBeUndefined();
+    void commandsButton!.props.onPress({});
+    expect(renderCurrent(prompt, context).modal).toBeUndefined();
+    modal.props.onPick("review");
+    await flush();
+    expect(toast.error).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("Slash commands are unavailable"));
+    await expect(expandButton!.props.onPress({})).rejects.toThrow("Slash commands are unavailable");
     expect(setPrompt).not.toHaveBeenCalled();
     expect(focus).not.toHaveBeenCalled();
 
     setState({ status: "ready", snapshot: { commands: [{ ...review, template: "New: $ARGUMENTS" }], problems: [] } });
-    await action!.props.onPress({});
+    await expandButton!.props.onPress({});
     expect(setPrompt).toHaveBeenCalledExactlyOnceWith("New: the diff");
     expect(focus).toHaveBeenCalledExactlyOnceWith({ selection: { start: 13, end: 13 } });
   });

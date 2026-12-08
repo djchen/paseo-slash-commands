@@ -119,6 +119,7 @@ export function HoverPressable({
   title,
   accessibilityLabel,
   disabled = false,
+  focusable,
   onPress,
   style,
   children,
@@ -127,6 +128,8 @@ export function HoverPressable({
   title: string;
   accessibilityLabel?: string;
   disabled?: boolean;
+  /** Whether keyboard focus (web Tab order) or accessibility focus can reach the control. */
+  focusable?: boolean;
   onPress(): void;
   style: StyleProp<ViewStyle>;
   children(active: boolean): ReactNode;
@@ -144,6 +147,9 @@ export function HoverPressable({
       accessibilityLabel={accessibilityLabel ?? title}
       accessibilityState={{ disabled }}
       disabled={disabled}
+      focusable={focusable}
+      // react-native-web's Pressable ignores focusable={false} for the Tab order.
+      tabIndex={focusable === false ? -1 : undefined}
       onPress={onPress}
       onHoverIn={() => setHovered(!disabled)}
       onHoverOut={() => setHovered(false)}
@@ -169,6 +175,7 @@ export function IconButton({
   label,
   onPress,
   disabled = false,
+  focusable,
   danger,
 }: {
   theme: Theme;
@@ -176,11 +183,19 @@ export function IconButton({
   label: string;
   onPress(): void;
   disabled?: boolean;
+  focusable?: boolean;
   danger?: boolean;
 }) {
   const { colors } = theme;
   return (
-    <HoverPressable theme={theme} title={label} disabled={disabled} onPress={onPress} style={base.iconButton}>
+    <HoverPressable
+      theme={theme}
+      title={label}
+      disabled={disabled}
+      focusable={focusable}
+      onPress={onPress}
+      style={base.iconButton}
+    >
       {(active) => (
         <Icon
           name={name}

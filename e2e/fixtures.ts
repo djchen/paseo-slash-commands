@@ -19,7 +19,7 @@ import {
   openAgent,
   openPluginSettings,
 } from "../scripts/lib/paseo-ui.ts";
-import { assertSandbox, commandFiles, writeComposerSettings, type CommandFiles } from "../scripts/lib/sandbox-files.ts";
+import { assertSandbox, commandFiles, type CommandFiles } from "../scripts/lib/sandbox-files.ts";
 
 export { expect, REVIEW_CHANGE_MD, SEL };
 
@@ -33,8 +33,6 @@ export interface WorkerFixtures {
 }
 
 export interface TestFixtures {
-  /** Values for the plugin's `composer` host settings, applied before the page loads. */
-  hostSettings: Record<string, unknown>;
   reset: void;
   commands: CommandFiles;
   /** Plugin settings, loaded with the Commands section ready. */
@@ -61,16 +59,13 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
     { scope: "worker" },
   ],
 
-  hostSettings: [{}, { option: true }],
-
   commands: async ({ daemon }, use) => {
     await use(commandFiles(daemon.state.commandsDir));
   },
 
   reset: [
-    async ({ commands, daemon, hostSettings }, use) => {
+    async ({ commands }, use) => {
       await commands.reset();
-      await writeComposerSettings(daemon.state.pluginSettingsDir, hostSettings);
       await use();
     },
     { auto: true },

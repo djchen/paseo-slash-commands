@@ -1,6 +1,6 @@
 // Slash-command expansion for composer items: new-agent drafts, the New workspace screen, and
-// (when enabled in settings) existing agent composers. Expanding into the prompt lets the user
-// review, edit, or keep attachments before sending.
+// existing agent composers. Expanding into the prompt lets the user review, edit, or keep
+// attachments before sending.
 import type { Command } from "../shared/commands";
 import { expand } from "../shared/template";
 

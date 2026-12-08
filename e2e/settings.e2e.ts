@@ -96,8 +96,8 @@ test("T4: reserved names", async ({ settingsPage: page, commands, daemon }) => {
 
   await openNewWorkspaceComposer(page, { baseUrl: daemon.state.baseUrl, project: "demo-app" });
   await button(page, "Commands").click();
-  await expect(SEL.pickerOption(page, "/ok-cmd")).toBeVisible();
-  await expect(SEL.pickerOption(page, "/clear")).toHaveCount(0);
+  await expect(SEL.slashCommandRow(page, "ok-cmd")).toBeVisible();
+  await expect(SEL.slashCommandRow(page, "clear")).toHaveCount(0);
 });
 
 test("T6: example commands", async ({ settingsPage: page, commands }) => {

@@ -1,12 +1,25 @@
 import type { PluginClientContext, PluginSurfaceProps } from "@getpaseo/plugin/client";
 import { createCommandStore } from "./client/command-store";
 import { createComposerItem } from "./client/composer-item";
+import { PICKER_ACTION } from "./client/picker";
 import { createRegistrar } from "./client/register";
 import { SlashCommandsSettings } from "./client/settings/command-list";
 
 export default function contribute(client: PluginClientContext) {
   const store = createCommandStore(client);
   const removeAgentCommands = createRegistrar(client, store);
+  const removePickerAction = client.addAction({
+    id: PICKER_ACTION,
+    title: "Insert slash command",
+    icon: "SquareSlash",
+    context: "global",
+  });
+  const removePickerKeybinding = client.addKeybinding({ action: PICKER_ACTION, combo: "Mod+Alt+/" });
+  const removePickerCommandCenterItem = client.addCommandCenterItem({
+    id: "insert-command",
+    action: PICKER_ACTION,
+    keywords: ["slash", "command", "prompt", "template", "arguments"],
+  });
 
   function Settings(props: PluginSurfaceProps) {
     return <SlashCommandsSettings {...props} store={store} />;
@@ -28,5 +41,8 @@ export default function contribute(client: PluginClientContext) {
     store.dispose();
     void removeComposerItem();
     void removeSettings();
+    void removePickerCommandCenterItem();
+    void removePickerKeybinding();
+    void removePickerAction();
   };
 }
