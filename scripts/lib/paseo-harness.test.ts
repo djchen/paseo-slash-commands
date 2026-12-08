@@ -9,7 +9,7 @@ import {
   AbortedError,
   buildConfig,
   copyClaudeCredentials,
-  durationMs,
+  isAlive,
   isGroupAlive,
   killGroup,
   paseoEnv,
@@ -27,37 +27,12 @@ async function makeTempDir(prefix = "paseo-harness-test-"): Promise<string> {
   return dir;
 }
 
-function isAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "EPERM";
-  }
-}
-
 afterEach(async () => {
   vi.unstubAllEnvs();
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop()!;
     await fsp.rm(dir, { recursive: true, force: true }).catch(() => {});
   }
-});
-
-describe("durationMs", () => {
-  it("parses ms, s, m, h, decimals, and bare seconds", () => {
-    expect(durationMs("500ms")).toBe(500);
-    expect(durationMs("30s")).toBe(30_000);
-    expect(durationMs("2m")).toBe(120_000);
-    expect(durationMs("1.5h")).toBe(5_400_000);
-    expect(durationMs(" 45 ")).toBe(45_000);
-  });
-
-  it("rejects invalid durations", () => {
-    for (const bad of ["", "abc", "-5s", "10d", "s"]) {
-      expect(() => durationMs(bad)).toThrow(/Unrecognised duration/);
-    }
-  });
 });
 
 describe("paseoEnv", () => {
@@ -92,66 +67,56 @@ describe("paseoEnv", () => {
     expect(env.PASEO_TOKEN).toBeUndefined();
   });
 
-  it("forwards opted-in passEnv and applies extraEnv including PASEO_NODE_ENV", () => {
+  it("forwards opted-in passEnv and sets PASEO_NODE_ENV only for the mock provider", () => {
     vi.stubEnv("ANTHROPIC_API_KEY", "sk-test");
-    const env = paseoEnv(baseState, {
-      passEnv: ["ANTHROPIC_API_KEY", "MISSING_VAR"],
-      extraEnv: { PASEO_NODE_ENV: "development", CUSTOM_FLAG: "1" },
-    });
+    vi.stubEnv("PASEO_NODE_ENV", "development");
+    const env = paseoEnv(baseState, { passEnv: ["ANTHROPIC_API_KEY", "MISSING_VAR"] });
     expect(env.ANTHROPIC_API_KEY).toBe("sk-test");
     expect("MISSING_VAR" in env).toBe(false);
-    expect(env.PASEO_NODE_ENV).toBe("development");
-    expect(env.CUSTOM_FLAG).toBe("1");
+    expect(env.PASEO_NODE_ENV).toBeUndefined();
+    expect(paseoEnv(baseState, { mockProvider: true }).PASEO_NODE_ENV).toBe("development");
   });
 
-  it("rejects forbidden sandbox keys in passEnv and extraEnv", () => {
-    const forbidden = ["HOME", "PATH", "PORT", "PASEO_HOME", "PASEO_PASSWORD", "PASEO_PORT", "XDG_CONFIG_HOME", "GIT_CONFIG_GLOBAL"];
+  it("rejects forbidden sandbox keys in passEnv", () => {
+    const forbidden = [
+      "HOME",
+      "PATH",
+      "PORT",
+      "PASEO_HOME",
+      "PASEO_PASSWORD",
+      "PASEO_PORT",
+      "PASEO_NODE_ENV",
+      "XDG_CONFIG_HOME",
+      "GIT_CONFIG_GLOBAL",
+    ];
     for (const key of forbidden) {
       expect(() => paseoEnv(baseState, { passEnv: [key] })).toThrow(`passEnv may not set ${key}`);
-      expect(() => paseoEnv(baseState, { extraEnv: { [key]: "x" } })).toThrow(`extraEnv may not set ${key}`);
     }
   });
 });
 
 describe("buildConfig", () => {
-  it("enforces fixed invariants and deep-merges allowed extra settings", () => {
-    const cfg = buildConfig(
-      {
-        daemon: { logLevel: "debug" },
-        agents: { providers: { mock: { options: { mockAssistantResponse: "ok" } } } },
-      },
-      "$2b$hash",
-    );
-    expect(cfg).toEqual({
-      version: 1,
-      daemon: {
-        logLevel: "debug",
-        listen: "127.0.0.1:0",
-        relay: { enabled: false },
-        auth: { password: "$2b$hash" },
-      },
-      pluginsEnabled: true,
-      features: { webUi: { enabled: true } },
-      agents: {
-        providers: { mock: { options: { mockAssistantResponse: "ok" } } },
-        skills: { selection: { mode: "custom", skills: [] } },
-      },
-    });
+  const fixed = {
+    version: 1,
+    daemon: {
+      listen: "127.0.0.1:0",
+      relay: { enabled: false },
+      auth: { password: "$2b$hash" },
+    },
+    pluginsEnabled: true,
+    features: { webUi: { enabled: true } },
+  };
+  const skills = { selection: { mode: "custom", skills: [] } };
+
+  it("writes only the fixed invariants by default", () => {
+    expect(buildConfig("$2b$hash")).toEqual({ ...fixed, agents: { skills } });
   });
 
-  it("rejects overrides of any fixed invariant path", () => {
-    const badConfigs: Array<[Record<string, unknown>, string]> = [
-      [{ version: 2 }, "version"],
-      [{ daemon: { listen: "127.0.0.1:6767" } }, "daemon.listen"],
-      [{ daemon: { relay: { enabled: true } } }, "daemon.relay"],
-      [{ daemon: { auth: null } }, "daemon.auth"],
-      [{ pluginsEnabled: false }, "pluginsEnabled"],
-      [{ features: { webUi: { enabled: false } } }, "features.webUi"],
-      [{ agents: { skills: {} } }, "agents.skills"],
-    ];
-    for (const [extra, expectedPath] of badConfigs) {
-      expect(() => buildConfig(extra, "$2b$hash")).toThrow(`config may not set ${expectedPath}`);
-    }
+  it("adds the mock provider alongside the fixed invariants", () => {
+    expect(buildConfig("$2b$hash", { mockProvider: true })).toEqual({
+      ...fixed,
+      agents: { providers: { mock: { options: { mockAssistantResponse: "ok" } } }, skills },
+    });
   });
 });
 
@@ -323,10 +288,9 @@ describe("installPageGuards", () => {
     waitFor?: (opts?: { state?: string; timeout?: number }) => Promise<void>;
   }
 
-  function createFakePage(opts: { trustDetailsVisible?: boolean; failAddLocatorHandlerAt?: number } = {}) {
+  function createFakePage(opts: { trustDetailsVisible?: boolean } = {}) {
     const handlers = new Map<string, Array<(locator: Locator) => Promise<void>>>();
     const listeners = new Map<string, Array<(arg: unknown) => void>>();
-    let addCalls = 0;
 
     const page = {
       getByRole(role: string, options?: { name?: string | RegExp }): FakeLocator {
@@ -345,10 +309,6 @@ describe("installPageGuards", () => {
         };
       },
       async addLocatorHandler(locator: FakeLocator, handler: (button: Locator) => Promise<void>) {
-        addCalls += 1;
-        if (opts.failAddLocatorHandlerAt === addCalls) {
-          throw new Error(`addLocatorHandler failed at call ${addCalls}`);
-        }
         const list = handlers.get(locator.key) ?? [];
         list.push(handler);
         handlers.set(locator.key, list);
@@ -363,8 +323,6 @@ describe("installPageGuards", () => {
 
     return {
       page,
-      handlers,
-      listeners,
       emit(event: string, arg: unknown) {
         for (const fn of listeners.get(event) ?? []) fn(arg);
       },
@@ -415,32 +373,6 @@ describe("installPageGuards", () => {
 
     expect(errors.fatal).toEqual(["pageerror: boom"]);
     expect(errors.console).toEqual(["Unhandled plugin render error"]);
-  });
-
-  it("is idempotent for the same PageErrors, throws for a different one, and rolls back on failure", async () => {
-    const fake = createFakePage();
-    const errors = createPageErrors();
-
-    await installPageGuards(fake.page, errors);
-    await installPageGuards(fake.page, errors);
-    expect(fake.handlers.get("testid:plugin-execution-approval-allow")?.length).toBe(1);
-    expect(fake.listeners.get("pageerror")?.length).toBe(1);
-    expect(fake.listeners.get("console")?.length).toBe(1);
-
-    await expect(installPageGuards(fake.page, createPageErrors())).rejects.toThrow(
-      "installPageGuards already installed on this page with a different PageErrors",
-    );
-
-    const failing = createFakePage({ failAddLocatorHandlerAt: 2 });
-    const retryErrors = createPageErrors();
-    await expect(installPageGuards(failing.page, retryErrors)).rejects.toThrow("addLocatorHandler failed at call 2");
-    expect(failing.listeners.get("pageerror")).toBeUndefined();
-    expect(failing.listeners.get("console")).toBeUndefined();
-
-    // Retry succeeds cleanly once registration stops failing.
-    await installPageGuards(failing.page, retryErrors);
-    expect(failing.listeners.get("pageerror")?.length).toBe(1);
-    expect(failing.listeners.get("console")?.length).toBe(1);
   });
 });
 
@@ -624,7 +556,7 @@ function fakeDaemonStop() {
     return `paseo-harness-${name}-${process.pid}-${Date.now()}-`;
   }
 
-  it("does not leak a temp dir when passEnv or extraEnv is invalid", async () => {
+  it("does not leak a temp dir when passEnv is invalid", async () => {
     const prefix = uniquePrefix("leak");
     const paseo: PaseoInstall = { bin: "/nonexistent", version: "0.0.0", hashDaemonPassword: (pw) => pw };
 
@@ -633,9 +565,9 @@ function fakeDaemonStop() {
         paseo,
         tmpPrefix: prefix,
         signal: new AbortController().signal,
-        extraEnv: { PASEO_HOME: "/tmp/nope" },
+        passEnv: ["PASEO_HOME"],
       }),
-    ).rejects.toThrow("extraEnv may not set PASEO_HOME");
+    ).rejects.toThrow("passEnv may not set PASEO_HOME");
 
     await expect(
       startThrowawayDaemon({
@@ -701,6 +633,8 @@ if (args[0] === "daemon" && args[1] === "run") {
       await expect(startPromise).rejects.toBeInstanceOf(AbortedError);
       const wrapperPid = Number(await fsp.readFile(wrapperPidFile, "utf8"));
       const childPid = Number(await fsp.readFile(childPidFile, "utf8"));
+      expect(wrapperPid).toBeGreaterThan(0);
+      expect(childPid).toBeGreaterThan(0);
       expect(isAlive(wrapperPid)).toBe(false);
       expect(isAlive(childPid)).toBe(false);
       expect(await tmpEntries(prefix)).toEqual([]);
@@ -930,6 +864,7 @@ else if (args[0] === "daemon" && args[1] === "stop") {
     const spawned = await waitFor(async () => fs.existsSync(workerPidFile), { timeoutMs: 5_000, intervalMs: 25 });
     expect(spawned).toBe(true);
     const workerPid = Number(await fsp.readFile(workerPidFile, "utf8"));
+    expect(workerPid).toBeGreaterThan(0);
     controller.abort();
 
     await expect(startPromise).rejects.toBeInstanceOf(AbortedError);

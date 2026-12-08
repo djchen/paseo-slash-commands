@@ -1,4 +1,4 @@
-// File helpers for E2E tests: the throwaway daemon's commands folder and host settings. Kept free of
+// File helpers for E2E tests: the throwaway daemon's commands folder. Kept free of
 // Playwright so Vitest can check them (sandbox-files.test.ts); never name files under e2e/ *.test.* or *.spec.*.
 
 import fs from "node:fs";
@@ -17,17 +17,15 @@ function resolveExisting(p: string): string {
 }
 
 /**
- * Throws unless `tmp` is an E2E run folder (`paseo-e2e-*`) and both folders resolve, after symlinks,
- * strictly inside it. Tests empty these folders, so a wrong PASEO_E2E_STATE must not reach them.
+ * Throws unless `tmp` is an E2E run folder (`paseo-e2e-*`) and `commandsDir` resolves, after symlinks,
+ * strictly inside it. Tests empty that folder, so a wrong PASEO_E2E_STATE must not reach them.
  */
-export function assertSandbox(state: { tmp: string; commandsDir: string; pluginSettingsDir: string }): void {
+export function assertSandbox(state: { tmp: string; commandsDir: string }): void {
   const root = fs.realpathSync(state.tmp);
   if (!path.basename(root).startsWith("paseo-e2e-")) throw new Error(`Not an E2E run folder: ${root}`);
-  for (const dir of [state.commandsDir, state.pluginSettingsDir]) {
-    const rel = path.relative(root, resolveExisting(dir));
-    if (!rel || rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
-      throw new Error(`${dir} is not strictly inside ${root}`);
-    }
+  const rel = path.relative(root, resolveExisting(state.commandsDir));
+  if (!rel || rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
+    throw new Error(`${state.commandsDir} is not strictly inside ${root}`);
   }
 }
 

@@ -7,18 +7,17 @@
 //   E2E_KEEP=1 npm run test:e2e   # leave the daemon running afterwards
 
 import { spawn, type ChildProcess } from "node:child_process";
-import { randomBytes } from "node:crypto";
-import fs from "node:fs";
+import { once } from "node:events";
 import fsp from "node:fs/promises";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
+import { acquireLock } from "./lib/e2e-lock.ts";
 import {
   AbortedError,
   PLUGIN_ID,
   errorMessage,
-  isAlive,
   resolvePaseo,
   startThrowawayDaemon,
   waitFor,
@@ -33,62 +32,14 @@ const PLAYWRIGHT_CLI = createRequire(import.meta.url).resolve("@playwright/test/
 const PASSTHROUGH = new Set(["--help", "-h", "--version", "-V", "--list"]);
 const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 
-// ---------------------------------------------------------------------------
-// Per-checkout lock: Playwright clears test-results/ on start, so overlapping runs in one checkout
-// would destroy each other's artifacts.
-
-export async function acquireLock(lockDir = LOCK_DIR): Promise<() => Promise<void>> {
-  await fsp.mkdir(lockDir, { recursive: true });
-  const lock = path.join(lockDir, "lock");
-  const token = randomBytes(8).toString("hex");
-  const contents = `${process.pid}:${token}`;
-  for (let attempt = 0; attempt < 5; attempt++) {
-    // Publish a complete file with link() (atomic, fails if the lock exists) so no run sees an empty lock.
-    const staged = path.join(lockDir, `.lock-${process.pid}-${token}.tmp`);
-    await fsp.writeFile(staged, contents);
-    try {
-      await fsp.link(staged, lock);
-      return async () => {
-        const current = await fsp.readFile(lock, "utf8").catch(() => null);
-        if (current === contents) await fsp.unlink(lock).catch(() => {});
-      };
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-    } finally {
-      await fsp.unlink(staged).catch(() => {});
-    }
-    const holder = await fsp.readFile(lock, "utf8").catch(() => null);
-    if (holder === null) continue;
-    const pid = Number(holder.split(":")[0]);
-    if (isAlive(pid)) {
-      throw new Error(`Another E2E run (pid ${pid}) is using this checkout. Wait for it, or remove ${lock} if it is stale.`);
-    }
-    // shortcut: stale-lock removal isn't serialized against a second run seeing the same dead lock; fine for one developer per checkout.
-    await fsp.unlink(lock).catch(() => {});
-  }
-  throw new Error(`Could not acquire ${lock}`);
-}
-
-// ---------------------------------------------------------------------------
-
 function spawnPlaywright(args: string[], env: NodeJS.ProcessEnv): ChildProcess {
   // process.execPath, not the bin shebang, so Playwright runs on this Node.
   return spawn(process.execPath, [PLAYWRIGHT_CLI, "test", ...args], { cwd: REPO_ROOT, stdio: "inherit", env });
 }
 
 function waitForExit(child: ChildProcess): Promise<[number | null, NodeJS.Signals | null]> {
-  return new Promise((resolve, reject) => {
-    const onExit = (code: number | null, signal: NodeJS.Signals | null) => {
-      child.off("error", onError);
-      resolve([code, signal]);
-    };
-    const onError = (error: Error) => {
-      child.off("exit", onExit);
-      reject(error);
-    };
-    child.once("exit", onExit);
-    child.once("error", onError);
-  });
+  // Rejects if the child emits "error" (e.g. it could not be spawned).
+  return once(child, "exit") as Promise<[number | null, NodeJS.Signals | null]>;
 }
 
 function exitCodeOf(code: number | null, signal: NodeJS.Signals | null): number {
@@ -105,7 +56,7 @@ async function main(): Promise<number> {
     return exitCodeOf(code, signal);
   }
 
-  const releaseLock = await acquireLock();
+  const releaseLock = await acquireLock(LOCK_DIR);
   const controller = new AbortController();
   let daemon: Daemon | null = null;
   let child: ChildProcess | null = null;
@@ -161,15 +112,14 @@ async function main(): Promise<number> {
       tmpPrefix: "paseo-e2e-",
       signal: controller.signal,
       logDir: LOG_DIR,
-      extraEnv: { PASEO_NODE_ENV: "development" },
-      config: { agents: { providers: { mock: { options: { mockAssistantResponse: "ok" } } } } },
+      mockProvider: true,
       log: (msg) => console.log(msg),
     });
 
     console.log("Installing the packed plugin");
     await daemon.installPlugin(await daemon.packPlugin(REPO_ROOT), { id: PLUGIN_ID });
     const repoPath = await daemon.createDemoRepo();
-    const { workspaceId } = await daemon.createWorkspace(repoPath, { title: "main" });
+    const workspaceId = await daemon.createWorkspace(repoPath);
 
     const mock = await waitFor(
       async () => {
@@ -181,7 +131,7 @@ async function main(): Promise<number> {
     if (signalled) throw new AbortedError();
     if (!mock) throw new Error("mock provider unavailable; check PASEO_NODE_ENV=development reached the daemon");
 
-    const state: DaemonState = { ...daemon.state, workspaceId, repoPath };
+    const state: DaemonState = { ...daemon.state, workspaceId };
     console.log(`Daemon ready at ${state.baseUrl}; running Playwright`);
     if (args.includes("--ui")) {
       console.log("Note: UI mode uses the plugin packed at startup; restart npm run test:e2e:ui after editing plugin code.");
@@ -207,23 +157,9 @@ async function main(): Promise<number> {
   return exitCode;
 }
 
-function isMainModule(): boolean {
-  if (!process.argv[1]) return false;
-  try {
-    return (
-      pathToFileURL(fs.realpathSync(process.argv[1])).href ===
-      pathToFileURL(fs.realpathSync(fileURLToPath(import.meta.url))).href
-    );
-  } catch {
-    return false;
-  }
-}
-
-if (isMainModule()) {
-  try {
-    process.exitCode = await main();
-  } catch (error) {
-    console.error(errorMessage(error));
-    process.exitCode = 1;
-  }
+try {
+  process.exitCode = await main();
+} catch (error) {
+  console.error(errorMessage(error));
+  process.exitCode = 1;
 }

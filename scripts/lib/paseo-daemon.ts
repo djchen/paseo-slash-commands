@@ -21,7 +21,7 @@ description: Review a change for bugs
 Review $ARGUMENTS for bugs and suggest the smallest fix for each finding.
 `;
 
-export const DEMO_FILES: Readonly<Record<string, string>> = {
+const DEMO_FILES: Readonly<Record<string, string>> = {
   "README.md": "# demo-app\n\nA tiny demo project.\n",
   "math.js":
     "export function add(a, b) {\n  return a + b;\n}\n\nexport function average(values) {\n  return values.reduce(add, 0) / values.length;\n}\n",
@@ -44,11 +44,9 @@ export interface ThrowawayDaemonOptions {
   signal: AbortSignal;
   /** Where a failed or aborted startup copies the daemon logs before removing tmp. */
   logDir?: string;
-  /** Deep-merged into config.json. May not set the fixed invariants (listen, relay, auth, plugins, web UI, skills). */
-  config?: Record<string, unknown>;
-  /** Extra variables for `paseo` children. May not set HOME, PATH, PORT, XDG_*, GIT_CONFIG_*, or PASEO_* except PASEO_NODE_ENV. */
-  extraEnv?: Record<string, string>;
-  /** Parent variables to forward to `paseo` children (credential opt-ins); same restrictions as `extraEnv`. */
+  /** Enable the dev-only `mock` agent provider (PASEO_NODE_ENV=development, replies "ok"). */
+  mockProvider?: boolean;
+  /** Parent variables to forward to `paseo` children (credential opt-ins). May not set HOME, PATH, PORT, XDG_*, GIT_CONFIG_*, or PASEO_*. */
   passEnv?: readonly string[];
   /** fileName → contents, written to the commands folder before start. */
   commands?: Record<string, string>;
@@ -63,16 +61,13 @@ export interface DaemonState {
   home: string;
   paseoHome: string;
   commandsDir: string;
-  pluginSettingsDir: string;
   baseUrl: string;
   port: number;
   serverId: string;
   hostname: string;
   password: string;
   paseoBin: string;
-  paseoVersion: string;
   workspaceId?: string;
-  repoPath?: string;
 }
 
 export interface RunResult {
@@ -105,8 +100,8 @@ export interface RunAgentOptions {
   thinking?: string;
   title: string;
   prompt: string;
-  /** `paseo run --wait-timeout` (e.g. "30s", "2m"). Default "2m". */
-  waitTimeout?: string;
+  /** `paseo run --wait-timeout`, in seconds. Default 120. */
+  waitTimeoutSec?: number;
   /** false: `--no-wait`, and the turn must be `running`. Default true: the turn must be `completed`. */
   wait?: boolean;
 }
@@ -114,9 +109,8 @@ export interface RunAgentOptions {
 /** CLI access to a running daemon. No lifecycle control; can't override env or --home. */
 export interface DaemonClient {
   readonly state: DaemonState;
-  paseo(args: string[], opts?: { timeoutMs?: number; cwd?: string }): Promise<RunResult>;
-  paseoJson<T = unknown>(args: string[], opts?: { timeoutMs?: number; cwd?: string }): Promise<T>;
-  pluginLogs(id: string): Promise<string>;
+  paseo(args: string[], opts?: { timeoutMs?: number }): Promise<RunResult>;
+  paseoJson<T = unknown>(args: string[], opts?: { timeoutMs?: number }): Promise<T>;
   runAgent(opts: RunAgentOptions): Promise<Turn>;
   /** `paseo logs <id> --json` items, oldest first. */
   agentTimeline(agentId: string): Promise<TimelineItem[]>;
@@ -127,9 +121,10 @@ export interface Daemon extends DaemonClient {
   packPlugin(repoDir: string): Promise<string>;
   /** Installs a plugin directory and waits for it to be `running`; throws with its logs otherwise. */
   installPlugin(dir: string, opts: { id: string }): Promise<PluginEntry>;
-  /** Creates a committed git repo under tmp (default `demo-app` with DEMO_FILES) and returns its real path. */
-  createDemoRepo(opts?: { name?: string; files?: Record<string, string> }): Promise<string>;
-  createWorkspace(repoPath: string, opts?: { title?: string }): Promise<{ projectId: string; workspaceId: string }>;
+  /** Creates a committed git repo `<tmp>/demo-app` with DEMO_FILES and returns its real path. */
+  createDemoRepo(): Promise<string>;
+  /** Creates a local workspace titled `main` for repoPath and returns its id. */
+  createWorkspace(repoPath: string): Promise<string>;
   /** Copies `<paseoHome>/daemon.log`, `daemon-run.log` (CLI wrapper output), and plugin logs into destDir. Never throws. */
   collectLogs(destDir: string): Promise<void>;
   /** Cancels in-flight child processes; later CLI calls reject. Resolves false if a child didn't exit. */
@@ -295,15 +290,6 @@ function parseWorkerPid(value: unknown): number | undefined {
   return Number.isInteger(value) && (value as number) > 0 ? (value as number) : undefined;
 }
 
-/** "30s" | "2m" | "1h" | "500ms" | bare seconds → milliseconds. */
-export function durationMs(value: string): number {
-  const match = /^(\d+(?:\.\d+)?)(ms|s|m|h)?$/.exec(value.trim());
-  if (!match) throw new Error(`Unrecognised duration "${value}"`);
-  const n = Number(match[1]);
-  const unit = { ms: 1, s: 1_000, m: 60_000, h: 3_600_000 }[(match[2] ?? "s") as "ms" | "s" | "m" | "h"];
-  return n * unit;
-}
-
 // ---------------------------------------------------------------------------
 // Child processes
 
@@ -406,7 +392,6 @@ function baseEnv(home: string): Record<string, string> {
 }
 
 function assertAllowedEnvKey(key: string, what: string): void {
-  if (key === "PASEO_NODE_ENV") return;
   if (
     key === "HOME" ||
     key === "PATH" ||
@@ -421,7 +406,7 @@ function assertAllowedEnvKey(key: string, what: string): void {
 
 export function paseoEnv(
   state: Pick<DaemonState, "home" | "paseoHome" | "password">,
-  opts: { passEnv?: readonly string[]; extraEnv?: Record<string, string> } = {},
+  opts: { passEnv?: readonly string[]; mockProvider?: boolean } = {},
 ): Record<string, string> {
   const env = baseEnv(state.home);
   for (const key of opts.passEnv ?? []) {
@@ -429,10 +414,7 @@ export function paseoEnv(
     const value = process.env[key];
     if (value !== undefined) env[key] = value;
   }
-  for (const [key, value] of Object.entries(opts.extraEnv ?? {})) {
-    assertAllowedEnvKey(key, "extraEnv");
-    env[key] = value;
-  }
+  if (opts.mockProvider) env.PASEO_NODE_ENV = "development";
   env.PASEO_HOME = state.paseoHome;
   // The CLI's client credential. The daemon reads the password hash from config.json; `paseo daemon run`
   // is spawned without this variable (see daemonRunEnv) so agents and plugins never see it.
@@ -447,33 +429,8 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function deepMerge(target: Record<string, unknown>, source: Record<string, unknown>): Record<string, unknown> {
-  const out: Record<string, unknown> = { ...target };
-  for (const [key, value] of Object.entries(source)) {
-    const existing = out[key];
-    out[key] = isPlainObject(existing) && isPlainObject(value) ? deepMerge(existing, value) : value;
-  }
-  return out;
-}
-
-/** Config paths the harness owns; callers may not set them. */
-const FIXED_CONFIG_PATHS = [
-  ["version"],
-  ["daemon", "listen"],
-  ["daemon", "relay"],
-  ["daemon", "auth"],
-  ["pluginsEnabled"],
-  ["features", "webUi"],
-  ["agents", "skills"],
-];
-
-export function buildConfig(extra: Record<string, unknown> | undefined, passwordHash: string): Record<string, unknown> {
-  for (const keys of FIXED_CONFIG_PATHS) {
-    let node: unknown = extra;
-    for (const key of keys) node = isPlainObject(node) ? node[key] : undefined;
-    if (node !== undefined) throw new Error(`config may not set ${keys.join(".")}`);
-  }
-  return deepMerge(extra ?? {}, {
+export function buildConfig(passwordHash: string, opts: { mockProvider?: boolean } = {}): Record<string, unknown> {
+  return {
     version: 1,
     daemon: {
       listen: "127.0.0.1:0",
@@ -482,8 +439,11 @@ export function buildConfig(extra: Record<string, unknown> | undefined, password
     },
     pluginsEnabled: true,
     features: { webUi: { enabled: true } },
-    agents: { skills: { selection: { mode: "custom", skills: [] } } },
-  });
+    agents: {
+      ...(opts.mockProvider ? { providers: { mock: { options: { mockAssistantResponse: "ok" } } } } : {}),
+      skills: { selection: { mode: "custom", skills: [] } },
+    },
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -521,17 +481,13 @@ function createClient(
   runner: Runner,
   env: Record<string, string>,
 ): DaemonClient {
-  function paseo(args: string[], opts: { timeoutMs?: number; cwd?: string } = {}): Promise<RunResult> {
+  function paseo(args: string[], opts: { timeoutMs?: number } = {}): Promise<RunResult> {
     return runner.run(state.paseoBin, [...args, "--home", state.paseoHome], { env, ...opts });
   }
 
-  async function paseoJson<T = unknown>(args: string[], opts?: { timeoutMs?: number; cwd?: string }): Promise<T> {
+  async function paseoJson<T = unknown>(args: string[], opts?: { timeoutMs?: number }): Promise<T> {
     const { stdout } = await paseo([...args, "--json"], opts);
     return parseJson<T>(stdout, `paseo ${args.join(" ")}`);
-  }
-
-  async function pluginLogs(id: string): Promise<string> {
-    return (await paseo(["plugin", "logs", id], { timeoutMs: 30_000 })).stdout;
   }
 
   async function agentTimeline(agentId: string): Promise<TimelineItem[]> {
@@ -543,14 +499,14 @@ function createClient(
 
   async function runAgent(opts: RunAgentOptions): Promise<Turn> {
     const wait = opts.wait ?? true;
-    const waitTimeout = opts.waitTimeout ?? "2m";
+    const waitTimeoutSec = opts.waitTimeoutSec ?? 120;
     const args = ["run", "--workspace", opts.workspaceId, "--provider", opts.provider, "--title", opts.title];
     if (opts.mode) args.push("--mode", opts.mode);
     if (opts.thinking) args.push("--thinking", opts.thinking);
-    args.push(...(wait ? ["--wait-timeout", waitTimeout] : ["--no-wait"]));
+    args.push(...(wait ? ["--wait-timeout", `${waitTimeoutSec}s`] : ["--no-wait"]));
     args.push(opts.prompt);
     const turn = await paseoJson<Partial<Turn> | null>(args, {
-      timeoutMs: (wait ? durationMs(waitTimeout) : 0) + 60_000,
+      timeoutMs: (wait ? waitTimeoutSec * 1000 : 0) + 60_000,
     });
     // `paseo run` exits 0 on a failed, timed-out, or permission-blocked turn and reports it only in `status`.
     const expected = wait ? "completed" : "running";
@@ -560,7 +516,7 @@ function createClient(
     return { agentId: turn.agentId, status: turn.status };
   }
 
-  return { state, paseo, paseoJson, pluginLogs, runAgent, agentTimeline };
+  return { state, paseo, paseoJson, runAgent, agentTimeline };
 }
 
 /** CLI access to a daemon started elsewhere (e.g. by the E2E launcher, from a Playwright worker). */
@@ -576,7 +532,6 @@ export async function startThrowawayDaemon(options: ThrowawayDaemonOptions): Pro
   const { signal } = options;
   if (signal.aborted) throw new AbortedError();
   for (const key of options.passEnv ?? []) assertAllowedEnvKey(key, "passEnv");
-  for (const key of Object.keys(options.extraEnv ?? {})) assertAllowedEnvKey(key, "extraEnv");
 
   const tmp = fs.realpathSync(await fsp.mkdtemp(path.join(os.tmpdir(), options.tmpPrefix)));
   const home = path.join(tmp, "home");
@@ -589,18 +544,16 @@ export async function startThrowawayDaemon(options: ThrowawayDaemonOptions): Pro
     home,
     paseoHome,
     commandsDir,
-    pluginSettingsDir: path.join(paseoHome, "plugin-settings", PLUGIN_ID),
     baseUrl: "",
     port: 0,
     serverId: "",
     hostname: "",
     password,
     paseoBin: options.paseo.bin,
-    paseoVersion: options.paseo.version,
   };
   const runner = createRunner();
   const childEnv = baseEnv(home);
-  const env = paseoEnv(state, { passEnv: options.passEnv, extraEnv: options.extraEnv });
+  const env = paseoEnv(state, { passEnv: options.passEnv, mockProvider: options.mockProvider });
   const client = createClient(state, runner, env);
   // The daemon authenticates from config.json; keep the plaintext password away from it and everything it spawns.
   const { PASEO_PASSWORD: _password, ...daemonRunEnv } = env;
@@ -824,19 +777,18 @@ export async function startThrowawayDaemon(options: ThrowawayDaemonOptions): Pro
         { timeoutMs: 60_000, intervalMs: 500 },
       );
       if (entry?.status !== "running") {
-        const logs = await client.pluginLogs(id).catch((error: unknown) => errorMessage(error));
+        const logs = await client
+          .paseo(["plugin", "logs", id], { timeoutMs: 30_000 })
+          .then((r) => r.stdout, (error: unknown) => errorMessage(error));
         throw new Error(`Plugin ${id} is ${entry?.status ?? "not running"}. Logs:\n${logs}`);
       }
       return entry;
     },
 
-    async createDemoRepo({ name = "demo-app", files = DEMO_FILES } = {}) {
-      const repo = path.join(tmp, name);
+    async createDemoRepo() {
+      const repo = path.join(tmp, "demo-app");
       await fsp.mkdir(repo);
-      for (const [file, content] of Object.entries(files)) {
-        await fsp.mkdir(path.dirname(path.join(repo, file)), { recursive: true });
-        await fsp.writeFile(path.join(repo, file), content);
-      }
+      for (const [file, content] of Object.entries(DEMO_FILES)) await fsp.writeFile(path.join(repo, file), content);
       // No password or credentials for git; fixed identity and dates keep the repo reproducible.
       const gitEnv = {
         ...childEnv,
@@ -855,14 +807,14 @@ export async function startThrowawayDaemon(options: ThrowawayDaemonOptions): Pro
       return fs.realpathSync(repo);
     },
 
-    async createWorkspace(repoPath, { title = "main" } = {}) {
+    async createWorkspace(repoPath) {
       const { projectId } = await client.paseoJson<{ projectId?: string }>(["project", "create", repoPath]);
       if (!projectId) throw new Error("paseo project create returned no projectId");
       const { workspaceId } = await client.paseoJson<{ workspaceId?: string }>([
-        "workspace", "create", "--isolation", "local", "--path", repoPath, "--project", projectId, "--title", title,
+        "workspace", "create", "--isolation", "local", "--path", repoPath, "--project", projectId, "--title", "main",
       ]);
       if (!workspaceId) throw new Error("paseo workspace create returned no workspaceId");
-      return { projectId, workspaceId };
+      return workspaceId;
     },
 
     async collectLogs(destDir) {
@@ -900,7 +852,7 @@ export async function startThrowawayDaemon(options: ThrowawayDaemonOptions): Pro
     await fsp.mkdir(paseoHome, { recursive: true });
     await fsp.writeFile(
       path.join(paseoHome, "config.json"),
-      JSON.stringify(buildConfig(options.config, options.paseo.hashDaemonPassword(password)), null, 2) + "\n",
+      JSON.stringify(buildConfig(options.paseo.hashDaemonPassword(password), { mockProvider: options.mockProvider }), null, 2) + "\n",
     );
     for (const [fileName, contents] of Object.entries(options.commands ?? {})) {
       if (path.basename(fileName) !== fileName) throw new Error(`commands key must be a bare file name: ${fileName}`);

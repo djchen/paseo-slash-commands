@@ -20,12 +20,6 @@ export const SEL = {
   pluginHeader: (page: Page) => page.getByText("Slash Commands", { exact: true }),
   settingsSearch: (page: Page) => page.getByPlaceholder("Search", { exact: true }),
   editorBody: (page: Page) => page.getByText("Template", { exact: true }),
-  // The sidebar also has a "New workspace" link; the composer heading is the one outside the sidebar.
-  newWorkspaceTitle: (page: Page) =>
-    page
-      .getByText("New workspace", { exact: true })
-      .filter({ visible: true })
-      .and(page.locator(":not([data-testid^='sidebar'] *)")),
   sidebarProject: (page: Page, name: string) =>
     page.getByTestId(/^sidebar-project-row-/).filter({ hasText: name }),
   sidebarNewWorkspace: (row: Locator) => row.getByTestId(/^sidebar-project-new-worktree-/),
@@ -113,41 +107,26 @@ export async function installContextGuards(context: BrowserContext, { port }: { 
   await context.route(blocked, (route) => route.abort());
 }
 
-const guardedPages = new WeakMap<Page, PageErrors>();
-
 /**
- * Dismisses "Skip setup", approves only this plugin's trust prompt, and records errors. Await it on
- * each page right after creating it and before navigating. Idempotent.
+ * Dismisses "Skip setup", approves only this plugin's trust prompt, and records errors. Await it once
+ * on each page right after creating it and before navigating.
  */
 export async function installPageGuards(page: Page, errors: PageErrors): Promise<void> {
-  const existing = guardedPages.get(page);
-  if (existing) {
-    if (existing !== errors) {
-      throw new Error("installPageGuards already installed on this page with a different PageErrors");
-    }
-    return;
-  }
-  guardedPages.set(page, errors);
-  try {
-    await page.addLocatorHandler(SEL.skipSetupButton(page), async (button) => {
-      await button.click();
-    });
-    await page.addLocatorHandler(SEL.pluginTrustAllow(page), async (button) => {
-      // Only approve our own plugin. The dialog's details can render after the button, so wait for them.
-      // Errors thrown from a locator handler crash the run, so record them instead.
-      const ours = await SEL.pluginTrustDetails(page, "Slash Commands", PLUGIN_ID)
-        .waitFor({ state: "visible", timeout: 10_000 })
-        .then(
-          () => true,
-          () => false,
-        );
-      if (ours) await button.click();
-      else errors.fatal.push("unexpected plugin trust prompt (not Slash Commands); not approving it");
-    });
-  } catch (error) {
-    guardedPages.delete(page);
-    throw error;
-  }
+  await page.addLocatorHandler(SEL.skipSetupButton(page), async (button) => {
+    await button.click();
+  });
+  await page.addLocatorHandler(SEL.pluginTrustAllow(page), async (button) => {
+    // Only approve our own plugin. The dialog's details can render after the button, so wait for them.
+    // Errors thrown from a locator handler crash the run, so record them instead.
+    const ours = await SEL.pluginTrustDetails(page, "Slash Commands", PLUGIN_ID)
+      .waitFor({ state: "visible", timeout: 10_000 })
+      .then(
+        () => true,
+        () => false,
+      );
+    if (ours) await button.click();
+    else errors.fatal.push("unexpected plugin trust prompt (not Slash Commands); not approving it");
+  });
   page.on("pageerror", (error) => errors.fatal.push(`pageerror: ${error.message}`));
   page.on("console", (message) => {
     if (message.type() !== "error") return;
@@ -172,13 +151,9 @@ export async function connectAuthenticatedHost(
   await SEL.directPasswordInput(page).waitFor({ state: "hidden", timeout: 20_000 });
 }
 
-export function pluginSettingsPath(serverId: string, pluginId: string): string {
-  return `/settings/hosts/${encodeURIComponent(serverId)}/plugins/${pluginId}`;
-}
-
 /** Opens this plugin's settings page on the throwaway daemon and waits for its header. */
 export async function openPluginSettings(page: Page, { baseUrl, serverId }: { baseUrl: string; serverId: string }): Promise<void> {
-  await page.goto(`${baseUrl}${pluginSettingsPath(serverId, PLUGIN_ID)}`);
+  await page.goto(`${baseUrl}/settings/hosts/${encodeURIComponent(serverId)}/plugins/${PLUGIN_ID}`);
   if (!page.url().includes(encodeURIComponent(serverId))) {
     throw new Error(`landed on ${page.url()}, not the throwaway daemon ${serverId}`);
   }

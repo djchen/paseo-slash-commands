@@ -11,16 +11,13 @@ if (!LIST && !process.env.PASEO_E2E_STATE) {
 export default defineConfig({
   testDir: "e2e",
   testMatch: "**/*.e2e.ts",
-  // Tests share one daemon, commands folder, and settings file.
+  // Tests share one daemon and commands folder.
   workers: 1,
-  fullyParallel: false,
-  projects: [{ name: "chromium", workers: 1 }],
   forbidOnly: CI,
   retries: CI ? 1 : 0,
   timeout: 60_000,
   globalTimeout: CI ? 15 * 60_000 : 0,
   expect: { timeout: 15_000 },
-  outputDir: "test-results",
   reporter: !LIST && CI ? [["github"], ["html", { open: "never" }], ["list"]] : [["list"]],
   use: {
     ...devices["Desktop Chrome"],
@@ -31,6 +28,5 @@ export default defineConfig({
     serviceWorkers: "block",
     trace: "retain-on-failure",
     screenshot: "only-on-failure",
-    video: "off",
   },
 });
