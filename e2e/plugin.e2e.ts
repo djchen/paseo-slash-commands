@@ -9,5 +9,4 @@ test("T1: plugin is running and settings render", async ({ daemon, settingsPage:
   await expect(page.getByRole("button", { name: "New command", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Add example commands", exact: true })).toBeVisible();
   await expect(page.getByText("No commands yet.", { exact: true })).toBeVisible();
-  await expect(page.getByRole("switch", { name: "Show command picker in existing agents" })).not.toBeChecked();
 });

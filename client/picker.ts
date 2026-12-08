@@ -2,13 +2,32 @@ import { displayDescription, type Command } from "../shared/commands";
 
 export const PICKER_ACTION = "picker.open";
 
-/** Matches names as displayed (`/name`, so a leading slash is allowed) and displayed descriptions. */
+/**
+ * Matches names as displayed (`/name`, so a leading slash is allowed) and displayed descriptions.
+ * Exact names come first, then name prefixes, other name matches, and description-only matches,
+ * keeping catalog order within each group, so typing a name highlights that command.
+ */
 export function filterCommands(commands: readonly Command[], query: string): readonly Command[] {
   const search = query.trim().toLowerCase();
   if (!search) return commands;
-  return commands.filter(({ name, description }) =>
-    `/${name.toLowerCase()}`.includes(search) || displayDescription(name, description).toLowerCase().includes(search),
-  );
+  const ranked: { command: Command; rank: number }[] = [];
+  for (const command of commands) {
+    const rank = matchRank(command, search);
+    if (rank >= 0) ranked.push({ command, rank });
+  }
+  // Array.prototype.sort is stable, which keeps catalog order within a rank.
+  return ranked.sort((a, b) => a.rank - b.rank).map(({ command }) => command);
+}
+
+/** 0 for an exact name, 1 for a name prefix, 2 for another name match, 3 for a description match, -1 for none. */
+function matchRank({ name, description }: Command, search: string): number {
+  const lower = name.toLowerCase();
+  const shown = `/${lower}`;
+  if (shown === search || lower === search) return 0;
+  if (shown.startsWith(search) || lower.startsWith(search)) return 1;
+  if (shown.includes(search)) return 2;
+  if (displayDescription(name, description).toLowerCase().includes(search)) return 3;
+  return -1;
 }
 
 /** Moves from `index` (`-1` for none) with wrapping; returns `-1` when there is nothing to move to. */
@@ -32,10 +51,27 @@ export function firstHighlight(matches: readonly Command[]): Highlight {
   return { name: matches[0]?.name ?? null, lost: null };
 }
 
-/** Clears a highlight whose command left the current matches instead of retargeting it. */
+/**
+ * Clears a highlight whose command left the current matches instead of retargeting it. A query
+ * that never had a highlight (it matched nothing) highlights its first result once matches appear.
+ */
 export function reconcileHighlight(matches: readonly Command[], highlight: Highlight): Highlight {
-  if (highlight.name === null || matches.some(({ name }) => name === highlight.name)) return highlight;
+  if (highlight.name === null) {
+    return highlight.lost === null && matches.length > 0 ? firstHighlight(matches) : highlight;
+  }
+  if (matches.some(({ name }) => name === highlight.name)) return highlight;
   return { name: null, lost: highlight.name };
+}
+
+/**
+ * Clears the highlight when a catalog update switches the unchanged query between search and
+ * arguments mode, which changes what a pick does with the composer's message; Enter then needs
+ * fresh navigation. `lost` keeps a name, even without a previous highlight, so `reconcileHighlight`
+ * doesn't highlight the first result again; those commands still exist, so the status doesn't
+ * call them unavailable.
+ */
+export function disarmHighlight(matches: readonly Command[], highlight: Highlight): Highlight {
+  return { name: null, lost: highlight.name ?? highlight.lost ?? matches[0]?.name ?? null };
 }
 
 export function highlightIndex(matches: readonly Command[], highlight: Highlight): number {
@@ -48,20 +84,70 @@ export function stepHighlight(matches: readonly Command[], highlight: Highlight,
 }
 
 /**
- * A short status message for assistive tech: the highlighted command, or why there is none.
- * `arrowKeys` says whether the search field reports arrow keys (only on web; React Native's
- * `onKeyPress` doesn't report them on iOS or Android).
+ * The search field's text, read as either a search or `/name arguments`. A leading `/` always
+ * selects the named command; a bare name does only when no other command's name contains it, so
+ * `review bugs` stays a search while `ponytail-review` exists. Names match case-sensitively, like
+ * a typed `/name` in Paseo (`parseInvocation`).
  */
-export function pickerAnnouncement(matches: readonly Command[], highlight: Highlight, arrowKeys = true): string {
+export type PickerQuery =
+  | { mode: "search"; matches: readonly Command[]; hasWhitespace: boolean }
+  | { mode: "args"; command: Command; args: string };
+
+export function parsePickerQuery(commands: readonly Command[], query: string): PickerQuery {
+  const split = /^(\S+)\s+([\s\S]*)$/.exec(query.trimStart());
+  if (split) {
+    const [, head = "", rest = ""] = split;
+    const name = head.startsWith("/") ? head.slice(1) : head;
+    const command = commands.find((candidate) => candidate.name === name);
+    const lower = head.toLowerCase();
+    const unique = head.startsWith("/") ||
+      !commands.some((other) => other !== command && other.name.toLowerCase().includes(lower));
+    if (command && unique) return { mode: "args", command, args: rest.trim() };
+  }
+  return { mode: "search", matches: filterCommands(commands, query), hasWhitespace: /\s/.test(query.trim()) };
+}
+
+/** The rows a parsed query shows: the chosen command in arguments mode. */
+export function parsedMatches(parsed: PickerQuery): readonly Command[] {
+  return parsed.mode === "args" ? [parsed.command] : parsed.matches;
+}
+
+/** The empty list's text; a query with a space may have been meant as `/name arguments`. */
+export function emptyCommandsMessage(hasWhitespace: boolean): string {
+  return hasWhitespace ? "No matching commands. To add arguments, type /name first." : "No matching commands";
+}
+
+/**
+ * A short status message for assistive tech: the highlighted command, or why there is none.
+ * `arrowKeys` says whether the search field reports arrow keys and Enter (only on web; React
+ * Native's `onKeyPress` doesn't report them on iOS or Android). `hasMessage` says whether a pick
+ * replaces text in the composer. In arguments mode the message never includes the arguments,
+ * since the live region would re-announce it on every keystroke.
+ */
+export function pickerAnnouncement(
+  parsed: PickerQuery,
+  highlight: Highlight,
+  commands: readonly Command[],
+  { arrowKeys = true, hasMessage = false }: { arrowKeys?: boolean; hasMessage?: boolean } = {},
+): string {
+  const matches = parsedMatches(parsed);
   const index = highlightIndex(matches, highlight);
   const command = matches[index];
+  if (command && parsed.mode === "args") {
+    const submit = arrowKeys ? "press Enter" : `tap /${command.name}`;
+    return `/${command.name} selected. Type arguments, then ${submit}.${hasMessage ? " Your message will be replaced." : ""}`;
+  }
   if (command) {
     const description = displayDescription(command.name, command.description);
     const detail = description === command.name ? "" : `, ${description}`;
     return `/${command.name}${detail}, ${index + 1} of ${matches.length}`;
   }
-  const removed = highlight.lost === null ? "" : `/${highlight.lost} is no longer available. `;
-  if (matches.length === 0) return `${removed}No matching commands`;
+  const lost = highlight.lost;
+  const removed = lost !== null && !commands.some(({ name }) => name === lost) ? `/${lost} is no longer available. ` : "";
+  if (matches.length === 0) {
+    if (removed) return `${removed}No matching commands`;
+    return emptyCommandsMessage(parsed.mode === "search" && parsed.hasWhitespace);
+  }
   const count = matches.length === 1 ? "1 command" : `${matches.length} commands`;
   return `${removed}${count}. ${arrowKeys ? "Use the arrow keys to choose one." : "Tap one to choose it."}`;
 }

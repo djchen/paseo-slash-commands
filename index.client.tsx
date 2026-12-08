@@ -18,7 +18,7 @@ export default function contribute(client: PluginClientContext) {
   const removePickerCommandCenterItem = client.addCommandCenterItem({
     id: "insert-command",
     action: PICKER_ACTION,
-    keywords: ["slash", "command", "prompt", "template"],
+    keywords: ["slash", "command", "prompt", "template", "arguments"],
   });
 
   function Settings(props: PluginSurfaceProps) {

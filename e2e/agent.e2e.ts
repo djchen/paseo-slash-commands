@@ -38,7 +38,6 @@ test("T7: typed /cmd sends the expanded template", async ({ page, daemon, comman
 
 test.describe("T8: unreadable commands folder", () => {
   test.skip(process.getuid?.() === 0, "root ignores folder permissions");
-  test.use({ hostSettings: { alwaysShowPicker: true } });
 
   test("typed /cmd fails cleanly", async ({ page, daemon, commands, agent, openAgent }) => {
     await commands.write("review-change.md", REVIEW_CHANGE_MD);
@@ -85,18 +84,12 @@ test.describe("T8: unreadable commands folder", () => {
 });
 
 test("T9: picker in existing agents expands without Expand or sending", async ({
-  settingsPage,
   page,
   daemon,
   commands,
   agent,
   openAgent,
 }) => {
-  const toggle = settingsPage.getByRole("switch", { name: "Show command picker in existing agents" });
-  await toggle.click();
-  // The switch saves composer.json before it shows as checked, so pages loaded next see it.
-  await expect(toggle).toBeChecked();
-
   await commands.write("review-change.md", REVIEW_CHANGE_MD);
   const demo = await agent("Picker");
   const composer = await openAgent(demo);
@@ -110,14 +103,12 @@ test("T9: picker in existing agents expands without Expand or sending", async ({
 
   await composer.fill("abc");
   await commandsButton(page).click();
-  await SEL.pickerOption(page, "/review-change").click();
+  await SEL.slashCommandRow(page, "review-change").click();
   await expect(composer).toHaveValue(expanded("abc"));
   expect(await userMessages(daemon, demo.agentId)).toEqual(before);
 });
 
-test.describe("keyboard picker with the existing-agent picker enabled", () => {
-  test.use({ hostSettings: { alwaysShowPicker: true } });
-
+test.describe("keyboard picker in existing agents", () => {
   test("the shortcut and Command Center insert without sending", async ({ page, daemon, commands, agent, openAgent }) => {
     await commands.write("review-change.md", REVIEW_CHANGE_MD);
     await commands.write("summarize.md", commandMd("Summarize a change", "Summarize $ARGUMENTS"));
@@ -163,6 +154,15 @@ test.describe("keyboard picker with the existing-agent picker enabled", () => {
     await expect(composer).toHaveValue(expanded("from Command Center"));
     await expect(composer).toBeFocused();
 
+    // The Commands button opens the same picker; arguments replace the message.
+    await composer.fill("replaced");
+    await commandsButton(page).click();
+    await expect(search).toBeFocused();
+    await search.fill("/review-change from the button");
+    await page.keyboard.press("Enter");
+    await expect(search).toBeHidden();
+    await expect(composer).toHaveValue(expanded("from the button"));
+
     // Dismissing a picker opened from the Command Center returns focus to the composer too.
     await composer.fill("dismissed");
     await composer.press("ControlOrMeta+K");
@@ -175,31 +175,6 @@ test.describe("keyboard picker with the existing-agent picker enabled", () => {
     await expect(composer).toBeFocused();
     expect(await userMessages(daemon, demo.agentId)).toEqual(before);
   });
-});
-
-test("the shortcut and Command Center row are unavailable with the existing-agent picker disabled", async ({
-  page,
-  commands,
-  agent,
-  openAgent,
-}) => {
-  await commands.write("review-change.md", REVIEW_CHANGE_MD);
-  const demo = await agent("Picker disabled");
-  const composer = await openAgent(demo);
-  await typeCommand(page, composer, "abc");
-  await composer.fill("abc");
-  await expect(commandsButton(page)).toBeHidden();
-
-  await composer.press("ControlOrMeta+Alt+Slash");
-  await expect(SEL.slashCommandSearch(page)).toBeHidden();
-  await expect(composer).toBeFocused();
-  await expect(composer).toHaveValue("abc");
-  await composer.press("ControlOrMeta+K");
-  await SEL.commandCenterInput(page).fill("Insert slash");
-  // Wait for the results to reflect the query (a row or the empty state) so the count isn't vacuous.
-  const results = SEL.commandCenterResults(page);
-  await expect(results.getByRole("button").or(results.getByText("No matches", { exact: true })).first()).toBeVisible();
-  await expect(SEL.commandCenterSlashCommand(page)).toHaveCount(0);
 });
 
 test("T10: typed /cmd steers a running turn", async ({ page, daemon, commands, agent, openAgent }) => {

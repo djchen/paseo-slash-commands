@@ -1,23 +1,26 @@
 import { FlatList, Modal, TextInput } from "@getpaseo/plugin/client/ui";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
-  AccessibilityInfo, Platform, Pressable, Text, useWindowDimensions,
+  AccessibilityInfo, Platform, Pressable, Text, View, useWindowDimensions,
   type FlatList as NativeFlatList, type TextInput as NativeTextInput,
 } from "react-native";
-import { displayDescription, type Command } from "../shared/commands";
+import { collapseWhitespace, displayDescription, previewLabel, type Command } from "../shared/commands";
 import {
-  filterCommands, firstHighlight, highlightIndex, pickerAnnouncement, reconcileHighlight, stepHighlight,
-  type Highlight,
+  disarmHighlight, emptyCommandsMessage, firstHighlight, highlightIndex, parsedMatches, parsePickerQuery, pickerAnnouncement,
+  reconcileHighlight, stepHighlight, type Highlight, type PickerQuery,
 } from "./picker";
-import { useStyles, type Theme } from "./settings/ui";
+import { IconButton, useStyles, type Theme } from "./settings/ui";
 
 // Clipped rather than hidden so web screen readers and Android TalkBack still read the live region.
 const visuallyHidden = { position: "absolute", width: 1, height: 1, margin: -1, overflow: "hidden" } as const;
+
+type KeyEvent = { key: string; isComposing?: boolean; shiftKey?: boolean; altKey?: boolean; ctrlKey?: boolean; metaKey?: boolean };
 
 export function CommandPickerModal({
   open,
   onOpenChange,
   commands,
+  message,
   onPick,
   theme,
 }: {
@@ -25,20 +28,33 @@ export function CommandPickerModal({
   /** `restoreFocus` is false when Paseo closed the picker because its panel was hidden. */
   onOpenChange(open: boolean, options: { restoreFocus: boolean }): void;
   commands: readonly Command[];
-  onPick(name: string): void;
+  /** The composer's text, which a pick replaces (and, without typed arguments, uses as arguments). */
+  message: string;
+  /** `args` is undefined for a plain pick, and the typed arguments (maybe empty) in arguments mode. */
+  onPick(name: string, args?: string): void;
   theme: Theme;
 }) {
-  const [search, setSearch] = useState<{ query: string; highlight: Highlight }>(() => ({
-    query: "",
-    highlight: firstHighlight(filterCommands(commands, "")),
-  }));
+  const [search, setSearch] = useState<SearchState>(() => searchFor(commands, ""));
   const { query } = search;
-  const matches = useMemo(() => filterCommands(commands, query), [commands, query]);
-  // Catalog updates keep the highlighted command by name; if it's gone, Enter needs fresh navigation.
-  const highlight = reconcileHighlight(matches, search.highlight);
-  if (highlight !== search.highlight) setSearch({ query, highlight });
+  const parsed = useMemo(() => parsePickerQuery(commands, query), [commands, query]);
+  // Arguments mode's single row is memoized on its command, so typing arguments or an unrelated
+  // render doesn't rerun the scroll effect (extraData still re-renders the row's arguments).
+  const matches = useMemo(() => parsedMatches(parsed), [parsed.mode === "args" ? parsed.command : parsed]);
+  // Catalog updates keep the highlighted command by name; if it's gone, or the same query now
+  // means search instead of arguments (or the reverse), Enter needs fresh navigation.
+  const modeChanged = parsed.mode !== search.mode;
+  const highlight = modeChanged ? disarmHighlight(matches, search.highlight) : reconcileHighlight(matches, search.highlight);
+  if (modeChanged || highlight !== search.highlight) setSearch({ query, mode: parsed.mode, highlight });
   const highlighted = highlightIndex(matches, highlight);
-  const announcement = pickerAnnouncement(matches, highlight, Platform.OS === "web");
+  const hasMessage = message.trim() !== "";
+  const web = Platform.OS === "web";
+  const announcement = pickerAnnouncement(parsed, highlight, commands, { arrowKeys: web, hasMessage });
+  // Every query change highlights its first result, so a stale highlight isn't reported as lost.
+  const updateQuery = (next: string) => setSearch(searchFor(commands, next));
+  const pick = (name: string) => onPick(name, parsed.mode === "args" ? parsed.args : undefined);
+  const helper = helperText(parsed, hasMessage, web);
+  const helperId = useId();
+  const extraData = useMemo(() => ({ highlighted, parsed }), [highlighted, parsed]);
 
   const input = useRef<NativeTextInput>(null);
   const list = useRef<NativeFlatList<Command>>(null);
@@ -82,66 +98,111 @@ export function CommandPickerModal({
       }
     >
       <Modal.Content scrollable={false}>
-        <TextInput
-          ref={input}
-          autoFocus
-          autoCapitalize="none"
-          autoCorrect={false}
-          accessibilityLabel="Search slash commands"
-          placeholder="Search slash commands"
-          placeholderTextColor={theme.colors.foregroundMuted}
-          style={styles.input}
-          value={query}
-          onChangeText={(query) => setSearch({ query, highlight: firstHighlight(filterCommands(commands, query)) })}
-          blurOnSubmit={false}
-          submitBehavior="submit"
-          onKeyPress={(event) => {
-            const { key, isComposing } = event.nativeEvent as typeof event.nativeEvent & { isComposing?: boolean };
-            if (isComposing || (key !== "ArrowDown" && key !== "ArrowUp")) return;
-            event.preventDefault();
-            setSearch((current) => ({
-              ...current,
-              highlight: stepHighlight(matches, reconcileHighlight(matches, current.highlight), key === "ArrowDown" ? 1 : -1),
-            }));
-          }}
-          onSubmitEditing={(event) => {
-            const { isComposing } = event.nativeEvent as typeof event.nativeEvent & { isComposing?: boolean };
-            const command = matches[highlighted];
-            if (!isComposing && command) onPick(command.name);
-          }}
-        />
+        <View style={styles.stack}>
+          <TextInput
+            ref={input}
+            autoFocus
+            autoCapitalize="none"
+            autoCorrect={false}
+            accessibilityLabel="Search slash commands"
+            // A changing hint isn't announced, but it's how screen reader users learn the rules.
+            // react-native-web ignores accessibilityHint; aria-describedby (not in React Native's
+            // types) gives a live description there.
+            accessibilityHint={web ? undefined : helper}
+            {...(web ? ({ "aria-describedby": helperId } as object) : {})}
+            placeholder="Search, or /name arguments"
+            placeholderTextColor={theme.colors.foregroundMuted}
+            clearButtonMode={Platform.OS === "ios" ? "while-editing" : undefined}
+            style={styles.input}
+            value={query}
+            onChangeText={updateQuery}
+            blurOnSubmit={false}
+            submitBehavior="submit"
+            onKeyPress={(event) => {
+              const { key, isComposing, shiftKey, altKey, ctrlKey, metaKey } = event.nativeEvent as KeyEvent;
+              // Modified keys keep their usual meaning, such as Shift+Tab or Shift+ArrowUp to select text.
+              if (isComposing || shiftKey || altKey || ctrlKey || metaKey) return;
+              if (key === "Tab") {
+                // Completes the highlighted name so arguments can follow; otherwise Tab moves focus.
+                // Not repeatable: `/name ` is already arguments mode.
+                const command = matches[highlighted];
+                if (!web || parsed.mode !== "search" || !command) return;
+                event.preventDefault();
+                updateQuery(`/${command.name} `);
+                return;
+              }
+              if (key !== "ArrowDown" && key !== "ArrowUp") return;
+              event.preventDefault();
+              setSearch((current) => ({
+                ...current,
+                highlight: stepHighlight(matches, reconcileHighlight(matches, current.highlight), key === "ArrowDown" ? 1 : -1),
+              }));
+            }}
+            onSubmitEditing={(event) => {
+              const { isComposing } = event.nativeEvent as typeof event.nativeEvent & { isComposing?: boolean };
+              const command = matches[highlighted];
+              if (!isComposing && command) pick(command.name);
+            }}
+          />
+          <Text nativeID={helperId} style={styles.muted}>
+            {helper}
+          </Text>
+        </View>
         <Text role="status" aria-live="polite" style={visuallyHidden}>
           {liveReady ? announcement : ""}
         </Text>
         <FlatList
           ref={list}
           data={matches}
-          extraData={highlighted}
+          extraData={extraData}
           style={{ flex: 1 }}
           keyboardShouldPersistTaps="handled"
           keyExtractor={({ name }) => name}
           getItemLayout={(_, index) => ({ length: rowHeight, offset: rowHeight * index, index })}
-          ListEmptyComponent={<Text style={styles.muted}>No matching commands</Text>}
+          ListEmptyComponent={
+            parsed.mode === "search" ? <Text style={styles.muted}>{emptyCommandsMessage(parsed.hasWhitespace)}</Text> : null
+          }
           renderItem={({ item: { name, description }, index }) => (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={rowLabel(name, description)}
-              onPress={() => onPick(name)}
+            <View
               style={{
+                flexDirection: "row",
+                alignItems: "center",
                 height: rowHeight,
-                paddingHorizontal: 12,
-                justifyContent: "center",
                 borderRadius: 6,
                 backgroundColor: index === highlighted ? theme.colors.surface2 : "transparent",
               }}
             >
-              <Text style={styles.title} numberOfLines={1}>
-                /{name}
-              </Text>
-              <Text style={styles.muted} numberOfLines={1}>
-                {displayDescription(name, description)}
-              </Text>
-            </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={rowLabel(name, description, parsed)}
+                onPress={() => pick(name)}
+                style={{ flex: 1, minWidth: 0, height: "100%", justifyContent: "center", paddingHorizontal: 12 }}
+              >
+                <Text style={styles.title} numberOfLines={1}>
+                  /{name}
+                </Text>
+                <Text style={styles.muted} numberOfLines={1}>
+                  {parsed.mode === "args"
+                    ? parsed.args
+                      ? `Arguments: ${collapseWhitespace(parsed.args)}`
+                      : "No arguments"
+                    : displayDescription(name, description)}
+                </Text>
+              </Pressable>
+              {parsed.mode === "search" ? (
+                <IconButton
+                  theme={theme}
+                  name="ArrowRight"
+                  label={`Add arguments to /${name}`}
+                  // On web, Tab does this from the search field; keep the button out of the Tab order.
+                  focusable={!web}
+                  onPress={() => {
+                    updateQuery(`/${name} `);
+                    input.current?.focus();
+                  }}
+                />
+              ) : null}
+            </View>
           )}
         />
       </Modal.Content>
@@ -149,8 +210,34 @@ export function CommandPickerModal({
   );
 }
 
-/** The row's accessible name: like the status message, it skips a description that repeats the name. */
-function rowLabel(name: string, description: string): string {
+/** The search text, the mode it was last read in, and the keyboard highlight. */
+type SearchState = { query: string; mode: PickerQuery["mode"]; highlight: Highlight };
+
+/** A new query (or opening the picker) highlights its first result. */
+function searchFor(commands: readonly Command[], query: string): SearchState {
+  const parsed = parsePickerQuery(commands, query);
+  return { query, mode: parsed.mode, highlight: firstHighlight(parsedMatches(parsed)) };
+}
+
+/** The helper line below the search field: how arguments work in the current state. */
+function helperText(parsed: PickerQuery, hasMessage: boolean, web: boolean): string {
+  if (parsed.mode === "args") {
+    return hasMessage ? "Arguments are optional. Your message will be replaced." : "Arguments are optional.";
+  }
+  if (hasMessage) return "Picking a command uses your message as its arguments.";
+  return web ? "Press Tab to add arguments." : "Tap → to add arguments.";
+}
+
+/**
+ * The row's accessible name: like the status message, it skips a description that repeats the
+ * name. In arguments mode it names the arguments instead. Labels start with `/name` and then a
+ * comma, if anything, which E2E locators rely on.
+ */
+function rowLabel(name: string, description: string, parsed: PickerQuery): string {
+  if (parsed.mode === "args") {
+    const args = collapseWhitespace(parsed.args);
+    return args ? `/${name}, arguments: ${previewLabel(args)}` : `/${name}, no arguments`;
+  }
   const shown = displayDescription(name, description);
   return shown === name ? `/${name}` : `/${name}, ${shown}`;
 }

@@ -2,15 +2,13 @@ import { Children, createElement, isValidElement, type ReactElement, type ReactN
 import { beforeEach, expect, it, vi } from "vitest";
 import { SnapshotSchema, type Command, type ExampleResult } from "../../shared/commands";
 import type { CommandStoreState } from "../command-store";
-import { makeSettings } from "../composer-settings.fixture";
 import type { EditorTarget } from "./command-editor";
 import { SlashCommandsSettings } from "./command-list";
 import type { Theme } from "./ui";
 
-const { usePaseo, useSettings, remove, addExampleCommands, toast, modal } = vi.hoisted(() => ({
+const { usePaseo, remove, addExampleCommands, toast, modal } = vi.hoisted(() => ({
   modal: { lastProps: null as { title?: string; open?: boolean; onOpenChange?: (open: boolean) => void; children?: ReactNode } | null },
   usePaseo: vi.fn(),
-  useSettings: vi.fn(),
   remove: vi.fn(),
   addExampleCommands: vi.fn(),
   toast: { show: vi.fn(), error: vi.fn() },
@@ -28,8 +26,6 @@ beforeEach(() => {
   toast.show.mockReset();
   toast.error.mockReset();
   modal.lastProps = null;
-  useSettings.mockReset();
-  useSettings.mockReturnValue(makeSettings());
 });
 
 vi.mock("react", async (importOriginal) => ({
@@ -52,7 +48,6 @@ vi.mock("react", async (importOriginal) => ({
 }));
 vi.mock("@getpaseo/plugin/client", () => ({
   usePaseo,
-  useSettings,
   useRpc: (contract: { name?: string }) => (contract?.name === "commands.delete" ? remove : addExampleCommands),
 }));
 vi.mock("@getpaseo/plugin/client/ui", () => ({
@@ -67,7 +62,6 @@ vi.mock("@getpaseo/plugin/client/ui", () => ({
   ),
   SettingsCard: "SettingsCard",
   SettingsSection: "SettingsSection",
-  SettingsSwitch: "SettingsSwitch",
   TextInput: "TextInput",
   useToast: () => toast,
 }));
@@ -523,93 +517,14 @@ it("keeps example failures inline until a later attempt returns results", async 
   expect(textOf(render())).toContain("Couldn't add /ponytail-audit: EACCES");
 });
 
-it("renders the Composer section above Commands and keeps it visible while the catalog loads", () => {
+it("renders only the Commands section, after the catalog loads", () => {
   const loadingNodes = renderSettings({ status: "loading" });
   expect(loadingNodes.some(({ type }) => type === "Loading")).toBe(true);
-  expect(loadingNodes.some(({ type }) => type === "SettingsSwitch")).toBe(true);
-  const loadingSections = loadingNodes.filter(({ type }) => type === "SettingsSection").map(({ props }) => props.title);
-  expect(loadingSections).toEqual(["Composer"]);
+  expect(loadingNodes.some(({ type }) => type === "SettingsSection")).toBe(false);
 
   const readyNodes = renderSettings({ status: "ready", snapshot: { commands: [], problems: [] } });
   const sections = readyNodes.filter(({ type }) => type === "SettingsSection").map(({ props }) => props.title);
-  expect(sections).toEqual(["Composer", "Commands"]);
-});
-
-it("saves picker toggles, prevents overlapping saves, and shows Reload on save failure", async () => {
-  let resolveSave!: (saved: boolean) => void;
-  const save = vi.fn(() => new Promise<boolean>((resolve) => { resolveSave = resolve; }));
-  const reload = vi.fn(async () => {});
-  let current = makeSettings({ values: { alwaysShowPicker: false }, revision: "rev-1", save, reload });
-  useSettings.mockImplementation(() => current);
-
-  const render = () => renderSettings({ status: "ready", snapshot: { commands: [], problems: [] } });
-  const initialSwitch = render().find(({ type }) => type === "SettingsSwitch")!.props;
-  expect(initialSwitch.label).toBe("Show command picker in existing agents");
-  expect(initialSwitch.value).toBe(false);
-  expect(initialSwitch.disabled).toBe(false);
-  expect(initialSwitch.error).toBeNull();
-
-  initialSwitch.onValueChange!(true);
-  // Rapid duplicate toggle while save is in flight is ignored.
-  initialSwitch.onValueChange!(false);
-  expect(save).toHaveBeenCalledExactlyOnceWith({ alwaysShowPicker: true }, "rev-1");
-
-  current = makeSettings({ values: { alwaysShowPicker: false }, revision: "rev-1", saving: true, save, reload });
-  expect(render().find(({ type }) => type === "SettingsSwitch")!.props.disabled).toBe(true);
-
-  resolveSave(false);
-  await Promise.resolve();
-  current = makeSettings({
-    values: { alwaysShowPicker: false },
-    revision: "rev-1",
-    saveError: "Settings changed elsewhere",
-    save,
-    reload,
-  });
-  const failed = render();
-  const failedSwitch = failed.find(({ type }) => type === "SettingsSwitch")!.props;
-  expect(failedSwitch.value).toBe(false);
-  expect(failedSwitch.error).toBe("Settings changed elsewhere");
-  controlIn(failed, "Reload").onPress!();
-  expect(reload).toHaveBeenCalledTimes(1);
-});
-
-it("handles loading, error, and invalid composer settings without showing an unconfirmed switch", async () => {
-  const reload = vi.fn(async () => {});
-  const reset = vi.fn(async () => true);
-
-  useSettings.mockReturnValue(makeSettings({ status: "loading", reload, reset }));
-  const loadingNodes = renderSettings({ status: "ready", snapshot: { commands: [], problems: [] } });
-  expect(loadingNodes.some(({ type }) => type === "SettingsSwitch")).toBe(false);
-  expect(textOf(loadingNodes)).toContain("Loading composer settings…");
-
-  useSettings.mockReturnValue(makeSettings({ status: "error", error: "daemon offline", reload, reset }));
-  const errorNodes = renderSettings({ status: "ready", snapshot: { commands: [], problems: [] } });
-  expect(errorNodes.some(({ type }) => type === "SettingsSwitch")).toBe(false);
-  expect(textOf(errorNodes)).toContain("Couldn't load composer settings: daemon offline");
-  controlIn(errorNodes, "Retry").onPress!();
-  expect(reload).toHaveBeenCalledTimes(1);
-  await Promise.resolve();
-
-  let resolveReset!: (ok: boolean) => void;
-  reset.mockReturnValueOnce(new Promise<boolean>((resolve) => { resolveReset = resolve; }));
-  useSettings.mockReturnValue(
-    makeSettings({ status: "invalid", error: "corrupt json", revision: "bad-1", saveError: "Reset conflict", reload, reset }),
-  );
-  const invalidNodes = renderSettings({ status: "ready", snapshot: { commands: [], problems: [] } });
-  expect(invalidNodes.some(({ type }) => type === "SettingsSwitch")).toBe(false);
-  expect(textOf(invalidNodes)).toContain("Composer settings are invalid: corrupt json");
-  expect(textOf(invalidNodes)).toContain("Reset conflict");
-  controlIn(invalidNodes, "Reset to defaults").onPress!();
-  // Overlapping Reload while Reset is in flight is ignored.
-  controlIn(invalidNodes, "Reload").onPress!();
-  expect(reset).toHaveBeenCalledTimes(1);
-  expect(reload).toHaveBeenCalledTimes(1);
-
-  resolveReset(true);
-  await Promise.resolve();
-  controlIn(renderSettings({ status: "ready", snapshot: { commands: [], problems: [] } }), "Reload").onPress!();
-  expect(reload).toHaveBeenCalledTimes(2);
+  expect(sections).toEqual(["Commands"]);
 });
 
 it("hands off the original command on Edit and an unsaved copy on Duplicate", () => {

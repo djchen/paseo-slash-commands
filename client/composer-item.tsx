@@ -1,8 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType } from "react";
-import { useActionHandler, useComposer, useSettings, type PluginComposer, type PluginComposerItemProps } from "@getpaseo/plugin/client";
-import { Action, Select, useToast } from "@getpaseo/plugin/client/ui";
-import { displayDescription } from "../shared/commands";
-import { composerSettings } from "../shared/settings";
+import { useActionHandler, useComposer, type PluginComposer, type PluginComposerItemProps } from "@getpaseo/plugin/client";
+import { Action, useToast } from "@getpaseo/plugin/client/ui";
+import { expand } from "../shared/template";
 import { CommandPickerModal } from "./command-picker-modal";
 import { requireCommand, runnableCommands, type CommandStore } from "./command-store";
 import { expandPrompt, parseInvocation } from "./composer";
@@ -10,20 +9,20 @@ import { PICKER_ACTION } from "./picker";
 import { errorText } from "./settings/names";
 
 type ActiveComposer = { scope: object; composer: PluginComposer };
+type CurrentComposer = ActiveComposer & { enabled: boolean };
 
 /**
- * Commands picker for drafts, the New workspace screen, and (when enabled in settings) existing
- * agent composers. In existing agents, only the Commands picker is shown so users can expand a
- * template into the composer without duplicating typed `/name` submission.
+ * The Commands button and slash command picker for drafts, the New workspace screen, and existing
+ * agent composers, shown whenever runnable commands are loaded. The button must render: Paseo only
+ * activates plugin composer items (and so the picker's action handler) while the plugin toolbar
+ * slot has a non-zero width.
  */
 export function createComposerItem(store: CommandStore): ComponentType<PluginComposerItemProps> {
   return function SlashCommandPicker({ host, theme }) {
     const composer = useComposer();
-    const settings = useSettings(composerSettings);
     const toast = useToast();
     const state = useSyncExternalStore(store.listen, store.getState, store.getState);
     const isAgent = composer.context === "agent";
-    const enabledForContext = !isAgent || (settings.status === "ready" && settings.values.alwaysShowPicker);
     const commands = useMemo(
       () =>
         state.status === "ready"
@@ -31,56 +30,46 @@ export function createComposerItem(store: CommandStore): ComponentType<PluginCom
           : [],
       [state],
     );
-    const options = useMemo(
-      () =>
-        commands.map(({ name, description }) => ({
-          value: name,
-          label: `/${name}`,
-          description: displayDescription(name, description),
-        })),
-      [commands],
-    );
-    const scope = useMemo(() => ({}), [composer.context, host.id, enabledForContext]);
-    const active = useRef<ActiveComposer | null>(null);
+    const enabled = commands.length > 0;
+    const scope = useMemo(() => ({}), [composer.context, host.id]);
+    const active = useRef<CurrentComposer | null>(null);
     const [opened, setOpened] = useState<ActiveComposer | null>(null);
-    const pickerEnabled = enabledForContext && commands.length > 0;
     useLayoutEffect(() => {
-      active.current = enabledForContext ? { scope, composer } : null;
+      active.current = { scope, composer, enabled };
       return () => {
         active.current = null;
       };
-    }, [scope, composer, enabledForContext]);
+    }, [scope, composer, enabled]);
+    // Late events (a press from a previous render, after the catalog emptied or the scope changed)
+    // do nothing.
+    const openPicker = () => {
+      const current = active.current;
+      if (current?.scope !== scope || !current.enabled) return false;
+      setOpened({ scope: current.scope, composer: current.composer });
+      return true;
+    };
     useActionHandler(
       PICKER_ACTION,
-      () => {
-        const current = active.current;
-        // An obsolete scope leaves the action to another handler (or nothing) rather than taking it.
-        if (current?.scope !== scope) return { handled: false };
-        setOpened(current);
-      },
-      { enabled: pickerEnabled },
+      // An obsolete scope leaves the action to another handler (or nothing) rather than taking it.
+      () => (openPicker() ? undefined : { handled: false }),
+      { enabled },
     );
-    if (opened && (opened.scope !== scope || !pickerEnabled)) setOpened(null);
-    if (!pickerEnabled) return null;
+    if (opened && (opened.scope !== scope || !enabled)) setOpened(null);
+    if (!enabled) return null;
 
     // Expand synchronously from the watched store snapshot rather than calling commands.get:
     // the snapshot already carries each command's template, and avoiding an RPC round-trip
     // prevents newer typing or draft switches from racing with expansion. Errors propagate on
-    // purpose: Paseo reports a rejected Select/Action handler promise to the user.
+    // purpose: Paseo reports a rejected Action handler promise (Expand /name) to the user.
     //
-    // A modal pick passes the composer snapshot that opened the picker; see `unchangedSince`.
-    const apply = async (name: string, onlyIfInvoked: boolean, opener?: ActiveComposer) => {
+    // `args` comes from the picker's arguments mode and is used as typed; going through
+    // `expandPrompt` could reinterpret arguments that start with `/name`.
+    const apply = async (name: string, onlyIfInvoked: boolean, args?: string) => {
       const current = active.current;
-      if (!current || current.scope !== scope || (opener && opener.scope !== current.scope)) return;
-      if (opener && !unchangedSince(opener.composer, current.composer)) {
-        toast.show("The composer changed while the command picker was open. Reopen the picker to insert a command.", {
-          variant: "warning",
-        });
-        return;
-      }
+      if (!current || current.scope !== scope) return;
       const target = current.composer;
       const command = requireCommand(store, name);
-      const text = expandPrompt(command, target.prompt, onlyIfInvoked);
+      const text = args === undefined ? expandPrompt(command, target.prompt, onlyIfInvoked) : expand(command.name, command.template, args);
       if (text === null) return;
       target.setPrompt(text);
       // The prompt is already replaced; a composer that can't take focus isn't an error.
@@ -98,18 +87,19 @@ export function createComposerItem(store: CommandStore): ComponentType<PluginCom
             onPress={() => apply(invoked.command.name, true)}
           />
         ) : null}
-        <Select
+        <Action
           title="Commands"
           icon="SquareSlash"
-          value={invoked?.command.name ?? ""}
-          options={options}
-          onValueChange={({ value }) => apply(value, false)}
+          onPress={() => {
+            openPicker();
+          }}
         />
         {opened ? (
           <CommandPickerModal
             open
             theme={theme}
             commands={commands}
+            message={composer.prompt}
             onOpenChange={(open, { restoreFocus }) => {
               if (open) return;
               close();
@@ -121,9 +111,19 @@ export function createComposerItem(store: CommandStore): ComponentType<PluginCom
               const current = active.current;
               if (current?.scope === scope) void current.composer.focus().catch(() => {});
             }}
-            onPick={(name) => {
+            onPick={(name, args) => {
+              const current = active.current;
+              if (!current || current.scope !== scope || opened.scope !== current.scope) return;
+              if (!unchangedSince(opened.composer, current.composer)) {
+                // Keep the picker and its query open against the new composer, so picking again inserts.
+                toast.show("Nothing was inserted because the composer changed. Pick again to insert.", {
+                  variant: "warning",
+                });
+                setOpened((prev) => (prev === opened ? { scope: current.scope, composer: current.composer } : prev));
+                return;
+              }
               close();
-              void apply(name, false, opened).catch((error: unknown) => toast.error(errorText(error)));
+              void apply(name, false, args).catch((error: unknown) => toast.error(errorText(error)));
             }}
           />
         ) : null}

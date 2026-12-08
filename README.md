@@ -68,30 +68,37 @@ its owner.
 ## Where commands run
 
 - **Existing agents:** Type `/name ...` and send. Running agents are steered on the current turn;
-  closed agents resume. Commands don't run when the composer has attachments. Turn on
-  **Show command picker in existing agents** in Settings to keep the **Commands** picker available
-  here too (picking a command expands the template into the prompt so you can review, edit, or keep
-  attachments before sending).
-- **New agents and workspaces:** Pressing Enter sends `/name ...` as plain text. Use the toolbar's
-  **Commands** picker (existing draft text becomes the arguments) or **Expand /name** after typing
-  a command to expand it into the prompt before sending.
+  closed agents resume. Commands don't run when the composer has attachments. To expand a command
+  into the composer before sending (to review, edit, or keep attachments), click **Commands** in
+  the toolbar, press **Mod+Alt+/**, or choose **Insert slash command** from the Command Center to
+  open the picker.
+- **New agents and workspaces:** Pressing Enter sends `/name ...` as plain text. Click **Commands**
+  in the toolbar (or press **Mod+Alt+/**) to open the picker, or use **Expand /name** after typing
+  a command to expand it into the composer before sending.
 
-Where the toolbar shows **Commands**, press **Mod+Alt+/** (⌘⌥/ on macOS, Ctrl+Alt+/ elsewhere)
-to open the searchable picker. This works in drafts and New workspace, and in existing agents when
-**Show command picker in existing agents** is on. You can also choose **Insert slash command** from
-the Command Center where available. Rebind or unassign the shortcut in **Settings → Shortcuts**.
+**Mod+Alt+/** is ⌘⌥/ on macOS and Ctrl+Alt+/ elsewhere; rebind or unassign it in
+**Settings → Shortcuts**. In the picker:
 
-![Commands picker in a new-workspace composer, with "the last commit" as draft text](docs/images/new-agent-picker.png)
+- **Search** by name or description, then press Enter or click a command. Name matches are listed
+  before description matches, so typing a name highlights that command. A plain pick uses your
+  message as the command's arguments.
+- **Add arguments** by typing `/name arguments` and pressing Enter. Press Tab (or tap →) to fill
+  in `/name ` for the highlighted command. Typed arguments are used as is, even when empty, so
+  your message isn't used. As a shortcut, a bare `name arguments` works too when no other command
+  name contains `name`.
+- **Either way,** the pick replaces the composer text with the expanded command, ready to edit
+  before sending.
+
+![Slash commands picker with "/review-change the last commit" typed, showing /review-change with the arguments "the last commit"](docs/images/new-agent-picker.png)
 
 ## Manage in Settings
 
-**Settings → Plugins → Slash Commands** lets you turn on **Show command picker in existing agents**
-(saved per host), lists and searches your commands, flags invalid files and warnings, and lets you
-create, edit, duplicate, rename, and delete them on disk. Single-line `description` fields can be
-edited in Settings; edit the Markdown file directly to change other header fields or multi-line
-descriptions (they're preserved on save).
+**Settings → Plugins → Slash Commands** lists and searches your commands, flags invalid files and
+warnings, and lets you create, edit, duplicate, rename, and delete them on disk. Single-line
+`description` fields can be edited in Settings; edit the Markdown file directly to change other
+header fields or multi-line descriptions (they're preserved on save).
 
-![Slash Commands settings page with the picker toggle and three commands](docs/images/settings.png)
+![Slash Commands settings page with three commands](docs/images/settings.png)
 
 **Check conflicts** reports when a command hides a provider's built-in command or skill (yours
 wins). It queries one open agent per enabled provider, so open an agent for each provider you want
@@ -114,18 +121,18 @@ Differences:
 ## Known limits
 
 - **Picker shortcut:** The shortcut is unavailable in compact or narrow composers (for running
-  agents, about 800px wide or narrower) or when **Commands** moves into toolbar overflow. In
-  toolbar overflow, the Command Center may still list **Insert slash command**, but choosing it
-  does nothing; use **Commands** from the overflow menu instead. If two composers are active, the
-  shortcut may target a different composer than the one you last focused; a command inserted
-  there uses that composer's draft as its arguments. Each composer's **Commands** button always
-  inserts into its own composer. New workspace does not
-  list **Insert slash command** in the Command Center.
-- **Picker cancelled by changes:** If the prompt changes while the searchable picker is open,
-  choosing a command does nothing and a toast asks you to reopen the picker. Your draft is kept as
-  is. In drafts and New workspace, other composer changes cancel the pick too, such as a different
-  model or mode, or a command being added, removed, renamed, or given a new description. Edits to
-  a command's prompt alone don't cancel it; the latest prompt is used.
+  agents, about 800px wide or narrower), where toolbar controls move into an overflow menu. Use
+  **Commands** from the overflow menu there instead. If you shrink a wide window into that
+  range, Paseo may hide the plugin's toolbar controls until you reload. If two composers are
+  active, the shortcut may target a different composer than the one you last focused; a command
+  inserted there uses that composer's message as its arguments. Each composer's **Commands**
+  button always inserts into its own composer. New workspace does not list
+  **Insert slash command** in the Command Center.
+- **Picker changes:** If the composer changes while the picker is open, picking a command inserts
+  nothing and a toast asks you to pick again; the picker stays open with your search, and the next
+  pick inserts. Your message is kept as is. In drafts and New workspace, other composer changes
+  count too, such as a different model or mode, or a command being added, removed, renamed, or
+  given a new description. Edits to a command's prompt alone don't, and the latest prompt is used.
 - **Input cleared on failure:** In existing agents, Paseo clears the composer before running a
   slash command. If it fails, a toast explains why, and the typed text isn't restored.
 - **Prompts starting with `/`:** If a template starts with `/name` or `$ARGUMENTS`, the expanded

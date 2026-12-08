@@ -68,18 +68,3 @@ export function commandFiles(dir: string): CommandFiles {
     },
   };
 }
-
-/**
- * Sets the plugin's `composer` host settings for pages loaded afterwards: writes
- * `composer.json` as `{"version":1,"values":...}`, or deletes it for `{}` (absent = defaults).
- */
-export async function writeComposerSettings(pluginSettingsDir: string, values: Record<string, unknown>): Promise<void> {
-  const target = path.join(pluginSettingsDir, "composer.json");
-  if (Object.keys(values).length === 0) {
-    await fsp.rm(target, { force: true });
-    return;
-  }
-  // Paseo creates the folder only on the first settings save from the UI.
-  await fsp.mkdir(pluginSettingsDir, { recursive: true });
-  await fsp.writeFile(target, JSON.stringify({ version: 1, values }) + "\n");
-}
