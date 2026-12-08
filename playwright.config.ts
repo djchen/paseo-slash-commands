@@ -11,8 +11,10 @@ if (!LIST && !process.env.PASEO_E2E_STATE) {
 export default defineConfig({
   testDir: "e2e",
   testMatch: "**/*.e2e.ts",
-  // Tests share one daemon and commands folder.
+  // Tests share one daemon and commands folder. The project cap also holds when --workers/-j is passed,
+  // which overrides only the top-level value.
   workers: 1,
+  projects: [{ name: "chromium", workers: 1 }],
   forbidOnly: CI,
   retries: CI ? 1 : 0,
   timeout: 60_000,
