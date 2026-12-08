@@ -25,7 +25,8 @@ test("T7: typed /cmd sends the expanded template", async ({ page, daemon, comman
   await typeCommand(page, composer, "the last commit");
   await composer.press("Enter");
 
-  await expect(SEL.text(page, expanded("the last commit")).first()).toBeVisible();
+  // Paseo keeps earlier agent tabs mounted but hidden; on a retry, one may hold the same message.
+  await expect(SEL.text(page, expanded("the last commit")).filter({ visible: true })).toHaveCount(1);
   await expect(SEL.text(page, "/review-change the last commit")).toHaveCount(0);
   await expect.poll(async () => (await userMessages(daemon, demo.agentId)).at(-1)).toBe(expanded("the last commit"));
 
@@ -193,7 +194,7 @@ test("T10: typed /cmd steers a running turn", async ({ page, daemon, commands, a
     await typeCommand(page, composer, "busy");
     await composer.press("Enter");
 
-    await expect(SEL.text(page, expanded("busy")).first()).toBeVisible();
+    await expect(SEL.text(page, expanded("busy")).filter({ visible: true })).toHaveCount(1);
     await expect(SEL.text(page, "/review-change busy")).toHaveCount(0);
     await expect
       .poll(async () => {
