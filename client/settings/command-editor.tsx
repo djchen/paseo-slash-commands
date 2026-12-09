@@ -38,6 +38,10 @@ const HINTS = [
   "@file is sent as plain text.",
 ];
 
+// Paseo's SettingsRow sizes the control slot to its child, so give both fields a fixed width that
+// fits a typical description; maxWidth keeps compact rows (control wrapped under the label) in the card.
+const FIELD = { width: 400, maxWidth: "100%" } as const;
+
 function draftOf(command: Command): Draft {
   return { name: command.name, description: command.description, template: command.template };
 }
@@ -134,7 +138,7 @@ export function CommandEditor({
             autoCorrect={false}
             placeholder="review"
             placeholderTextColor={theme.colors.foregroundMuted}
-            style={[styles.input, styles.mono, { minWidth: 220 }]}
+            style={[styles.input, styles.mono, FIELD]}
             value={draft.name}
             onChangeText={(text) => update({ name: normalizeNameInput(text) })}
           />
@@ -153,7 +157,7 @@ export function CommandEditor({
               editable={!saving}
               placeholder={draft.name || "Description"}
               placeholderTextColor={theme.colors.foregroundMuted}
-              style={[styles.input, { minWidth: 220 }]}
+              style={[styles.input, FIELD]}
               value={draft.description}
               onChangeText={(description) => update({ description })}
             />
@@ -163,11 +167,7 @@ export function CommandEditor({
             // Empty falls back to the saved name, styled like the list row and the editable input's placeholder.
             <Text
               selectable
-              style={[
-                styles.input,
-                { minWidth: 220 },
-                draft.description.trim() ? null : styles.placeholder,
-              ]}
+              style={[styles.input, FIELD, draft.description.trim() ? null : styles.placeholder]}
             >
               {displayDescription(original?.name || draft.name, draft.description)}
             </Text>
