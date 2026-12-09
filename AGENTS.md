@@ -53,6 +53,12 @@ keep RPC schemas in `shared/commands.ts`.
   via `commands.get` and serialize sends per agent. Keep last-good names registered during
   reconnect/read failure so a known `/cmd` still reaches the handler and fails visibly. Paseo
   silently drops built-in name collisions; keep `shared/reserved.ts` aligned with the host.
+- `client/command-store.ts`: a failure from `ready` enters `reconnecting` (last-good list, not
+  ready) and escalates to `error` only after 5 s with no snapshot and no attempt in flight.
+  Reloads and daemon restarts close subscriptions, and Paseo holds retries while disconnected.
+  Other failures report at once. Arm timers before `setState` (listeners may dispose). Settings
+  shows `loadNotice`: muted while reconnecting, a stable warning with a `Last error:` line,
+  and red only when the folder is unreadable.
 - Drafts and New workspace can't intercept submit; `client/composer-item.tsx` expands into the
   composer synchronously from the watched snapshot to avoid typing/draft races. Explicit picker
   args, including empty args, bypass `expandPrompt` so `/name` within them stays literal.

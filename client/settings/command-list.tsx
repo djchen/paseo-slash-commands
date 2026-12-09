@@ -33,7 +33,12 @@ import {
   type Snapshot,
 } from "../../shared/commands";
 import { isReserved } from "../../shared/reserved";
-import { lastGoodSnapshot, loadError, runnableCommands, type CommandStore } from "../command-store";
+import {
+  lastGoodSnapshot,
+  loadNotice,
+  runnableCommands,
+  type CommandStore,
+} from "../command-store";
 import { CommandEditor, type EditorTarget } from "./command-editor";
 import {
   analyzeChecks,
@@ -200,7 +205,7 @@ export function SlashCommandsSettings({
       />
     ) : null;
 
-  const error = loadError(state);
+  const notice = loadNotice(state);
   return (
     <View style={{ gap: 24 }}>
       {Platform.OS === "web" ? (
@@ -208,7 +213,12 @@ export function SlashCommandsSettings({
           {status}
         </Text>
       ) : null}
-      {error !== null ? <Text style={styles.danger}>{error}</Text> : null}
+      {notice !== null ? (
+        <View style={{ gap: 4 }}>
+          <Text style={styles[notice.tone]}>{notice.text}</Text>
+          {notice.detail ? <Text style={styles.muted}>{notice.detail}</Text> : null}
+        </View>
+      ) : null}
       {editor ? (
         <CommandEditor theme={theme} snapshot={current} target={editor} onClose={closeEditor} />
       ) : state.status === "loading" ? (

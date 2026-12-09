@@ -1104,11 +1104,29 @@ it("shows the scan error in settings", () => {
 });
 
 it.each([
-  { status: "error", message: "Couldn't load commands: unavailable. Retrying…" },
-  { status: "unreadable", message: "Couldn't read the commands folder: unavailable" },
+  {
+    status: "reconnecting",
+    message: "Reconnecting… Showing the last list until it's back.",
+    color: "muted",
+    absent: ["Couldn't load", "Last error:", "Showing the last successful scan."],
+  },
+  {
+    status: "error",
+    message: "Reconnecting… Showing the last list; slash commands are unavailable until it's back.",
+    detail: "Last error: unavailable",
+    color: "warn",
+    absent: ["Couldn't load", "Showing the last successful scan."],
+  },
+  {
+    status: "unreadable",
+    message:
+      "Couldn't read the commands folder: unavailable Showing the last successful scan. Slash commands are unavailable.",
+    color: "danger",
+    absent: ["Last error:"],
+  },
 ] as const)(
   "shows the last successful list and disables row actions when $status",
-  ({ status, message }) => {
+  ({ status, message, detail, color, absent }) => {
     const lastGood = {
       commands: [cmd("review", "Run it")],
       problems: [
@@ -1121,9 +1139,18 @@ it.each([
         },
       ],
     };
-    const stale = renderSettings({ status, error: "unavailable", lastGood });
-    expect(textOf(stale)).toContain(message);
-    expect(textOf(stale)).toContain("Showing the last successful scan.");
+    const state: CommandStoreState =
+      status === "reconnecting" ? { status, lastGood } : { status, error: "unavailable", lastGood };
+    const stale = renderSettings(state, {
+      foregroundMuted: "muted",
+      statusWarning: "warn",
+      statusDanger: "danger",
+    });
+    const line = (text: string) =>
+      stale.find((node) => node.type === "Text" && ownText(node) === text);
+    expect(flat(line(message)?.props.style).color).toBe(color);
+    if (detail) expect(flat(line(detail)?.props.style).color).toBe("muted");
+    for (const text of absent) expect(textOf(stale)).not.toContain(text);
     expect(textOf(stale)).toContain("/review");
     expect(textOf(stale)).toContain("broken.md");
     const labels = ["Edit /review", "Duplicate /review", "Delete /review", "Delete broken.md"];

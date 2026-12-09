@@ -1,11 +1,13 @@
 import type { PluginPaseoApi } from "@getpaseo/plugin/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { getCommand, type Command, type Snapshot } from "../shared/commands";
-import { createCommandStore, loadError } from "./command-store";
+import { createCommandStore, loadNotice } from "./command-store";
 import { createRegistrar } from "./register";
 import { cmd } from "../test/fixtures";
 
 const snap = (...commands: Command[]): Snapshot => ({ commands, problems: [] });
+const UNAVAILABLE =
+  "Request failed: Plugin is not available: slash-commands requestType=plugin.rpc.subscribe.request code=handler_error";
 
 function fakeClient() {
   const active = new Map<string, any>();
@@ -163,6 +165,7 @@ describe("registrar", () => {
       const contribution = client.active.get("a");
       if (failure === "close") {
         calls[0]!.onClosed({ error: new Error("offline") });
+        expect(store.getState().status).toBe("reconnecting");
         await vi.advanceTimersByTimeAsync(1000);
         calls[1]!.acknowledge();
       } else {
@@ -171,7 +174,11 @@ describe("registrar", () => {
 
       expect(client.active.get("a")).toBe(contribution);
       const blocked = submit(contribution, "the diff");
-      await expect(blocked.promise).rejects.toThrow("Slash commands are unavailable");
+      await expect(blocked.promise).rejects.toThrow(
+        failure === "close"
+          ? "Slash commands are unavailable. Wait for the command list to refresh and try again."
+          : "Slash commands are unavailable because the commands folder couldn't be read.",
+      );
       expect(blocked.rpc).not.toHaveBeenCalled();
       expect(blocked.ref).not.toHaveBeenCalled();
       expect(blocked.send).not.toHaveBeenCalled();
@@ -333,7 +340,7 @@ describe("command store", () => {
     store.dispose();
   });
 
-  it("retries with backoff after a close, a rejected ready, or a throw", async () => {
+  it("reports a cold-start failure at once and retries with backoff after a close, a rejected ready, or a throw", async () => {
     vi.useFakeTimers();
     const { calls, subscribe } = fakeSubscribe();
     const store = createCommandStore({ subscribe });
@@ -343,7 +350,16 @@ describe("command store", () => {
     await vi.advanceTimersByTimeAsync(1000);
     expect(calls).toHaveLength(2);
     calls[1]!.reject(new Error("refused"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.getState()).toEqual({ status: "error", error: "refused", lastGood: null });
+    subscribe.mockImplementationOnce(() => {
+      throw new Error("sync throw");
+    });
     await vi.advanceTimersByTimeAsync(1999);
+    expect(store.getState()).toEqual({ status: "error", error: "refused", lastGood: null });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(store.getState()).toEqual({ status: "error", error: "sync throw", lastGood: null });
+    await vi.advanceTimersByTimeAsync(3999);
     expect(calls).toHaveLength(2);
     await vi.advanceTimersByTimeAsync(1);
     expect(calls).toHaveLength(3);
@@ -352,19 +368,6 @@ describe("command store", () => {
     expect(store.getState().status).toBe("error");
     calls[2]!.onEvent(snap(cmd("new")));
     expect(store.getState()).toEqual({ status: "ready", snapshot: snap(cmd("new")) });
-
-    subscribe.mockImplementationOnce(() => {
-      throw new Error("sync throw");
-    });
-    calls[2]!.onClosed({});
-    await vi.advanceTimersByTimeAsync(1000);
-    expect(store.getState()).toEqual({
-      status: "error",
-      error: "sync throw",
-      lastGood: snap(cmd("new")),
-    });
-    await vi.advanceTimersByTimeAsync(2000);
-    expect(calls).toHaveLength(4);
     store.dispose();
   });
 
@@ -375,25 +378,181 @@ describe("command store", () => {
     const lastGood = snap(cmd("review"));
     calls[0]!.onEvent(lastGood);
     calls[0]!.onClosed({});
-    const closed = { status: "error", error: "Command list closed", lastGood };
-    expect(store.getState()).toEqual(closed);
+    const reconnecting = { status: "reconnecting", lastGood };
+    expect(store.getState()).toEqual(reconnecting);
 
     await vi.advanceTimersByTimeAsync(1000);
     calls[0]!.onEvent(snap(cmd("old")));
     calls[1]!.acknowledge();
     await Promise.resolve();
-    expect(store.getState()).toEqual(closed);
+    expect(store.getState()).toEqual(reconnecting);
 
     calls[1]!.onEvent({ ...snap(), error: "denied" });
     expect(store.getState()).toEqual({ status: "unreadable", error: "denied", lastGood });
+    const listener = vi.fn();
+    store.listen(listener);
     calls[1]!.onClosed({ error: new Error("gone") });
     expect(store.getState()).toEqual({ status: "error", error: "gone", lastGood });
+    expect(listener).toHaveBeenCalledTimes(1);
 
-    await vi.advanceTimersByTimeAsync(1000);
+    // The unreadable scan ended the grace: no late report.
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(listener).toHaveBeenCalledTimes(1);
     calls[2]!.onEvent(snap());
     expect(store.getState()).toEqual({ status: "ready", snapshot: snap() });
     store.dispose();
   });
+
+  it("rides out a plugin reload quietly", async () => {
+    vi.useFakeTimers();
+    const { calls, subscribe } = fakeSubscribe();
+    const store = createCommandStore({ subscribe });
+    const lastGood = snap(cmd("review"));
+    calls[0]!.onEvent(lastGood);
+    const listener = vi.fn();
+    store.listen(listener);
+
+    calls[0]!.onClosed({ error: new Error("Plugin stopped: slash-commands") });
+    expect(store.getState()).toEqual({ status: "reconnecting", lastGood });
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(calls[0]!.released).toBe(true);
+
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(calls).toHaveLength(2);
+    calls[1]!.reject(new Error(UNAVAILABLE));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.getState()).toEqual({ status: "reconnecting", lastGood });
+    expect(listener).toHaveBeenCalledTimes(1);
+
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(calls).toHaveLength(3);
+    calls[2]!.onEvent(snap(cmd("new")));
+    expect(store.getState()).toEqual({ status: "ready", snapshot: snap(cmd("new")) });
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(store.getState().status).toBe("ready");
+    expect(vi.getTimerCount()).toBe(0);
+    store.dispose();
+  });
+
+  it("reports an outage that outlasts the grace with the latest failure", async () => {
+    vi.useFakeTimers();
+    const { calls, subscribe } = fakeSubscribe();
+    const store = createCommandStore({ subscribe });
+    const lastGood = snap(cmd("review"));
+    calls[0]!.onEvent(lastGood);
+
+    async function outage(first: number) {
+      calls[first]!.onClosed({});
+      expect(store.getState()).toEqual({ status: "reconnecting", lastGood });
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(calls).toHaveLength(first + 2);
+      calls[first + 1]!.reject(new Error("refused"));
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(calls).toHaveLength(first + 3);
+      calls[first + 2]!.reject(new Error(UNAVAILABLE));
+      await vi.advanceTimersByTimeAsync(1999);
+      expect(store.getState().status).toBe("reconnecting");
+      await vi.advanceTimersByTimeAsync(1);
+    }
+
+    await outage(0);
+    expect(store.getState()).toEqual({
+      status: "error",
+      error: "Plugin is not available: slash-commands",
+      lastGood,
+    });
+    await vi.advanceTimersByTimeAsync(1999);
+    expect(calls).toHaveLength(3);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(calls).toHaveLength(4);
+    calls[3]!.reject(new Error("still down"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.getState()).toEqual({ status: "error", error: "still down", lastGood });
+
+    await vi.advanceTimersByTimeAsync(8000);
+    expect(calls).toHaveLength(5);
+    calls[4]!.onEvent(lastGood);
+    expect(store.getState()).toEqual({ status: "ready", snapshot: lastGood });
+
+    // A second outage gets a fresh grace.
+    await outage(4);
+    expect(store.getState()).toEqual({
+      status: "error",
+      error: "Plugin is not available: slash-commands",
+      lastGood,
+    });
+    store.dispose();
+  });
+
+  it("reports failures immediately from unreadable", () => {
+    const { calls, subscribe } = fakeSubscribe();
+    const store = createCommandStore({ subscribe });
+    const lastGood = snap(cmd("review"));
+    calls[0]!.onEvent(lastGood);
+    calls[0]!.onEvent({ ...snap(), error: "denied" });
+    calls[0]!.onClosed({ error: new Error("gone") });
+    expect(store.getState()).toEqual({ status: "error", error: "gone", lastGood });
+    store.dispose();
+  });
+
+  it.each(["snapshot", "rejection"] as const)(
+    "doesn't escalate while a retry is in flight past the grace (%s)",
+    async (outcome) => {
+      vi.useFakeTimers();
+      const { calls, subscribe } = fakeSubscribe();
+      const store = createCommandStore({ subscribe });
+      const lastGood = snap(cmd("review"));
+      calls[0]!.onEvent(lastGood);
+      const states: string[] = [];
+      store.listen(() => states.push(store.getState().status));
+
+      calls[0]!.onClosed({ error: new Error("Plugin stopped: slash-commands") });
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(calls).toHaveLength(2);
+      expect(store.getState()).toEqual({ status: "reconnecting", lastGood });
+
+      if (outcome === "snapshot") {
+        calls[1]!.onEvent(lastGood);
+        expect(states).toEqual(["reconnecting", "ready"]);
+      } else {
+        calls[1]!.reject(new Error(UNAVAILABLE));
+        await vi.advanceTimersByTimeAsync(0);
+        expect(store.getState()).toEqual({
+          status: "error",
+          error: "Plugin is not available: slash-commands",
+          lastGood,
+        });
+        expect(states).toEqual(["reconnecting", "error"]);
+      }
+      store.dispose();
+    },
+  );
+
+  it.each(["reconnecting", "error"] as const)(
+    "lets a listener dispose on %s without leaking timers",
+    async (status) => {
+      vi.useFakeTimers();
+      const { calls, subscribe } = fakeSubscribe();
+      const store = createCommandStore({ subscribe });
+      calls[0]!.onEvent(snap(cmd("review")));
+      store.listen(() => {
+        if (store.getState().status === status) store.dispose();
+      });
+      calls[0]!.onClosed({});
+      if (status === "error") {
+        await vi.advanceTimersByTimeAsync(1000);
+        calls[1]!.reject(new Error("refused"));
+        await vi.advanceTimersByTimeAsync(2000);
+        calls[2]!.reject(new Error("refused"));
+        await vi.advanceTimersByTimeAsync(2000);
+        expect(store.getState().status).toBe("error");
+      }
+      const attempts = calls.length;
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(calls).toHaveLength(attempts);
+      expect(vi.getTimerCount()).toBe(0);
+    },
+  );
 
   it("releases a subscription that closes before returning its handle", async () => {
     vi.useFakeTimers();
@@ -422,31 +581,61 @@ describe("command store", () => {
   });
 });
 
-describe("loadError", () => {
-  it("has no error while loading", () => {
-    expect(loadError({ status: "loading" })).toBeNull();
+describe("loadNotice", () => {
+  it.each([{ status: "loading" } as const, { status: "ready", snapshot: snap() } as const])(
+    "has no notice when $status",
+    (state) => {
+      expect(loadNotice(state)).toBeNull();
+    },
+  );
+
+  it("is muted while reconnecting", () => {
+    expect(loadNotice({ status: "reconnecting", lastGood: snap() })).toEqual({
+      tone: "muted",
+      text: "Reconnecting… Showing the last list until it's back.",
+    });
   });
 
-  it("reports a subscription failure and retry", () => {
-    expect(loadError({ status: "error", error: "offline", lastGood: null })).toBe(
-      "Couldn't load commands: offline. Retrying…",
-    );
+  it("warns with the last error after the grace", () => {
+    expect(loadNotice({ status: "error", error: "offline", lastGood: snap() })).toEqual({
+      tone: "warning",
+      text: "Reconnecting… Showing the last list; slash commands are unavailable until it's back.",
+      detail: "Last error: offline",
+    });
   });
 
-  it("has no error for a clean snapshot", () => {
-    expect(loadError({ status: "ready", snapshot: snap() })).toBeNull();
+  it("warns with the last error on a cold-start failure", () => {
+    expect(loadNotice({ status: "error", error: "offline", lastGood: null })).toEqual({
+      tone: "warning",
+      text: "Couldn't load commands. Retrying…",
+      detail: "Last error: offline",
+    });
+  });
+
+  it("omits an empty error detail", () => {
+    expect(loadNotice({ status: "error", error: "", lastGood: null })).toEqual({
+      tone: "warning",
+      text: "Couldn't load commands. Retrying…",
+    });
   });
 
   it("reports a folder error from a snapshot", () => {
-    expect(loadError({ status: "unreadable", error: "permission denied", lastGood: null })).toBe(
-      "Couldn't read the commands folder: permission denied",
-    );
+    expect(
+      loadNotice({ status: "unreadable", error: "permission denied", lastGood: null }),
+    ).toEqual({ tone: "danger", text: "Couldn't read the commands folder: permission denied" });
+    expect(
+      loadNotice({ status: "unreadable", error: "permission denied", lastGood: snap() }),
+    ).toEqual({
+      tone: "danger",
+      text: "Couldn't read the commands folder: permission denied Showing the last successful scan. Slash commands are unavailable.",
+    });
   });
 
   it("reports a folder error even with an empty message", () => {
-    expect(loadError({ status: "unreadable", error: "", lastGood: null })).toBe(
-      "Couldn't read the commands folder: ",
-    );
+    expect(loadNotice({ status: "unreadable", error: "", lastGood: null })).toEqual({
+      tone: "danger",
+      text: "Couldn't read the commands folder: ",
+    });
   });
 });
 

@@ -117,12 +117,24 @@ const original: Command = {
 };
 const theme = { colors: {} } as Theme;
 
+const staleList = { commands: [{ ...original, revision: "new" }], problems: [] };
 it.each([
-  { status: "error", message: "Couldn't load commands: unavailable. Retrying…" },
-  { status: "unreadable", message: "Couldn't read the commands folder: unavailable" },
+  {
+    state: { status: "reconnecting", lastGood: staleList },
+    message: "Reconnecting… Showing the last list until it's back.",
+  },
+  {
+    state: { status: "error", error: "unavailable", lastGood: staleList },
+    message:
+      "Reconnecting… Showing the last list; slash commands are unavailable until it's back.\nLast error: unavailable",
+  },
+  {
+    state: { status: "unreadable", error: "unavailable", lastGood: staleList },
+    message: "Couldn't read the commands folder: unavailable",
+  },
 ] as const)(
-  "waits for a successful scan before comparing revisions in the editor when $status",
-  ({ status, message }) => {
+  "waits for a successful scan before comparing revisions in the editor when $state.status",
+  ({ state, message }) => {
     const empty = { commands: [], problems: [] };
     function renderEditor(state: CommandStoreState) {
       stateIndex = 0;
@@ -143,11 +155,7 @@ it.each([
       );
     }
 
-    const failed = renderEditor({
-      status,
-      error: "unavailable",
-      lastGood: { commands: [{ ...original, revision: "new" }], problems: [] },
-    });
+    const failed = renderEditor(state);
     expect(failed).toContain(message);
     expect(failed).not.toContain("on disk");
 

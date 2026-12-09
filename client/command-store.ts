@@ -1,12 +1,14 @@
 import type { PluginClientContext, PluginSubscriptionHandle } from "@getpaseo/plugin/client";
 import { isUsableName, watchCommands, type Command, type Snapshot } from "../shared/commands";
-import { errorMessage } from "../shared/errors";
 import { isReserved } from "../shared/reserved";
+import { errorText } from "./settings/names";
 
 type CommandList = Pick<Snapshot, "commands" | "problems">;
 
 export type CommandStoreState =
   | { status: "loading" }
+  /** A ready subscription failed; retrying quietly. Not ready: nothing runs or expands. */
+  | { status: "reconnecting"; lastGood: CommandList }
   | { status: "error" | "unreadable"; error: string; lastGood: CommandList | null }
   | { status: "ready"; snapshot: CommandList };
 
@@ -16,13 +18,35 @@ export function lastGoodSnapshot(state: CommandStoreState): CommandList | null {
   return state.status === "loading" ? null : state.lastGood;
 }
 
-export function loadError(state: CommandStoreState): string | null {
-  if (state.status === "loading" || state.status === "ready") return null;
-  const stale = state.lastGood
-    ? " Showing the last successful scan. Slash commands are unavailable."
-    : "";
-  if (state.status === "error") return `Couldn't load commands: ${state.error}. Retrying…${stale}`;
-  return `Couldn't read the commands folder: ${state.error}${stale}`;
+export interface LoadNotice {
+  tone: "muted" | "warning" | "danger";
+  text: string;
+  detail?: string;
+}
+
+/** What Settings shows above the list while the catalog isn't ready, or null. */
+export function loadNotice(state: CommandStoreState): LoadNotice | null {
+  switch (state.status) {
+    case "loading":
+    case "ready":
+      return null;
+    case "reconnecting":
+      return { tone: "muted", text: "Reconnecting… Showing the last list until it's back." };
+    case "error": {
+      const text = state.lastGood
+        ? "Reconnecting… Showing the last list; slash commands are unavailable until it's back."
+        : "Couldn't load commands. Retrying…";
+      return state.error
+        ? { tone: "warning", text, detail: `Last error: ${state.error}` }
+        : { tone: "warning", text };
+    }
+    case "unreadable": {
+      const stale = state.lastGood
+        ? " Showing the last successful scan. Slash commands are unavailable."
+        : "";
+      return { tone: "danger", text: `Couldn't read the commands folder: ${state.error}${stale}` };
+    }
+  }
 }
 
 export interface CommandStore {
@@ -58,6 +82,11 @@ export function requireCommand(store: CommandStore, name: string): Command {
 
 const MIN_RETRY_MS = 1000;
 const MAX_RETRY_MS = 30_000;
+/**
+ * How long a failure from `ready` stays quiet. `paseo plugin reload` closes the subscription and
+ * refuses new ones until the plugin is ready, after which Paseo replaces the client installation.
+ */
+const RECONNECT_GRACE_MS = 5000;
 
 /**
  * One subscription feeds the agent commands, draft picker, and settings for this host.
@@ -68,6 +97,10 @@ export function createCommandStore(client: Pick<PluginClientContext, "subscribe"
   let handle: PluginSubscriptionHandle | null = null;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
   let retryMs = MIN_RETRY_MS;
+  // Set only while reconnecting. While reconnecting, an attempt is in flight iff `retryTimer` is null.
+  let graceTimer: ReturnType<typeof setTimeout> | null = null;
+  let graceExpired = false;
+  let lastFailure: unknown = null;
   let disposed = false;
   /** Bumped per attempt so a late callback from an old subscription is ignored. */
   let attempt = 0;
@@ -83,6 +116,25 @@ export function createCommandStore(client: Pick<PluginClientContext, "subscribe"
     }
   }
 
+  function clearGrace() {
+    if (graceTimer) clearTimeout(graceTimer);
+    graceTimer = null;
+    graceExpired = false;
+  }
+
+  function escalate(lastGood: CommandList) {
+    clearGrace();
+    setState({ status: "error", error: errorText(lastFailure), lastGood });
+  }
+
+  function onGraceExpired() {
+    graceTimer = null;
+    if (state.status !== "reconnecting") return;
+    // Between attempts: report now. Otherwise wait for the in-flight attempt to answer.
+    if (retryTimer !== null) escalate(state.lastGood);
+    else graceExpired = true;
+  }
+
   function fail(current: number, error: unknown) {
     if (disposed || current !== attempt) return;
     attempt++;
@@ -93,7 +145,16 @@ export function createCommandStore(client: Pick<PluginClientContext, "subscribe"
       start();
     }, retryMs);
     retryMs = Math.min(retryMs * 2, MAX_RETRY_MS);
-    setState({ status: "error", error: errorMessage(error), lastGood: lastGoodSnapshot(state) });
+    lastFailure = error;
+    // Timers are armed before setState: a listener may dispose the store.
+    if (state.status === "ready") {
+      graceTimer = setTimeout(onGraceExpired, RECONNECT_GRACE_MS);
+      setState({ status: "reconnecting", lastGood: state.snapshot });
+    } else if (state.status === "reconnecting") {
+      if (graceExpired) escalate(state.lastGood);
+    } else {
+      setState({ status: "error", error: errorText(error), lastGood: lastGoodSnapshot(state) });
+    }
     void old?.release().catch(() => {});
   }
 
@@ -107,6 +168,7 @@ export function createCommandStore(client: Pick<PluginClientContext, "subscribe"
         {},
         ({ commands, problems, error }) => {
           if (disposed || current !== attempt) return;
+          clearGrace();
           retryMs = MIN_RETRY_MS;
           if (error === undefined) {
             setState({ status: "ready", snapshot: { commands, problems } });
@@ -143,6 +205,7 @@ export function createCommandStore(client: Pick<PluginClientContext, "subscribe"
       attempt++;
       if (retryTimer) clearTimeout(retryTimer);
       retryTimer = null;
+      clearGrace();
       const old = handle;
       handle = null;
       void old?.release().catch(() => {});

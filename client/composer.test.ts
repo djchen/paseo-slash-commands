@@ -377,11 +377,13 @@ describe("composer picker", () => {
     expect(focus).not.toHaveBeenCalled();
   });
 
-  it("hides controls while the store is loading, failing, or unreadable", () => {
+  it("hides controls while the store is loading, reconnecting, failing, or unreadable", () => {
     const { renderCurrent, setState } = picker();
     const lastGood = { commands: [cmd("review")], problems: [] };
 
     expectUnavailable(renderCurrent("", "draft"));
+    setState({ status: "reconnecting", lastGood });
+    expectUnavailable(renderCurrent("", "agent"));
     setState({ status: "error", error: "offline", lastGood });
     expectUnavailable(renderCurrent("", "draft"));
     setState({ status: "unreadable", error: "denied", lastGood });
@@ -448,17 +450,19 @@ describe("composer picker", () => {
     expect(renderCurrent("the diff, edited").modal?.props.message).toBe("the diff, edited");
   });
 
-  it.each(["unreadable", "error"] as const)(
-    "ignores a Commands press after the store turns %s",
-    (status) => {
-      const { render, renderCurrent, setState } = picker();
-      const { commandsButton } = render([cmd("review")], "the diff");
-      setState({ status, error: "unavailable", lastGood: { commands: [], problems: [] } });
-      expectUnavailable(renderCurrent("the diff"));
-      void commandsButton!.props.onPress({});
-      expect(renderCurrent("the diff").modal).toBeUndefined();
-    },
-  );
+  const empty = { commands: [], problems: [] };
+  it.each([
+    { status: "reconnecting", lastGood: empty },
+    { status: "unreadable", error: "unavailable", lastGood: empty },
+    { status: "error", error: "unavailable", lastGood: empty },
+  ] as const)("ignores a Commands press after the store turns $status", (state) => {
+    const { render, renderCurrent, setState } = picker();
+    const { commandsButton } = render([cmd("review")], "the diff");
+    setState(state);
+    expectUnavailable(renderCurrent("the diff"));
+    void commandsButton!.props.onPress({});
+    expect(renderCurrent("the diff").modal).toBeUndefined();
+  });
 
   it("keeps the picker open when the catalog empties", () => {
     const { render, openFromButton } = picker();
