@@ -11,7 +11,7 @@ let stateIndex = 0;
 const refs: { current: unknown }[] = [];
 let refIndex = 0;
 const effects: { deps: readonly unknown[] | undefined; run: () => void | (() => void) }[] = [];
-const layoutEffects: (() => void)[] = [];
+const layoutEffects: { deps: readonly unknown[] | undefined; run: () => void }[] = [];
 const memos: { deps: readonly unknown[]; value: unknown }[] = [];
 let memoIndex = 0;
 
@@ -20,8 +20,8 @@ vi.mock("react", async (importOriginal) => ({
   useEffect: (run: () => void | (() => void), deps?: readonly unknown[]) => {
     effects.push({ run, deps });
   },
-  useLayoutEffect: (run: () => void) => {
-    layoutEffects.push(run);
+  useLayoutEffect: (run: () => void, deps?: readonly unknown[]) => {
+    layoutEffects.push({ run, deps });
   },
   useCallback: (callback: unknown) => callback,
   // Reuses the value while the deps are unchanged, like React's.
@@ -852,7 +852,7 @@ describe("command picker modal", () => {
     it("waits for a refilled list's own layout before scrolling to its highlight", () => {
       const scrolls = (rendered: ReturnType<typeof render>) => {
         const scrollToIndex = rendered.attachList();
-        for (const effect of rendered.layoutEffects) effect();
+        for (const effect of rendered.layoutEffects) effect.run();
         return scrollToIndex.mock.calls;
       };
       const opened = open(commands);
@@ -873,6 +873,28 @@ describe("command picker modal", () => {
       expect(scrolls(render(refilled))).toEqual([
         [{ index: 0, viewPosition: 0.5, animated: false }],
       ]);
+    });
+
+    it("centers the highlight again once a list squeezed below a row grows", () => {
+      const opened = open(commands);
+      // The first layout runs with the footer showing, leaving the list shorter than a row.
+      opened.layout(20);
+      const squeezed = render(commands);
+      const scrollToIndex = squeezed.attachList();
+      for (const effect of squeezed.layoutEffects) effect.run();
+      expect(scrollToIndex).toHaveBeenCalledOnce();
+
+      // Hiding the footer grows the list, which must center the same highlight again.
+      squeezed.layout(300);
+      const grown = render(commands);
+      expect(grown.layoutEffects[0]!.deps).not.toEqual(squeezed.layoutEffects[0]!.deps);
+      scrollToIndex.mockClear();
+      for (const effect of grown.layoutEffects) effect.run();
+      expect(scrollToIndex).toHaveBeenCalledExactlyOnceWith({
+        index: 0,
+        viewPosition: 0.5,
+        animated: false,
+      });
     });
 
     it.each(["web", "android"])(

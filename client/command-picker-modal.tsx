@@ -167,10 +167,12 @@ export function CommandPickerModal({
       AccessibilityInfo.announceForAccessibility(announcement);
   }, [announcement]);
   // Until the list's first layout, FlatList takes its height as 0, so centering the first row would
-  // scroll half a row past it. Its onLayout records the height before calling ours. The empty state
-  // unmounts the list, so the next one waits for its own layout.
-  const [laidOut, setLaidOut] = useState(false);
-  if (isEmpty && laidOut) setLaidOut(false);
+  // scroll half a row past it. Its onLayout records the height before calling ours. Centering again
+  // whenever that height changes matters: the first layout can run with the footer still showing, so
+  // a list shorter than a row scrolls past the first row, and hiding the footer then grows it. The
+  // empty state unmounts the list, so the next one waits for its own layout.
+  const [listHeight, setListHeight] = useState(0);
+  if (isEmpty && listHeight !== 0) setListHeight(0);
   // Without room for a result row and the footer (a short window or large text), the results win:
   // Manage commands is unlikely to be wanted there, and a squeezed list hides every result. The
   // footer's estimate (button, divider, and gap) holds until it reports its own height.
@@ -179,10 +181,10 @@ export function CommandPickerModal({
   if (isEmpty && listArea !== null) setListArea(null);
   const showFooter = listArea === null || listArea >= rowHeight + LIST_FOOTER_GAP + footerHeight;
   useLayoutEffect(() => {
-    if (laidOut && highlighted >= 0) {
+    if (listHeight > 0 && highlighted >= 0) {
       list.current?.scrollToIndex({ index: highlighted, viewPosition: 0.5, animated: false });
     }
-  }, [highlighted, matches, laidOut]);
+  }, [highlighted, matches, listHeight]);
 
   return (
     <Modal
@@ -297,9 +299,7 @@ export function CommandPickerModal({
                 data={matches}
                 extraData={extraData}
                 style={{ flex: 1, minHeight: 0 }}
-                onLayout={(event) => {
-                  if (event.nativeEvent.layout.height > 0) setLaidOut(true);
-                }}
+                onLayout={(event) => setListHeight(event.nativeEvent.layout.height)}
                 keyboardShouldPersistTaps="handled"
                 keyExtractor={({ name }) => name}
                 getItemLayout={(_, index) => ({
