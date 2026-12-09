@@ -1,6 +1,5 @@
 import type { PluginPaseoApi } from "@getpaseo/plugin/client";
-import { errorMessage } from "../../shared/errors";
-import { formatCommandNames } from "./names";
+import { errorText, formatCommandNames, inlineReason } from "./names";
 
 export interface ProviderCheck {
   provider: string;
@@ -16,8 +15,7 @@ const LOADED_STATUSES = ["idle", "running", "error", "initializing"] as const;
 const PAGE_LIMIT = 200;
 
 function message(error: unknown): string {
-  const text = errorMessage(error);
-  return text.trim() ? text : "unknown error";
+  return errorText(error) || "unknown error";
 }
 
 /**
@@ -137,7 +135,7 @@ export function analyzeChecks(
       state = {
         name: "couldn't check",
         // Provider errors often end with a period already.
-        detail: `couldn't check${where} (${check.error?.replace(/\.$/, "")}).`,
+        detail: `couldn't check${where} (${inlineReason(check.error)}).`,
         status: { icon: "CircleAlert", tone: "warning" },
       };
     } else {

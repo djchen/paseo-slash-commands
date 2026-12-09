@@ -42,7 +42,7 @@ import {
   type ProviderCheck,
   type ProviderReport,
 } from "./conflicts";
-import { copyName, errorText, formatCommandNames } from "./names";
+import { copyName, errorText, formatCommandNames, inlineReason } from "./names";
 import {
   Button,
   HoverPressable,
@@ -168,7 +168,7 @@ export function SlashCommandsSettings({
       );
     } catch (error) {
       // Shown before an em dash inline, so drop a trailing period (but not an ellipsis).
-      const reason = errorText(error).replace(/(?<!\.)\.$/, "") || "unknown error";
+      const reason = inlineReason(errorText(error));
       // Earlier results stay, marked stale by the inline warning.
       setResult((prev) => prev && { ...prev, failure: reason });
       // Always toasted: the inline warning is hidden while the editor is open or the catalog is
@@ -700,7 +700,9 @@ function ProviderChip({
           <View style={chipStyles.status}>
             <Icon name={check.status.icon} size={14} color={styles[check.status.tone].color} />
             {check.status.count !== undefined ? (
-              <Text style={[styles.warning, chipStyles.count]}>{check.status.count}</Text>
+              <Text style={[styles[check.status.tone], chipStyles.count]}>
+                {check.status.count}
+              </Text>
             ) : null}
           </View>
         </Fragment>

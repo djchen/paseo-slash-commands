@@ -535,6 +535,46 @@ describe("checkProviders", async () => {
       },
     ]);
   });
+
+  it("strips RPC transport wrappers from provider errors", async () => {
+    const checks = await checkProviders({
+      providers: {
+        snapshot: async () => ({
+          entries: [
+            { provider: "a", label: "A", enabled: true },
+            { provider: "b", label: "B", enabled: true },
+          ],
+        }),
+      },
+      agents: {
+        list: async () => ({
+          entries: [
+            { agent: { id: "a-1", provider: "a", status: "idle" } },
+            { agent: { id: "b-1", provider: "b", status: "idle" } },
+          ],
+          pageInfo: { hasMore: false, nextCursor: null },
+        }),
+        ref: (id: string) => ({
+          commands: async () => {
+            if (id === "a-1") {
+              throw new Error(
+                "Request failed: Agent unavailable requestType=agent.commands code=503",
+              );
+            }
+            return {
+              commands: [],
+              error: "Request failed: Timed out requestType=agent.commands",
+            };
+          },
+        }),
+      },
+    } as unknown as PluginPaseoApi);
+
+    expect(checks).toEqual([
+      { provider: "a", label: "A", status: "error", error: "Agent unavailable", commands: [] },
+      { provider: "b", label: "B", status: "error", error: "Timed out", commands: [] },
+    ]);
+  });
 });
 
 describe("analyzeChecks", async () => {
@@ -785,10 +825,16 @@ describe("conflict report", async () => {
     ]);
   });
 
-  it("doesn't double a provider error's trailing period", () => {
-    expect(
-      analyzeChecks([errored("Codex", "Agent not found.")], ["review"]).providers[0]!.detail,
-    ).toBe("Codex: couldn't check (Agent not found).");
+  it.each([
+    { error: "Agent not found.", expected: "Codex: couldn't check (Agent not found)." },
+    { error: "Still waiting...", expected: "Codex: couldn't check (Still waiting...)." },
+    { error: ".", expected: "Codex: couldn't check (unknown error)." },
+    { error: "   ", expected: "Codex: couldn't check (unknown error)." },
+    { error: undefined, expected: "Codex: couldn't check (unknown error)." },
+  ])("formats provider error $error", ({ error, expected }) => {
+    expect(analyzeChecks([errored("Codex", error)], ["review"]).providers[0]!.detail).toBe(
+      expected,
+    );
   });
 
   it("describes checked providers when there are no plugin commands, including empty inventories", () => {

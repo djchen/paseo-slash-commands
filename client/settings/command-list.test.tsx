@@ -830,6 +830,7 @@ it("announces a check that settles while the editor is open once it closes, then
   controlIn(render(), "Edit /deploy").onPress!();
   expect(status()).toBe("");
   render().find(({ type }) => type === "CommandEditor")!.props.onClose!();
+  render();
   vi.advanceTimersByTime(100);
   expect(status()).toBe("");
   expect(textOf(render())).toContain(headline);
@@ -873,6 +874,7 @@ it("announces a check that settles while the Delete dialog is open once its exit
   controlIn(render(), "Delete /review").onPress!();
   expect(status()).toBe("");
   controlIn(render(), "Cancel").onPress!();
+  render();
   vi.advanceTimersByTime(250);
   render();
   vi.advanceTimersByTime(100);
@@ -892,14 +894,19 @@ it("restarts the exit wait when the Delete dialog reopens before it finishes", a
   await checking;
 
   controlIn(render(), "Cancel").onPress!();
+  render();
   vi.advanceTimersByTime(200);
+  // Reopen and close again before the first 250 ms wait ends; it must not settle early.
   controlIn(render(), "Delete /review").onPress!();
-  vi.advanceTimersByTime(500);
-  expect(status()).toBe("");
-
+  render();
+  vi.advanceTimersByTime(40);
   controlIn(render(), "Cancel").onPress!();
   render();
-  vi.advanceTimersByTime(249);
+  vi.advanceTimersByTime(10);
+  expect(status()).toBe("");
+  vi.advanceTimersByTime(100);
+  expect(status()).toBe("");
+  vi.advanceTimersByTime(139);
   expect(status()).toBe("");
   vi.advanceTimersByTime(1);
   expect(status()).toBe("");
