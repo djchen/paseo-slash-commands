@@ -17,7 +17,7 @@ import { chromium, type Browser, type Locator, type Page } from "@playwright/tes
 import {
   AbortedError,
   PLUGIN_ID,
-  REVIEW_CHANGE_MD,
+  REVIEW_PANEL_MD,
   copyClaudeCredentials,
   resolvePaseo,
   startThrowawayDaemon,
@@ -193,7 +193,7 @@ async function setup(opts: Options): Promise<void> {
     tmpPrefix: "paseo-screens-",
     signal: controller.signal,
     passEnv,
-    commands: { "review-change.md": REVIEW_CHANGE_MD },
+    commands: { "review-panel.md": REVIEW_PANEL_MD },
     log: (msg) => console.log(msg),
     async prepare({ home }) {
       if (!wantAgent) return;
@@ -496,10 +496,10 @@ const captures: Record<ShotName, (page: Page) => Promise<void>> = {
   },
 
   async editor(page) {
-    await page.getByRole("button", { name: /^Edit \/review-change(,|$)/ }).click();
+    await page.getByRole("button", { name: /^Edit \/review-panel(,|$)/ }).click();
     const title = await waitVisible(
-      page.getByText("Edit /review-change", { exact: true }),
-      '"Edit /review-change" title',
+      page.getByText("Edit /review-panel", { exact: true }),
+      '"Edit /review-panel" title',
     );
     const cancel = await waitVisible(
       page.getByRole("button", { name: "Cancel", exact: true }),
@@ -509,9 +509,13 @@ const captures: Record<ShotName, (page: Page) => Promise<void>> = {
       page.getByRole("button", { name: "Save", exact: true }),
       "Save button",
     );
+    // The editor's fields have a fixed width; fail rather than capture a clipped description.
+    const description = page.getByRole("textbox", { name: "Command description", exact: true });
+    const clipped = await description.evaluate((el) => el.scrollWidth > el.clientWidth);
+    if (clipped) throw new Error("Command description is clipped in the editor; widen the field");
     await shot(page, "editor", [title, cancel, save, SEL.editorBody(page)]);
     await cancel.click();
-    await waitHidden(page.getByText("Edit /review-change", { exact: true }), "editor");
+    await waitHidden(page.getByText("Edit /review-panel", { exact: true }), "editor");
   },
 
   async "new-agent-picker"(page) {
@@ -519,13 +523,13 @@ const captures: Record<ShotName, (page: Page) => Promise<void>> = {
     await SEL.commandsButton(page).click();
     const search = await waitVisible(SEL.slashCommandSearch(page), "slash command search");
     // Arguments mode: the picker narrows to the named command and previews the arguments.
-    await search.pressSequentially("/review-change the last commit");
+    await search.pressSequentially("/review-panel HEAD~1..HEAD");
     const row = await waitVisible(
-      SEL.slashCommandRow(page, "review-change"),
-      "/review-change in picker",
+      SEL.slashCommandRow(page, "review-panel"),
+      "/review-panel in picker",
     );
     await waitVisible(
-      page.getByText("Arguments: the last commit", { exact: true }),
+      page.getByText("Arguments: HEAD~1..HEAD", { exact: true }),
       "arguments preview",
     );
     const title = await waitVisible(
@@ -550,7 +554,7 @@ const captures: Record<ShotName, (page: Page) => Promise<void>> = {
     await composer.click();
     await composer.pressSequentially("/review");
     const popup = await waitVisible(SEL.autocomplete(page), "autocomplete popup");
-    await waitVisible(popup.getByText("/review-change"), "/review-change option");
+    await waitVisible(popup.getByText("/review-panel"), "/review-panel option");
     await waitVisible(popup.getByText("/ponytail-review"), "/ponytail-review option");
     await waitVisible(popup.getByText("Skill", { exact: true }), "Skill-tagged option", 30_000);
     await page.mouse.move(NEUTRAL_MOUSE.x, NEUTRAL_MOUSE.y);

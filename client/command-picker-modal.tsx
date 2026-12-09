@@ -120,7 +120,17 @@ export function CommandPickerModal({
       node.focus();
     }
   }, []);
-  const emptyMessage = useRef<Text>(null);
+  const emptyMessage = useRef<Text | null>(null);
+  // Set when the last command disappears before a sheet has committed the message (compact
+  // layouts portal their content a commit later), so the message takes focus as it attaches.
+  const focusEmptyPending = useRef(false);
+  const emptyMessageRef = useCallback((node: Text | null) => {
+    emptyMessage.current = node;
+    if (node && focusEmptyPending.current) {
+      focusEmptyPending.current = false;
+      node.focus();
+    }
+  }, []);
   const showedCommands = useRef(!isEmpty);
   const { fontScale } = useWindowDimensions();
   const rowHeight = Math.ceil(56 * Math.max(1, fontScale));
@@ -131,11 +141,13 @@ export function CommandPickerModal({
   useEffect(() => {
     if (isEmpty && showedCommands.current) {
       // On web, focus a non-action immediately, before the focus trap can move focus to Close.
-      if (Platform.OS === "web") emptyMessage.current?.focus();
-      // Native screen readers lose the search field (and its status region) with nothing taking
-      // focus, and a live region doesn't announce what it mounts with, so say why it went away.
-      else AccessibilityInfo.announceForAccessibility(emptyText);
-      return;
+      // Native announces the empty state instead (below).
+      if (Platform.OS !== "web") return;
+      if (emptyMessage.current) emptyMessage.current.focus();
+      else focusEmptyPending.current = true;
+      return () => {
+        focusEmptyPending.current = false;
+      };
     }
     if (!isEmpty) showedCommands.current = true;
     if (Platform.OS !== "web") return;
@@ -166,13 +178,26 @@ export function CommandPickerModal({
     if (Platform.OS === "ios" && announcement !== null)
       AccessibilityInfo.announceForAccessibility(announcement);
   }, [announcement]);
+  // Native screen readers lose the search field (and its status region) with nothing taking focus
+  // when the last command disappears, and a live region doesn't announce what it mounts with, so
+  // say why it went away, and again if the reason changes. Opening empty stays silent.
+  const emptyStatus = isEmpty ? emptyText : null;
+  const announcedEmpty = useRef(emptyStatus);
+  useEffect(() => {
+    if (emptyStatus === announcedEmpty.current) return;
+    announcedEmpty.current = emptyStatus;
+    if (Platform.OS !== "web" && emptyStatus !== null)
+      AccessibilityInfo.announceForAccessibility(emptyStatus);
+  }, [emptyStatus]);
   // Until the list's first layout, FlatList takes its height as 0, so centering the first row would
-  // scroll half a row past it. Its onLayout records the height before calling ours. Centering again
-  // whenever that height changes matters: the first layout can run with the footer still showing, so
-  // a list shorter than a row scrolls past the first row, and hiding the footer then grows it. The
-  // empty state unmounts the list, so the next one waits for its own layout.
+  // scroll half a row past it. Its onLayout records the height before calling ours. A layout shorter
+  // than a row (before the footer hides) scrolls the first row partly out of view, so re-center as
+  // the height changes until it fits a row. Later resizes keep the user's scroll position unless
+  // it would hide the highlight (below). The empty state unmounts the list, so the next one waits
+  // for its own layout.
+  const [centeredHeight, setCenteredHeight] = useState(0);
   const [listHeight, setListHeight] = useState(0);
-  if (isEmpty && listHeight !== 0) setListHeight(0);
+  if (isEmpty && centeredHeight !== 0) setCenteredHeight(0);
   // Without room for a result row and the footer (a short window or large text), the results win:
   // Manage commands is unlikely to be wanted there, and a squeezed list hides every result. The
   // footer's estimate (button, divider, and gap) holds until it reports its own height.
@@ -181,10 +206,22 @@ export function CommandPickerModal({
   if (isEmpty && listArea !== null) setListArea(null);
   const showFooter = listArea === null || listArea >= rowHeight + LIST_FOOTER_GAP + footerHeight;
   useLayoutEffect(() => {
-    if (listHeight > 0 && highlighted >= 0) {
+    if (centeredHeight > 0 && highlighted >= 0) {
       list.current?.scrollToIndex({ index: highlighted, viewPosition: 0.5, animated: false });
     }
-  }, [highlighted, matches, listHeight]);
+  }, [highlighted, matches, centeredHeight]);
+  // A shorter window can leave the highlight outside the list, so scroll just far enough to show
+  // it. Web only: native has no synchronous scroll offset, and its sheets resize at snap points.
+  useLayoutEffect(() => {
+    if (!web || highlighted < 0 || listHeight < rowHeight) return;
+    const node = list.current?.getScrollableNode() as { scrollTop: number } | undefined;
+    if (!node) return;
+    const top = highlighted * rowHeight;
+    const offset = node.scrollTop;
+    const target = Math.min(top, Math.max(offset, top + rowHeight - listHeight));
+    if (target !== offset) list.current?.scrollToOffset({ offset: target, animated: false });
+    // Only a resize: a new highlight or matches already re-centered above.
+  }, [listHeight]);
 
   return (
     <Modal
@@ -201,14 +238,16 @@ export function CommandPickerModal({
       }
     >
       <Modal.Content
-        scrollable={false}
+        // The list bounds itself; the empty state has no list, so let the host scroll it rather
+        // than clip Manage commands in a short window.
+        scrollable={isEmpty}
         // The pinned footer's button has its own padding, so the default 24px below it looks loose.
         contentContainerStyle={isEmpty ? undefined : { paddingBottom: 16 }}
       >
         {isEmpty ? (
           <View style={{ alignItems: "flex-start", gap: 12 }}>
             <Text
-              ref={emptyMessage}
+              ref={emptyMessageRef}
               nativeID={descriptionId}
               style={styles.muted}
               {...(web ? ({ tabIndex: -1 } as object) : {})}
@@ -299,7 +338,11 @@ export function CommandPickerModal({
                 data={matches}
                 extraData={extraData}
                 style={{ flex: 1, minHeight: 0 }}
-                onLayout={(event) => setListHeight(event.nativeEvent.layout.height)}
+                onLayout={(event) => {
+                  const { height } = event.nativeEvent.layout;
+                  setCenteredHeight((previous) => (previous >= rowHeight ? previous : height));
+                  setListHeight(height);
+                }}
                 keyboardShouldPersistTaps="handled"
                 keyExtractor={({ name }) => name}
                 getItemLayout={(_, index) => ({

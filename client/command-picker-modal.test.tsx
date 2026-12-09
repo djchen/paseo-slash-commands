@@ -185,8 +185,18 @@ function render(commands: readonly Command[], message = "") {
     /** Attaches a list whose scrolls are recorded. */
     attachList: () => {
       const scrollToIndex = vi.fn();
-      list.ref.current = { scrollToIndex };
+      list.ref.current = { scrollToIndex, getScrollableNode: () => undefined };
       return scrollToIndex;
+    },
+    /** Attaches a web list scrolled to `scrollTop`, and returns its scrollToOffset calls. */
+    attachScrolledList: (scrollTop: number) => {
+      const scrollToOffset = vi.fn();
+      list.ref.current = {
+        scrollToIndex: vi.fn(),
+        scrollToOffset,
+        getScrollableNode: () => ({ scrollTop }),
+      };
+      return scrollToOffset.mock.calls;
     },
     /** Closes the picker as Paseo does; `mounted` says whether the search field is still mounted. */
     close: (mounted: boolean) => {
@@ -753,6 +763,66 @@ describe("command picker modal", () => {
         expect(render(commands).footer).toBeDefined();
       });
 
+      it("re-centers the highlight as a short list grows, then keeps the scroll on resize", () => {
+        // React reruns a layout effect only when its deps change.
+        const scrollsWhenChanged = (
+          previous: ReturnType<typeof render>,
+          next: ReturnType<typeof render>,
+        ) => {
+          const scrollToIndex = next.attachList();
+          next.layoutEffects.forEach((effect, i) => {
+            const before = previous.layoutEffects[i]!.deps!;
+            if (!effect.deps!.every((dep, j) => Object.is(dep, before[j]))) effect.run();
+          });
+          return scrollToIndex.mock.calls;
+        };
+        const opened = open(commands);
+        // The footer still shows, leaving the list shorter than a row: centering scrolls into row 0.
+        opened.layout(20);
+        const short = render(commands);
+        expect(scrollsWhenChanged(opened, short)).toHaveLength(1);
+        short.layoutArea(50);
+        const grown = render(commands);
+        expect(grown.footer).toBeUndefined();
+        grown.layout(50);
+        const recentered = render(commands);
+        expect(scrollsWhenChanged(grown, recentered)).toEqual([
+          [{ index: 0, viewPosition: 0.5, animated: false }],
+        ]);
+        // Once the list fits a row, resizing keeps the user's scroll position.
+        recentered.layout(300);
+        const fits = render(commands);
+        expect(scrollsWhenChanged(recentered, fits)).toHaveLength(1);
+        fits.layout(200);
+        const resized = render(commands);
+        expect(scrollsWhenChanged(fits, resized)).toEqual([]);
+        resized.layoutArea(300);
+        const footerBack = render(commands);
+        expect(footerBack.footer).toBeDefined();
+        expect(scrollsWhenChanged(resized, footerBack)).toEqual([]);
+      });
+
+      it("scrolls just far enough to show the highlight when a resize hides it", () => {
+        const many = Array.from({ length: 10 }, (_, i) => pickerCmd(`c${i}`));
+        open(many);
+        for (let i = 0; i < 6; i++) render(many).key("ArrowDown");
+        expect(render(many).highlighted).toEqual(["/c6"]); // Rows 336–392 at 56px each.
+        const afterLayout = (height: number, scrollTop: number) => {
+          render(many).layout(height);
+          const resized = render(many);
+          const scrolls = resized.attachScrolledList(scrollTop);
+          resized.layoutEffects.at(-1)!.run();
+          return scrolls;
+        };
+        // Still visible: a wheel-set position survives.
+        expect(afterLayout(300, 120)).toEqual([]);
+        // Below the view, then above it.
+        expect(afterLayout(150, 120)).toEqual([[{ offset: 242, animated: false }]]);
+        expect(afterLayout(140, 400)).toEqual([[{ offset: 336, animated: false }]]);
+        platform.OS = "android";
+        expect(afterLayout(130, 120)).toEqual([]);
+      });
+
       it("shows the footer again for a list that refills after the empty state", () => {
         const opened = open(commands);
         opened.layoutArea(50);
@@ -824,13 +894,33 @@ describe("command picker modal", () => {
       const messageFocus = vi.fn();
       input.ref.current = null;
       empty.button.ref({ focus: manageFocus });
-      empty.message.ref.current = { focus: messageFocus };
+      empty.message.ref({ focus: messageFocus });
       expect(empty.message.tabIndex).toBe(-1);
       vi.mocked(requestAnimationFrame).mockClear();
       focusEffect().run();
       expect(messageFocus).toHaveBeenCalledOnce();
       expect(requestAnimationFrame).not.toHaveBeenCalled();
       expect(manageFocus).not.toHaveBeenCalled();
+    });
+
+    it("focuses the message when a sheet commits it after the last command disappears", () => {
+      open(commands);
+      const empty = renderEmpty();
+      empty.message.ref(null);
+      const cleanup = effects[0]!.run() as () => void;
+      const focus = vi.fn();
+      empty.message.ref({ focus });
+      expect(focus).toHaveBeenCalledOnce();
+      empty.message.ref(null);
+      empty.message.ref({ focus });
+      expect(focus).toHaveBeenCalledOnce();
+      // A commit that never arrives doesn't leave focus armed for a later mount.
+      empty.message.ref(null);
+      effects[0]!.run();
+      cleanup();
+      (effects[0]!.run() as () => void)();
+      empty.message.ref({ focus });
+      expect(focus).toHaveBeenCalledOnce();
     });
 
     it.each(["web", "android"])(
@@ -875,28 +965,6 @@ describe("command picker modal", () => {
       ]);
     });
 
-    it("centers the highlight again once a list squeezed below a row grows", () => {
-      const opened = open(commands);
-      // The first layout runs with the footer showing, leaving the list shorter than a row.
-      opened.layout(20);
-      const squeezed = render(commands);
-      const scrollToIndex = squeezed.attachList();
-      for (const effect of squeezed.layoutEffects) effect.run();
-      expect(scrollToIndex).toHaveBeenCalledOnce();
-
-      // Hiding the footer grows the list, which must center the same highlight again.
-      squeezed.layout(300);
-      const grown = render(commands);
-      expect(grown.layoutEffects[0]!.deps).not.toEqual(squeezed.layoutEffects[0]!.deps);
-      scrollToIndex.mockClear();
-      for (const effect of grown.layoutEffects) effect.run();
-      expect(scrollToIndex).toHaveBeenCalledExactlyOnceWith({
-        index: 0,
-        viewPosition: 0.5,
-        animated: false,
-      });
-    });
-
     it.each(["web", "android"])(
       "on %s, mounts the status region empty again after the catalog empties and refills",
       (os) => {
@@ -928,6 +996,38 @@ describe("command picker modal", () => {
         expect(requestAnimationFrame).not.toHaveBeenCalled();
       },
     );
+
+    it.each(["ios", "android"])(
+      "on %s, announces when the empty state's reason changes, but not when it opens empty",
+      (os) => {
+        platform.OS = os;
+        for (const effect of renderEmpty(true).effects) effect.run();
+        for (const effect of renderEmpty(true).effects) effect.run();
+        expect(announce).not.toHaveBeenCalled();
+
+        for (const effect of renderEmpty(false).effects) effect.run();
+        expect(announce).toHaveBeenCalledExactlyOnceWith(
+          "No usable commands. Manage commands to see why.",
+        );
+        announce.mockReset();
+        for (const effect of renderEmpty(true).effects) effect.run();
+        expect(announce).toHaveBeenCalledExactlyOnceWith("No commands yet.");
+      },
+    );
+
+    it("never announces the empty state on web", () => {
+      open(commands);
+      for (const effect of renderEmpty(false).effects) effect.run();
+      for (const effect of renderEmpty(true).effects) effect.run();
+      expect(announce).not.toHaveBeenCalled();
+    });
+
+    it("lets the host scroll the empty state, which has no list to bound it", () => {
+      const scrollable = (rendered: ReturnType<typeof renderTree>) =>
+        rendered.content.find((element) => element.type === "ModalContent")!.props.scrollable;
+      expect(scrollable(renderTree([], "", true))).toBe(true);
+      expect(scrollable(renderTree(commands, "", false))).toBe(false);
+    });
 
     it.each([
       ["web", undefined],
