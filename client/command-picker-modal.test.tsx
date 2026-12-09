@@ -67,7 +67,11 @@ vi.mock("react-native", () => ({
   View: "View",
   useWindowDimensions: () => ({ fontScale: 1 }),
 }));
-vi.mock("./settings/ui", () => ({ IconButton: "IconButton", useStyles: () => ({}) }));
+vi.mock("./settings/ui", () => ({
+  IconButton: "IconButton",
+  useStyles: () => ({}),
+  visuallyHidden: {},
+}));
 
 type Props = Record<string, any>;
 

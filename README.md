@@ -108,9 +108,11 @@ header fields or multi-line descriptions (they're preserved on save).
 
 ![Slash Commands settings page with three commands](docs/images/settings.png)
 
-**Check conflicts** reports when a command hides a provider's built-in command or skill (yours
-wins). It queries one open agent per enabled provider, so open an agent for each provider you want
-checked.
+**Check conflicts** finds commands that hide a provider's command or skill (yours wins). It asks
+one open agent per enabled provider, so open an agent for each provider you want checked; since
+provider commands vary by project, other projects may conflict differently. Each provider gets a
+chip showing whether it was checked, skipped, or failed (hover or tap it for details), and each
+conflicting command gets a **Hides …** warning.
 
 ## Coming from OpenCode?
 

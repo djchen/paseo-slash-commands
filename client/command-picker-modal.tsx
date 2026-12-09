@@ -29,16 +29,7 @@ import {
   type Highlight,
   type PickerQuery,
 } from "./picker";
-import { IconButton, useStyles, type Theme } from "./settings/ui";
-
-// Clipped rather than hidden so web screen readers and Android TalkBack still read the live region.
-const visuallyHidden = {
-  position: "absolute",
-  width: 1,
-  height: 1,
-  margin: -1,
-  overflow: "hidden",
-} as const;
+import { IconButton, useStyles, visuallyHidden, type Theme } from "./settings/ui";
 
 type KeyEvent = {
   key: string;

@@ -118,3 +118,53 @@ test("T6: example commands", async ({ settingsPage: page, commands }) => {
   await button(page, "Add example commands").click();
   await expect(page.getByText("Examples already present", { exact: true })).toBeVisible();
 });
+
+test("T11: Check conflicts reports the mock provider's /mock", async ({
+  settingsPage: page,
+  commands,
+  agent,
+}) => {
+  await commands.write("mock.md", commandMd("Shadows the mock provider", "Mock $ARGUMENTS"));
+  await expect(editButton(page, "mock")).toBeVisible();
+  await agent("Conflicts");
+
+  await button(page, "Check conflicts").click();
+  const text = "1 command hides a provider command or skill: /mock";
+  // The ⚠︎ indicator is part of the visible headline, not the status region's announcement. With
+  // other providers enabled, the headline also counts the providers checked.
+  const headline = page.getByText(
+    /^\u26a0\ufe0e 1 command hides a provider command or skill: \/mock(?: \(1 of \d+ providers checked\))?$/,
+  );
+  await expect(headline).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: text })).toHaveCount(1);
+  // Other enabled providers are skipped, and earlier tests' mock agents may be the one queried.
+  // The mock provider's inventory may grow, so don't pin its size or kinds.
+  const detail = /^mock[^:]*: conflicts with \/mock\. Checked \d+ \w+/i;
+  // The chip's accessible name is short; its full detail is the tooltip and expanded text.
+  const chip = page.getByRole("button", { name: /^mock[^:]*: 1 conflict$/i });
+  await expect(chip).toHaveAttribute("aria-expanded", "false");
+  await expect(chip).toHaveAttribute("title", detail);
+  const warning = page.getByText(/Hides .+'s \/mock command/);
+  await expect(warning).toBeVisible();
+
+  const expandedDetail = page.getByText(detail);
+  await chip.click();
+  await expect(chip).toHaveAttribute("aria-expanded", "true");
+  await expect(expandedDetail).toBeVisible();
+  await chip.focus();
+  await page.keyboard.press("Enter");
+  await expect(chip).toHaveAttribute("aria-expanded", "false");
+  await expect(expandedDetail).toHaveCount(0);
+  await page.keyboard.press("Space");
+  await expect(chip).toHaveAttribute("aria-expanded", "true");
+
+  // Results survive the editor without a recheck.
+  await editButton(page, "mock").click();
+  await expect(headline).toHaveCount(0);
+  await button(page, "Cancel").click();
+  await expect(headline).toBeVisible();
+  await expect(chip).toHaveAttribute("aria-expanded", "true");
+  await expect(expandedDetail).toBeVisible();
+  await expect(warning).toBeVisible();
+  await expect(button(page, "Check conflicts")).toBeEnabled();
+});

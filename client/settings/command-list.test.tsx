@@ -1,5 +1,5 @@
 import { Children, createElement, isValidElement, type ReactElement, type ReactNode } from "react";
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { SnapshotSchema, type Command, type ExampleResult } from "../../shared/commands";
 import type { CommandStoreState } from "../command-store";
 import type { EditorTarget } from "./command-editor";
@@ -7,26 +7,49 @@ import { SlashCommandsSettings } from "./command-list";
 import type { Theme } from "./ui";
 import { cmd, controlIn } from "../../test/fixtures";
 
-const { usePaseo, remove, addExampleCommands, toast, modal } = vi.hoisted(() => ({
-  modal: {
-    lastProps: null as {
-      title?: string;
-      open?: boolean;
-      onOpenChange?: (open: boolean) => void;
-      children?: ReactNode;
-    } | null,
-  },
-  usePaseo: vi.fn(),
-  remove: vi.fn(),
-  addExampleCommands: vi.fn(),
-  toast: { show: vi.fn(), error: vi.fn() },
-}));
+const { usePaseo, remove, addExampleCommands, toast, modal, platform, announce } = vi.hoisted(
+  () => ({
+    platform: { OS: "web" },
+    announce: vi.fn(),
+    modal: {
+      lastProps: null as {
+        title?: string;
+        open?: boolean;
+        onOpenChange?: (open: boolean) => void;
+        children?: ReactNode;
+      } | null,
+    },
+    usePaseo: vi.fn(),
+    remove: vi.fn(),
+    addExampleCommands: vi.fn(),
+    toast: { show: vi.fn(), error: vi.fn() },
+  }),
+);
 const state: unknown[] = [];
 const refs: { current: unknown }[] = [];
+// Mounted effects by hook index. Only SlashCommandsSettings uses effects, and it calls its hooks
+// before any child renders, so the indexes are stable.
+type Effect = () => void | (() => void);
+const mountedEffects: { deps?: readonly unknown[]; cleanup: void | (() => void) }[] = [];
+const pendingEffects: (() => void)[] = [];
 let stateIndex = 0;
 let refIndex = 0;
+let effectIndex = 0;
+
+const sameDeps = (a?: readonly unknown[], b?: readonly unknown[]) =>
+  a !== undefined &&
+  b !== undefined &&
+  a.length === b.length &&
+  a.every((dep, index) => Object.is(dep, b[index]));
+
+/** Runs every mounted effect's cleanup, as React does on unmount. */
+function unmount() {
+  for (const effect of mountedEffects) if (typeof effect.cleanup === "function") effect.cleanup();
+  mountedEffects.length = 0;
+}
 
 beforeEach(() => {
+  unmount();
   state.length = 0;
   refs.length = 0;
   remove.mockReset();
@@ -34,11 +57,27 @@ beforeEach(() => {
   toast.show.mockReset();
   toast.error.mockReset();
   modal.lastProps = null;
+  platform.OS = "web";
+  announce.mockReset();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 vi.mock("react", async (importOriginal) => ({
   ...(await importOriginal<typeof import("react")>()),
   useCallback: <T,>(callback: T) => callback,
+  // Runs after the render (see renderSettings) when its deps changed, after the old cleanup.
+  useEffect: (effect: Effect, deps?: readonly unknown[]) => {
+    const index = effectIndex++;
+    const mounted = mountedEffects[index];
+    if (mounted && sameDeps(mounted.deps, deps)) return;
+    pendingEffects.push(() => {
+      if (typeof mounted?.cleanup === "function") mounted.cleanup();
+      mountedEffects[index] = { deps, cleanup: effect() };
+    });
+  },
   useMemo: (factory: () => unknown) => factory(),
   useRef: (initial: unknown) => {
     const index = refIndex++;
@@ -65,6 +104,7 @@ vi.mock("@getpaseo/plugin/client", () => ({
 vi.mock("@getpaseo/plugin/client/ui", () => ({
   Icon: "Icon",
   Loading: "Loading",
+  ProviderIcon: "ProviderIcon",
   Modal: Object.assign(
     (props: {
       title?: string;
@@ -86,6 +126,8 @@ vi.mock("./command-editor", () => ({
   CommandEditor: "CommandEditor",
 }));
 vi.mock("react-native", () => ({
+  AccessibilityInfo: { announceForAccessibility: announce },
+  Platform: platform,
   Pressable: "Pressable",
   StyleSheet: { create: (styles: unknown) => styles },
   Text: "Text",
@@ -98,6 +140,10 @@ type UiProps = {
   title?: string;
   name?: string;
   color?: string;
+  role?: string;
+  "aria-live"?: string;
+  "aria-busy"?: boolean;
+  "aria-expanded"?: boolean;
   style?: unknown;
   accessibilityRole?: string;
   accessibilityLabel?: string;
@@ -130,7 +176,9 @@ function elements(node: ReactNode): ReactElement<UiProps>[] {
 function renderSettings(state: CommandStoreState, colors: Partial<Theme["colors"]> = {}) {
   stateIndex = 0;
   refIndex = 0;
-  return elements(
+  effectIndex = 0;
+  pendingEffects.length = 0;
+  const nodes = elements(
     SlashCommandsSettings({
       theme: { colors } as Theme,
       host: { id: "host", label: "Host" },
@@ -142,18 +190,118 @@ function renderSettings(state: CommandStoreState, colors: Partial<Theme["colors"
       },
     }),
   );
+  for (const run of pendingEffects.splice(0)) run();
+  return nodes;
 }
 
 function textOf(nodes: ReactElement<UiProps>[]) {
   return nodes
     .filter(({ type }) => type === "Text")
-    .map(({ props }) =>
-      Children.toArray(renderChildren(props.children))
-        .filter((child) => !isValidElement(child))
-        .join(""),
-    )
+    .map(ownText)
     .join("\n");
 }
+
+type Inventory = { error?: string | null; commands: { name: string; kind?: string }[] };
+type ProviderEntry = { provider: string; label: string };
+
+/**
+ * Mocks `usePaseo` with providers from `snapshot` and one idle agent per key of `inventories`
+ * (read at check time, so tests can change them between checks).
+ */
+function mockPaseo(
+  snapshot: () => Promise<{ entries: ProviderEntry[] }>,
+  inventories: Record<string, Inventory | (() => Promise<Inventory>)>,
+  projects: Record<string, string> = {},
+) {
+  usePaseo.mockReturnValue({
+    providers: { snapshot },
+    agents: {
+      list: async () => ({
+        entries: Object.keys(inventories).map((provider) => ({
+          agent: { id: provider, provider, status: "idle" },
+          project: projects[provider] ? { projectName: projects[provider] } : undefined,
+        })),
+        pageInfo: {},
+      }),
+      ref: (id: string) => ({
+        commands: async () => {
+          const inventory = inventories[id]!;
+          return typeof inventory === "function" ? inventory() : inventory;
+        },
+      }),
+    },
+  });
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+const flat = (style: unknown): Record<string, unknown> =>
+  Array.isArray(style)
+    ? Object.assign({}, ...style.map(flat))
+    : ((style || {}) as Record<string, unknown>);
+
+const ownText = (node: ReactElement<UiProps>) =>
+  Children.toArray(renderChildren(node.props.children))
+    .filter((child) => !isValidElement(child))
+    .join("");
+
+/** The web tooltip a HoverPressable sets through its ref. */
+function titleOf(node: ReactElement<UiProps>): unknown {
+  const setAttribute = vi.fn();
+  node.props.ref!({ setAttribute });
+  return setAttribute.mock.calls[0]?.[1];
+}
+
+const isChip = ({ type, props }: ReactElement<UiProps>) =>
+  type === "Pressable" && props["aria-expanded"] !== undefined;
+
+/** The chip button whose tooltip is `detail`, or undefined. */
+const chipIn = (nodes: ReactElement<UiProps>[], detail: string) =>
+  nodes.find((node) => isChip(node) && titleOf(node) === detail);
+
+function chipParts(chip: ReactElement<UiProps>) {
+  const inner = elements(chip);
+  const style = (chip.props.style as (state: { pressed: boolean }) => unknown)({ pressed: false });
+  const texts = inner.filter(({ type }) => type === "Text");
+  return {
+    style: flat(style),
+    title: titleOf(chip),
+    name: chip.props.accessibilityLabel,
+    expanded: chip.props["aria-expanded"],
+    role: chip.props.accessibilityRole,
+    iconWrapper: flat(inner.find(({ type }) => type === "View")!.props.style),
+    providerIcon: inner.find(({ type }) => type === "ProviderIcon")!.props,
+    status: inner.find(({ type }) => type === "Icon")!.props,
+    label: { text: ownText(texts[0]!), style: flat(texts[0]!.props.style) },
+    count: texts[1] ? { text: ownText(texts[1]), style: flat(texts[1].props.style) } : undefined,
+  };
+}
+
+const textNode = (nodes: ReactElement<UiProps>[], text: string) =>
+  nodes.find((node) => node.type === "Text" && ownText(node) === text);
+
+const statusRegion = (nodes: ReactElement<UiProps>[]) =>
+  nodes.find(({ props }) => props.role === "status");
+
+const busyContainer = (nodes: ReactElement<UiProps>[]) =>
+  nodes.find(({ props }) => props["aria-busy"] !== undefined);
+
+const colors = {
+  foreground: "fg",
+  foregroundMuted: "muted",
+  statusWarning: "warn",
+  statusSuccess: "ok",
+  border: "border",
+  surface2: "s2",
+};
 
 it("uses the full runnable catalog with the checked inventory even when filtered or stale", async () => {
   const providers = ["A", "B", "C", "D"].map((label) => ({ provider: label, label }));
@@ -164,24 +312,15 @@ it("uses the full runnable catalog with the checked inventory even when filtered
     .mockRejectedValueOnce(new Error("offline"))
     .mockResolvedValueOnce({ entries: [providers[0]] })
     .mockRejectedValueOnce(new Error("timeout"));
-  const inventories = {
-    A: { error: null, commands: [{ name: "/audit" }, { name: "/review" }, { name: "/clear" }] },
-    B: { commands: [{ name: "/review", kind: "skill" }] },
-    D: { error: "", commands: [{ name: "/deploy" }] },
-  };
-  usePaseo.mockReturnValue({
-    providers: { snapshot },
-    agents: {
-      list: async () => ({
-        entries: Object.keys(inventories).map((provider) => ({
-          agent: { id: provider, provider, status: "idle" },
-          project: provider === "A" ? { projectName: "Alpha" } : undefined,
-        })),
-        pageInfo: {},
-      }),
-      ref: (id: keyof typeof inventories) => ({ commands: async () => inventories[id] }),
+  mockPaseo(
+    snapshot,
+    {
+      A: { error: null, commands: [{ name: "/audit" }, { name: "/review" }, { name: "/clear" }] },
+      B: { commands: [{ name: "/review", kind: "skill" }] },
+      D: { error: "", commands: [{ name: "/deploy" }] },
     },
-  });
+    { A: "Alpha" },
+  );
 
   const review = cmd("review", "Run it");
   const audit = { ...cmd("audit", "Run it"), warnings: ["Keep this note"] };
@@ -191,20 +330,27 @@ it("uses the full runnable catalog with the checked inventory even when filtered
   const render = () => renderSettings({ status: "ready", snapshot: { commands, problems: [] } });
   const control = (label: string) => controlIn(render(), label);
   const text = () => textOf(render());
+  const chips = () => render().filter(isChip).map(titleOf);
   const check = () => control("Check conflicts").onPress!();
 
   await check();
   expect(toast.error).toHaveBeenCalledWith("Couldn't check conflicts: not ready");
-  expect(text()).not.toContain("Latest check failed");
+  expect(text()).not.toContain("Couldn't refresh");
+  expect(chips()).toEqual([]);
 
   await check();
   const initial = text();
-  expect(initial).toContain("⚠");
-  expect(initial).toContain("1 command conflicts: /review (2 of 4 providers checked)");
-  expect(initial).toContain("A: conflicts with /review (checked 3 commands in Alpha)");
-  expect(initial).toContain("B: conflicts with /review (checked 1 skill)");
-  expect(initial).toContain("C: not checked (no open agent)");
-  expect(initial).toContain("D: couldn't check (unknown error)");
+  expect(initial).toContain("⚠︎");
+  expect(initial).toContain(
+    "1 command hides a provider command or skill: /review (2 of 4 providers checked)",
+  );
+  expect(initial).toContain("Checked in Alpha.");
+  expect(chips()).toEqual([
+    "A: conflicts with /review. Checked 3 commands in Alpha.",
+    "B: conflicts with /review. Checked 1 skill.",
+    "C: not checked (no open agent). Open an agent, then check again.",
+    "D: couldn't check (unknown error).",
+  ]);
   expect(initial).toContain("Hides A's /review command (checked in Alpha)");
   expect(initial).toContain("Hides B's /review skill");
   expect(initial).toContain("/clear is reserved by Paseo");
@@ -214,47 +360,66 @@ it("uses the full runnable catalog with the checked inventory even when filtered
   commands = [review, audit, clear, deploy];
   control("Search commands").onChangeText!("audit");
   const filtered = text();
-  expect(filtered).toContain("2 commands conflict: /review, /audit (2 of 4 providers checked)");
-  expect(filtered).toContain("A: conflicts with /review, /audit (checked 3 commands in Alpha)");
+  expect(filtered).toContain("2 commands hide provider commands or skills: /review, /audit");
+  expect(chips()[0]).toBe("A: conflicts with /review, /audit. Checked 3 commands in Alpha.");
   expect(filtered).toContain("Hides A's /audit command");
   expect(filtered).toContain("Keep this note");
   expect(filtered).not.toContain("Hides A's /review command");
 
   commands = [audit, deploy];
-  expect(text()).toContain("1 command conflicts: /audit (2 of 4 providers checked)");
+  expect(text()).toContain("1 command hides a provider command or skill: /audit");
 
   await check();
-  expect(toast.error).toHaveBeenCalledWith("Couldn't check conflicts: offline");
+  // Toasted as well, since the inline warning isn't always visible.
+  expect(toast.error).toHaveBeenLastCalledWith("Couldn't check conflicts: offline");
   control("Search commands").onChangeText!("");
   commands = [review, clear, deploy];
   const failed = text();
-  expect(failed).toContain("Latest check failed: offline.");
-  expect(failed).toContain("row warnings use provider inventories from the previous check.");
-  expect(failed).toContain("1 command conflicts: /review (2 of 4 providers checked)");
-  expect(failed).toContain("A: conflicts with /review (checked 3 commands in Alpha)");
+  expect(failed).toContain("Couldn't refresh: offline — showing results from the previous check.");
+  expect(failed).toContain("1 command hides a provider command or skill: /review");
+  expect(chips()).toEqual([
+    "A: conflicts with /review. Checked 3 commands in Alpha. From the previous check.",
+    "B: conflicts with /review. Checked 1 skill. From the previous check.",
+    "C: not checked (no open agent). From the previous check.",
+    "D: couldn't check (unknown error). From the previous check.",
+  ]);
   expect(failed).toContain("Hides A's /review command");
   expect(failed).not.toContain("/audit");
-  expect(failed).not.toContain("Previous check:");
 
   commands = [clear];
   expect(text()).toContain("No commands to check.");
-  expect(text()).toContain("A: checked 3 commands in Alpha");
+  expect(chips()[0]).toBe(
+    "A: checked 3 commands in Alpha. No plugin commands to compare. From the previous check.",
+  );
   expect(text()).not.toContain("Hides A's");
 
   commands = [clear, deploy];
-  expect(text()).toContain("No conflicts found (2 of 4 providers checked)");
-  expect(text()).toContain("A: no conflicts (checked 3 commands in Alpha)");
+  expect(text()).toContain("No conflicts in checked providers; couldn't check 1 provider");
+  expect(chips()[0]).toBe("A: no conflicts. Checked 3 commands in Alpha. From the previous check.");
 
   await check();
-  expect(text()).not.toContain("Latest check failed");
+  expect(text()).not.toContain("Couldn't refresh");
   expect(text()).toContain("✓");
-  expect(text()).toContain("No conflicts found");
+  expect(text()).toContain("No conflicts");
+  expect(chips()).toEqual(["A: no conflicts. Checked 3 commands in Alpha."]);
 
   await check();
-  expect(text()).toContain("Latest check failed: timeout.");
-  expect(text()).toContain("No conflicts found");
+  expect(text()).toContain("Couldn't refresh: timeout — showing results from the previous check.");
+  expect(text()).toContain("No conflicts");
   expect(text()).not.toContain("✓");
   expect(snapshot).toHaveBeenCalledTimes(5);
+
+  // The report and row warnings stay hidden while the catalog is unavailable.
+  commands = [review, clear, deploy];
+  const unavailable = textOf(
+    renderSettings({
+      status: "error",
+      error: "offline",
+      lastGood: { commands, problems: [] },
+    }),
+  );
+  expect(unavailable).not.toContain("No conflicts");
+  expect(unavailable).not.toContain("Hides");
 });
 
 it("replaces stale conflicts when a recheck returns a provider error", async () => {
@@ -268,36 +433,593 @@ it("replaces stale conflicts when a recheck returns a provider error", async () 
     .fn()
     .mockResolvedValueOnce({ commands: [{ name: "/review" }] })
     .mockResolvedValueOnce({ commands: [], error: "agent unavailable" });
-  usePaseo.mockReturnValue({
-    providers: { snapshot },
-    agents: {
-      list: async () => ({
-        entries: [{ agent: { id: "agent", provider: "a", status: "idle" } }],
-        pageInfo: {},
-      }),
-      ref: () => ({ commands }),
-    },
-  });
+  mockPaseo(snapshot, { a: commands });
   const catalog = { commands: [cmd("review", "Run it")], problems: [] };
   const render = () => renderSettings({ status: "ready", snapshot: catalog });
   const check = () => controlIn(render(), "Check conflicts").onPress!();
 
   await check();
+  chipIn(render(), "A: conflicts with /review. Checked 1 command.")!.props.onPress!();
   await check();
-  const stale = textOf(render());
-  expect(stale).toContain("Latest check failed: offline.");
-  expect(stale).toContain("1 command conflicts: /review");
-  expect(stale).toContain("A: conflicts with /review");
+  const staleNodes = render();
+  const stale = textOf(staleNodes);
+  const staleDetail = "A: conflicts with /review. Checked 1 command. From the previous check.";
+  expect(stale).toContain("Couldn't refresh: offline — showing results from the previous check.");
+  expect(stale).toContain("1 command hides a provider command or skill: /review");
+  expect(chipIn(staleNodes, staleDetail)!.props["aria-expanded"]).toBe(true);
+  expect(stale).toContain(staleDetail);
   expect(stale).toContain("Hides A's /review command");
 
   await check();
-  const current = textOf(render());
+  const currentNodes = render();
+  const current = textOf(currentNodes);
   expect(current).toContain("Couldn't check any provider.");
-  expect(current).toContain("A: couldn't check (agent unavailable)");
-  expect(current).not.toContain("Latest check failed");
-  expect(current).not.toContain("conflicts: /review");
+  expect(chipIn(currentNodes, "A: couldn't check (agent unavailable).")).toBeDefined();
+  expect(current).not.toContain("Couldn't refresh");
+  expect(current).not.toContain("hides a provider command");
   expect(current).not.toContain("conflicts with /review");
   expect(current).not.toContain("Hides A's /review command");
+});
+
+it("renders provider chips with status icons, tones, borders, and accessible details", async () => {
+  mockPaseo(
+    async () => ({
+      entries: [
+        { provider: "claude", label: "Claude" },
+        { provider: "opencode", label: "OpenCode" },
+        { provider: "antigravity", label: "Antigravity" },
+        { provider: "codex", label: "Codex" },
+      ],
+    }),
+    {
+      claude: { commands: [{ name: "/review" }, { name: "/audit" }] },
+      opencode: { commands: [{ name: "init", kind: "skill" }] },
+      codex: { error: "agent unavailable", commands: [] },
+    },
+    { claude: "demo-app", opencode: "demo-app", codex: "demo-app" },
+  );
+  const catalog = { commands: [cmd("review"), cmd("audit")], problems: [] };
+  const render = () => renderSettings({ status: "ready", snapshot: catalog }, colors);
+  await controlIn(render(), "Check conflicts").onPress!();
+
+  const details = {
+    claude: "Claude: conflicts with /review, /audit. Checked 2 commands in demo-app.",
+    opencode: "OpenCode: no conflicts. Checked 1 skill in demo-app.",
+    antigravity: "Antigravity: not checked (no open agent). Open an agent, then check again.",
+    codex: "Codex: couldn't check in demo-app (agent unavailable).",
+  };
+  const nodes = render();
+  const parts = Object.fromEntries(
+    Object.entries(details).map(([id, detail]) => [id, chipParts(chipIn(nodes, detail)!)]),
+  );
+  for (const [id, detail] of Object.entries(details)) {
+    expect(parts[id]).toMatchObject({
+      title: detail,
+      expanded: false,
+      role: "button",
+      providerIcon: { provider: id, size: 14, color: "fg" },
+    });
+    expect(parts[id]!.style).toMatchObject({ minHeight: 44 });
+  }
+  // The short name is the accessible name; the detail is only the tooltip and expanded text.
+  expect(Object.values(parts).map(({ name }) => name)).toEqual([
+    "Claude: 2 conflicts",
+    "OpenCode: no conflicts",
+    "Antigravity: not checked",
+    "Codex: couldn't check",
+  ]);
+  expect(Object.values(parts).map(({ label }) => label)).toEqual([
+    { text: "Claude", style: expect.objectContaining({ color: "fg" }) },
+    { text: "OpenCode", style: expect.objectContaining({ color: "fg" }) },
+    { text: "Antigravity", style: expect.objectContaining({ color: "muted" }) },
+    { text: "Codex", style: expect.objectContaining({ color: "fg" }) },
+  ]);
+  expect(Object.values(parts).map(({ status }) => [status.name, status.color])).toEqual([
+    ["TriangleAlert", "warn"],
+    ["Check", "ok"],
+    ["Minus", "muted"],
+    ["CircleAlert", "warn"],
+  ]);
+  expect(Object.values(parts).map(({ style }) => style.borderColor)).toEqual([
+    "warn",
+    "border",
+    "border",
+    "warn",
+  ]);
+  expect(Object.values(parts).map(({ iconWrapper }) => iconWrapper.opacity)).toEqual([
+    undefined,
+    undefined,
+    0.5,
+    undefined,
+  ]);
+  expect(parts.claude!.count).toEqual({
+    text: "2",
+    style: expect.objectContaining({ color: "warn" }),
+  });
+  expect(Object.values(parts).filter(({ count }) => count)).toHaveLength(1);
+  expect(textOf(nodes)).toContain("Checked in demo-app.");
+  // Details stay out of the visible text until a chip is expanded.
+  expect(textOf(nodes)).not.toContain(details.opencode);
+});
+
+it("expands, switches, and collapses chip details, keeping them across rechecks", async () => {
+  let entries = [
+    { provider: "a", label: "Alpha" },
+    { provider: "b", label: "Beta" },
+  ];
+  const inventories: Record<string, Inventory> = {
+    a: { commands: [{ name: "/review" }] },
+    b: { commands: [] },
+  };
+  mockPaseo(async () => ({ entries }), inventories);
+  const render = () =>
+    renderSettings(
+      { status: "ready", snapshot: { commands: [cmd("review")], problems: [] } },
+      colors,
+    );
+  const check = () => controlIn(render(), "Check conflicts").onPress!();
+  const alpha = "Alpha: conflicts with /review. Checked 1 command.";
+  const beta = "Beta: no conflicts. Checked 0 commands and skills.";
+  const expanded = (nodes: ReturnType<typeof render>, title: string) => {
+    const chip = chipIn(nodes, title);
+    return chip && chipParts(chip).expanded;
+  };
+  const state = (nodes = render()) => ({
+    alpha: expanded(nodes, alpha),
+    beta: expanded(nodes, beta),
+  });
+
+  await check();
+  expect(state()).toEqual({ alpha: false, beta: false });
+
+  chipIn(render(), alpha)!.props.onPress!();
+  let nodes = render();
+  expect(state(nodes)).toEqual({ alpha: true, beta: false });
+  expect(chipParts(chipIn(nodes, alpha)!).style.backgroundColor).toBe("s2");
+  expect(chipParts(chipIn(nodes, beta)!).style.backgroundColor).toBe("transparent");
+  expect(flat(textNode(nodes, alpha)!.props.style).color).toBe("warn");
+
+  chipIn(render(), beta)!.props.onPress!();
+  nodes = render();
+  expect(state(nodes)).toEqual({ alpha: false, beta: true });
+  expect(textNode(nodes, alpha)).toBeUndefined();
+  expect(flat(textNode(nodes, beta)!.props.style).color).toBe("muted");
+
+  chipIn(render(), beta)!.props.onPress!();
+  expect(state()).toEqual({ alpha: false, beta: false });
+  expect(textOf(render())).not.toContain(beta);
+
+  // An updated provider stays expanded with its new detail.
+  chipIn(render(), alpha)!.props.onPress!();
+  inventories.a = { commands: [{ name: "/review" }, { name: "/init", kind: "skill" }] };
+  await check();
+  const updated = "Alpha: conflicts with /review. Checked 2 commands and skills.";
+  nodes = render();
+  expect(chipParts(chipIn(nodes, updated)!).expanded).toBe(true);
+  expect(textNode(nodes, updated)).toBeDefined();
+
+  // A removed provider clears the selection, so it returns collapsed.
+  entries = [{ provider: "b", label: "Beta" }];
+  await check();
+  expect(textOf(render())).not.toContain("Alpha");
+  entries = [
+    { provider: "a", label: "Alpha" },
+    { provider: "b", label: "Beta" },
+  ];
+  await check();
+  nodes = render();
+  expect(chipParts(chipIn(nodes, updated)!).expanded).toBe(false);
+  expect(textNode(nodes, updated)).toBeUndefined();
+});
+
+it("keeps check results and the expanded chip across an editor round-trip", async () => {
+  mockPaseo(async () => ({ entries: [{ provider: "a", label: "A" }] }), {
+    a: { commands: [{ name: "/review" }] },
+  });
+  let commands = [cmd("review"), cmd("deploy")];
+  const render = () => renderSettings({ status: "ready", snapshot: { commands, problems: [] } });
+  await controlIn(render(), "Check conflicts").onPress!();
+  chipIn(render(), "A: conflicts with /review. Checked 1 command.")!.props.onPress!();
+  expect(textOf(render())).toContain("Hides A's /review command");
+
+  controlIn(render(), "Edit /review").onPress!();
+  const editor = render().find(({ type }) => type === "CommandEditor")!;
+  expect(textOf(render())).not.toContain("hides a provider command");
+  // The editor renames /review.
+  commands = [cmd("review-2"), cmd("deploy")];
+  editor.props.onClose!();
+
+  const nodes = render();
+  const text = textOf(nodes);
+  expect(text).toContain("✓");
+  expect(text).toContain("No conflicts");
+  expect(text).not.toContain("Hides A's /review command");
+  const detail = "A: no conflicts. Checked 1 command.";
+  expect(chipParts(chipIn(nodes, detail)!).expanded).toBe(true);
+  expect(text).toContain(detail);
+});
+
+it("dims the report and marks it busy while rechecking, keeping chips interactive", async () => {
+  const snapshot = vi
+    .fn<() => Promise<{ entries: ProviderEntry[] }>>()
+    .mockResolvedValue({ entries: [{ provider: "a", label: "A" }] });
+  mockPaseo(snapshot, { a: { commands: [] } });
+  const render = () =>
+    renderSettings({ status: "ready", snapshot: { commands: [cmd("review")], problems: [] } });
+  await controlIn(render(), "Check conflicts").onPress!();
+  const idle = busyContainer(render())!;
+  expect(idle.props["aria-busy"]).toBe(false);
+  expect(flat(idle.props.style).opacity).toBeUndefined();
+
+  const pending = deferred<{ entries: ProviderEntry[] }>();
+  snapshot.mockReturnValueOnce(pending.promise);
+  const rechecking = controlIn(render(), "Check conflicts").onPress!();
+  const busy = render();
+  expect(busyContainer(busy)!.props["aria-busy"]).toBe(true);
+  expect(flat(busyContainer(busy)!.props.style).opacity).toBe(0.6);
+  expect(controlIn(busy, "Checking…").disabled).toBe(true);
+
+  const detail = "A: no conflicts. Checked 0 commands and skills.";
+  chipIn(busy, detail)!.props.onPress!();
+  expect(chipParts(chipIn(render(), detail)!).expanded).toBe(true);
+
+  pending.resolve({ entries: [{ provider: "a", label: "A" }] });
+  await rechecking;
+  expect(busyContainer(render())!.props["aria-busy"]).toBe(false);
+  expect(chipParts(chipIn(render(), detail)!).expanded).toBe(true);
+});
+
+it("renders the zero-provider headline in the stacked heading style", async () => {
+  mockPaseo(async () => ({ entries: [] }), {});
+  const render = () =>
+    renderSettings(
+      { status: "ready", snapshot: { commands: [cmd("review")], problems: [] } },
+      colors,
+    );
+  await controlIn(render(), "Check conflicts").onPress!();
+  const headline = textNode(render(), "No enabled providers.")!;
+  expect(flat(headline.props.style)).toEqual({ color: "muted", fontSize: 14, fontWeight: "600" });
+});
+
+it("announces check results on web through a polite status region", async () => {
+  vi.useFakeTimers();
+  const snapshot = vi
+    .fn()
+    .mockRejectedValueOnce(new Error("not ready"))
+    .mockResolvedValueOnce({ entries: [{ provider: "a", label: "A" }] })
+    .mockResolvedValueOnce({ entries: [{ provider: "a", label: "A" }] })
+    .mockRejectedValueOnce(new Error("offline"));
+  mockPaseo(snapshot, { a: { commands: [{ name: "/review" }] } });
+  const render = () =>
+    renderSettings({ status: "ready", snapshot: { commands: [cmd("review")], problems: [] } });
+  const status = () => {
+    render(); // The announcement effect clears the region one render after a change.
+    const region = statusRegion(render())!;
+    return { text: ownText(region), live: region.props["aria-live"], type: region.type };
+  };
+  const check = () => controlIn(render(), "Check conflicts").onPress!();
+
+  expect(status()).toEqual({ text: "", live: "polite", type: "Text" });
+  expect(flat(statusRegion(render())!.props.style)).toMatchObject({ position: "absolute" });
+
+  // A first failure is only toasted: Paseo's toast is an alert, so announcing it would repeat it.
+  await check();
+  vi.advanceTimersByTime(100);
+  expect(status().text).toBe("");
+  expect(toast.error).toHaveBeenCalledExactlyOnceWith("Couldn't check conflicts: not ready");
+
+  const headline = "1 command hides a provider command or skill: /review";
+  await check();
+  expect(status().text).toBe("");
+  vi.advanceTimersByTime(99);
+  expect(status().text).toBe("");
+  vi.advanceTimersByTime(1);
+  expect(status().text).toBe(headline);
+
+  // An identical result is announced again.
+  await check();
+  expect(status().text).toBe("");
+  vi.advanceTimersByTime(100);
+  expect(status().text).toBe(headline);
+
+  // A failed refresh clears the status (its toast is the announcement).
+  await check();
+  expect(status().text).toBe("");
+  vi.advanceTimersByTime(100);
+  expect(status().text).toBe("");
+  expect(toast.error).toHaveBeenLastCalledWith("Couldn't check conflicts: offline");
+  expect(announce).not.toHaveBeenCalled();
+});
+
+it("announces check results through AccessibilityInfo on native", async () => {
+  platform.OS = "ios";
+  const snapshot = vi
+    .fn()
+    .mockRejectedValueOnce(new Error("not ready"))
+    .mockResolvedValueOnce({ entries: [{ provider: "a", label: "A" }] })
+    .mockRejectedValueOnce(new Error("offline"));
+  mockPaseo(snapshot, { a: { commands: [] } });
+  const render = () =>
+    renderSettings({ status: "ready", snapshot: { commands: [cmd("review")], problems: [] } });
+  const check = () => controlIn(render(), "Check conflicts").onPress!();
+  expect(statusRegion(render())).toBeUndefined();
+
+  await check();
+  await check();
+  render();
+  await check();
+  render();
+  expect(announce.mock.calls).toEqual([
+    ["Couldn't check conflicts: not ready"],
+    ["No conflicts"],
+    ["Couldn't check conflicts: offline"],
+  ]);
+  expect(toast.error.mock.calls).toEqual([
+    ["Couldn't check conflicts: not ready"],
+    ["Couldn't check conflicts: offline"],
+  ]);
+});
+
+it("announces the catalog the report renders when commands change during a check", async () => {
+  platform.OS = "ios";
+  const pending = deferred<{ entries: ProviderEntry[] }>();
+  mockPaseo(() => pending.promise, { a: { commands: [{ name: "/review" }] } });
+  let state: CommandStoreState = {
+    status: "ready",
+    snapshot: { commands: [cmd("deploy")], problems: [] },
+  };
+  const render = () => renderSettings(state);
+  const checking = controlIn(render(), "Check conflicts").onPress!();
+
+  state = { status: "ready", snapshot: { commands: [cmd("review")], problems: [] } };
+  pending.resolve({ entries: [{ provider: "a", label: "A" }] });
+  await checking;
+  const headline = "1 command hides a provider command or skill: /review";
+  expect(textOf(render())).toContain(headline);
+  expect(announce.mock.calls).toEqual([[headline]]);
+});
+
+it("announces a check that settles while the catalog is unavailable once it recovers", async () => {
+  platform.OS = "ios";
+  const pending = deferred<{ entries: ProviderEntry[] }>();
+  mockPaseo(() => pending.promise, { a: { commands: [] } });
+  const snapshot = { commands: [cmd("review")], problems: [] };
+  let state: CommandStoreState = { status: "ready", snapshot };
+  const render = () => renderSettings(state);
+  const checking = controlIn(render(), "Check conflicts").onPress!();
+
+  state = { status: "error", error: "offline", lastGood: snapshot };
+  pending.resolve({ entries: [{ provider: "a", label: "A" }] });
+  await checking;
+  render();
+  expect(announce).not.toHaveBeenCalled();
+
+  state = { status: "ready", snapshot };
+  render();
+  render();
+  expect(announce.mock.calls).toEqual([["No conflicts"]]);
+});
+
+it("announces a check that settles while the editor is open once it closes, then not again", async () => {
+  vi.useFakeTimers();
+  const pending = deferred<{ entries: ProviderEntry[] }>();
+  mockPaseo(() => pending.promise, { a: { commands: [{ name: "/review" }] } });
+  let commands = [cmd("review"), cmd("deploy")];
+  const render = () => renderSettings({ status: "ready", snapshot: { commands, problems: [] } });
+  // Render twice: the announcement effect clears the region one render after a change.
+  const status = () => (render(), ownText(statusRegion(render())!));
+  const checking = controlIn(render(), "Check conflicts").onPress!();
+  controlIn(render(), "Edit /review").onPress!();
+  const editor = render().find(({ type }) => type === "CommandEditor")!;
+  pending.resolve({ entries: [{ provider: "a", label: "A" }] });
+  await checking;
+  vi.advanceTimersByTime(100);
+  expect(status()).toBe("");
+
+  editor.props.onClose!();
+  const headline = "1 command hides a provider command or skill: /review";
+  const nodes = render();
+  expect(ownText(statusRegion(nodes)!)).toBe("");
+  expect(textOf(nodes)).toContain(headline);
+  expect(textOf(nodes)).toContain("Hides A's /review command");
+  expect(controlIn(nodes, "Check conflicts").disabled).toBe(false);
+  vi.advanceTimersByTime(100);
+  expect(status()).toBe(headline);
+
+  // Cleared while the editor is open, and stays empty when it closes, so it isn't announced again.
+  controlIn(render(), "Edit /deploy").onPress!();
+  expect(status()).toBe("");
+  render().find(({ type }) => type === "CommandEditor")!.props.onClose!();
+  vi.advanceTimersByTime(100);
+  expect(status()).toBe("");
+  expect(textOf(render())).toContain(headline);
+
+  // A catalog change that alters the headline clears the status without announcing.
+  commands = [cmd("review-2"), cmd("deploy")];
+  expect(textOf(render())).toContain("No conflicts");
+  vi.advanceTimersByTime(100);
+  expect(status()).toBe("");
+});
+
+it("announces a check that settles while the Delete dialog is open once its exit has finished", async () => {
+  vi.useFakeTimers();
+  const pending = deferred<{ entries: ProviderEntry[] }>();
+  mockPaseo(() => pending.promise, { a: { commands: [{ name: "/review" }] } });
+  const render = () =>
+    renderSettings({ status: "ready", snapshot: { commands: [cmd("review")], problems: [] } });
+  // Render twice: the announcement effect clears the region one render after a change.
+  const status = () => (render(), ownText(statusRegion(render())!));
+  const checking = controlIn(render(), "Check conflicts").onPress!();
+  controlIn(render(), "Delete /review").onPress!();
+  pending.resolve({ entries: [{ provider: "a", label: "A" }] });
+  await checking;
+  vi.advanceTimersByTime(100);
+  expect(status()).toBe("");
+
+  // Paseo keeps the closing dialog (aria-modal) mounted for 160 ms, so nothing is published then.
+  controlIn(render(), "Cancel").onPress!();
+  expect(status()).toBe("");
+  vi.advanceTimersByTime(200);
+  expect(status()).toBe("");
+  vi.advanceTimersByTime(50);
+  expect(status()).toBe("");
+  vi.advanceTimersByTime(99);
+  expect(status()).toBe("");
+  vi.advanceTimersByTime(1);
+  const headline = "1 command hides a provider command or skill: /review";
+  expect(status()).toBe(headline);
+
+  // Reopening and closing the dialog doesn't announce it again.
+  controlIn(render(), "Delete /review").onPress!();
+  expect(status()).toBe("");
+  controlIn(render(), "Cancel").onPress!();
+  vi.advanceTimersByTime(250);
+  render();
+  vi.advanceTimersByTime(100);
+  expect(status()).toBe("");
+});
+
+it("restarts the exit wait when the Delete dialog reopens before it finishes", async () => {
+  vi.useFakeTimers();
+  const pending = deferred<{ entries: ProviderEntry[] }>();
+  mockPaseo(() => pending.promise, { a: { commands: [] } });
+  const render = () =>
+    renderSettings({ status: "ready", snapshot: { commands: [cmd("review")], problems: [] } });
+  const status = () => ownText(statusRegion(render())!);
+  const checking = controlIn(render(), "Check conflicts").onPress!();
+  controlIn(render(), "Delete /review").onPress!();
+  pending.resolve({ entries: [{ provider: "a", label: "A" }] });
+  await checking;
+
+  controlIn(render(), "Cancel").onPress!();
+  vi.advanceTimersByTime(200);
+  controlIn(render(), "Delete /review").onPress!();
+  vi.advanceTimersByTime(500);
+  expect(status()).toBe("");
+
+  controlIn(render(), "Cancel").onPress!();
+  render();
+  vi.advanceTimersByTime(249);
+  expect(status()).toBe("");
+  vi.advanceTimersByTime(1);
+  expect(status()).toBe("");
+  vi.advanceTimersByTime(100);
+  expect(status()).toBe("No conflicts");
+});
+
+it("defers the native announcement until the Delete dialog closes", async () => {
+  platform.OS = "ios";
+  const pending = deferred<{ entries: ProviderEntry[] }>();
+  mockPaseo(() => pending.promise, { a: { commands: [] } });
+  const render = () =>
+    renderSettings({ status: "ready", snapshot: { commands: [cmd("review")], problems: [] } });
+  const checking = controlIn(render(), "Check conflicts").onPress!();
+  controlIn(render(), "Delete /review").onPress!();
+  pending.resolve({ entries: [{ provider: "a", label: "A" }] });
+  await checking;
+  render();
+  expect(announce).not.toHaveBeenCalled();
+
+  controlIn(render(), "Cancel").onPress!();
+  render();
+  render();
+  expect(announce.mock.calls).toEqual([["No conflicts"]]);
+});
+
+it("gives chips their detail as a native hint, and none on web where the tooltip describes them", async () => {
+  mockPaseo(async () => ({ entries: [{ provider: "a", label: "A" }] }), {
+    a: { commands: [{ name: "/review" }] },
+  });
+  const render = () =>
+    renderSettings({ status: "ready", snapshot: { commands: [cmd("review")], problems: [] } });
+  const detail = "A: conflicts with /review. Checked 1 command.";
+  await controlIn(render(), "Check conflicts").onPress!();
+  expect(chipIn(render(), detail)!.props.accessibilityHint).toBeUndefined();
+
+  platform.OS = "android";
+  expect(chipIn(render(), detail)!.props.accessibilityHint).toBe(detail);
+});
+
+it("doesn't announce a check again when the catalog recovers to the same report", async () => {
+  vi.useFakeTimers();
+  mockPaseo(async () => ({ entries: [{ provider: "a", label: "A" }] }), {
+    a: { commands: [{ name: "/review" }] },
+  });
+  const snapshot = { commands: [cmd("review")], problems: [] };
+  let state: CommandStoreState = { status: "ready", snapshot };
+  const render = () => renderSettings(state);
+  // Render twice: the announcement effect clears the region one render after a change.
+  const status = () => (render(), ownText(statusRegion(render())!));
+  await controlIn(render(), "Check conflicts").onPress!();
+  expect(status()).toBe("");
+  vi.advanceTimersByTime(100);
+  const headline = "1 command hides a provider command or skill: /review";
+  expect(status()).toBe(headline);
+
+  state = { status: "error", error: "offline", lastGood: snapshot };
+  expect(status()).toBe("");
+  state = { status: "ready", snapshot };
+  expect(status()).toBe("");
+  vi.advanceTimersByTime(100);
+  expect(status()).toBe("");
+});
+
+it("toasts a failed refresh while the editor is open or the catalog is unavailable", async () => {
+  const snapshot = vi
+    .fn<() => Promise<{ entries: ProviderEntry[] }>>()
+    .mockResolvedValueOnce({ entries: [{ provider: "a", label: "A" }] });
+  mockPaseo(snapshot, { a: { commands: [{ name: "/review" }] } });
+  const catalog = { commands: [cmd("review")], problems: [] };
+  let state: CommandStoreState = { status: "ready", snapshot: catalog };
+  const render = () => renderSettings(state);
+  await controlIn(render(), "Check conflicts").onPress!();
+
+  const editorOpen = deferred<{ entries: ProviderEntry[] }>();
+  snapshot.mockReturnValueOnce(editorOpen.promise);
+  const checking = controlIn(render(), "Check conflicts").onPress!();
+  controlIn(render(), "Edit /review").onPress!();
+  editorOpen.reject(new Error("offline"));
+  await checking;
+  expect(toast.error).toHaveBeenCalledExactlyOnceWith("Couldn't check conflicts: offline");
+  render().find(({ type }) => type === "CommandEditor")!.props.onClose!();
+  expect(textOf(render())).toContain(
+    "Couldn't refresh: offline — showing results from the previous check.",
+  );
+
+  const unavailable = deferred<{ entries: ProviderEntry[] }>();
+  snapshot.mockReturnValueOnce(unavailable.promise);
+  const rechecking = controlIn(render(), "Check conflicts").onPress!();
+  state = { status: "error", error: "unreadable", lastGood: catalog };
+  unavailable.reject(new Error("timeout"));
+  await rechecking;
+  expect(textOf(render())).not.toContain("Couldn't refresh");
+  expect(toast.error).toHaveBeenLastCalledWith("Couldn't check conflicts: timeout");
+});
+
+it.each([
+  { label: "succeeds", os: "ios", fail: false },
+  { label: "fails", os: "ios", fail: true },
+  { label: "succeeds on web", os: "web", fail: false },
+])("stays silent when a check $label after Settings unmounts", async ({ os, fail }) => {
+  vi.useFakeTimers();
+  platform.OS = os;
+  const gate = deferred<void>();
+  mockPaseo(async () => {
+    await gate.promise;
+    if (fail) throw new Error("offline");
+    return { entries: [] };
+  }, {});
+  const render = () =>
+    renderSettings({ status: "ready", snapshot: { commands: [cmd("review")], problems: [] } });
+  const checking = controlIn(render(), "Check conflicts").onPress!();
+
+  unmount();
+  gate.resolve();
+  await checking;
+  vi.advanceTimersByTime(100);
+  expect(announce).not.toHaveBeenCalled();
+  expect(toast.error).not.toHaveBeenCalled();
+  expect(vi.getTimerCount()).toBe(0);
 });
 
 it("keeps problem rows visible and offers Delete only when marked deletable", () => {
@@ -791,6 +1513,9 @@ it("highlights row controls and icons on hover when enabled", () => {
   };
 
   const rest = render();
+  for (const label of ["Edit /review", "Duplicate /review", "Delete /review"]) {
+    expect(controlIn(rest, label)["aria-expanded"]).toBeUndefined();
+  }
   expect(visualOf(rest, "Edit /review")).toEqual({ bg: "transparent", color: "#888" });
   expect(visualOf(rest, "Duplicate /review")).toEqual({ bg: "transparent", color: "#888" });
   expect(visualOf(rest, "Delete /review")).toEqual({ bg: "transparent", color: "#888" });
@@ -854,4 +1579,43 @@ it("keeps the delete confirmation title and message populated while the modal cl
   expect(textOf(elements(modal.lastProps?.children))).toContain(
     "This deletes review.md from the commands folder.",
   );
+});
+
+it("closes the Delete dialog when the editor opens behind it", () => {
+  const snapshot = { commands: [cmd("review", "Run it")], problems: [] };
+  const render = () => renderSettings({ status: "ready", snapshot });
+
+  const listNodes = render();
+  controlIn(listNodes, "Delete /review").onPress!();
+  render();
+  expect(modal.lastProps?.open).toBe(true);
+
+  // An edit control from behind the dialog unmounts the list while the dialog is open.
+  controlIn(listNodes, "New command").onPress!();
+  render().find(({ type }) => type === "CommandEditor")!.props.onClose!();
+  render();
+  expect(modal.lastProps?.open).toBe(false);
+  expect(modal.lastProps?.title).toBe("Delete /review?");
+});
+
+it("drops a trailing period from a failed refresh reason, but not an ellipsis", async () => {
+  const snapshot = vi
+    .fn<() => Promise<{ entries: ProviderEntry[] }>>()
+    .mockResolvedValueOnce({ entries: [{ provider: "a", label: "A" }] })
+    .mockRejectedValueOnce(new Error("Connection lost."))
+    .mockRejectedValueOnce(new Error("Still waiting..."));
+  mockPaseo(snapshot, { a: { commands: [{ name: "/review" }] } });
+  const catalog = { commands: [cmd("review")], problems: [] };
+  const render = () => renderSettings({ status: "ready", snapshot: catalog });
+  const check = () => controlIn(render(), "Check conflicts").onPress!();
+
+  await check();
+  await check();
+  expect(toast.error).toHaveBeenLastCalledWith("Couldn't check conflicts: Connection lost");
+  expect(textOf(render())).toContain(
+    "Couldn't refresh: Connection lost — showing results from the previous check.",
+  );
+
+  await check();
+  expect(toast.error).toHaveBeenLastCalledWith("Couldn't check conflicts: Still waiting...");
 });
