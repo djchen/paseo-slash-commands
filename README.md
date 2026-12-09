@@ -28,7 +28,8 @@ paseo plugin add git:djchen/paseo-slash-commands --ref main
 
 ## Quick start
 
-1. Open **Settings → Plugins → Slash Commands** and click **Add example commands** to add
+1. Open **Settings → Plugins → Slash Commands** (or use **Commands → Manage commands** in any
+   composer once the command list loads) and click **Add example commands** to add
    `/ponytail-review` and `/ponytail-audit` (existing files aren't overwritten).
 2. Open an agent and type `/ponytail` to see them in autocomplete.
 3. Send `/ponytail-review the last commit` to run it.
@@ -83,7 +84,8 @@ its owner.
   a command to expand it into the composer before sending.
 
 **Mod+Alt+/** is ⌘⌥/ on macOS and Ctrl+Alt+/ elsewhere; rebind or unassign it in
-**Settings → Shortcuts**. In the picker:
+**Settings → Shortcuts**. Once the command list loads successfully, **Commands** and **Mod+Alt+/**
+open a picker with a **Manage commands** button, even if the list is empty. In the picker:
 
 - **Search** by name or description, then press Enter or click a command. Name matches are listed
   before description matches, so typing a name highlights that command. A plain pick uses your
@@ -96,6 +98,7 @@ its owner.
   name contains `name`.
 - **Either way,** the pick replaces the composer text with the expanded command, ready to edit
   before sending.
+- **Manage commands** at the bottom of the picker opens Settings.
 
 ![Slash commands picker with "/review-change the last commit" typed, showing /review-change with the arguments "the last commit"](docs/images/new-agent-picker.png)
 

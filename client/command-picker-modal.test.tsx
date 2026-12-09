@@ -11,6 +11,7 @@ let stateIndex = 0;
 const refs: { current: unknown }[] = [];
 let refIndex = 0;
 const effects: { deps: readonly unknown[] | undefined; run: () => void | (() => void) }[] = [];
+const layoutEffects: (() => void)[] = [];
 const memos: { deps: readonly unknown[]; value: unknown }[] = [];
 let memoIndex = 0;
 
@@ -19,7 +20,10 @@ vi.mock("react", async (importOriginal) => ({
   useEffect: (run: () => void | (() => void), deps?: readonly unknown[]) => {
     effects.push({ run, deps });
   },
-  useLayoutEffect: () => {},
+  useLayoutEffect: (run: () => void) => {
+    layoutEffects.push(run);
+  },
+  useCallback: (callback: unknown) => callback,
   // Reuses the value while the deps are unchanged, like React's.
   useMemo: (factory: () => unknown, deps: readonly unknown[]) => {
     const index = memoIndex++;
@@ -54,6 +58,7 @@ vi.mock("react", async (importOriginal) => ({
 }));
 vi.mock("@getpaseo/plugin/client/ui", () => ({
   FlatList: "FlatList",
+  Icon: "Icon",
   Modal: Object.assign((props: { children?: ReactNode }) => props.children, {
     Content: "ModalContent",
   }),
@@ -68,6 +73,10 @@ vi.mock("react-native", () => ({
   useWindowDimensions: () => ({ fontScale: 1 }),
 }));
 vi.mock("./settings/ui", () => ({
+  Button: "Button",
+  describedByProps: (id: string | undefined) =>
+    platform.OS === "web" && id ? { "aria-describedby": id } : {},
+  HoverPressable: "HoverPressable",
   IconButton: "IconButton",
   useStyles: () => ({}),
   visuallyHidden: {},
@@ -83,6 +92,26 @@ function elements(node: ReactNode): ReactElement<Props>[] {
 
 const onPick = vi.fn();
 const onOpenChange = vi.fn();
+const onManageCommands = vi.fn();
+
+/** Renders the modal's tree, resetting the hook mocks' call order as a React render would. */
+function renderTree(commands: readonly Command[], message: string, catalogEmpty: boolean) {
+  stateIndex = 0;
+  refIndex = 0;
+  memoIndex = 0;
+  effects.length = 0;
+  layoutEffects.length = 0;
+  const tree = CommandPickerModal({
+    onOpenChange,
+    commands,
+    catalogEmpty,
+    message,
+    onPick,
+    onManageCommands,
+    theme: { colors: {} } as Theme,
+  }) as ReactElement<Props>;
+  return { tree, content: elements(tree.props.children) };
+}
 
 type KeyOptions = {
   shiftKey?: boolean;
@@ -94,18 +123,7 @@ type KeyOptions = {
 
 /** Renders the modal (as Paseo would after any state change) and returns its controls. */
 function render(commands: readonly Command[], message = "") {
-  stateIndex = 0;
-  refIndex = 0;
-  memoIndex = 0;
-  effects.length = 0;
-  const tree = CommandPickerModal({
-    onOpenChange,
-    commands,
-    message,
-    onPick,
-    theme: { colors: {} } as Theme,
-  });
-  const content = elements((tree as ReactElement<Props>).props.children);
+  const { tree, content } = renderTree(commands, message, false);
   const input = content.find((element) => element.type === "TextInput")!.props;
   const helper = content.find(
     (element) => element.type === "Text" && element.props.nativeID !== undefined,
@@ -131,7 +149,19 @@ function render(commands: readonly Command[], message = "") {
     .filter((row) => row.style.backgroundColor !== "transparent")
     .map((row) => row.name);
   const empty = list.ListEmptyComponent as ReactElement<Props> | null;
+  const footer = content.find((element) => element.type === "HoverPressable")?.props;
+  const listArea = content.find(
+    (element) => element.type === "View" && element.props.style?.flex === 1,
+  )!.props;
+  const footerArea = content.find(
+    (element) => element.type === "View" && element.props.style?.gap === 4,
+  )?.props;
   return {
+    footer,
+    /** Reports the height left for the list and footer, as the wrapper's onLayout does. */
+    layoutArea: (height: number) => listArea.onLayout({ nativeEvent: { layout: { height } } }),
+    /** Reports the footer's own height. */
+    layoutFooter: (height: number) => footerArea!.onLayout({ nativeEvent: { layout: { height } } }),
     rows,
     data: list.data as readonly Command[],
     highlighted,
@@ -149,10 +179,39 @@ function render(commands: readonly Command[], message = "") {
     },
     enter: () => input.onSubmitEditing({ nativeEvent: {} }),
     effects: [...effects],
+    layoutEffects: [...layoutEffects],
+    /** Reports the list's layout, as FlatList's onLayout does. */
+    layout: (height: number) => list.onLayout({ nativeEvent: { layout: { height } } }),
+    /** Attaches a list whose scrolls are recorded. */
+    attachList: () => {
+      const scrollToIndex = vi.fn();
+      list.ref.current = { scrollToIndex };
+      return scrollToIndex;
+    },
     /** Closes the picker as Paseo does; `mounted` says whether the search field is still mounted. */
     close: (mounted: boolean) => {
       input.ref.current = mounted ? {} : null;
-      (tree as ReactElement<Props>).props.onOpenChange(false);
+      tree.props.onOpenChange(false);
+    },
+  };
+}
+
+/** Renders the picker with no runnable commands: a message and a Manage commands button. */
+function renderEmpty(catalogEmpty = true) {
+  const { tree, content } = renderTree([], "", catalogEmpty);
+  const message = content.find(
+    (element) => element.type === "Text" && element.props.nativeID !== undefined,
+  )!.props;
+  const button = content.find((element) => element.type === "Button")!.props;
+  return {
+    content,
+    message,
+    button,
+    effects: [...effects],
+    /** Closes the picker as Paseo does; `mounted` says whether the button is still mounted. */
+    close: (mounted: boolean) => {
+      button.ref(mounted ? {} : null);
+      tree.props.onOpenChange(false);
     },
   };
 }
@@ -170,6 +229,7 @@ beforeEach(() => {
   memos.length = 0;
   onPick.mockReset();
   onOpenChange.mockReset();
+  onManageCommands.mockReset();
   announce.mockReset();
   platform.OS = "web";
   vi.useFakeTimers();
@@ -634,5 +694,249 @@ describe("command picker modal", () => {
         parsed: { mode: "args", command: commands[2], args: "ab" },
       });
     });
+  });
+  describe("manage commands", () => {
+    const commands = [pickerCmd("audit"), pickerCmd("review")];
+
+    it.each([
+      ["search", ""],
+      ["arguments", "/review the diff"],
+      ["no-match search", "zzz"],
+    ])("shows the footer in %s mode and opens settings from it", (_mode, query) => {
+      render(commands).type(query);
+      const shown = render(commands);
+      expect(shown.footer?.title).toBe("Manage commands");
+      shown.footer!.onPress();
+      expect(onManageCommands).toHaveBeenCalledOnce();
+      expect(onPick).not.toHaveBeenCalled();
+    });
+
+    it("renders the footer below a shrinkable list instead of the empty-state button", () => {
+      const { content } = renderTree(commands, "", false);
+      expect(content.some((element) => element.type === "Button")).toBe(false);
+      const list = content.find((element) => element.type === "FlatList")!.props;
+      expect(list.style).toEqual({ flex: 1, minHeight: 0 });
+      const listIndex = content.findIndex((element) => element.type === "FlatList");
+      const footerIndex = content.findIndex((element) => element.type === "HoverPressable");
+      expect(footerIndex).toBeGreaterThan(listIndex);
+    });
+
+    describe("footer room", () => {
+      // Rows are 56 tall at fontScale 1, and the list and footer are 16 apart.
+      it.each([
+        ["web", 113],
+        ["ios", 121],
+        ["android", 121],
+      ])(
+        "on %s, keeps the footer down to a list area of %i before the footer measures itself",
+        (os, fits) => {
+          platform.OS = os;
+          const opened = open(commands);
+          expect(opened.footer).toBeDefined();
+          opened.layoutArea(fits);
+          expect(render(commands).footer).toBeDefined();
+          opened.layoutArea(fits - 1);
+          const tight = render(commands);
+          expect(tight.footer).toBeUndefined();
+          expect(tight.rows.map((row) => row.name)).toEqual(["/audit", "/review"]);
+          tight.layoutArea(fits);
+          expect(render(commands).footer).toBeDefined();
+        },
+      );
+
+      it("uses the footer's measured height once it reports one", () => {
+        const opened = open(commands);
+        opened.layoutFooter(60);
+        opened.layoutArea(131);
+        expect(render(commands).footer).toBeUndefined();
+        render(commands).layoutArea(132);
+        expect(render(commands).footer).toBeDefined();
+      });
+
+      it("shows the footer again for a list that refills after the empty state", () => {
+        const opened = open(commands);
+        opened.layoutArea(50);
+        expect(render(commands).footer).toBeUndefined();
+        renderEmpty();
+        expect(render(commands).footer).toBeDefined();
+      });
+    });
+
+    it.each([
+      [true, "No commands yet."],
+      [false, "No usable commands. Manage commands to see why."],
+    ])("with catalogEmpty=%s, shows only %j and a Manage commands button", (catalogEmpty, text) => {
+      const empty = renderEmpty(catalogEmpty);
+      const types = empty.content.map((element) => element.type);
+      expect(types).not.toContain("TextInput");
+      expect(types).not.toContain("FlatList");
+      expect(types).not.toContain("HoverPressable");
+      expect(empty.content.filter((element) => element.props.role === "status")).toEqual([]);
+      expect(empty.content.filter((element) => element.type === "Text")).toHaveLength(1);
+      expect(empty.message.children).toBe(text);
+      expect(empty.button).toMatchObject({
+        label: "Manage commands",
+        primary: true,
+        describedBy: empty.message.nativeID,
+      });
+      empty.button.onPress();
+      expect(onManageCommands).toHaveBeenCalledOnce();
+    });
+
+    it("focuses Manage commands on web when the picker opens empty", () => {
+      const empty = renderEmpty();
+      const focus = vi.fn();
+      empty.button.ref({ focus });
+      for (const effect of empty.effects) effect.run();
+      const frame = vi.mocked(requestAnimationFrame).mock.calls[0]![0];
+      frame(0);
+      expect(focus).toHaveBeenCalledOnce();
+    });
+
+    it("focuses Manage commands when a sheet mounts it after the focus frame", () => {
+      const empty = renderEmpty();
+      empty.button.ref(null);
+      for (const effect of empty.effects) effect.run();
+      vi.mocked(requestAnimationFrame).mock.calls[0]![0](0);
+      const focus = vi.fn();
+      empty.button.ref({ focus });
+      expect(focus).toHaveBeenCalledOnce();
+      empty.button.ref(null);
+      empty.button.ref({ focus });
+      expect(focus).toHaveBeenCalledOnce();
+    });
+
+    it("focuses the search as commands arrive, then immediately focuses the message if they disappear", () => {
+      const focusEffect = () => effects[0]!;
+      renderEmpty();
+      const emptyDeps = focusEffect().deps;
+      const { input } = render(commands);
+      expect(focusEffect().deps).not.toEqual(emptyDeps);
+      const inputFocus = vi.fn();
+      input.ref.current = { focus: inputFocus };
+      focusEffect().run();
+      vi.mocked(requestAnimationFrame).mock.calls.at(-1)![0](0);
+      expect(inputFocus).toHaveBeenCalledOnce();
+
+      const empty = renderEmpty();
+      expect(focusEffect().deps).toEqual(emptyDeps);
+      const manageFocus = vi.fn();
+      const messageFocus = vi.fn();
+      input.ref.current = null;
+      empty.button.ref({ focus: manageFocus });
+      empty.message.ref.current = { focus: messageFocus };
+      expect(empty.message.tabIndex).toBe(-1);
+      vi.mocked(requestAnimationFrame).mockClear();
+      focusEffect().run();
+      expect(messageFocus).toHaveBeenCalledOnce();
+      expect(requestAnimationFrame).not.toHaveBeenCalled();
+      expect(manageFocus).not.toHaveBeenCalled();
+    });
+
+    it.each(["web", "android"])(
+      "on %s, mounts the status region empty when commands arrive after an empty picker",
+      (os) => {
+        platform.OS = os;
+        for (const effect of renderEmpty().effects) effect.run();
+        vi.runAllTimers();
+
+        const filled = render(commands);
+        expect(filled.status).toBe("");
+        for (const effect of filled.effects) effect.run();
+        expect(render(commands).status).toBe("");
+        vi.advanceTimersByTime(100);
+        expect(render(commands).status).toBe("/audit, 1 of 2");
+      },
+    );
+
+    it("waits for a refilled list's own layout before scrolling to its highlight", () => {
+      const scrolls = (rendered: ReturnType<typeof render>) => {
+        const scrollToIndex = rendered.attachList();
+        for (const effect of rendered.layoutEffects) effect();
+        return scrollToIndex.mock.calls;
+      };
+      const opened = open(commands);
+      opened.layout(300);
+      expect(scrolls(render(commands))).toEqual([
+        [{ index: 0, viewPosition: 0.5, animated: false }],
+      ]);
+      // No matches leaves nothing highlighted, so a refill with a match highlights it.
+      opened.type("zzz");
+      expect(render(commands).highlighted).toEqual([]);
+      renderEmpty();
+
+      const refilled = [pickerCmd("zzz")];
+      const remounted = render(refilled);
+      expect(remounted.highlighted).toEqual(["/zzz"]);
+      expect(scrolls(remounted)).toEqual([]);
+      remounted.layout(300);
+      expect(scrolls(render(refilled))).toEqual([
+        [{ index: 0, viewPosition: 0.5, animated: false }],
+      ]);
+    });
+
+    it.each(["web", "android"])(
+      "on %s, mounts the status region empty again after the catalog empties and refills",
+      (os) => {
+        platform.OS = os;
+        expect(open(commands).status).toBe("/audit, 1 of 2");
+        for (const effect of renderEmpty().effects) effect.run();
+
+        const refilled = render(commands);
+        expect(refilled.status).toBe("");
+        for (const effect of refilled.effects) effect.run();
+        vi.advanceTimersByTime(100);
+        // Emptying dropped the highlight, so the refilled list waits for fresh navigation.
+        expect(render(commands).status).toMatch(/^2 commands\. /);
+      },
+    );
+
+    it.each([
+      ["ios", true, "No commands yet."],
+      ["android", false, "No usable commands. Manage commands to see why."],
+    ])(
+      "on %s, announces the empty state when the last command disappears (catalogEmpty=%s)",
+      (os, catalogEmpty, text) => {
+        platform.OS = os;
+        open(commands);
+        announce.mockReset();
+
+        for (const effect of renderEmpty(catalogEmpty).effects) effect.run();
+        expect(announce).toHaveBeenCalledExactlyOnceWith(text);
+        expect(requestAnimationFrame).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each([
+      ["web", undefined],
+      ["ios", { top: 6, bottom: 6 }],
+      ["android", { top: 6, bottom: 6 }],
+    ])("on %s, gives the empty state's button a hit slop of %j", (os, hitSlop) => {
+      platform.OS = os;
+      expect(renderEmpty().button.hitSlop).toEqual(hitSlop);
+    });
+
+    it("doesn't announce an empty picker on iOS, then announces commands when they arrive", () => {
+      platform.OS = "ios";
+      for (const effect of renderEmpty().effects) effect.run();
+      expect(announce).not.toHaveBeenCalled();
+
+      const emptyDeps = effects[2]!.deps;
+      const filled = render(commands);
+      expect(filled.effects[2]!.deps).not.toEqual(emptyDeps);
+      filled.effects[2]!.run();
+      expect(announce).toHaveBeenCalledExactlyOnceWith("/audit, 1 of 2");
+    });
+
+    it.each([
+      [true, true],
+      [false, false],
+    ])(
+      "on web with Manage commands mounted=%s, closes with restoreFocus=%s",
+      (mounted, restore) => {
+        renderEmpty().close(mounted);
+        expect(onOpenChange).toHaveBeenCalledExactlyOnceWith(false, { restoreFocus: restore });
+      },
+    );
   });
 });

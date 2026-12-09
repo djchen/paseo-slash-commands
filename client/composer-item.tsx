@@ -27,11 +27,15 @@ type OpenedPicker = ActiveComposer & { settled: boolean };
 
 /**
  * The Commands button and slash command picker for drafts, the New workspace screen, and existing
- * agent composers, shown whenever runnable commands are loaded. The button must render: Paseo only
- * activates plugin composer items (and so the picker's action handler) while the plugin toolbar
- * slot has a non-zero width.
+ * agent composers, shown whenever the store is ready, including an empty catalog (the picker then
+ * only offers Manage commands). The button must render: Paseo only activates plugin composer items
+ * (and so the picker's action handler) while the plugin toolbar slot has a non-zero width.
+ * `openSettings` opens the plugin's settings screen and throws if Paseo can't.
  */
-export function createComposerItem(store: CommandStore): ComponentType<PluginComposerItemProps> {
+export function createComposerItem(
+  store: CommandStore,
+  openSettings: () => void,
+): ComponentType<PluginComposerItemProps> {
   return function SlashCommandPicker({ host, theme }) {
     const composer = useComposer();
     const toast = useToast();
@@ -44,7 +48,7 @@ export function createComposerItem(store: CommandStore): ComponentType<PluginCom
           : [],
       [state],
     );
-    const enabled = commands.length > 0;
+    const enabled = state.status === "ready";
     const scope = useMemo(() => ({}), [composer.context, host.id]);
     const active = useRef<CurrentComposer | null>(null);
     const [opened, setOpened] = useState<OpenedPicker | null>(null);
@@ -54,8 +58,8 @@ export function createComposerItem(store: CommandStore): ComponentType<PluginCom
         active.current = null;
       };
     }, [scope, composer, enabled]);
-    // Late events (a press from a previous render, after the catalog emptied or the scope changed)
-    // do nothing.
+    // Late events (a press from a previous render, after the store became unavailable or the scope
+    // changed) do nothing.
     const openPicker = () => {
       const current = active.current;
       if (current?.scope !== scope || !current.enabled) return false;
@@ -133,6 +137,9 @@ export function createComposerItem(store: CommandStore): ComponentType<PluginCom
           <CommandPickerModal
             theme={theme}
             commands={commands}
+            catalogEmpty={
+              state.snapshot.commands.length === 0 && state.snapshot.problems.length === 0
+            }
             message={composer.prompt}
             onOpenChange={(open, { restoreFocus }) => {
               if (open) return;
@@ -167,6 +174,17 @@ export function createComposerItem(store: CommandStore): ComponentType<PluginCom
               void apply(name, false, args).catch((error: unknown) =>
                 toast.error(errorText(error)),
               );
+            }}
+            onManageCommands={() => {
+              if (active.current?.scope !== scope) return;
+              try {
+                openSettings();
+              } catch (error) {
+                toast.error(errorText(error));
+                return;
+              }
+              // Not focusing the composer: for an agent, that reopens its tab and undoes the navigation.
+              close();
             }}
           />
         ) : null}
