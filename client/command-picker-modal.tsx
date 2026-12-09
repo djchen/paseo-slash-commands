@@ -120,7 +120,17 @@ export function CommandPickerModal({
       node.focus();
     }
   }, []);
-  const emptyMessage = useRef<Text>(null);
+  const emptyMessage = useRef<Text | null>(null);
+  // Set when the last command disappears before a sheet has committed the message (compact
+  // layouts portal their content a commit later), so the message takes focus as it attaches.
+  const focusEmptyPending = useRef(false);
+  const emptyMessageRef = useCallback((node: Text | null) => {
+    emptyMessage.current = node;
+    if (node && focusEmptyPending.current) {
+      focusEmptyPending.current = false;
+      node.focus();
+    }
+  }, []);
   const showedCommands = useRef(!isEmpty);
   const { fontScale } = useWindowDimensions();
   const rowHeight = Math.ceil(56 * Math.max(1, fontScale));
@@ -132,8 +142,12 @@ export function CommandPickerModal({
     if (isEmpty && showedCommands.current) {
       // On web, focus a non-action immediately, before the focus trap can move focus to Close.
       // Native announces the empty state instead (below).
-      if (Platform.OS === "web") emptyMessage.current?.focus();
-      return;
+      if (Platform.OS !== "web") return;
+      if (emptyMessage.current) emptyMessage.current.focus();
+      else focusEmptyPending.current = true;
+      return () => {
+        focusEmptyPending.current = false;
+      };
     }
     if (!isEmpty) showedCommands.current = true;
     if (Platform.OS !== "web") return;
@@ -178,9 +192,11 @@ export function CommandPickerModal({
   // Until the list's first layout, FlatList takes its height as 0, so centering the first row would
   // scroll half a row past it. Its onLayout records the height before calling ours. A layout shorter
   // than a row (before the footer hides) scrolls the first row partly out of view, so re-center as
-  // the height changes until it fits a row; later resizes keep the user's scroll position. The
-  // empty state unmounts the list, so the next one waits for its own layout.
+  // the height changes until it fits a row. Later resizes keep the user's scroll position unless
+  // it would hide the highlight (below). The empty state unmounts the list, so the next one waits
+  // for its own layout.
   const [centeredHeight, setCenteredHeight] = useState(0);
+  const [listHeight, setListHeight] = useState(0);
   if (isEmpty && centeredHeight !== 0) setCenteredHeight(0);
   // Without room for a result row and the footer (a short window or large text), the results win:
   // Manage commands is unlikely to be wanted there, and a squeezed list hides every result. The
@@ -194,6 +210,18 @@ export function CommandPickerModal({
       list.current?.scrollToIndex({ index: highlighted, viewPosition: 0.5, animated: false });
     }
   }, [highlighted, matches, centeredHeight]);
+  // A shorter window can leave the highlight outside the list, so scroll just far enough to show
+  // it. Web only: native has no synchronous scroll offset, and its sheets resize at snap points.
+  useLayoutEffect(() => {
+    if (!web || highlighted < 0 || listHeight < rowHeight) return;
+    const node = list.current?.getScrollableNode() as { scrollTop: number } | undefined;
+    if (!node) return;
+    const top = highlighted * rowHeight;
+    const offset = node.scrollTop;
+    const target = Math.min(top, Math.max(offset, top + rowHeight - listHeight));
+    if (target !== offset) list.current?.scrollToOffset({ offset: target, animated: false });
+    // Only a resize: a new highlight or matches already re-centered above.
+  }, [listHeight]);
 
   return (
     <Modal
@@ -219,7 +247,7 @@ export function CommandPickerModal({
         {isEmpty ? (
           <View style={{ alignItems: "flex-start", gap: 12 }}>
             <Text
-              ref={emptyMessage}
+              ref={emptyMessageRef}
               nativeID={descriptionId}
               style={styles.muted}
               {...(web ? ({ tabIndex: -1 } as object) : {})}
@@ -313,6 +341,7 @@ export function CommandPickerModal({
                 onLayout={(event) => {
                   const { height } = event.nativeEvent.layout;
                   setCenteredHeight((previous) => (previous >= rowHeight ? previous : height));
+                  setListHeight(height);
                 }}
                 keyboardShouldPersistTaps="handled"
                 keyExtractor={({ name }) => name}

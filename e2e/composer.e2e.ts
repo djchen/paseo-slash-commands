@@ -406,6 +406,25 @@ test("the picker focuses the empty message when the last command disappears whil
   await expect(composer).toHaveValue("the last commit");
 });
 
+test("a compact-layout picker focuses the empty message when the last command disappears", async ({
+  page,
+  daemon,
+  commands,
+}) => {
+  await commands.write("review-change.md", REVIEW_CHANGE_MD);
+  await openNewWorkspaceComposer(page, { baseUrl: daemon.state.baseUrl, project: "demo-app" });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(SEL.compactShell(page)).toBeAttached();
+  await SEL.compactComposerSettings(page).click();
+  await SEL.compactCommandsButton(page).click();
+  const sheet = SEL.slashCommandSheet(page);
+  await expect(SEL.slashCommandSearch(page)).toBeFocused();
+
+  // The sheet commits its new content after the picker's effects run.
+  await commands.remove("review-change.md");
+  await expect(sheet.getByText("No commands yet.", { exact: true })).toBeFocused();
+});
+
 test("Manage commands in a populated picker opens Settings without sending", async ({
   page,
   daemon,
@@ -452,6 +471,28 @@ test("a long picker opens scrolled to its first command", async ({ page, daemon,
   await expect(SEL.slashCommandRow(page, "cmd-39")).not.toBeInViewport();
   // With room to spare, the footer stays pinned below the scrolling list.
   await expect(SEL.manageCommandsButton(page)).toBeInViewport({ ratio: 1 });
+});
+
+test("a shrinking window keeps the picker's highlight in view", async ({
+  page,
+  daemon,
+  commands,
+}) => {
+  await Promise.all(
+    Array.from({ length: 30 }, (_, k) =>
+      commands.write(`cmd-${k + 10}.md`, commandMd(`Command ${k + 10}`, `Run ${k + 10}`)),
+    ),
+  );
+  await openNewWorkspaceComposer(page, { baseUrl: daemon.state.baseUrl, project: "demo-app" });
+  await SEL.commandsButton(page).click();
+  const search = SEL.slashCommandSearch(page);
+  await expect(search).toBeFocused();
+  for (let k = 0; k < 6; k++) await search.press("ArrowDown");
+  await expect(SEL.slashCommandRow(page, "cmd-16")).toBeInViewport({ ratio: 1 });
+
+  await page.setViewportSize({ width: 1440, height: 500 });
+  await expect(SEL.slashCommandRow(page, "cmd-16")).toBeInViewport({ ratio: 1 });
+  await expect(search).toBeFocused();
 });
 
 test("a short window gives the picker's room to results instead of Manage commands", async ({

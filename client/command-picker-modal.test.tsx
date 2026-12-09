@@ -185,8 +185,18 @@ function render(commands: readonly Command[], message = "") {
     /** Attaches a list whose scrolls are recorded. */
     attachList: () => {
       const scrollToIndex = vi.fn();
-      list.ref.current = { scrollToIndex };
+      list.ref.current = { scrollToIndex, getScrollableNode: () => undefined };
       return scrollToIndex;
+    },
+    /** Attaches a web list scrolled to `scrollTop`, and returns its scrollToOffset calls. */
+    attachScrolledList: (scrollTop: number) => {
+      const scrollToOffset = vi.fn();
+      list.ref.current = {
+        scrollToIndex: vi.fn(),
+        scrollToOffset,
+        getScrollableNode: () => ({ scrollTop }),
+      };
+      return scrollToOffset.mock.calls;
     },
     /** Closes the picker as Paseo does; `mounted` says whether the search field is still mounted. */
     close: (mounted: boolean) => {
@@ -792,6 +802,27 @@ describe("command picker modal", () => {
         expect(scrollsWhenChanged(resized, footerBack)).toEqual([]);
       });
 
+      it("scrolls just far enough to show the highlight when a resize hides it", () => {
+        const many = Array.from({ length: 10 }, (_, i) => pickerCmd(`c${i}`));
+        open(many);
+        for (let i = 0; i < 6; i++) render(many).key("ArrowDown");
+        expect(render(many).highlighted).toEqual(["/c6"]); // Rows 336–392 at 56px each.
+        const afterLayout = (height: number, scrollTop: number) => {
+          render(many).layout(height);
+          const resized = render(many);
+          const scrolls = resized.attachScrolledList(scrollTop);
+          resized.layoutEffects.at(-1)!.run();
+          return scrolls;
+        };
+        // Still visible: a wheel-set position survives.
+        expect(afterLayout(300, 120)).toEqual([]);
+        // Below the view, then above it.
+        expect(afterLayout(150, 120)).toEqual([[{ offset: 242, animated: false }]]);
+        expect(afterLayout(140, 400)).toEqual([[{ offset: 336, animated: false }]]);
+        platform.OS = "android";
+        expect(afterLayout(130, 120)).toEqual([]);
+      });
+
       it("shows the footer again for a list that refills after the empty state", () => {
         const opened = open(commands);
         opened.layoutArea(50);
@@ -863,13 +894,33 @@ describe("command picker modal", () => {
       const messageFocus = vi.fn();
       input.ref.current = null;
       empty.button.ref({ focus: manageFocus });
-      empty.message.ref.current = { focus: messageFocus };
+      empty.message.ref({ focus: messageFocus });
       expect(empty.message.tabIndex).toBe(-1);
       vi.mocked(requestAnimationFrame).mockClear();
       focusEffect().run();
       expect(messageFocus).toHaveBeenCalledOnce();
       expect(requestAnimationFrame).not.toHaveBeenCalled();
       expect(manageFocus).not.toHaveBeenCalled();
+    });
+
+    it("focuses the message when a sheet commits it after the last command disappears", () => {
+      open(commands);
+      const empty = renderEmpty();
+      empty.message.ref(null);
+      const cleanup = effects[0]!.run() as () => void;
+      const focus = vi.fn();
+      empty.message.ref({ focus });
+      expect(focus).toHaveBeenCalledOnce();
+      empty.message.ref(null);
+      empty.message.ref({ focus });
+      expect(focus).toHaveBeenCalledOnce();
+      // A commit that never arrives doesn't leave focus armed for a later mount.
+      empty.message.ref(null);
+      effects[0]!.run();
+      cleanup();
+      (effects[0]!.run() as () => void)();
+      empty.message.ref({ focus });
+      expect(focus).toHaveBeenCalledOnce();
     });
 
     it.each(["web", "android"])(
