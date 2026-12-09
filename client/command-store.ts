@@ -1,7 +1,7 @@
 import type { PluginClientContext, PluginSubscriptionHandle } from "@getpaseo/plugin/client";
 import { isUsableName, watchCommands, type Command, type Snapshot } from "../shared/commands";
 import { isReserved } from "../shared/reserved";
-import { errorText } from "./settings/names";
+import { errorText, inlineReason } from "./settings/names";
 
 type CommandList = Pick<Snapshot, "commands" | "problems">;
 
@@ -44,7 +44,10 @@ export function loadNotice(state: CommandStoreState): LoadNotice | null {
       const stale = state.lastGood
         ? " Showing the last successful scan. Slash commands are unavailable."
         : "";
-      return { tone: "danger", text: `Couldn't read the commands folder: ${state.error}${stale}` };
+      return {
+        tone: "danger",
+        text: `Couldn't read the commands folder: ${inlineReason(state.error)}.${stale}`,
+      };
     }
   }
 }

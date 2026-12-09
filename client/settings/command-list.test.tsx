@@ -1120,7 +1120,7 @@ it.each([
   {
     status: "unreadable",
     message:
-      "Couldn't read the commands folder: unavailable Showing the last successful scan. Slash commands are unavailable.",
+      "Couldn't read the commands folder: unavailable. Showing the last successful scan. Slash commands are unavailable.",
     color: "danger",
     absent: ["Last error:"],
   },

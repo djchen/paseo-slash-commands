@@ -630,19 +630,19 @@ describe("loadNotice", () => {
   it("reports a folder error from a snapshot", () => {
     expect(
       loadNotice({ status: "unreadable", error: "permission denied", lastGood: null }),
-    ).toEqual({ tone: "danger", text: "Couldn't read the commands folder: permission denied" });
+    ).toEqual({ tone: "danger", text: "Couldn't read the commands folder: permission denied." });
     expect(
       loadNotice({ status: "unreadable", error: "permission denied", lastGood: snap() }),
     ).toEqual({
       tone: "danger",
-      text: "Couldn't read the commands folder: permission denied Showing the last successful scan. Slash commands are unavailable.",
+      text: "Couldn't read the commands folder: permission denied. Showing the last successful scan. Slash commands are unavailable.",
     });
   });
 
   it("reports a folder error even with an empty message", () => {
     expect(loadNotice({ status: "unreadable", error: "", lastGood: null })).toEqual({
       tone: "danger",
-      text: "Couldn't read the commands folder: ",
+      text: "Couldn't read the commands folder: unknown error.",
     });
   });
 });
