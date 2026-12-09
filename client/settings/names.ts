@@ -42,6 +42,11 @@ export function errorText(error: unknown): string {
     .trim();
 }
 
+/** Error text for inline display: trims whitespace and drops a single trailing period, keeping ellipses. */
+export function inlineReason(text?: string): string {
+  return text?.trim().replace(/(?<!\.)\.$/, "") || "unknown error";
+}
+
 /** `/a, /b, /c` */
 export function formatCommandNames(names: readonly string[]): string {
   return names.map((name) => `/${name}`).join(", ");

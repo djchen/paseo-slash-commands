@@ -1,6 +1,5 @@
 import type { PluginPaseoApi } from "@getpaseo/plugin/client";
-import { errorMessage } from "../../shared/errors";
-import { formatCommandNames } from "./names";
+import { errorText, formatCommandNames, inlineReason } from "./names";
 
 export interface ProviderCheck {
   provider: string;
@@ -16,8 +15,7 @@ const LOADED_STATUSES = ["idle", "running", "error", "initializing"] as const;
 const PAGE_LIMIT = 200;
 
 function message(error: unknown): string {
-  const text = errorMessage(error);
-  return text.trim() ? text : "unknown error";
+  return errorText(error) || "unknown error";
 }
 
 /**
@@ -39,7 +37,10 @@ export async function checkProviders(paseo: PluginPaseoApi): Promise<ProviderChe
     for (const { agent, project } of page.entries) {
       if (!wanted.has(agent.provider) || chosen.has(agent.provider)) continue;
       if (agent.status === "closed" || agent.archivedAt) continue;
-      chosen.set(agent.provider, { agentId: agent.id, project: project?.projectName });
+      chosen.set(agent.provider, {
+        agentId: agent.id,
+        project: project?.projectName?.trim() || undefined,
+      });
     }
     cursor = page.pageInfo.nextCursor ?? undefined;
     if (!page.pageInfo.hasMore || !cursor) break;
@@ -76,26 +77,119 @@ export async function checkProviders(paseo: PluginPaseoApi): Promise<ProviderChe
   );
 }
 
-/** Match checked inventories against the full runnable catalog in catalog order. */
-export function analyzeChecks(checks: readonly ProviderCheck[], runnableNames: readonly string[]) {
+type Tone = "muted" | "warning" | "success";
+
+interface Headline {
+  tone: Tone;
+  text: string;
+  indicator?: string;
+}
+
+export interface ProviderReport {
+  provider: string;
+  label: string;
+  /** Short accessible name for the chip: the label and status, without the detail. */
+  name: string;
+  /** Tooltip and expanded text; starts with the label. */
+  detail: string;
+  /** A `warning` tone also gives the chip a warning border and a warning expanded detail. */
+  status: { icon: string; tone: Tone; count?: number };
+  /** No eligible agent: muted label and dimmed provider icon. */
+  skipped: boolean;
+}
+
+export interface CheckReport {
+  headline: Headline;
+  providers: ProviderReport[];
+  projectNote?: string;
+  warningsByName: Map<string, string[]>;
+}
+
+/** ⚠ with the text-presentation selector, so it takes the warning color instead of an emoji. */
+const WARNING_SIGN = "\u26a0\ufe0e";
+const OPEN_AGENT_HINT = " Open an agent, then check again.";
+
+/**
+ * Matches checked inventories against the full runnable catalog in catalog order and builds the
+ * report. `stale`: the latest refresh failed, so these are the previous check's results.
+ */
+export function analyzeChecks(
+  checks: readonly ProviderCheck[],
+  runnableNames: readonly string[],
+  { stale = false }: { stale?: boolean } = {},
+): CheckReport {
+  const hasCommands = runnableNames.length > 0;
   const warningsByName = new Map<string, string[]>(runnableNames.map((name) => [name, []]));
-  const providers = checks.map((check) => {
-    if (check.status !== "checked") return { ...check, matches: [] };
-    const matches = new Set<string>();
-    const where = check.project ? ` (checked in ${check.project})` : "";
-    for (const { name, kind } of check.commands) {
-      const warnings = warningsByName.get(name);
-      if (!warnings) continue;
-      const warning = `Hides ${check.label}'s /${name} ${kind}${where}`;
-      if (!warnings.includes(warning)) warnings.push(warning);
-      matches.add(name);
+  const checkedProjects = new Set<string>();
+  const providers = checks.map((check): ProviderReport => {
+    const { provider, label, project } = check;
+    const where = project ? ` in ${project}` : "";
+    let state: { name: string; detail: string; status: ProviderReport["status"] };
+    if (check.status === "not-checked") {
+      state = {
+        name: "not checked",
+        detail: `not checked (no open agent).${stale ? "" : OPEN_AGENT_HINT}`,
+        status: { icon: "Minus", tone: "muted" },
+      };
+    } else if (check.status === "error") {
+      state = {
+        name: "couldn't check",
+        // Provider errors often end with a period already.
+        detail: `couldn't check${where} (${inlineReason(check.error)}).`,
+        status: { icon: "CircleAlert", tone: "warning" },
+      };
+    } else {
+      if (project) checkedProjects.add(project);
+      const found = new Set<string>();
+      const warningWhere = project ? ` (checked in ${project})` : "";
+      for (const { name, kind } of check.commands) {
+        const warnings = warningsByName.get(name);
+        if (!warnings) continue;
+        const warning = `Hides ${label}'s /${name} ${kind}${warningWhere}`;
+        if (!warnings.includes(warning)) warnings.push(warning);
+        found.add(name);
+      }
+      const matches = runnableNames.filter((name) => found.has(name));
+      const checked = `${checkedCount(check.commands)}${where}`;
+      if (!hasCommands) {
+        state = {
+          name: "checked",
+          detail: `checked ${checked}. No plugin commands to compare.`,
+          status: { icon: "Info", tone: "muted" },
+        };
+      } else if (matches.length > 0) {
+        state = {
+          name: matches.length === 1 ? "1 conflict" : `${matches.length} conflicts`,
+          detail: `conflicts with ${formatCommandNames(matches)}. Checked ${checked}.`,
+          status: { icon: "TriangleAlert", tone: "warning", count: matches.length },
+        };
+      } else {
+        state = {
+          name: "no conflicts",
+          detail: `no conflicts. Checked ${checked}.`,
+          status: stale ? { icon: "History", tone: "muted" } : { icon: "Check", tone: "success" },
+        };
+      }
     }
-    return { ...check, matches: runnableNames.filter((name) => matches.has(name)) };
+    return {
+      provider,
+      label,
+      name: `${label}: ${state.name}${stale ? " (previous check)" : ""}`,
+      detail: `${label}: ${state.detail}${stale ? " From the previous check." : ""}`,
+      status: state.status,
+      skipped: check.status === "not-checked",
+    };
   });
   const conflicting = runnableNames.filter((name) => warningsByName.get(name)?.length);
-  const hasCommands = runnableNames.length > 0;
-  const headline = summarizeChecks(checks, hasCommands, conflicting);
-  return { providers, warningsByName, headline, hasCommands };
+  return {
+    headline: summarizeChecks(checks, hasCommands, conflicting, stale),
+    providers,
+    projectNote: describeProjects(
+      checks.some((check) => check.status === "checked"),
+      [...checkedProjects],
+    ),
+    warningsByName,
+  };
 }
 
 export function checkedCount(commands: readonly ProviderCheck["commands"][number][]): string {
@@ -106,40 +200,64 @@ export function checkedCount(commands: readonly ProviderCheck["commands"][number
   return `${commands.length} commands and skills`;
 }
 
-interface CheckSummary {
-  tone: "muted" | "warning" | "success";
-  text: string;
-  indicator?: "⚠" | "✓";
-}
-
 function summarizeChecks(
   checks: readonly ProviderCheck[],
   hasCommands: boolean,
   conflicting: readonly string[],
-): CheckSummary {
+  stale: boolean,
+): Headline {
   if (checks.length === 0) return { tone: "muted", text: "No enabled providers." };
-  const checked = checks.filter((check) => check.status === "checked");
-  if (checked.length === 0) {
-    const headline = checks.some((check) => check.status === "error")
-      ? "Couldn't check any provider."
-      : "Nothing checked.";
-    const hint = checks.some((check) => check.status === "not-checked")
-      ? " Open an agent, then check again."
-      : "";
-    return { tone: "warning", text: headline + hint };
+  const checked = checks.filter((check) => check.status === "checked").length;
+  const errored = checks.filter((check) => check.status === "error").length;
+  const skipped = checks.some((check) => check.status === "not-checked");
+  const hint = stale ? "" : OPEN_AGENT_HINT;
+  if (checked === 0) {
+    if (errored > 0) {
+      return { tone: "warning", text: `Couldn't check any provider.${skipped ? hint : ""}` };
+    }
+    return { tone: "warning", text: `No open agents to check.${hint}` };
   }
   if (!hasCommands) return { tone: "muted", text: "No commands to check." };
-  const partial = checked.length < checks.length;
-  const coverage = partial ? ` (${checked.length} of ${checks.length} providers checked)` : "";
   if (conflicting.length > 0) {
     const count =
-      conflicting.length === 1 ? "1 command conflicts" : `${conflicting.length} commands conflict`;
+      conflicting.length === 1
+        ? "1 command hides a provider command or skill"
+        : `${conflicting.length} commands hide provider commands or skills`;
+    // Chips show coverage too, but screen readers hear only the headline.
+    const coverage =
+      checked < checks.length ? ` (${checked} of ${checks.length} providers checked)` : "";
     return {
       tone: "warning",
-      indicator: "⚠",
+      indicator: WARNING_SIGN,
       text: `${count}: ${formatCommandNames(conflicting)}${coverage}`,
     };
   }
-  if (partial) return { tone: "muted", text: `No conflicts found${coverage}` };
-  return { tone: "success", indicator: "✓", text: "No conflicts found" };
+  if (errored > 0) {
+    const providers = errored === 1 ? "1 provider" : `${errored} providers`;
+    return {
+      tone: "warning",
+      text: `No conflicts in checked providers; couldn't check ${providers}`,
+    };
+  }
+  if (skipped) return { tone: "muted", text: "No conflicts in checked providers" };
+  if (stale) return { tone: "muted", text: "No conflicts" };
+  return { tone: "success", indicator: "✓", text: "No conflicts" };
+}
+
+const PROJECT_CAVEAT = "Command lists vary by project, so other projects may differ.";
+
+/**
+ * Where successful inventories came from, plus the caveat that other projects may differ, whenever
+ * any inventory was checked. Display names only, so equal names count once.
+ */
+function describeProjects(anyChecked: boolean, projects: readonly string[]): string | undefined {
+  if (!anyChecked) return undefined;
+  if (projects.length === 0) return PROJECT_CAVEAT;
+  const list =
+    projects.length === 1
+      ? projects[0]
+      : projects.length === 2
+        ? `${projects[0]} and ${projects[1]}`
+        : `${projects.slice(0, -1).join(", ")}, and ${projects.at(-1)}`;
+  return `Checked in ${list}. ${PROJECT_CAVEAT}`;
 }

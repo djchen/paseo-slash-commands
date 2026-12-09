@@ -5,6 +5,15 @@ import { Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } fro
 
 export type Theme = PluginSurfaceProps["theme"];
 
+/** Clipped rather than hidden, so web screen readers and TalkBack still read it. */
+export const visuallyHidden = {
+  position: "absolute",
+  width: 1,
+  height: 1,
+  margin: -1,
+  overflow: "hidden",
+} as const;
+
 const base = StyleSheet.create({
   button: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 6, borderWidth: 1 },
   buttonText: { fontSize: 13, fontWeight: "500" },
@@ -126,14 +135,18 @@ function useWebTitleRef(title: string) {
 
 /**
  * A borderless button that highlights on hover or press. `title` is the web tooltip and, unless
- * `accessibilityLabel` is given, the label. `children` gets whether the control is hovered or pressed.
+ * `accessibilityLabel` is given, the label. `children` gets whether the control is hovered or
+ * pressed. `accessibilityHint` is passed through. `expanded` sets `aria-expanded` (omitted when
+ * undefined) and keeps the hover fill while true.
  */
 export function HoverPressable({
   theme,
   title,
   accessibilityLabel,
+  accessibilityHint,
   disabled = false,
   focusable,
+  expanded,
   onPress,
   style,
   children,
@@ -141,9 +154,11 @@ export function HoverPressable({
   theme: Theme;
   title: string;
   accessibilityLabel?: string;
+  accessibilityHint?: string;
   disabled?: boolean;
   /** Whether keyboard focus (web Tab order) or accessibility focus can reach the control. */
   focusable?: boolean;
+  expanded?: boolean;
   onPress(): void;
   style: StyleProp<ViewStyle>;
   children(active: boolean): ReactNode;
@@ -159,7 +174,10 @@ export function HoverPressable({
       ref={titleRef}
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel ?? title}
+      accessibilityHint={accessibilityHint}
       accessibilityState={{ disabled }}
+      // react-native-web reads aria-expanded, not accessibilityState.expanded.
+      aria-expanded={expanded}
       disabled={disabled}
       focusable={focusable}
       // react-native-web's Pressable ignores focusable={false} for the Tab order.
@@ -172,7 +190,7 @@ export function HoverPressable({
         return [
           style,
           {
-            backgroundColor: activePress || hovered ? colors.surface2 : "transparent",
+            backgroundColor: activePress || hovered || expanded ? colors.surface2 : "transparent",
             opacity: disabled ? 0.5 : activePress ? 0.75 : 1,
           },
         ];

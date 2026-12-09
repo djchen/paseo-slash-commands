@@ -3,14 +3,24 @@ import {
   Icon,
   Loading,
   Modal,
+  ProviderIcon,
   SettingsCard,
   SettingsSection,
   TextInput,
   useToast,
   type ToastApi,
 } from "@getpaseo/plugin/client/ui";
-import { Fragment, useCallback, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { Text, View } from "react-native";
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
+import { AccessibilityInfo, Platform, StyleSheet, Text, View } from "react-native";
 import {
   addExamples,
   collapseWhitespace,
@@ -25,13 +35,37 @@ import {
 import { isReserved } from "../../shared/reserved";
 import { lastGoodSnapshot, loadError, runnableCommands, type CommandStore } from "../command-store";
 import { CommandEditor, type EditorTarget } from "./command-editor";
-import { analyzeChecks, checkProviders, checkedCount, type ProviderCheck } from "./conflicts";
-import { copyName, errorText, formatCommandNames } from "./names";
-import { Button, HoverPressable, IconButton, Notes, Row, useStyles, type Theme } from "./ui";
+import {
+  analyzeChecks,
+  checkProviders,
+  type CheckReport,
+  type ProviderCheck,
+  type ProviderReport,
+} from "./conflicts";
+import { copyName, errorText, formatCommandNames, inlineReason } from "./names";
+import {
+  Button,
+  HoverPressable,
+  IconButton,
+  Notes,
+  Row,
+  useStyles,
+  visuallyHidden,
+  type Theme,
+} from "./ui";
 
 const EMPTY: Snapshot = { commands: [], problems: [] };
+const ANNOUNCE_DELAY_MS = 100;
+// Paseo 0.20's desktop web dialog stays mounted (aria-modal) for a 160 ms exit animation, and the
+// plugin SDK's Modal reports no "closed" event, so wait past it before announcing behind it.
+const DIALOG_EXIT_MS = 250;
 
 type PendingDelete = { label: string; fileName: string; revision: string };
+/** Closing keeps the target, so the modal doesn't blank out during its exit animation. */
+type DeleteDialog = { open: boolean; target: PendingDelete };
+const closeDialog = (prev: DeleteDialog | null) => prev && { ...prev, open: false };
+/** `failure`: why the latest refresh failed, while `checks` are the previous check's. */
+type CheckResult = { checks: ProviderCheck[]; failure: string | null };
 
 export function SlashCommandsSettings({
   theme,
@@ -42,11 +76,138 @@ export function SlashCommandsSettings({
   const current = state.status === "ready" ? state.snapshot : null;
   const listed = lastGoodSnapshot(state);
   const [editor, setEditor] = useState<EditorTarget | null>(null);
+  // Here rather than in CommandList so a report that settles behind the Delete dialog (which hides
+  // the page from web screen readers) is announced once it closes. One state, so the dialog can't be
+  // open without a target.
+  const [deleteDialog, setDeleteDialog] = useState<DeleteDialog | null>(null);
+  const deleteOpen = deleteDialog?.open ?? false;
+  // False on web from opening the Delete dialog until its exit animation has had time to finish.
+  const [deleteSettled, setDeleteSettled] = useState(true);
+  if (Platform.OS === "web" && deleteOpen && deleteSettled) setDeleteSettled(false);
   const closeEditor = useCallback(() => setEditor(null), []);
+  // Opening the editor unmounts the list, so close the Delete dialog rather than leave it open.
+  const openEditor = useCallback((target: EditorTarget) => {
+    setDeleteDialog(closeDialog);
+    setEditor(target);
+  }, []);
+  const paseo = usePaseo();
+  const toast = useToast();
+  const [result, setResult] = useState<CheckResult | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [expandedProvider, setExpandedProvider] = useState<string | null>(null);
+  // Web status region text. Cleared whenever the visible report changes, so it never contradicts it,
+  // and reopening the same report (closing the editor, the catalog recovering, an edit being undone)
+  // doesn't refill it and announce it again.
+  const [status, setStatus] = useState("");
+  // Events can still reach the previous render's handlers before the button updates.
+  const checkPending = useRef(false);
+  // The last check whose headline was announced, so later catalog changes don't announce it again.
+  const announcedChecks = useRef<ProviderCheck[] | null>(null);
+  // A check can settle after Settings closes; its toast would then interrupt whatever screen the
+  // user moved to.
+  const mounted = useRef(true);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  const report = useMemo(
+    () =>
+      current && result
+        ? analyzeChecks(
+            result.checks,
+            runnableCommands(current).map(({ name }) => name),
+            { stale: result.failure !== null },
+          )
+        : null,
+    [current, result],
+  );
+  useEffect(() => {
+    if (deleteOpen || deleteSettled) return;
+    const timer = setTimeout(() => setDeleteSettled(true), DIALOG_EXIT_MS);
+    return () => clearTimeout(timer);
+  }, [deleteOpen, deleteSettled]);
+
+  // The editor and the Delete dialog hide the report, so it isn't announced until they close.
+  const visibleHeadline =
+    editor === null && !deleteOpen && deleteSettled ? (report?.headline.text ?? null) : null;
+  const freshChecks = result !== null && result.failure === null ? result.checks : null;
+
+  // Announce each completed check once, when its report is first visible. Marking it announced only
+  // when the announcement is made keeps it pending if the timer is cancelled first.
+  useEffect(() => {
+    if (Platform.OS === "web") setStatus("");
+    if (freshChecks === null || visibleHeadline === null) return;
+    if (announcedChecks.current === freshChecks) return;
+    if (Platform.OS !== "web") {
+      announcedChecks.current = freshChecks;
+      AccessibilityInfo.announceForAccessibility(visibleHeadline);
+      return;
+    }
+    // The status text is empty until this fires, so an identical result is announced again.
+    const timer = setTimeout(() => {
+      announcedChecks.current = freshChecks;
+      setStatus(visibleHeadline);
+    }, ANNOUNCE_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [freshChecks, visibleHeadline]);
+
+  const runCheck = useCallback(async () => {
+    if (current === null || checkPending.current) return;
+    checkPending.current = true;
+    setChecking(true);
+    try {
+      const checks = await checkProviders(paseo);
+      setResult({ checks, failure: null });
+      // Functional, so a chip toggled while the check was in flight is kept if still listed.
+      setExpandedProvider((prev) =>
+        prev && checks.some((check) => check.provider === prev) ? prev : null,
+      );
+    } catch (error) {
+      // Shown before an em dash inline, so drop a trailing period (but not an ellipsis).
+      const reason = inlineReason(errorText(error));
+      // Earlier results stay, marked stale by the inline warning.
+      setResult((prev) => prev && { ...prev, failure: reason });
+      // Always toasted: the inline warning is hidden while the editor is open or the catalog is
+      // unavailable.
+      if (mounted.current) {
+        const message = `Couldn't check conflicts: ${reason}`;
+        toast.error(message);
+        // Paseo's toast is an alert, which web screen readers already announce.
+        if (Platform.OS !== "web") AccessibilityInfo.announceForAccessibility(message);
+      }
+    } finally {
+      checkPending.current = false;
+      setChecking(false);
+    }
+  }, [current, paseo, toast]);
+
+  // Built here, above the editor/list switch, so results survive the editor.
+  const checkResults =
+    result && report ? (
+      <ProviderChecks
+        theme={theme}
+        report={report}
+        failure={result.failure}
+        checking={checking}
+        expandedProvider={expandedProvider}
+        onToggle={(provider) =>
+          setExpandedProvider((prev) => (prev === provider ? null : provider))
+        }
+      />
+    ) : null;
 
   const error = loadError(state);
   return (
     <View style={{ gap: 24 }}>
+      {Platform.OS === "web" ? (
+        <Text role="status" aria-live="polite" style={visuallyHidden}>
+          {status}
+        </Text>
+      ) : null}
       {error !== null ? <Text style={styles.danger}>{error}</Text> : null}
       {editor ? (
         <CommandEditor theme={theme} snapshot={current} target={editor} onClose={closeEditor} />
@@ -57,7 +218,13 @@ export function SlashCommandsSettings({
           theme={theme}
           snapshot={listed ?? EMPTY}
           ready={current !== null}
-          onEdit={setEditor}
+          checking={checking}
+          onCheck={runCheck}
+          warningsByName={report?.warningsByName}
+          checkResults={checkResults}
+          deleteDialog={deleteDialog}
+          onDeleteDialogChange={setDeleteDialog}
+          onEdit={openEditor}
         />
       )}
     </View>
@@ -68,47 +235,42 @@ function CommandList({
   theme,
   snapshot,
   ready,
+  checking,
+  onCheck,
+  warningsByName,
+  checkResults,
+  deleteDialog,
+  onDeleteDialogChange: setDeleteDialog,
   onEdit,
 }: {
   theme: Theme;
   snapshot: Snapshot;
   /** False when the list is unavailable or stale. */
   ready: boolean;
+  checking: boolean;
+  onCheck(): void;
+  /** Undefined while there's no report. */
+  warningsByName: Map<string, string[]> | undefined;
+  checkResults: ReactNode;
+  deleteDialog: DeleteDialog | null;
+  onDeleteDialogChange(update: (prev: DeleteDialog | null) => DeleteDialog | null): void;
   onEdit(target: EditorTarget): void;
 }) {
   const styles = useStyles(theme);
   const toast = useToast();
-  const paseo = usePaseo();
   const remove = useRpc(deleteCommand);
   const addExampleCommands = useRpc(addExamples);
   const [query, setQuery] = useState("");
-  // Closing keeps the target, so the modal doesn't blank out during its exit animation.
-  const [deleteTarget, setDeleteTarget] = useState<PendingDelete | null>(null);
-  const [deleteOpen, setDeleteOpen] = useState(false);
+  const deleteOpen = deleteDialog?.open ?? false;
+  const deleteTarget = deleteDialog?.target ?? null;
   const [deleting, setDeleting] = useState(false);
   const [addingExamples, setAddingExamples] = useState(false);
   // Toasts expire; keep the last attempt's failures visible while the list is open. Opening the
   // editor unmounts the list, which clears them.
   const [exampleFailures, setExampleFailures] = useState<ExampleResult[]>([]);
-  const [result, setResult] = useState<{ checks: ProviderCheck[]; failure: string | null } | null>(
-    null,
-  );
-  const [checking, setChecking] = useState(false);
   // Events can still reach the previous render's handlers before the controls update.
   const deletePending = useRef(false);
   const addExamplesPending = useRef(false);
-  const checkPending = useRef(false);
-  const checks = result?.checks;
-  const report = useMemo(
-    () =>
-      ready && checks
-        ? analyzeChecks(
-            checks,
-            runnableCommands(snapshot).map(({ name }) => name),
-          )
-        : null,
-    [ready, checks, snapshot],
-  );
 
   // The query has whitespace collapsed, so collapse it in what we match against too. Problem
   // filenames can contain runs of spaces; descriptions are shown collapsed.
@@ -123,12 +285,11 @@ function CommandList({
   const problems = snapshot.problems.filter((problem) => matches(problem.fileName, problem.name));
 
   const askDelete = (label: string, { fileName, revision }: Command | Problem) => {
-    setDeleteTarget({ label, fileName, revision });
-    setDeleteOpen(true);
+    setDeleteDialog(() => ({ open: true, target: { label, fileName, revision } }));
   };
   const closeDelete = useCallback(() => {
-    if (!deletePending.current) setDeleteOpen(false);
-  }, []);
+    if (!deletePending.current) setDeleteDialog(closeDialog);
+  }, [setDeleteDialog]);
 
   const confirmDelete = useCallback(async () => {
     if (!ready || !deleteOpen || !deleteTarget || deletePending.current) return;
@@ -137,14 +298,14 @@ function CommandList({
     try {
       await remove({ fileName: deleteTarget.fileName, revision: deleteTarget.revision });
       toast.show(`Deleted ${deleteTarget.label}`, { variant: "success" });
-      setDeleteOpen(false);
+      setDeleteDialog(closeDialog);
     } catch (error) {
       toast.error(errorText(error));
     } finally {
       deletePending.current = false;
       setDeleting(false);
     }
-  }, [ready, deleteOpen, deleteTarget, remove, toast]);
+  }, [ready, deleteOpen, deleteTarget, remove, toast, setDeleteDialog]);
 
   const runAddExamples = useCallback(async () => {
     if (addExamplesPending.current) return;
@@ -161,23 +322,6 @@ function CommandList({
       setAddingExamples(false);
     }
   }, [addExampleCommands, toast]);
-
-  const runCheck = useCallback(async () => {
-    if (!ready || checkPending.current) return;
-    checkPending.current = true;
-    setChecking(true);
-    try {
-      const checks = await checkProviders(paseo);
-      setResult({ checks, failure: null });
-    } catch (error) {
-      const reason = errorText(error) || "unknown error";
-      setResult((prev) => prev && { ...prev, failure: reason });
-      toast.error(`Couldn't check conflicts: ${reason}`);
-    } finally {
-      checkPending.current = false;
-      setChecking(false);
-    }
-  }, [ready, paseo, toast]);
 
   const newCommand = () => onEdit({ draft: { name: "", description: "", template: "" } });
   const duplicate = (command: Command) =>
@@ -212,7 +356,7 @@ function CommandList({
             theme={theme}
             label={checking ? "Checking…" : "Check conflicts"}
             disabled={checking || !ready}
-            onPress={runCheck}
+            onPress={onCheck}
           />
           <TextInput
             accessibilityLabel="Search commands"
@@ -233,9 +377,7 @@ function CommandList({
             )}
           />
         ) : null}
-        {result && report ? (
-          <ProviderChecks theme={theme} report={report} failure={result.failure} />
-        ) : null}
+        {checkResults}
         {commands.length === 0 && problems.length === 0 ? (
           ready && (
             <Text style={styles.muted}>
@@ -253,7 +395,7 @@ function CommandList({
                   theme={theme}
                   command={command}
                   disabled={!ready}
-                  conflicts={report?.warningsByName.get(command.name) ?? []}
+                  conflicts={warningsByName?.get(command.name) ?? []}
                   onEdit={() => onEdit({ draft: { ...command }, original: command })}
                   onDuplicate={() => duplicate(command)}
                   onDelete={() => askDelete(`/${command.name}`, command)}
@@ -442,66 +584,129 @@ function notifyExampleResults(toast: ToastApi, results: readonly ExampleResult[]
   // Failures without additions are reported inline only.
 }
 
+const chipStyles = StyleSheet.create({
+  chip: {
+    minHeight: 44,
+    maxWidth: "100%",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderWidth: 1,
+    borderRadius: 6,
+  },
+  label: { fontSize: 13, fontWeight: "500", flexShrink: 1, minWidth: 0 },
+  fixed: { flexShrink: 0 },
+  status: { flexDirection: "row", alignItems: "center", gap: 2, flexShrink: 0 },
+  count: { fontSize: 13, fontWeight: "500" },
+});
+
 function ProviderChecks({
   theme,
   report,
   failure,
+  checking,
+  expandedProvider,
+  onToggle,
 }: {
   theme: Theme;
-  report: ReturnType<typeof analyzeChecks>;
+  report: CheckReport;
   failure: string | null;
+  checking: boolean;
+  expandedProvider: string | null;
+  onToggle(provider: string): void;
 }) {
   const styles = useStyles(theme);
-  const { providers, headline, hasCommands } = report;
-  const staleSuccess = failure !== null && headline.tone === "success";
-  if (providers.length === 0 && failure === null)
-    return <Text style={styles.muted}>{headline.text}</Text>;
-
+  const { providers, headline, projectNote } = report;
+  const expanded = providers.find((check) => check.provider === expandedProvider);
   return (
-    <View style={styles.stack}>
+    <View style={[styles.stack, checking ? { opacity: 0.6 } : null]} aria-busy={checking}>
       {failure !== null ? (
         <Text style={styles.warning}>
-          Latest check failed: {failure}. Conflict totals, provider details, and row warnings use
-          provider inventories from the previous check.
+          Couldn't refresh: {failure} — showing results from the previous check.
         </Text>
       ) : null}
-      <Text style={[styles[staleSuccess ? "muted" : headline.tone], styles.heading]}>
-        {!staleSuccess && headline.indicator ? (
-          <Text aria-hidden>{headline.indicator} </Text>
-        ) : null}
+      <Text style={[styles[headline.tone], styles.heading]}>
+        {headline.indicator ? <Text aria-hidden>{headline.indicator} </Text> : null}
         {headline.text}
       </Text>
-      {providers.map((check) => {
-        const where = check.project ? ` in ${check.project}` : "";
-        let style = styles.muted;
-        let detail: string;
-        if (check.status === "checked") {
-          const checked = `checked ${checkedCount(check.commands)}${where}`;
-          if (!hasCommands) {
-            detail = checked;
-          } else if (check.matches.length > 0) {
-            style = styles.warning;
-            detail = `conflicts with ${formatCommandNames(check.matches)} (${checked})`;
-          } else {
-            detail = `no conflicts (${checked})`;
-          }
-        } else if (check.status === "not-checked") {
-          detail = "not checked (no open agent)";
-        } else {
-          style = styles.warning;
-          detail = `couldn't check${where} (${check.error})`;
-        }
-        return (
-          <Text key={check.provider} style={style}>
-            {check.label}: {detail}
-          </Text>
-        );
-      })}
       {providers.length > 0 ? (
-        <Text style={styles.muted}>
-          Command lists vary by project, so a conflict elsewhere may not show here.
+        <Row>
+          {providers.map((check) => (
+            <ProviderChip
+              key={check.provider}
+              theme={theme}
+              check={check}
+              expanded={check.provider === expandedProvider}
+              onPress={() => onToggle(check.provider)}
+            />
+          ))}
+        </Row>
+      ) : null}
+      {expanded ? (
+        <Text style={expanded.status.tone === "warning" ? styles.warning : styles.muted}>
+          {expanded.detail}
         </Text>
       ) : null}
+      {projectNote ? <Text style={styles.muted}>{projectNote}</Text> : null}
     </View>
+  );
+}
+
+/** The name (label and status) is the accessible name and the detail its tooltip (web) or hint
+ * (native), so the icons and count need no labels. */
+function ProviderChip({
+  theme,
+  check,
+  expanded,
+  onPress,
+}: {
+  theme: Theme;
+  check: ProviderReport;
+  expanded: boolean;
+  onPress(): void;
+}) {
+  const styles = useStyles(theme);
+  const { colors } = theme;
+  return (
+    <HoverPressable
+      theme={theme}
+      title={check.detail}
+      accessibilityLabel={check.name}
+      // Native has no tooltip, so the hint carries the detail; on web the title already describes it.
+      accessibilityHint={Platform.OS === "web" ? undefined : check.detail}
+      expanded={expanded}
+      onPress={onPress}
+      style={[
+        chipStyles.chip,
+        { borderColor: check.status.tone === "warning" ? colors.statusWarning : colors.border },
+      ]}
+    >
+      {() => (
+        <Fragment>
+          {/* Host provider icons may ignore `color`, so dim skipped ones with opacity. */}
+          <View style={[chipStyles.fixed, check.skipped ? { opacity: 0.5 } : null]}>
+            <ProviderIcon provider={check.provider} size={14} color={colors.foreground} />
+          </View>
+          <Text
+            style={[
+              chipStyles.label,
+              { color: check.skipped ? colors.foregroundMuted : colors.foreground },
+            ]}
+          >
+            {check.label}
+          </Text>
+          <View style={chipStyles.status}>
+            <Icon name={check.status.icon} size={14} color={styles[check.status.tone].color} />
+            {check.status.count !== undefined ? (
+              <Text style={[styles[check.status.tone], chipStyles.count]}>
+                {check.status.count}
+              </Text>
+            ) : null}
+          </View>
+        </Fragment>
+      )}
+    </HoverPressable>
   );
 }

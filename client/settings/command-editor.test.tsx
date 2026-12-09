@@ -21,6 +21,7 @@ let stateIndex = 0;
 vi.mock("react", async (importOriginal) => ({
   ...(await importOriginal<typeof import("react")>()),
   useCallback: <T,>(callback: T) => callback,
+  useEffect: () => {},
   useMemo: (factory: () => unknown) => factory(),
   useRef: vi.fn((initial: unknown) => ({ current: initial })),
   useState: vi.fn((initial: unknown) => {
@@ -35,9 +36,10 @@ vi.mock("react", async (importOriginal) => ({
   }),
   useSyncExternalStore: (_subscribe: unknown, getSnapshot: () => unknown) => getSnapshot(),
 }));
-vi.mock("@getpaseo/plugin/client", () => ({ useRpc: () => save }));
+vi.mock("@getpaseo/plugin/client", () => ({ usePaseo: () => ({}), useRpc: () => save }));
 vi.mock("@getpaseo/plugin/client/ui", () => ({
   Icon: "Icon",
+  ProviderIcon: "ProviderIcon",
   SettingsCard: "SettingsCard",
   SettingsRow: "SettingsRow",
   SettingsSection: "SettingsSection",
@@ -45,6 +47,8 @@ vi.mock("@getpaseo/plugin/client/ui", () => ({
   useToast: () => ({ show: vi.fn() }),
 }));
 vi.mock("react-native", () => ({
+  AccessibilityInfo: { announceForAccessibility: vi.fn() },
+  Platform: { OS: "web" },
   Pressable: "Pressable",
   StyleSheet: { create: (styles: unknown) => styles },
   Text: "Text",
