@@ -7,7 +7,6 @@ import {
   StyleSheet,
   Text,
   View,
-  type PressableProps,
   type StyleProp,
   type ViewStyle,
 } from "react-native";
@@ -102,7 +101,7 @@ export function Button({
   danger,
   ref,
   describedBy,
-  hitSlop,
+  minHeight,
 }: {
   theme: Theme;
   label: string;
@@ -113,8 +112,8 @@ export function Button({
   ref?: Ref<View>;
   /** The `nativeID` of text describing the button; sets `aria-describedby` on web. */
   describedBy?: string;
-  /** Extends the touch target beyond the button's visible bounds. */
-  hitSlop?: PressableProps["hitSlop"];
+  /** A taller touch target; the label stays vertically centered. */
+  minHeight?: number;
 }) {
   const { colors } = theme;
   const background = primary ? colors.accent : danger ? colors.statusDanger : "transparent";
@@ -131,7 +130,6 @@ export function Button({
       accessibilityState={{ disabled: !!disabled }}
       {...describedByProps(describedBy)}
       disabled={disabled}
-      hitSlop={hitSlop}
       onPress={onPress}
       style={[
         base.button,
@@ -140,6 +138,7 @@ export function Button({
           borderColor: primary || danger ? background : colors.border,
           opacity: disabled ? 0.5 : 1,
         },
+        minHeight === undefined ? undefined : { minHeight, justifyContent: "center" },
       ]}
     >
       <Text style={[base.buttonText, { color: foreground }]}>{label}</Text>

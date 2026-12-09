@@ -40,7 +40,6 @@ import {
 } from "./settings/ui";
 
 const MANAGE_COMMANDS_LABEL = "Manage commands";
-const NATIVE_BUTTON_HIT_SLOP = { top: 6, bottom: 6 };
 /** Matches the gap Paseo's modal content puts between its children. */
 const LIST_FOOTER_GAP = 16;
 
@@ -220,8 +219,9 @@ export function CommandPickerModal({
               label={MANAGE_COMMANDS_LABEL}
               primary
               describedBy={descriptionId}
-              // The button is about 32pt tall; reach the 44pt native touch target the footer has.
-              hitSlop={web ? undefined : NATIVE_BUTTON_HIT_SLOP}
+              // Pointer targets can be compact; keep native touch targets at 44pt, like the footer.
+              // (Hit slop can't do this: touches beyond the parent's bounds never reach the button.)
+              minHeight={web ? undefined : 44}
               onPress={onManageCommands}
             />
           </View>

@@ -909,11 +909,11 @@ describe("command picker modal", () => {
 
     it.each([
       ["web", undefined],
-      ["ios", { top: 6, bottom: 6 }],
-      ["android", { top: 6, bottom: 6 }],
-    ])("on %s, gives the empty state's button a hit slop of %j", (os, hitSlop) => {
+      ["ios", 44],
+      ["android", 44],
+    ])("on %s, gives the empty state's button a minimum height of %j", (os, minHeight) => {
       platform.OS = os;
-      expect(renderEmpty().button.hitSlop).toEqual(hitSlop);
+      expect(renderEmpty().button.minHeight).toBe(minHeight);
     });
 
     it("doesn't announce an empty picker on iOS, then announces commands when they arrive", () => {

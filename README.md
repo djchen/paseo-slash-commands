@@ -98,7 +98,8 @@ open a picker with a **Manage commands** button, even if the list is empty. In t
   name contains `name`.
 - **Either way,** the pick replaces the composer text with the expanded command, ready to edit
   before sending.
-- **Manage commands** at the bottom of the picker opens Settings.
+- **Manage commands** at the bottom of the picker opens Settings. In a short window or with large
+  text, it's left out so the results stay visible.
 
 ![Slash commands picker with "/review-change the last commit" typed, showing /review-change with the arguments "the last commit"](docs/images/new-agent-picker.png)
 

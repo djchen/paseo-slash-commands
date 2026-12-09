@@ -33,10 +33,12 @@ describe("Button", () => {
     expect(pressable({ ref }).ref).toBe(ref);
   });
 
-  it("forwards hitSlop to the Pressable", () => {
-    const hitSlop = { top: 6, bottom: 6 };
-    expect(pressable({ hitSlop }).hitSlop).toBe(hitSlop);
-    expect(pressable().hitSlop).toBeUndefined();
+  it("applies minHeight with a centered label", () => {
+    expect((pressable({ minHeight: 44 }).style as unknown[]).at(-1)).toEqual({
+      minHeight: 44,
+      justifyContent: "center",
+    });
+    expect((pressable().style as unknown[]).at(-1)).toBeUndefined();
   });
 
   it("points aria-describedby at describedBy on web", () => {
