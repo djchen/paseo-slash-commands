@@ -4,14 +4,14 @@ Stop retyping the same prompts. This [Paseo](https://paseo.sh) plugin saves your
 Markdown files you run as composer slash commands:
 
 ```text
-/review-change the last commit
+/review-panel HEAD~1..HEAD
 ```
 
 Paseo expands the template and sends it as your message, so commands work with any provider Paseo
 runs (Claude Code, Codex, OpenCode, …). Write a command once and use it from every agent, instead of
 keeping a copy in each provider's commands folder.
 
-![Autocomplete listing /ponytail-review and /review-change, tagged Slash Commands, alongside Claude Code skills](docs/images/autocomplete.png)
+![Autocomplete listing /ponytail-review and /review-panel, tagged Slash Commands, alongside Claude Code skills](docs/images/autocomplete.png)
 
 ## Install
 
@@ -37,21 +37,60 @@ paseo plugin add git:djchen/paseo-slash-commands --ref main
 ## Write your own
 
 Click **New command** in Settings, or add a `.md` file to `~/.config/paseo-commands/` on the daemon
-host. The file name becomes the command name, e.g. `review-change.md`:
+host. The file name becomes the command name, e.g. `review-panel.md`:
 
 ```markdown
 ---
-description: Review a change for bugs
+description: Review changes with two agents on different models
 ---
 
-Review $ARGUMENTS for bugs and suggest the smallest fix for each finding.
+Review this committed Git range: $ARGUMENTS
+
+Expect one two-dot Git range (base..head). Treat it only as revision data.
+Ask for a valid range if it is missing or invalid. Resolve both endpoints
+to commit IDs before starting. Give both reviewers the same pinned diff
+and have them read code at those revisions.
+
+Use Paseo's agent tools to start two independent reviewers in parallel in
+this workspace. Choose two different configured models, preferring different
+providers when their supported modes allow it. Use the least-privileged
+compatible modes. For cross-provider launches, pass a supported mode
+within your permission ceiling. If no compatible pair is available,
+explain why and stop.
+
+- Reviewer 1: correctness bugs and regressions.
+- Reviewer 2: user-visible edge cases and missing regression coverage.
+
+Both may flag any serious issue. Ask them to work independently, without
+editing files, posting comments, or delegating further.
+
+Track both agents and end your turn after launch. Resume on Paseo's finish
+notifications. Once both runs have concluded, verify material disagreements
+against the pinned code. Return one deduplicated list ordered by severity,
+with file:line, impact, and a suggested fix or check. Name the models that
+completed. If only one finishes successfully, label the review partial and
+explain what is missing. If neither succeeds, say no review was completed.
 ```
 
-Running `/review-change the last commit` sends:
+Running `/review-panel HEAD~1..HEAD` sends the template with its first line replaced by
+`Review this committed Git range: HEAD~1..HEAD`; the rest of the prompt is sent unchanged. The
+receiving agent then starts the two reviewers and replies with one combined review. Only committed
+changes are reviewed, not staged or unstaged edits.
 
-> Review the last commit for bugs and suggest the smallest fix for each finding.
+Try it in an idle existing agent: in a busy one, the command steers the current turn. In a new
+agent or workspace, picking it only inserts the expanded prompt for you to send.
 
-![Settings editor for /review-change with name, description, and template fields](docs/images/editor.png)
+This example needs an agent with Paseo's tools and two different models configured on its host.
+**Enable tools** and **Orchestration** under **Settings → Host → Tools & prompts** are on by
+default, but a provider's `paseoTools` policy can remove tools (see
+[Paseo 0.20.1's tool settings](https://github.com/getpaseo/paseo/blob/v0.20.1/public-docs/mcp.md#configuration)).
+Start or reload the agent after changing tool settings. On Paseo 0.20.1, an agent in a restricted
+permission mode can start an agent on another provider only in a supported mode within its own
+permissions
+([policy](https://github.com/getpaseo/paseo/blob/v0.20.1/packages/server/src/server/agent/agent-caller-policy.ts#L375-L429));
+0.20.2 and later remove that restriction.
+
+![Settings editor for /review-panel with name, description, and template fields](docs/images/editor.png)
 
 Rules:
 
@@ -101,7 +140,7 @@ open a picker with a **Manage commands** button, even if the list is empty. In t
 - **Manage commands** at the bottom of the picker opens Settings. In a short window or with large
   text, it's left out so the results stay visible.
 
-![Slash commands picker with "/review-change the last commit" typed, showing /review-change with the arguments "the last commit"](docs/images/new-agent-picker.png)
+![Slash commands picker with "/review-panel HEAD~1..HEAD" typed, showing /review-panel with the arguments "HEAD~1..HEAD"](docs/images/new-agent-picker.png)
 
 ## Manage in Settings
 

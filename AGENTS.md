@@ -31,7 +31,7 @@ Paseo plugin: Markdown files on the daemon host become `/commands` in any agent.
 
 ## Screenshots
 
-- `docs/images/` comes from `npm run screenshots` (`scripts/screenshots.ts`, dev-only); never hand-edit the PNGs. Paseo-owned locators live in `SEL` (`scripts/lib/paseo-ui.ts`), shared with E2E. Use the `update-screenshots` skill (`.claude/skills/`) when Paseo's UI changes.
+- `docs/images/` comes from `npm run screenshots` (`scripts/screenshots.ts`, dev-only); never hand-edit the PNGs. Paseo-owned locators live in `SEL` (`scripts/lib/paseo-ui.ts`), shared with E2E. Use the `update-screenshots` skill (`.claude/skills/`) when Paseo's UI changes. The README's **Write your own** example must match `REVIEW_PANEL_MD` (`scripts/lib/paseo-daemon.ts`, the screenshot seed); `scripts/lib/readme-example.test.ts` checks it.
 
 ## Dependencies
 
