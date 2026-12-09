@@ -97,9 +97,8 @@ export function createCommandStore(client: Pick<PluginClientContext, "subscribe"
   let handle: PluginSubscriptionHandle | null = null;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
   let retryMs = MIN_RETRY_MS;
-  // Set only while reconnecting. While reconnecting, an attempt is in flight iff `retryTimer` is null.
+  /** Set only while reconnecting; when it fires, the outage is reported even if a retry is pending. */
   let graceTimer: ReturnType<typeof setTimeout> | null = null;
-  let graceExpired = false;
   let lastFailure: unknown = null;
   let disposed = false;
   /** Bumped per attempt so a late callback from an old subscription is ignored. */
@@ -119,7 +118,6 @@ export function createCommandStore(client: Pick<PluginClientContext, "subscribe"
   function clearGrace() {
     if (graceTimer) clearTimeout(graceTimer);
     graceTimer = null;
-    graceExpired = false;
   }
 
   function escalate(lastGood: CommandList) {
@@ -129,10 +127,8 @@ export function createCommandStore(client: Pick<PluginClientContext, "subscribe"
 
   function onGraceExpired() {
     graceTimer = null;
-    if (state.status !== "reconnecting") return;
-    // Between attempts: report now. Otherwise wait for the in-flight attempt to answer.
-    if (retryTimer !== null) escalate(state.lastGood);
-    else graceExpired = true;
+    // Report even with an attempt in flight: it may never settle. A later snapshot still recovers.
+    if (state.status === "reconnecting") escalate(state.lastGood);
   }
 
   function fail(current: number, error: unknown) {
@@ -150,9 +146,7 @@ export function createCommandStore(client: Pick<PluginClientContext, "subscribe"
     if (state.status === "ready") {
       graceTimer = setTimeout(onGraceExpired, RECONNECT_GRACE_MS);
       setState({ status: "reconnecting", lastGood: state.snapshot });
-    } else if (state.status === "reconnecting") {
-      if (graceExpired) escalate(state.lastGood);
-    } else {
+    } else if (state.status !== "reconnecting") {
       setState({ status: "error", error: errorText(error), lastGood: lastGoodSnapshot(state) });
     }
     void old?.release().catch(() => {});

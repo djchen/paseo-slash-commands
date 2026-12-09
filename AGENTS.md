@@ -54,8 +54,9 @@ keep RPC schemas in `shared/commands.ts`.
   reconnect/read failure so a known `/cmd` still reaches the handler and fails visibly. Paseo
   silently drops built-in name collisions; keep `shared/reserved.ts` aligned with the host.
 - `client/command-store.ts`: a failure from `ready` enters `reconnecting` (last-good list, not
-  ready) and escalates to `error` only after 5 s with no snapshot and no attempt in flight.
-  Reloads and daemon restarts close subscriptions, and Paseo holds retries while disconnected.
+  ready) and escalates to `error` after 5 s with no snapshot, even with a retry in flight (it may
+  never settle). Reloads and daemon restarts close subscriptions; Paseo holds retries while
+  disconnected, when its own Settings shows an offline message.
   Other failures report at once. Arm timers before `setState` (listeners may dispose). Settings
   shows `loadNotice`: muted while reconnecting, a stable warning with a `Last error:` line,
   and red only when the folder is unreadable.

@@ -496,7 +496,7 @@ describe("command store", () => {
   });
 
   it.each(["snapshot", "rejection"] as const)(
-    "doesn't escalate while a retry is in flight past the grace (%s)",
+    "escalates at the grace while a retry hangs, then settles on its %s",
     async (outcome) => {
       vi.useFakeTimers();
       const { calls, subscribe } = fakeSubscribe();
@@ -507,13 +507,21 @@ describe("command store", () => {
       store.listen(() => states.push(store.getState().status));
 
       calls[0]!.onClosed({ error: new Error("Plugin stopped: slash-commands") });
-      await vi.advanceTimersByTimeAsync(15_000);
+      await vi.advanceTimersByTimeAsync(4999);
       expect(calls).toHaveLength(2);
       expect(store.getState()).toEqual({ status: "reconnecting", lastGood });
+      await vi.advanceTimersByTimeAsync(1);
+      const escalated = { status: "error", error: "Plugin stopped: slash-commands", lastGood };
+      expect(store.getState()).toEqual(escalated);
+      // The hung attempt starts no new retry and reports nothing more.
+      await vi.advanceTimersByTimeAsync(600_000);
+      expect(calls).toHaveLength(2);
+      expect(store.getState()).toEqual(escalated);
 
       if (outcome === "snapshot") {
         calls[1]!.onEvent(lastGood);
-        expect(states).toEqual(["reconnecting", "ready"]);
+        expect(store.getState()).toEqual({ status: "ready", snapshot: lastGood });
+        expect(states).toEqual(["reconnecting", "error", "ready"]);
       } else {
         calls[1]!.reject(new Error(UNAVAILABLE));
         await vi.advanceTimersByTimeAsync(0);
@@ -522,7 +530,7 @@ describe("command store", () => {
           error: "Plugin is not available: slash-commands",
           lastGood,
         });
-        expect(states).toEqual(["reconnecting", "error"]);
+        expect(states).toEqual(["reconnecting", "error", "error"]);
       }
       store.dispose();
     },
