@@ -131,10 +131,8 @@ export function CommandPickerModal({
   useEffect(() => {
     if (isEmpty && showedCommands.current) {
       // On web, focus a non-action immediately, before the focus trap can move focus to Close.
+      // Native announces the empty state instead (below).
       if (Platform.OS === "web") emptyMessage.current?.focus();
-      // Native screen readers lose the search field (and its status region) with nothing taking
-      // focus, and a live region doesn't announce what it mounts with, so say why it went away.
-      else AccessibilityInfo.announceForAccessibility(emptyText);
       return;
     }
     if (!isEmpty) showedCommands.current = true;
@@ -166,13 +164,24 @@ export function CommandPickerModal({
     if (Platform.OS === "ios" && announcement !== null)
       AccessibilityInfo.announceForAccessibility(announcement);
   }, [announcement]);
+  // Native screen readers lose the search field (and its status region) with nothing taking focus
+  // when the last command disappears, and a live region doesn't announce what it mounts with, so
+  // say why it went away, and again if the reason changes. Opening empty stays silent.
+  const emptyStatus = isEmpty ? emptyText : null;
+  const announcedEmpty = useRef(emptyStatus);
+  useEffect(() => {
+    if (emptyStatus === announcedEmpty.current) return;
+    announcedEmpty.current = emptyStatus;
+    if (Platform.OS !== "web" && emptyStatus !== null)
+      AccessibilityInfo.announceForAccessibility(emptyStatus);
+  }, [emptyStatus]);
   // Until the list's first layout, FlatList takes its height as 0, so centering the first row would
-  // scroll half a row past it. Its onLayout records the height before calling ours. Centering again
-  // whenever that height changes matters: the first layout can run with the footer still showing, so
-  // a list shorter than a row scrolls past the first row, and hiding the footer then grows it. The
+  // scroll half a row past it. Its onLayout records the height before calling ours. A layout shorter
+  // than a row (before the footer hides) scrolls the first row partly out of view, so re-center as
+  // the height changes until it fits a row; later resizes keep the user's scroll position. The
   // empty state unmounts the list, so the next one waits for its own layout.
-  const [listHeight, setListHeight] = useState(0);
-  if (isEmpty && listHeight !== 0) setListHeight(0);
+  const [centeredHeight, setCenteredHeight] = useState(0);
+  if (isEmpty && centeredHeight !== 0) setCenteredHeight(0);
   // Without room for a result row and the footer (a short window or large text), the results win:
   // Manage commands is unlikely to be wanted there, and a squeezed list hides every result. The
   // footer's estimate (button, divider, and gap) holds until it reports its own height.
@@ -181,10 +190,10 @@ export function CommandPickerModal({
   if (isEmpty && listArea !== null) setListArea(null);
   const showFooter = listArea === null || listArea >= rowHeight + LIST_FOOTER_GAP + footerHeight;
   useLayoutEffect(() => {
-    if (listHeight > 0 && highlighted >= 0) {
+    if (centeredHeight > 0 && highlighted >= 0) {
       list.current?.scrollToIndex({ index: highlighted, viewPosition: 0.5, animated: false });
     }
-  }, [highlighted, matches, listHeight]);
+  }, [highlighted, matches, centeredHeight]);
 
   return (
     <Modal
@@ -201,7 +210,9 @@ export function CommandPickerModal({
       }
     >
       <Modal.Content
-        scrollable={false}
+        // The list bounds itself; the empty state has no list, so let the host scroll it rather
+        // than clip Manage commands in a short window.
+        scrollable={isEmpty}
         // The pinned footer's button has its own padding, so the default 24px below it looks loose.
         contentContainerStyle={isEmpty ? undefined : { paddingBottom: 16 }}
       >
@@ -299,7 +310,10 @@ export function CommandPickerModal({
                 data={matches}
                 extraData={extraData}
                 style={{ flex: 1, minHeight: 0 }}
-                onLayout={(event) => setListHeight(event.nativeEvent.layout.height)}
+                onLayout={(event) => {
+                  const { height } = event.nativeEvent.layout;
+                  setCenteredHeight((previous) => (previous >= rowHeight ? previous : height));
+                }}
                 keyboardShouldPersistTaps="handled"
                 keyExtractor={({ name }) => name}
                 getItemLayout={(_, index) => ({
