@@ -5,6 +5,8 @@ import { PICKER_ACTION } from "./client/picker";
 import { createRegistrar } from "./client/register";
 import { SlashCommandsSettings } from "./client/settings/command-list";
 
+const SETTINGS_SCREEN_ID = "commands";
+
 export default function contribute(client: PluginClientContext) {
   const store = createCommandStore(client);
   const removeAgentCommands = createRegistrar(client, store);
@@ -29,11 +31,11 @@ export default function contribute(client: PluginClientContext) {
   }
   const removeComposerItem = client.addComposerItem({
     id: "command-picker",
-    Component: createComposerItem(store),
+    Component: createComposerItem(store, () => client.openSettings(SETTINGS_SCREEN_ID)),
   });
 
   const removeSettings = client.addSettingsScreen({
-    id: "commands",
+    id: SETTINGS_SCREEN_ID,
     title: "Slash Commands",
     icon: "SquareSlash",
     Component: Settings,

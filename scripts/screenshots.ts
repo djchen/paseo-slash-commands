@@ -516,7 +516,7 @@ const captures: Record<ShotName, (page: Page) => Promise<void>> = {
 
   async "new-agent-picker"(page) {
     await openNewWorkspaceComposer(page, { baseUrl: daemonState().baseUrl, project: "demo-app" });
-    await page.getByRole("button", { name: "Commands", exact: true }).click();
+    await SEL.commandsButton(page).click();
     const search = await waitVisible(SEL.slashCommandSearch(page), "slash command search");
     // Arguments mode: the picker narrows to the named command and previews the arguments.
     await search.pressSequentially("/review-change the last commit");
@@ -528,9 +528,8 @@ const captures: Record<ShotName, (page: Page) => Promise<void>> = {
       page.getByText("Arguments: the last commit", { exact: true }),
       "arguments preview",
     );
-    const dialog = page.getByRole("dialog").filter({ has: search });
     const title = await waitVisible(
-      dialog.getByText("Slash commands", { exact: true }),
+      SEL.slashCommandPicker(page).getByText("Slash commands", { exact: true }),
       '"Slash commands" title',
     );
     // The modal has a fixed height; crop off the empty list below the single row.

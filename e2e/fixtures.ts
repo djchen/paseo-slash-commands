@@ -16,12 +16,13 @@ import {
   createPageErrors,
   installContextGuards,
   installPageGuards,
+  isCommandsSettings,
   openAgent,
   openPluginSettings,
 } from "../scripts/lib/paseo-ui.ts";
 import { assertSandbox, commandFiles, type CommandFiles } from "../scripts/lib/sandbox-files.ts";
 
-export { expect, REVIEW_CHANGE_MD, SEL };
+export { expect, isCommandsSettings, REVIEW_CHANGE_MD, SEL };
 
 export interface Agent {
   agentId: string;

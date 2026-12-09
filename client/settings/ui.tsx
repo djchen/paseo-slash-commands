@@ -1,7 +1,15 @@
 import type { PluginSurfaceProps } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
-import { useCallback, useMemo, useState, type ReactNode } from "react";
-import { Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from "react-native";
+import { useCallback, useMemo, useState, type ReactNode, type Ref } from "react";
+import {
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+  type StyleProp,
+  type ViewStyle,
+} from "react-native";
 
 export type Theme = PluginSurfaceProps["theme"];
 
@@ -13,6 +21,14 @@ export const visuallyHidden = {
   margin: -1,
   overflow: "hidden",
 } as const;
+
+/**
+ * Spread onto a control to point `aria-describedby` at the `nativeID` of text describing it, on
+ * web only. It isn't in React Native's types; react-native-web passes it through.
+ */
+export function describedByProps(id: string | undefined): object {
+  return Platform.OS === "web" && id ? { "aria-describedby": id } : {};
+}
 
 const base = StyleSheet.create({
   button: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 6, borderWidth: 1 },
@@ -83,6 +99,9 @@ export function Button({
   disabled,
   primary,
   danger,
+  ref,
+  describedBy,
+  minHeight,
 }: {
   theme: Theme;
   label: string;
@@ -90,6 +109,11 @@ export function Button({
   disabled?: boolean;
   primary?: boolean;
   danger?: boolean;
+  ref?: Ref<View>;
+  /** The `nativeID` of text describing the button; sets `aria-describedby` on web. */
+  describedBy?: string;
+  /** A taller touch target; the label stays vertically centered. */
+  minHeight?: number;
 }) {
   const { colors } = theme;
   const background = primary ? colors.accent : danger ? colors.statusDanger : "transparent";
@@ -100,9 +124,11 @@ export function Button({
       : colors.foreground;
   return (
     <Pressable
+      ref={ref}
       accessibilityRole="button"
       accessibilityLabel={label}
       accessibilityState={{ disabled: !!disabled }}
+      {...describedByProps(describedBy)}
       disabled={disabled}
       onPress={onPress}
       style={[
@@ -112,6 +138,7 @@ export function Button({
           borderColor: primary || danger ? background : colors.border,
           opacity: disabled ? 0.5 : 1,
         },
+        minHeight === undefined ? undefined : { minHeight, justifyContent: "center" },
       ]}
     >
       <Text style={[base.buttonText, { color: foreground }]}>{label}</Text>

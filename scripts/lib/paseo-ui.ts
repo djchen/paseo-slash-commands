@@ -42,6 +42,24 @@ export const SEL = {
     page.getByPlaceholder(/^Message the agent/).filter({ visible: true }),
   composerBox: (page: Page) =>
     page.getByTestId("message-input-root").filter({ visible: true }).first(),
+  /** The composer toolbar's Commands button, which opens the slash command picker. */
+  commandsButton: (page: Page) => page.getByRole("button", { name: "Commands", exact: true }),
+  /** The slash command picker dialog, with or without commands (found by its title). */
+  slashCommandPicker: (page: Page) =>
+    page.getByRole("dialog").filter({ has: page.getByText("Slash commands", { exact: true }) }),
+  /** Present below 600px wide, where composer items move into a sheet and modals become sheets. */
+  compactShell: (page: Page) => page.getByTestId("compact-shell"),
+  /** The compact composer's model button, which opens the sheet holding its toolbar items. */
+  compactComposerSettings: (page: Page) => page.getByRole("button", { name: /^Select model/ }),
+  compactCommandsButton: (page: Page) =>
+    page
+      .getByRole("slider", { name: "Bottom Sheet", exact: true })
+      .getByRole("button", { name: "Commands", exact: true }),
+  /** The slash command picker as a compact-layout sheet. */
+  slashCommandSheet: (page: Page) =>
+    page
+      .getByRole("slider", { name: "Bottom Sheet", exact: true })
+      .filter({ has: page.getByText("Slash commands", { exact: true }) }),
   slashCommandSearch: (page: Page) => page.getByLabel("Search slash commands", { exact: true }),
   /** The picker's live status: the highlighted command, or why nothing is highlighted. */
   slashCommandStatus: (page: Page) =>
@@ -64,6 +82,9 @@ export const SEL = {
       .getByRole("dialog")
       .filter({ has: SEL.slashCommandSearch(page) })
       .getByRole("button", { name: `Add arguments to /${name}`, exact: true }),
+  /** The picker's Manage commands button (empty-state button or list footer). */
+  manageCommandsButton: (page: Page) =>
+    SEL.slashCommandPicker(page).getByRole("button", { name: "Manage commands", exact: true }),
   commandCenterInput: (page: Page) =>
     page.getByTestId("command-center-input").filter({ visible: true }),
   commandCenterResults: (page: Page) =>
@@ -178,12 +199,19 @@ export async function connectAuthenticatedHost(
   await SEL.directPasswordInput(page).waitFor({ state: "hidden", timeout: 20_000 });
 }
 
+function pluginSettingsPath(serverId: string): string {
+  return `/settings/hosts/${encodeURIComponent(serverId)}/plugins/${PLUGIN_ID}`;
+}
+
+export const isCommandsSettings = (serverId: string) => (url: URL) =>
+  url.pathname === `${pluginSettingsPath(serverId)}/commands`;
+
 /** Opens this plugin's settings page on the throwaway daemon and waits for its header. */
 export async function openPluginSettings(
   page: Page,
   { baseUrl, serverId }: { baseUrl: string; serverId: string },
 ): Promise<void> {
-  await page.goto(`${baseUrl}/settings/hosts/${encodeURIComponent(serverId)}/plugins/${PLUGIN_ID}`);
+  await page.goto(`${baseUrl}${pluginSettingsPath(serverId)}`);
   if (!page.url().includes(encodeURIComponent(serverId))) {
     throw new Error(`landed on ${page.url()}, not the throwaway daemon ${serverId}`);
   }
@@ -206,7 +234,7 @@ export async function openNewWorkspaceComposer(
     await visible(SEL.sidebarNewWorkspace(row), 'sidebar "+" (new workspace) button', 5_000)
   ).click();
   const composer = await visible(SEL.composerInput(page), "new-workspace composer");
-  await visible(page.getByRole("button", { name: "Commands", exact: true }), "Commands button");
+  await visible(SEL.commandsButton(page), "Commands button");
   return composer;
 }
 

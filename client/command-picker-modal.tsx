@@ -1,5 +1,5 @@
-import { FlatList, Modal, TextInput } from "@getpaseo/plugin/client/ui";
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { FlatList, Icon, Modal, TextInput } from "@getpaseo/plugin/client/ui";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   AccessibilityInfo,
   Platform,
@@ -29,7 +29,19 @@ import {
   type Highlight,
   type PickerQuery,
 } from "./picker";
-import { IconButton, useStyles, visuallyHidden, type Theme } from "./settings/ui";
+import {
+  Button,
+  HoverPressable,
+  IconButton,
+  describedByProps,
+  useStyles,
+  visuallyHidden,
+  type Theme,
+} from "./settings/ui";
+
+const MANAGE_COMMANDS_LABEL = "Manage commands";
+/** Matches the gap Paseo's modal content puts between its children. */
+const LIST_FOOTER_GAP = 16;
 
 type KeyEvent = {
   key: string;
@@ -43,17 +55,26 @@ type KeyEvent = {
 export function CommandPickerModal({
   onOpenChange,
   commands,
+  catalogEmpty,
   message,
   onPick,
+  onManageCommands,
   theme,
 }: {
   /** `restoreFocus` is false when Paseo closed the picker because its panel was hidden. */
   onOpenChange(open: boolean, options: { restoreFocus: boolean }): void;
   commands: readonly Command[];
+  /**
+   * Whether the commands folder holds no files at all (rather than only invalid or reserved ones).
+   * Only read when `commands` is empty.
+   */
+  catalogEmpty: boolean;
   /** The composer's text, which a pick replaces (and, without typed arguments, uses as arguments). */
   message: string;
   /** `args` is undefined for a plain pick, and the typed arguments (maybe empty) in arguments mode. */
   onPick(name: string, args?: string): void;
+  /** Opens the plugin's settings; the caller closes the picker. */
+  onManageCommands(): void;
   theme: Theme;
 }) {
   const [search, setSearch] = useState<SearchState>(() => searchFor(commands, ""));
@@ -74,48 +95,96 @@ export function CommandPickerModal({
   if (modeChanged || highlight !== search.highlight)
     setSearch({ query, mode: parsed.mode, highlight });
   const highlighted = highlightIndex(matches, highlight);
+  const isEmpty = commands.length === 0;
   const hasMessage = message.trim() !== "";
   const web = Platform.OS === "web";
-  const announcement = pickerAnnouncement(parsed, highlight, commands, {
-    arrowKeys: web,
-    hasMessage,
-  });
+  const announcement = isEmpty
+    ? null
+    : pickerAnnouncement(parsed, highlight, commands, { arrowKeys: web, hasMessage });
   // Every query change highlights its first result, so a stale highlight isn't reported as lost.
   const updateQuery = (next: string) => setSearch(searchFor(commands, next));
   const pick = (name: string) => onPick(name, parsed.mode === "args" ? parsed.args : undefined);
   const helper = helperText(parsed, hasMessage, web);
-  const helperId = useId();
+  const descriptionId = useId();
   const extraData = useMemo(() => ({ highlighted, parsed }), [highlighted, parsed]);
 
   const input = useRef<NativeTextInput>(null);
   const list = useRef<NativeFlatList<Command>>(null);
+  const manage = useRef<View>(null);
+  // Set when the focus frame found nothing to focus: a sheet can mount its content a frame later.
+  const focusManagePending = useRef(false);
+  const manageRef = useCallback((node: View | null) => {
+    manage.current = node;
+    if (node && focusManagePending.current) {
+      focusManagePending.current = false;
+      node.focus();
+    }
+  }, []);
+  const emptyMessage = useRef<Text>(null);
+  const showedCommands = useRef(!isEmpty);
   const { fontScale } = useWindowDimensions();
   const rowHeight = Math.ceil(56 * Math.max(1, fontScale));
   const styles = useStyles(theme);
+  const emptyText = catalogEmpty
+    ? "No commands yet."
+    : "No usable commands. Manage commands to see why.";
   useEffect(() => {
+    if (isEmpty && showedCommands.current) {
+      // On web, focus a non-action immediately, before the focus trap can move focus to Close.
+      if (Platform.OS === "web") emptyMessage.current?.focus();
+      // Native screen readers lose the search field (and its status region) with nothing taking
+      // focus, and a live region doesn't announce what it mounts with, so say why it went away.
+      else AccessibilityInfo.announceForAccessibility(emptyText);
+      return;
+    }
+    if (!isEmpty) showedCommands.current = true;
     if (Platform.OS !== "web") return;
     // The Command Center can restore focus to its opener in the same commit as autoFocus.
-    const frame = requestAnimationFrame(() => input.current?.focus());
-    return () => cancelAnimationFrame(frame);
-  }, []);
+    const frame = requestAnimationFrame(() => {
+      const target = input.current ?? manage.current;
+      if (target) target.focus();
+      else focusManagePending.current = isEmpty;
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      focusManagePending.current = false;
+    };
+  }, [isEmpty]);
   // Live regions announce changes, not content they mount with, so on web and Android the status
   // mounts empty and gets its first message once assistive tech has registered it (as React Aria's
-  // announcer does). Focus stays in the search field throughout.
+  // announcer does). Focus stays in the search field throughout. The empty state has no status, so
+  // it mounts empty again once commands arrive.
   const [liveReady, setLiveReady] = useState(Platform.OS === "ios");
+  if (Platform.OS !== "ios" && isEmpty && liveReady) setLiveReady(false);
   useEffect(() => {
-    if (Platform.OS === "ios") return;
+    if (Platform.OS === "ios" || isEmpty) return;
     const timer = setTimeout(() => setLiveReady(true), 100);
     return () => clearTimeout(timer);
-  }, []);
+  }, [isEmpty]);
   useEffect(() => {
     // iOS ignores live regions; focus stays in the search field, so announce changes directly.
-    if (Platform.OS === "ios") AccessibilityInfo.announceForAccessibility(announcement);
+    if (Platform.OS === "ios" && announcement !== null)
+      AccessibilityInfo.announceForAccessibility(announcement);
   }, [announcement]);
+  // Until the list's first layout, FlatList takes its height as 0, so centering the first row would
+  // scroll half a row past it. Its onLayout records the height before calling ours. Centering again
+  // whenever that height changes matters: the first layout can run with the footer still showing, so
+  // a list shorter than a row scrolls past the first row, and hiding the footer then grows it. The
+  // empty state unmounts the list, so the next one waits for its own layout.
+  const [listHeight, setListHeight] = useState(0);
+  if (isEmpty && listHeight !== 0) setListHeight(0);
+  // Without room for a result row and the footer (a short window or large text), the results win:
+  // Manage commands is unlikely to be wanted there, and a squeezed list hides every result. The
+  // footer's estimate (button, divider, and gap) holds until it reports its own height.
+  const [listArea, setListArea] = useState<number | null>(null);
+  const [footerHeight, setFooterHeight] = useState((web ? 36 : 44) + 5);
+  if (isEmpty && listArea !== null) setListArea(null);
+  const showFooter = listArea === null || listArea >= rowHeight + LIST_FOOTER_GAP + footerHeight;
   useLayoutEffect(() => {
-    if (highlighted >= 0) {
+    if (listHeight > 0 && highlighted >= 0) {
       list.current?.scrollToIndex({ index: highlighted, viewPosition: 0.5, animated: false });
     }
-  }, [highlighted, matches]);
+  }, [highlighted, matches, listHeight]);
 
   return (
     <Modal
@@ -124,133 +193,218 @@ export function CommandPickerModal({
       onOpenChange={(next) =>
         // On web, Paseo also closes the modal when its panel is hidden (switching tabs, navigating),
         // after removing the content. Escape, the backdrop, and the close button leave the search
-        // field mounted. Native sheets unmount it on every dismissal, so they always restore.
-        onOpenChange(next, { restoreFocus: Platform.OS !== "web" || input.current !== null })
+        // field (or the empty state's button) mounted. Native sheets unmount it on every dismissal,
+        // so they always restore.
+        onOpenChange(next, {
+          restoreFocus: Platform.OS !== "web" || input.current !== null || manage.current !== null,
+        })
       }
     >
-      <Modal.Content scrollable={false}>
-        <View style={styles.stack}>
-          <TextInput
-            ref={input}
-            autoFocus
-            autoCapitalize="none"
-            autoCorrect={false}
-            accessibilityLabel="Search slash commands"
-            // A changing hint isn't announced, but it's how screen reader users learn the rules.
-            // react-native-web ignores accessibilityHint; aria-describedby (not in React Native's
-            // types) gives a live description there.
-            accessibilityHint={web ? undefined : helper}
-            {...(web ? ({ "aria-describedby": helperId } as object) : {})}
-            placeholder="Search, or /name arguments"
-            placeholderTextColor={theme.colors.foregroundMuted}
-            clearButtonMode={Platform.OS === "ios" ? "while-editing" : undefined}
-            style={styles.input}
-            value={query}
-            onChangeText={updateQuery}
-            blurOnSubmit={false}
-            submitBehavior="submit"
-            onKeyPress={(event) => {
-              const { key, isComposing, shiftKey, altKey, ctrlKey, metaKey } =
-                event.nativeEvent as KeyEvent;
-              // Modified keys keep their usual meaning, such as Shift+Tab or Shift+ArrowUp to select text.
-              if (isComposing || shiftKey || altKey || ctrlKey || metaKey) return;
-              if (key === "Tab") {
-                // Completes the highlighted name so arguments can follow; otherwise Tab moves focus.
-                // Not repeatable: `/name ` is already arguments mode.
-                const command = matches[highlighted];
-                if (!web || parsed.mode !== "search" || !command) return;
-                event.preventDefault();
-                updateQuery(`/${command.name} `);
-                return;
-              }
-              if (key !== "ArrowDown" && key !== "ArrowUp") return;
-              event.preventDefault();
-              setSearch((current) => ({
-                ...current,
-                highlight: stepHighlight(
-                  matches,
-                  reconcileHighlight(matches, current.highlight),
-                  key === "ArrowDown" ? 1 : -1,
-                ),
-              }));
-            }}
-            onSubmitEditing={(event) => {
-              const { isComposing } = event.nativeEvent as typeof event.nativeEvent & {
-                isComposing?: boolean;
-              };
-              const command = matches[highlighted];
-              if (!isComposing && command) pick(command.name);
-            }}
-          />
-          <Text nativeID={helperId} style={styles.muted}>
-            {helper}
-          </Text>
-        </View>
-        <Text role="status" aria-live="polite" style={visuallyHidden}>
-          {liveReady ? announcement : ""}
-        </Text>
-        <FlatList
-          ref={list}
-          data={matches}
-          extraData={extraData}
-          style={{ flex: 1 }}
-          keyboardShouldPersistTaps="handled"
-          keyExtractor={({ name }) => name}
-          getItemLayout={(_, index) => ({ length: rowHeight, offset: rowHeight * index, index })}
-          ListEmptyComponent={
-            parsed.mode === "search" ? (
-              <Text style={styles.muted}>{emptyCommandsMessage(parsed.hasWhitespace)}</Text>
-            ) : null
-          }
-          renderItem={({ item: { name, description }, index }) => (
-            <View
-              style={{
-                flexDirection: "row",
-                alignItems: "center",
-                height: rowHeight,
-                borderRadius: 6,
-                backgroundColor: index === highlighted ? theme.colors.surface2 : "transparent",
-              }}
+      <Modal.Content
+        scrollable={false}
+        // The pinned footer's button has its own padding, so the default 24px below it looks loose.
+        contentContainerStyle={isEmpty ? undefined : { paddingBottom: 16 }}
+      >
+        {isEmpty ? (
+          <View style={{ alignItems: "flex-start", gap: 12 }}>
+            <Text
+              ref={emptyMessage}
+              nativeID={descriptionId}
+              style={styles.muted}
+              {...(web ? ({ tabIndex: -1 } as object) : {})}
             >
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={rowLabel(name, description, parsed)}
-                onPress={() => pick(name)}
-                style={{
-                  flex: 1,
-                  minWidth: 0,
-                  height: "100%",
-                  justifyContent: "center",
-                  paddingHorizontal: 12,
+              {emptyText}
+            </Text>
+            <Button
+              ref={manageRef}
+              theme={theme}
+              label={MANAGE_COMMANDS_LABEL}
+              primary
+              describedBy={descriptionId}
+              // Pointer targets can be compact; keep native touch targets at 44pt, like the footer.
+              // (Hit slop can't do this: touches beyond the parent's bounds never reach the button.)
+              minHeight={web ? undefined : 44}
+              onPress={onManageCommands}
+            />
+          </View>
+        ) : (
+          <>
+            <View style={styles.stack}>
+              <TextInput
+                ref={input}
+                autoFocus
+                autoCapitalize="none"
+                autoCorrect={false}
+                accessibilityLabel="Search slash commands"
+                // A changing hint isn't announced, but it's how screen reader users learn the rules.
+                // react-native-web ignores accessibilityHint; aria-describedby gives a live
+                // description there.
+                accessibilityHint={web ? undefined : helper}
+                {...describedByProps(descriptionId)}
+                placeholder="Search, or /name arguments"
+                placeholderTextColor={theme.colors.foregroundMuted}
+                clearButtonMode={Platform.OS === "ios" ? "while-editing" : undefined}
+                style={styles.input}
+                value={query}
+                onChangeText={updateQuery}
+                blurOnSubmit={false}
+                submitBehavior="submit"
+                onKeyPress={(event) => {
+                  const { key, isComposing, shiftKey, altKey, ctrlKey, metaKey } =
+                    event.nativeEvent as KeyEvent;
+                  // Modified keys keep their usual meaning, such as Shift+Tab or Shift+ArrowUp to select text.
+                  if (isComposing || shiftKey || altKey || ctrlKey || metaKey) return;
+                  if (key === "Tab") {
+                    // Completes the highlighted name so arguments can follow; otherwise Tab moves focus.
+                    // Not repeatable: `/name ` is already arguments mode.
+                    const command = matches[highlighted];
+                    if (!web || parsed.mode !== "search" || !command) return;
+                    event.preventDefault();
+                    updateQuery(`/${command.name} `);
+                    return;
+                  }
+                  if (key !== "ArrowDown" && key !== "ArrowUp") return;
+                  event.preventDefault();
+                  setSearch((current) => ({
+                    ...current,
+                    highlight: stepHighlight(
+                      matches,
+                      reconcileHighlight(matches, current.highlight),
+                      key === "ArrowDown" ? 1 : -1,
+                    ),
+                  }));
                 }}
-              >
-                <Text style={styles.title} numberOfLines={1}>
-                  /{name}
-                </Text>
-                <Text style={styles.muted} numberOfLines={1}>
-                  {parsed.mode === "args"
-                    ? parsed.args
-                      ? `Arguments: ${collapseWhitespace(parsed.args)}`
-                      : "No arguments"
-                    : displayDescription(name, description)}
-                </Text>
-              </Pressable>
-              {parsed.mode === "search" ? (
-                <IconButton
-                  theme={theme}
-                  name="ArrowRight"
-                  label={`Add arguments to /${name}`}
-                  // On web, Tab does this from the search field; keep the button out of the Tab order.
-                  focusable={!web}
-                  onPress={() => {
-                    updateQuery(`/${name} `);
-                    input.current?.focus();
-                  }}
-                />
+                onSubmitEditing={(event) => {
+                  const { isComposing } = event.nativeEvent as typeof event.nativeEvent & {
+                    isComposing?: boolean;
+                  };
+                  const command = matches[highlighted];
+                  if (!isComposing && command) pick(command.name);
+                }}
+              />
+              <Text nativeID={descriptionId} style={styles.muted}>
+                {helper}
+              </Text>
+            </View>
+            <Text role="status" aria-live="polite" style={visuallyHidden}>
+              {liveReady ? announcement : ""}
+            </Text>
+            <View
+              // Fills what the search leaves, whether or not the footer shows, so its height decides that.
+              style={{ flex: 1, minHeight: 0, gap: LIST_FOOTER_GAP }}
+              onLayout={(event) => setListArea(event.nativeEvent.layout.height)}
+            >
+              <FlatList
+                ref={list}
+                data={matches}
+                extraData={extraData}
+                style={{ flex: 1, minHeight: 0 }}
+                onLayout={(event) => setListHeight(event.nativeEvent.layout.height)}
+                keyboardShouldPersistTaps="handled"
+                keyExtractor={({ name }) => name}
+                getItemLayout={(_, index) => ({
+                  length: rowHeight,
+                  offset: rowHeight * index,
+                  index,
+                })}
+                ListEmptyComponent={
+                  parsed.mode === "search" ? (
+                    <Text style={styles.muted}>{emptyCommandsMessage(parsed.hasWhitespace)}</Text>
+                  ) : null
+                }
+                renderItem={({ item: { name, description }, index }) => (
+                  <View
+                    style={{
+                      flexDirection: "row",
+                      alignItems: "center",
+                      height: rowHeight,
+                      borderRadius: 6,
+                      backgroundColor:
+                        index === highlighted ? theme.colors.surface2 : "transparent",
+                    }}
+                  >
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={rowLabel(name, description, parsed)}
+                      onPress={() => pick(name)}
+                      style={{
+                        flex: 1,
+                        minWidth: 0,
+                        height: "100%",
+                        justifyContent: "center",
+                        paddingHorizontal: 12,
+                      }}
+                    >
+                      <Text style={styles.title} numberOfLines={1}>
+                        /{name}
+                      </Text>
+                      <Text style={styles.muted} numberOfLines={1}>
+                        {parsed.mode === "args"
+                          ? parsed.args
+                            ? `Arguments: ${collapseWhitespace(parsed.args)}`
+                            : "No arguments"
+                          : displayDescription(name, description)}
+                      </Text>
+                    </Pressable>
+                    {parsed.mode === "search" ? (
+                      <IconButton
+                        theme={theme}
+                        name="ArrowRight"
+                        label={`Add arguments to /${name}`}
+                        // On web, Tab does this from the search field; keep the button out of the Tab order.
+                        focusable={!web}
+                        onPress={() => {
+                          updateQuery(`/${name} `);
+                          input.current?.focus();
+                        }}
+                      />
+                    ) : null}
+                  </View>
+                )}
+              />
+              {showFooter ? (
+                <View
+                  style={{ gap: 4 }}
+                  onLayout={(event) => setFooterHeight(event.nativeEvent.layout.height)}
+                >
+                  <View style={styles.divider} />
+                  <HoverPressable
+                    theme={theme}
+                    title={MANAGE_COMMANDS_LABEL}
+                    onPress={onManageCommands}
+                    style={{
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 8,
+                      // Pointer targets can be compact; keep native touch targets at 44pt.
+                      minHeight: web ? 36 : 44,
+                      paddingHorizontal: 12,
+                      borderRadius: 6,
+                    }}
+                  >
+                    {(active) => (
+                      <>
+                        <Icon
+                          name="Settings"
+                          size={16}
+                          color={active ? theme.colors.foreground : theme.colors.foregroundMuted}
+                        />
+                        <Text
+                          style={[
+                            styles.muted,
+                            active ? { color: theme.colors.foreground } : undefined,
+                          ]}
+                        >
+                          {MANAGE_COMMANDS_LABEL}
+                        </Text>
+                      </>
+                    )}
+                  </HoverPressable>
+                </View>
               ) : null}
             </View>
-          )}
-        />
+          </>
+        )}
       </Modal.Content>
     </Modal>
   );

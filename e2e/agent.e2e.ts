@@ -1,11 +1,18 @@
 // Existing-agent flows against Paseo's dev-only `mock` provider. Each test creates its own agent.
 
 import type { Locator, Page } from "@playwright/test";
-import { REVIEW_CHANGE_MD, SEL, commandMd, expect, test, userMessages } from "./fixtures.ts";
+import {
+  REVIEW_CHANGE_MD,
+  SEL,
+  commandMd,
+  expect,
+  isCommandsSettings,
+  test,
+  userMessages,
+} from "./fixtures.ts";
 
 const expanded = (args: string) =>
   `Review ${args} for bugs and suggest the smallest fix for each finding.`;
-const commandsButton = (page: Page) => page.getByRole("button", { name: "Commands", exact: true });
 
 /** Types `/review-change`, checks autocomplete offers it, then types the arguments and waits for the popover to close. */
 async function typeCommand(page: Page, composer: Locator, args: string): Promise<void> {
@@ -73,7 +80,7 @@ test.describe("T8: unreadable commands folder", () => {
     const composer = await openAgent(demo);
 
     // This page's store is ready with the command registered.
-    await expect(commandsButton(page)).toBeVisible();
+    await expect(SEL.commandsButton(page)).toBeVisible();
     await composer.click();
     await composer.pressSequentially("/review-change");
     await expect(SEL.autocomplete(page).getByText("/review-change", { exact: true })).toBeVisible();
@@ -84,7 +91,7 @@ test.describe("T8: unreadable commands folder", () => {
       await commands.chmod(0o000);
       // The store leaves `ready` but keeps the last good names registered. Don't reload: a fresh
       // page would have no last good snapshot and would send the text literally.
-      await expect(commandsButton(page)).toBeHidden();
+      await expect(SEL.commandsButton(page)).toBeHidden();
 
       await composer.pressSequentially("/review-change x");
       await expect(SEL.autocomplete(page)).toBeHidden();
@@ -107,7 +114,7 @@ test.describe("T8: unreadable commands folder", () => {
     } finally {
       await commands.chmod(0o755);
     }
-    await expect(commandsButton(page)).toBeVisible();
+    await expect(SEL.commandsButton(page)).toBeVisible();
   });
 });
 
@@ -121,21 +128,48 @@ test("T9: picker in existing agents expands without Expand or sending", async ({
   await commands.write("review-change.md", REVIEW_CHANGE_MD);
   const demo = await agent("Picker");
   const composer = await openAgent(demo);
-  await expect(commandsButton(page)).toBeVisible();
+  await expect(SEL.commandsButton(page)).toBeVisible();
   const before = await userMessages(daemon, demo.agentId);
 
   // The new-workspace composer would offer Expand for this draft; agents don't.
   await composer.fill("/review-change abc");
-  await expect(commandsButton(page)).toBeVisible();
+  await expect(SEL.commandsButton(page)).toBeVisible();
   await expect(
     page.getByRole("button", { name: "Expand /review-change", exact: true }),
   ).toHaveCount(0);
 
   await composer.fill("abc");
-  await commandsButton(page).click();
+  await SEL.commandsButton(page).click();
   await SEL.slashCommandRow(page, "review-change").click();
   await expect(composer).toHaveValue(expanded("abc"));
   expect(await userMessages(daemon, demo.agentId)).toEqual(before);
+});
+
+test("Manage commands opens Settings from an existing agent without returning to it", async ({
+  page,
+  daemon,
+  commands,
+  agent,
+  openAgent,
+}) => {
+  await commands.write("review-change.md", REVIEW_CHANGE_MD);
+  const demo = await agent("Manage");
+  const composer = await openAgent(demo);
+  const before = await userMessages(daemon, demo.agentId);
+
+  await composer.fill("keep this draft");
+  await SEL.commandsButton(page).click();
+  await expect(SEL.slashCommandRow(page, "review-change")).toBeVisible();
+  await SEL.manageCommandsButton(page).click();
+
+  await expect(page).toHaveURL(isCommandsSettings(daemon.state.serverId));
+  await expect(SEL.pluginHeader(page)).toBeVisible();
+  // Focus didn't bounce back to the agent's tab.
+  await expect(SEL.composerInput(page)).toBeHidden();
+  expect(await userMessages(daemon, demo.agentId)).toEqual(before);
+
+  // Paseo keeps the agent's draft.
+  await expect(await openAgent(demo)).toHaveValue("keep this draft");
 });
 
 test.describe("keyboard picker in existing agents", () => {
@@ -154,7 +188,7 @@ test.describe("keyboard picker in existing agents", () => {
     const search = SEL.slashCommandSearch(page);
     const review = SEL.slashCommandRow(page, "review-change");
     const summarize = SEL.slashCommandRow(page, "summarize");
-    await expect(commandsButton(page)).toBeVisible();
+    await expect(SEL.commandsButton(page)).toBeVisible();
 
     // Escape dismisses without touching the prompt; observe where focus lands.
     await composer.fill("kept as typed");
@@ -194,7 +228,7 @@ test.describe("keyboard picker in existing agents", () => {
 
     // The Commands button opens the same picker; arguments replace the message.
     await composer.fill("replaced");
-    await commandsButton(page).click();
+    await SEL.commandsButton(page).click();
     await expect(search).toBeFocused();
     await search.fill("/review-change from the button");
     await page.keyboard.press("Enter");

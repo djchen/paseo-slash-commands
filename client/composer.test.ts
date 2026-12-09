@@ -132,11 +132,15 @@ describe("composer picker", () => {
     const memos: { deps: DependencyList; value: unknown }[] = [];
     let effectDeps: DependencyList | undefined;
     let cleanup: (() => void) | void;
-    const Picker = createComposerItem({
-      getState: () => state,
-      listen: () => () => {},
-      dispose: () => {},
-    }) as FunctionComponent<PluginComposerItemProps>;
+    const openSettings = vi.fn();
+    const Picker = createComposerItem(
+      {
+        getState: () => state,
+        listen: () => () => {},
+        dispose: () => {},
+      },
+      openSettings,
+    ) as FunctionComponent<PluginComposerItemProps>;
 
     function renderCurrent(
       prompt = "",
@@ -258,6 +262,7 @@ describe("composer picker", () => {
       setPrompt,
       focus,
       toast,
+      openSettings,
       setState: (next: CommandStoreState) => {
         state = next;
       },
@@ -276,6 +281,13 @@ describe("composer picker", () => {
       expect.any(Function),
       expect.objectContaining({ enabled: false }),
     ]);
+  }
+
+  /** Commands shows (without Expand) and the shortcut is enabled, though nothing is runnable. */
+  function expectEmptyPicker(controls: Controls) {
+    expect(controls.expandButton).toBeUndefined();
+    expect(controls.commandsButton?.props.title).toBe("Commands");
+    expect(controls.binding?.[2]?.enabled).toBe(true);
   }
 
   const flush = () => new Promise((resolve) => setImmediate(resolve));
@@ -338,9 +350,9 @@ describe("composer picker", () => {
     expect(setPrompt).toHaveBeenCalledExactlyOnceWith("Audit the diff");
     expect(focus).toHaveBeenCalledExactlyOnceWith({ selection: { start: 14, end: 14 } });
 
-    // Empty or stale catalogs hide the button and disable the shortcut.
+    // An empty catalog keeps the button (for Manage commands); a stale one hides it.
     setState({ status: "ready", snapshot: { commands: [], problems: [] } });
-    expectUnavailable(renderCurrent("", "agent"));
+    expectEmptyPicker(renderCurrent("", "agent"));
     setState({ status: "unreadable", error: "denied", lastGood: { commands, problems: [] } });
     expectUnavailable(renderCurrent("", "agent"));
   });
@@ -365,19 +377,39 @@ describe("composer picker", () => {
     expect(focus).not.toHaveBeenCalled();
   });
 
-  it("hides controls while loading or when there are no runnable commands", () => {
+  it("hides controls while the store is loading, failing, or unreadable", () => {
     const { renderCurrent, setState } = picker();
+    const lastGood = { commands: [cmd("review")], problems: [] };
 
     expectUnavailable(renderCurrent("", "draft"));
-
-    setState({ status: "ready", snapshot: { commands: [], problems: [] } });
+    setState({ status: "error", error: "offline", lastGood });
     expectUnavailable(renderCurrent("", "draft"));
-
-    setState({
-      status: "ready",
-      snapshot: { commands: [cmd("clear"), cmd("Bad_name")], problems: [] },
-    });
+    setState({ status: "unreadable", error: "denied", lastGood });
     expectUnavailable(renderCurrent("", "new-workspace"));
+  });
+
+  it.each([
+    { folder: "an empty folder", snapshot: { commands: [], problems: [] }, catalogEmpty: true },
+    {
+      folder: "only reserved or invalid names",
+      snapshot: { commands: [cmd("clear"), cmd("Bad_name")], problems: [] },
+      catalogEmpty: false,
+    },
+    {
+      folder: "only problems",
+      snapshot: {
+        commands: [],
+        problems: [{ fileName: "broken.md", revision: "1", name: "broken", error: "Unreadable" }],
+      },
+      catalogEmpty: false,
+    },
+  ])("opens an empty picker from $folder", ({ snapshot, catalogEmpty }) => {
+    const { renderCurrent, openFromButton, setState } = picker();
+    setState({ status: "ready", snapshot });
+    expectEmptyPicker(renderCurrent("/clear", "draft"));
+    const modal = openFromButton("/clear", "draft");
+    expect(modal.props.commands).toEqual([]);
+    expect(modal.props.catalogEmpty).toBe(catalogEmpty);
   });
 
   it("opens the sorted modal from the action and expands into the unchanged composer that opened it", () => {
@@ -416,13 +448,87 @@ describe("composer picker", () => {
     expect(renderCurrent("the diff, edited").modal?.props.message).toBe("the diff, edited");
   });
 
-  it("ignores a Commands press after the catalog empties", () => {
-    const { render, renderCurrent, setState } = picker();
-    const { commandsButton } = render([cmd("review")], "the diff");
-    setState({ status: "ready", snapshot: { commands: [], problems: [] } });
-    expectUnavailable(renderCurrent("the diff"));
-    void commandsButton!.props.onPress({});
-    expect(renderCurrent("the diff").modal).toBeUndefined();
+  it.each(["unreadable", "error"] as const)(
+    "ignores a Commands press after the store turns %s",
+    (status) => {
+      const { render, renderCurrent, setState } = picker();
+      const { commandsButton } = render([cmd("review")], "the diff");
+      setState({ status, error: "unavailable", lastGood: { commands: [], problems: [] } });
+      expectUnavailable(renderCurrent("the diff"));
+      void commandsButton!.props.onPress({});
+      expect(renderCurrent("the diff").modal).toBeUndefined();
+    },
+  );
+
+  it("keeps the picker open when the catalog empties", () => {
+    const { render, openFromButton } = picker();
+    render([cmd("review")], "the diff");
+    openFromButton("the diff");
+    const emptied = render([], "the diff");
+    expect(emptied.modal?.props.commands).toEqual([]);
+    expect(emptied.modal?.props.catalogEmpty).toBe(true);
+  });
+
+  describe("Manage commands", () => {
+    it.each(["draft", "new-workspace", "agent"] as const)(
+      "opens settings from %s and closes the picker without touching the composer",
+      (context) => {
+        const { render, renderCurrent, openFromButton, openSettings, setPrompt, focus, toast } =
+          picker();
+        render([cmd("review")], "the diff", context);
+        openFromButton("the diff", context).props.onManageCommands();
+        expect(openSettings).toHaveBeenCalledOnce();
+        expect(renderCurrent("the diff", context).modal).toBeUndefined();
+        expect(setPrompt).not.toHaveBeenCalled();
+        expect(focus).not.toHaveBeenCalled();
+        expect(toast.show).not.toHaveBeenCalled();
+        expect(toast.error).not.toHaveBeenCalled();
+      },
+    );
+
+    it("still opens settings after the composer changed since the picker settled", async () => {
+      const { render, renderCurrent, openSettings, setPrompt, toast } = picker();
+      const { binding } = render([cmd("review")], "the diff");
+      await binding![1]({ action: "picker.open" });
+      await settle();
+
+      const latest = renderCurrent("a newer prompt");
+      latest.modal!.props.onManageCommands();
+      expect(openSettings).toHaveBeenCalledOnce();
+      expect(toast.show).not.toHaveBeenCalled();
+      expect(setPrompt).not.toHaveBeenCalled();
+      expect(renderCurrent("a newer prompt").modal).toBeUndefined();
+    });
+
+    it.each(["context", "host", "unmount"] as const)(
+      "does nothing after a change to %s",
+      (change) => {
+        const { render, renderCurrent, openFromButton, unmount, openSettings, toast } = picker();
+        render([cmd("review")], "the diff");
+        const modal = openFromButton("the diff");
+
+        if (change === "context") renderCurrent("", "new-workspace");
+        if (change === "host") renderCurrent("", "draft", { hostId: "other-host" });
+        if (change === "unmount") unmount();
+        modal.props.onManageCommands();
+
+        expect(openSettings).not.toHaveBeenCalled();
+        expect(toast.error).not.toHaveBeenCalled();
+      },
+    );
+
+    it("reports a failure to open settings and keeps the picker open", () => {
+      const { render, renderCurrent, openFromButton, openSettings, toast } = picker();
+      openSettings.mockImplementation(() => {
+        throw new Error("Plugin settings screen is unavailable: commands");
+      });
+      render([cmd("review")], "the diff");
+      openFromButton("the diff").props.onManageCommands();
+      expect(toast.error).toHaveBeenCalledExactlyOnceWith(
+        expect.stringContaining("Plugin settings screen is unavailable: commands"),
+      );
+      expect(renderCurrent("the diff").modal).toBeDefined();
+    });
   });
 
   it("uses picker arguments as typed instead of the message", () => {
