@@ -10,7 +10,7 @@
   },
   "files": [
     "paseo-plugin.json",
-    "docs/images/icon.png",
+    "assets/icon.png",
     "THIRD_PARTY_NOTICES",
     "index.client.tsx",
     "index.server.ts",
