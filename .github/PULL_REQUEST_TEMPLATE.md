@@ -18,9 +18,9 @@ Closes #
 - [ ] Tests (`test`)
 - [ ] CI, build, or dependencies (`ci`, `build`, `chore(deps)`)
 
-<!-- `*` starts a separate list. A blank line inside one list spaces out every item. -->
+<!-- Keep this comment: it makes the next line its own list, so neither list is spaced out. -->
 
-* [ ] **Breaking change** (`!`): <!-- What changes for existing users and their command files, and what should they do? -->
+- [ ] **Breaking change** (`!`): <!-- What changes for existing users and their command files, and what should they do? -->
 
 ### Summary
 
