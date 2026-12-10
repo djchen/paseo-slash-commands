@@ -1390,12 +1390,15 @@ describe("save", () => {
     });
     const first = store.save({ name: "race", description: "", template: "A" });
     await held;
+    // The second save's first fs call is ensureDir's mkdir; queued, it can't start yet.
+    const mkdir = vi.spyOn(fs, "mkdir");
     const settled = Promise.allSettled([
       first,
       store.save({ name: "race", description: "", template: "B" }),
     ]);
     await new Promise((resolve) => setImmediate(resolve));
     expect(stageCalls(spy)).toHaveLength(1);
+    expect(mkdir).not.toHaveBeenCalled();
 
     release();
     const [created, rejected] = await settled;

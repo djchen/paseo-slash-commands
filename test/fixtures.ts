@@ -1,6 +1,6 @@
-// Test-only helpers shared by the client and server suites. Kept outside the packed client/ folder;
-// imports must stay type-only so server suites load no React or Paseo SDK code and each client
-// suite's own vi.mock blocks stay in charge of them.
+// Test-only helpers shared by the client suites. Kept outside the packed client/ folder. Apart from
+// the runtime-neutral ./deferred re-export, imports are type-only so each suite's own vi.mock blocks
+// stay in charge of react and the Paseo SDK. Server suites import ./deferred directly.
 import type { ReactElement, ReactNode } from "react";
 import type { Command } from "../shared/commands";
 
@@ -21,16 +21,7 @@ export function controlIn<P extends { accessibilityLabel?: string }>(
   return nodes.find(({ props }) => props.accessibilityLabel === label)!.props;
 }
 
-/** A promise with its settle functions, for holding async work at a chosen point. */
-export function deferred<T = void>() {
-  let resolve!: (value: T) => void;
-  let reject!: (error: unknown) => void;
-  const promise = new Promise<T>((res, rej) => {
-    resolve = res;
-    reject = rej;
-  });
-  return { promise, resolve, reject };
-}
+export { deferred } from "./deferred";
 
 const isElement = <P>(node: unknown): node is ReactElement<P> =>
   typeof node === "object" && node !== null && "$$typeof" in node && "props" in node;

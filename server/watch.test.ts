@@ -21,7 +21,7 @@ import {
 import { createCommandStore, defaultCommandsDir, type CommandStore } from "./store";
 import * as commandWatch from "./watch";
 import { createCommandsWatcher, type CommandsWatcher } from "./watch";
-import { deferred } from "../test/fixtures";
+import { deferred } from "../test/deferred";
 
 vi.mock("node:fs", async (importOriginal) => {
   const actual = await importOriginal<typeof nodeFs>();
@@ -55,9 +55,8 @@ const pollMs = 60;
 /** A fake folder watch that the next `fs.watch` call returns, wired to the watcher's listener. */
 function fakeFsWatcher() {
   const events: nodeFs.FSWatcher = Object.assign(new EventEmitter(), {
-    close: vi.fn(() => {
-      events.removeAllListeners();
-    }),
+    // Like a real FSWatcher, keeps its listeners, so the watcher's own guard must ignore stale events.
+    close: vi.fn(),
     ref: () => events,
     unref: () => events,
   });
@@ -266,21 +265,22 @@ describe("watcher", () => {
     await watcher.refresh();
     expect(scans).toBe(before);
   });
-});
 
-describe("watcher with controlled polls", () => {
-  beforeEach(() => {
-    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
-  });
-
+  // Real timers: the poll backs up fs.watch if it misses or merges the rename.
   it("sees an editor's rename-save", async () => {
     await fs.writeFile(path.join(dir, "fix.md"), "Old");
-    await startWatcher();
+    await watcher.refresh();
     expect(names()).toEqual(["fix:Old"]);
     const temp = path.join(dir, ".fix.md.swp");
     await fs.writeFile(temp, "New");
     await fs.rename(temp, path.join(dir, "fix.md"));
     await waitFor(() => names()?.[0] === "fix:New");
+  });
+});
+
+describe("watcher with controlled polls", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
   });
 
   it("pushes on refresh without waiting for the watcher", async () => {
