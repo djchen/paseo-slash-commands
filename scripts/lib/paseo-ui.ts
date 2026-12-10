@@ -120,7 +120,7 @@ function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-async function visible(locator: Locator, label: string, timeout = 15_000): Promise<Locator> {
+export async function visible(locator: Locator, label: string, timeout = 15_000): Promise<Locator> {
   try {
     await locator.waitFor({ state: "visible", timeout });
   } catch (error) {

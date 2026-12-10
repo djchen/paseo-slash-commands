@@ -33,6 +33,7 @@ import {
   openNewWorkspaceComposer,
   openPluginSettings,
   openWorkspace,
+  visible,
 } from "./lib/paseo-ui.ts";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -247,14 +248,8 @@ async function setup(opts: Options): Promise<void> {
 // ---------------------------------------------------------------------------
 // Browser helpers
 
-async function waitVisible(locator: Locator, label: string, timeout = 15_000): Promise<Locator> {
-  try {
-    await locator.first().waitFor({ state: "visible", timeout });
-  } catch {
-    throw new Error(`[${run.step}] timed out waiting for ${label}`);
-  }
-  return locator.first();
-}
+const firstVisible = (locator: Locator, label: string, timeout?: number) =>
+  visible(locator.first(), label, timeout);
 
 async function waitHidden(locator: Locator, label: string, timeout = 15_000): Promise<void> {
   try {
@@ -456,7 +451,7 @@ async function sharedPrep(page: Page): Promise<void> {
 
   run.step = "prep-theme";
   await page.goto(`${state.baseUrl}/settings/appearance`);
-  const dark = await waitVisible(
+  const dark = await firstVisible(
     page.getByRole("radio", { name: "Dark" }),
     "Appearance → Theme → Dark",
     30_000,
@@ -468,7 +463,7 @@ async function sharedPrep(page: Page): Promise<void> {
 
   run.step = "prep-plugin-page";
   await openPluginSettings(page, state);
-  const addExamples = await waitVisible(
+  const addExamples = await firstVisible(
     page.getByRole("button", { name: "Add example commands" }),
     "Add example commands",
     30_000,
@@ -483,7 +478,7 @@ async function sharedPrep(page: Page): Promise<void> {
 
 const captures: Record<ShotName, (page: Page) => Promise<void>> = {
   async settings(page) {
-    const header = await waitVisible(SEL.pluginHeader(page), "plugin header");
+    const header = await firstVisible(SEL.pluginHeader(page), "plugin header");
     // The whole row, including the duplicate/delete icons the edit button stops short of.
     const lastRow = page.getByTestId("slash-command-row").last();
     // Stop above "Details" (plugin source path).
@@ -497,15 +492,15 @@ const captures: Record<ShotName, (page: Page) => Promise<void>> = {
 
   async editor(page) {
     await page.getByRole("button", { name: /^Edit \/review-panel(,|$)/ }).click();
-    const title = await waitVisible(
+    const title = await firstVisible(
       page.getByText("Edit /review-panel", { exact: true }),
       '"Edit /review-panel" title',
     );
-    const cancel = await waitVisible(
+    const cancel = await firstVisible(
       page.getByRole("button", { name: "Cancel", exact: true }),
       "Cancel button",
     );
-    const save = await waitVisible(
+    const save = await firstVisible(
       page.getByRole("button", { name: "Save", exact: true }),
       "Save button",
     );
@@ -521,18 +516,18 @@ const captures: Record<ShotName, (page: Page) => Promise<void>> = {
   async "new-agent-picker"(page) {
     await openNewWorkspaceComposer(page, { baseUrl: daemonState().baseUrl, project: "demo-app" });
     await SEL.commandsButton(page).click();
-    const search = await waitVisible(SEL.slashCommandSearch(page), "slash command search");
+    const search = await firstVisible(SEL.slashCommandSearch(page), "slash command search");
     // Arguments mode: the picker narrows to the named command and previews the arguments.
     await search.pressSequentially("/review-panel HEAD~1..HEAD");
-    const row = await waitVisible(
+    const row = await firstVisible(
       SEL.slashCommandRow(page, "review-panel"),
       "/review-panel in picker",
     );
-    await waitVisible(
+    await firstVisible(
       page.getByText("Arguments: HEAD~1..HEAD", { exact: true }),
       "arguments preview",
     );
-    const title = await waitVisible(
+    const title = await firstVisible(
       SEL.slashCommandPicker(page).getByText("Slash commands", { exact: true }),
       '"Slash commands" title',
     );
@@ -553,12 +548,12 @@ const captures: Record<ShotName, (page: Page) => Promise<void>> = {
     });
     await composer.click();
     await composer.pressSequentially("/review");
-    const popup = await waitVisible(SEL.autocomplete(page), "autocomplete popup");
-    await waitVisible(popup.getByText("/review-panel"), "/review-panel option");
-    await waitVisible(popup.getByText("/ponytail-review"), "/ponytail-review option");
-    await waitVisible(popup.getByText("Skill", { exact: true }), "Skill-tagged option", 30_000);
+    const popup = await firstVisible(SEL.autocomplete(page), "autocomplete popup");
+    await firstVisible(popup.getByText("/review-panel"), "/review-panel option");
+    await firstVisible(popup.getByText("/ponytail-review"), "/ponytail-review option");
+    await firstVisible(popup.getByText("Skill", { exact: true }), "Skill-tagged option", 30_000);
     await page.mouse.move(NEUTRAL_MOUSE.x, NEUTRAL_MOUSE.y);
-    await waitVisible(popup, "autocomplete popup after mouse reset", 2_000);
+    await firstVisible(popup, "autocomplete popup after mouse reset", 2_000);
     await shot(page, "autocomplete", [popup, SEL.composerBox(page)]);
   },
 };

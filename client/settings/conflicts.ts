@@ -14,10 +14,6 @@ export interface ProviderCheck {
 const LOADED_STATUSES = ["idle", "running", "error", "initializing"] as const;
 const PAGE_LIMIT = 200;
 
-function message(error: unknown): string {
-  return errorText(error) || "unknown error";
-}
-
 /**
  * Asks one loaded agent per enabled provider for its slash commands and skills. Closed and
  * archived agents are skipped, because asking a closed agent would reload it.
@@ -58,7 +54,7 @@ export async function checkProviders(paseo: PluginPaseoApi): Promise<ProviderChe
             ...base,
             status: "error",
             project: target.project,
-            error: message(result.error),
+            error: errorText(result.error),
           };
         }
         return {
@@ -71,7 +67,7 @@ export async function checkProviders(paseo: PluginPaseoApi): Promise<ProviderChe
           })),
         };
       } catch (error) {
-        return { ...base, status: "error", project: target.project, error: message(error) };
+        return { ...base, status: "error", project: target.project, error: errorText(error) };
       }
     }),
   );

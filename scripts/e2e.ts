@@ -13,11 +13,11 @@ import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { errorMessage } from "../shared/errors.ts";
 import { acquireLock } from "./lib/e2e-lock.ts";
 import {
   AbortedError,
   PLUGIN_ID,
-  errorMessage,
   resolvePaseo,
   startThrowawayDaemon,
   waitFor,
