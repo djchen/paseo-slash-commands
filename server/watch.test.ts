@@ -49,7 +49,6 @@ async function waitFor(check: () => boolean, timeoutMs = 3000) {
   }
 }
 
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const pollMs = 60;
 
 function gate() {
@@ -206,15 +205,6 @@ describe("watcher", () => {
     ]);
   });
 
-  it("sees an editor's rename-save", async () => {
-    await fs.writeFile(path.join(dir, "fix.md"), "Old");
-    await waitFor(() => names()?.[0] === "fix:Old");
-    const temp = path.join(dir, ".fix.md.swp");
-    await fs.writeFile(temp, "New");
-    await fs.rename(temp, path.join(dir, "fix.md"));
-    await waitFor(() => names()?.[0] === "fix:New");
-  });
-
   it("empties the list when the folder is deleted and recovers when it's recreated", async () => {
     await fs.writeFile(path.join(dir, "a.md"), "A");
     await waitFor(() => names()?.length === 1);
@@ -224,17 +214,6 @@ describe("watcher", () => {
     await fs.mkdir(dir);
     await fs.writeFile(path.join(dir, "b.md"), "B");
     await waitFor(() => names()?.[0] === "b:B");
-  });
-
-  it("pushes on refresh without waiting for the watcher", async () => {
-    // A write through a symlink isn't seen by the folder watcher.
-    const target = path.join(root, "target.md");
-    await fs.writeFile(target, "Old");
-    await fs.symlink(target, path.join(dir, "linked.md"));
-    await waitFor(() => names()?.[0] === "linked:Old");
-    await fs.writeFile(target, "New");
-    await watcher.refresh();
-    expect(names()).toEqual(["linked:New"]);
   });
 
   it("only pushes when the list changed", async () => {
@@ -260,16 +239,25 @@ describe("watcher", () => {
 
   it("sends the current list to a late subscriber and stops after release", async () => {
     await fs.writeFile(path.join(dir, "a.md"), "A");
-    await waitFor(() => names()?.length === 1);
+    await watcher.refresh();
+    expect(names()).toEqual(["a:A"]);
     const second: Snapshot[] = [];
     const off = watcher.subscribe((snapshot) => void second.push(snapshot));
     await waitFor(() => second.length === 1);
     expect(second[0]!.commands).toHaveLength(1);
+
     off();
-    release();
     await fs.writeFile(path.join(dir, "b.md"), "B");
-    await sleep(200);
+    await watcher.refresh();
+    expect(names()).toEqual(["a:A", "b:B"]);
     expect(second).toHaveLength(1);
+
+    // The last release deactivates the watcher, so a refresh resolves without scanning.
+    release();
+    const before = scans;
+    await fs.writeFile(path.join(dir, "c.md"), "C");
+    await watcher.refresh();
+    expect(scans).toBe(before);
   });
 });
 
@@ -278,28 +266,83 @@ describe("watcher with controlled polls", () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
   });
 
-  it("re-attaches when the folder is replaced by another at the same path", async () => {
+  it("sees an editor's rename-save", async () => {
+    await fs.writeFile(path.join(dir, "fix.md"), "Old");
     await startWatcher();
+    expect(names()).toEqual(["fix:Old"]);
+    const temp = path.join(dir, ".fix.md.swp");
+    await fs.writeFile(temp, "New");
+    await fs.rename(temp, path.join(dir, "fix.md"));
+    await waitFor(() => names()?.[0] === "fix:New");
+  });
+
+  it("pushes on refresh without waiting for the watcher", async () => {
+    // A write through a symlink isn't seen by the folder watcher.
+    const target = path.join(root, "target.md");
+    await fs.writeFile(target, "Old");
+    await fs.symlink(target, path.join(dir, "linked.md"));
+    await startWatcher();
+    expect(names()).toEqual(["linked:Old"]);
+    await fs.writeFile(target, "New");
+    await watcher.refresh();
+    expect(names()).toEqual(["linked:New"]);
+  });
+
+  it("re-attaches when the folder is replaced by another at the same path", async () => {
+    vi.useRealTimers();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+    const fakeWatcher = () => {
+      const events: nodeFs.FSWatcher = Object.assign(new EventEmitter(), {
+        close: vi.fn(() => {
+          events.removeAllListeners();
+        }),
+        ref: () => events,
+        unref: () => events,
+      });
+      return events;
+    };
+    const first = fakeWatcher();
+    const second = fakeWatcher();
     const watch = vi.mocked(nodeFs.watch);
+    for (const events of [first, second]) {
+      watch.mockImplementationOnce((_file, ...args) => {
+        events.on("change", args.at(-1)!);
+        return events;
+      });
+    }
+    let arrived = gate();
+    release = watcher.subscribe((snapshot) => {
+      snapshots.push(snapshot);
+      arrived.open();
+    });
+    await arrived.pending;
+    expect(names()).toEqual([]);
+
     const other = path.join(root, "other");
-    const old = path.join(root, "old");
     await fs.mkdir(other);
     await fs.writeFile(path.join(other, "x.md"), "X");
-    await fs.rename(dir, old);
+    await fs.rename(dir, path.join(root, "old"));
     await fs.rename(other, dir);
+    arrived = gate();
     await vi.advanceTimersByTimeAsync(pollMs);
-    await waitFor(() => watch.mock.calls.length === 2 && names()?.[0] === "x:X");
+    await arrived.pending;
+    expect(names()).toEqual(["x:X"]);
+    expect(watch).toHaveBeenCalledTimes(2);
+    expect(first.close).toHaveBeenCalledOnce();
 
-    // Let any scan from the rename finish before checking events on either folder.
-    await sleep(80);
+    // An event on the old handle schedules nothing; only the poll interval remains.
     const before = scans;
-    await fs.writeFile(path.join(old, "z.md"), "Z");
-    await sleep(80);
-    expect(scans).toBe(before);
+    first.emit("change", "rename", "z.md");
+    expect(vi.getTimerCount()).toBe(1);
 
     await fs.writeFile(path.join(dir, "y.md"), "Y");
-    await waitFor(() => names()?.length === 2);
+    arrived = gate();
+    second.emit("change", "rename", "y.md");
+    // The debounce ends before the next poll.
+    await vi.advanceTimersByTimeAsync(40);
+    await arrived.pending;
     expect(names()).toEqual(["x:X", "y:Y"]);
+    expect(scans).toBe(before + 1);
   });
 
   it("scans once for a burst of changes before the poll runs", async () => {

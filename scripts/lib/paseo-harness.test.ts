@@ -70,6 +70,8 @@ describe("paseoEnv", () => {
   it("forwards opted-in passEnv and sets PASEO_NODE_ENV only for the mock provider", () => {
     vi.stubEnv("ANTHROPIC_API_KEY", "sk-test");
     vi.stubEnv("PASEO_NODE_ENV", "development");
+    vi.stubEnv("MISSING_VAR", "");
+    delete process.env.MISSING_VAR;
     const env = paseoEnv(baseState, { passEnv: ["ANTHROPIC_API_KEY", "MISSING_VAR"] });
     expect(env.ANTHROPIC_API_KEY).toBe("sk-test");
     expect("MISSING_VAR" in env).toBe(false);
@@ -142,13 +144,24 @@ describe("copyClaudeCredentials", () => {
     clearClaudeEnv(realHome);
 
     vi.stubEnv("ANTHROPIC_AUTH_TOKEN", "tok");
+    // An empty real home has nothing to copy, so a key that isn't inherited doesn't count.
     expect(await copyClaudeCredentials(sandboxHome, { inheritAnthropicEnv: false })).toBe(false);
+
+    await fsp.mkdir(path.join(realHome, ".claude"));
+    await fsp.writeFile(path.join(realHome, ".claude", ".credentials.json"), '{"token":"abc"}\n');
+    await fsp.writeFile(path.join(realHome, ".claude.json"), JSON.stringify({ userID: "u" }));
+    const copied = () =>
+      [".claude.json", path.join(".claude", ".credentials.json")].filter((file) =>
+        fs.existsSync(path.join(sandboxHome, file)),
+      );
+
     expect(await copyClaudeCredentials(sandboxHome, { inheritAnthropicEnv: true })).toBe(true);
-    expect(fs.existsSync(path.join(sandboxHome, ".claude.json"))).toBe(false);
+    expect(copied()).toEqual([]);
 
     delete process.env.ANTHROPIC_AUTH_TOKEN;
     vi.stubEnv("CLAUDE_CODE_OAUTH_TOKEN", "oauth");
     expect(await copyClaudeCredentials(sandboxHome, { inheritAnthropicEnv: false })).toBe(true);
+    expect(copied()).toEqual([]);
   });
 
   it("copies .credentials.json and filters .claude.json to auth keys only", async () => {
@@ -207,6 +220,9 @@ describe("copyClaudeCredentials", () => {
     expect(JSON.parse(await fsp.readFile(path.join(sandboxHome, ".claude.json"), "utf8"))).toEqual({
       userID: "custom",
     });
+    expect(await fsp.readFile(path.join(sandboxHome, ".claude", ".credentials.json"), "utf8")).toBe(
+      '{"from":"custom"}\n',
+    );
   });
 
   it("falls back to ~/.claude/.credentials.json when CLAUDE_CONFIG_DIR is empty", async () => {

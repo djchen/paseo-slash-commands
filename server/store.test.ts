@@ -147,7 +147,7 @@ describe("scan", () => {
     expect((await problem("big.md")).error).toBe("File is over 256 KB");
   });
 
-  it("rejects a file replaced with an oversized file between stat and open", async () => {
+  it("rejects a file that grows past 256 KB between stat and open", async () => {
     const file = path.join(dir, "small.md");
     let readsAttempted = 0;
     const hook = () => {
@@ -1461,11 +1461,32 @@ describe("save", () => {
   });
 
   it("serializes concurrent creates of one name", async () => {
-    const results = await Promise.allSettled([
-      store.save({ name: "race", description: "", template: "A" }),
+    let release!: () => void;
+    let staged!: () => void;
+    const held = new Promise<void>((resolve) => (staged = resolve));
+    const spy = onNextStageOpen(async (_file, openStage) => {
+      staged();
+      await new Promise<void>((resolve) => (release = resolve));
+      return openStage();
+    });
+    const first = store.save({ name: "race", description: "", template: "A" });
+    await held;
+    const settled = Promise.allSettled([
+      first,
       store.save({ name: "race", description: "", template: "B" }),
     ]);
-    expect(results.map((result) => result.status).sort()).toEqual(["fulfilled", "rejected"]);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(stageCalls(spy)).toHaveLength(1);
+
+    release();
+    const [created, rejected] = await settled;
+    expect(created.status).toBe("fulfilled");
+    expect(rejected).toMatchObject({
+      status: "rejected",
+      reason: expect.objectContaining({ message: "/race name exists" }),
+    });
+    expect(stageCalls(spy)).toHaveLength(1);
+    expect(await read("race.md")).toBe("A\n");
   });
 });
 
@@ -1668,6 +1689,10 @@ describe("addExamples", () => {
     ]);
     const snapshot = await store.scan();
     expect(snapshot.problems).toEqual([]);
+    expect(snapshot.commands.map(({ name }) => name)).toEqual([
+      "ponytail-audit",
+      "ponytail-review",
+    ]);
     for (const entry of snapshot.commands) {
       expect(entry.warnings).toEqual([]);
       expect(entry.description).not.toBe("");
@@ -1703,13 +1728,12 @@ describe("addExamples", () => {
 
   it("keeps a partially written stage private on disk-full and adds the example on retry", async () => {
     let scan: ReturnType<CommandStore["scan"]> | undefined;
-    const open = fs.open.bind(fs);
-    vi.spyOn(fs, "open").mockImplementationOnce(async (...args) => {
-      const handle = await open(...args);
+    onNextStageOpen(async (file, openStage) => {
+      const handle = await openStage();
       const writeFile = handle.writeFile.bind(handle);
       vi.spyOn(handle, "writeFile").mockImplementationOnce(async () => {
         await writeFile("partial");
-        expect(await fs.readFile(args[0], "utf8")).toBe("partial");
+        expect(await fs.readFile(file, "utf8")).toBe("partial");
         await expect(read("ponytail-review.md")).rejects.toMatchObject({ code: "ENOENT" });
         scan = store.scan();
         throw errno("ENOSPC", "disk full");

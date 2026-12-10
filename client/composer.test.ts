@@ -18,7 +18,7 @@ import {
   type ReactElement,
   type ReactNode,
 } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Command } from "../shared/commands";
 import { CommandPickerModal } from "./command-picker-modal";
 import { runnableCommands, type CommandStoreState } from "./command-store";
@@ -121,6 +121,26 @@ describe("expandPrompt", () => {
 });
 
 describe("composer picker", () => {
+  let frames: ((time: number) => void)[];
+  beforeEach(() => {
+    frames = [];
+    vi.stubGlobal("requestAnimationFrame", (callback: (time: number) => void) => {
+      frames.push(callback);
+      return frames.length;
+    });
+    // `flush` relies on a real setImmediate.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  /** Runs Paseo's next paint. */
+  const paint = () => {
+    for (const frame of frames.splice(0)) frame(0);
+  };
+
   function picker() {
     let state: CommandStoreState = { status: "loading" };
     const setPrompt = vi.fn();
@@ -292,7 +312,10 @@ describe("composer picker", () => {
 
   const flush = () => new Promise((resolve) => setImmediate(resolve));
   /** Lets the picker adopt text typed just before it opened (Paseo publishes it after the next paint). */
-  const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
+  const settle = () => {
+    paint();
+    vi.runAllTimers();
+  };
 
   it.each(["draft", "new-workspace"] as const)(
     "renders controls in %s without a live prompt getter",
@@ -494,7 +517,7 @@ describe("composer picker", () => {
       const { render, renderCurrent, openSettings, setPrompt, toast } = picker();
       const { binding } = render([cmd("review")], "the diff");
       await binding![1]({ action: "picker.open" });
-      await settle();
+      settle();
 
       const latest = renderCurrent("a newer prompt");
       latest.modal!.props.onManageCommands();
@@ -593,7 +616,7 @@ describe("composer picker", () => {
         const { binding } = render([cmd("review", "Review $ARGUMENTS")], "the diff", context);
         await binding![1]({ action: "picker.open" });
         expect(renderCurrent("the diff", context).modal).toBeDefined();
-        await settle();
+        settle();
 
         // A new snapshot, as when a draft crosses a width breakpoint or an agent's metadata changes.
         const latestSetPrompt = vi.fn();
@@ -641,8 +664,11 @@ describe("composer picker", () => {
     const { binding } = render([cmd("review", "Review $ARGUMENTS")], "");
     await binding![1]({ action: "picker.open" });
     expect(renderCurrent("").modal).toBeDefined();
-    renderCurrent("the last commit");
-    if (!pickEarly) await settle();
+    // Like the host: paint, then publish the typed text from a timer queued after the frame.
+    paint();
+    setTimeout(() => renderCurrent("the last commit"), 0);
+    vi.runOnlyPendingTimers();
+    if (!pickEarly) vi.runAllTimers();
 
     renderCurrent("the last commit").modal!.props.onPick("review");
 

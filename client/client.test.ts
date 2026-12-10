@@ -587,6 +587,22 @@ describe("command store", () => {
     await vi.advanceTimersByTimeAsync(60_000);
     expect(calls).toHaveLength(1);
   });
+
+  it("ignores events and closes on an active subscription after dispose", () => {
+    const { calls, subscribe } = fakeSubscribe();
+    const store = createCommandStore({ subscribe });
+    const listener = vi.fn();
+    store.listen(listener);
+    calls[0]!.onEvent(snap(cmd("a")));
+    const state = store.getState();
+    expect(listener).toHaveBeenCalledTimes(1);
+
+    store.dispose();
+    calls[0]!.onEvent(snap(cmd("b")));
+    calls[0]!.onClosed({ error: new Error("x") });
+    expect(store.getState()).toBe(state);
+    expect(listener).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("loadNotice", () => {
