@@ -1,5 +1,4 @@
 import type { Locator, Page } from "@playwright/test";
-import { openNewWorkspaceComposer } from "../scripts/lib/paseo-ui.ts";
 import {
   REVIEW_CHANGE_MD,
   SEL,
@@ -56,9 +55,14 @@ async function useCompactLayout(page: Page): Promise<void> {
 type Surface = "new workspace" | "workspace draft";
 
 /** Opens the composer on `surface` and returns it. */
-async function openSurface(page: Page, surface: Surface, baseUrl: string): Promise<Locator> {
+async function openSurface(
+  page: Page,
+  surface: Surface,
+  baseUrl: string,
+  openNewWorkspace: () => Promise<Locator>,
+): Promise<Locator> {
   if (surface === "new workspace") {
-    await openNewWorkspaceComposer(page, { baseUrl, project: "demo-app" });
+    await openNewWorkspace();
     expect(new URL(page.url()).pathname).toBe("/new");
   } else {
     await page.goto(baseUrl);
@@ -75,12 +79,13 @@ test("keyboard picker expands in new workspace without sending", async ({
   page,
   daemon,
   commands,
+  openNewWorkspace,
 }) => {
   await commands.write("review-change.md", REVIEW_CHANGE_MD);
   await commands.write("scan-change.md", commandMd("Scan a change for bugs", "Scan $ARGUMENTS"));
   await commands.write("summarize.md", commandMd("Summarize a change", "Summarize $ARGUMENTS"));
   const agentsBefore = await agentCount(daemon);
-  const composer = await openSurface(page, "new workspace", daemon.state.baseUrl);
+  const composer = await openSurface(page, "new workspace", daemon.state.baseUrl, openNewWorkspace);
 
   const search = SEL.slashCommandSearch(page);
   const status = SEL.slashCommandStatus(page);
@@ -138,10 +143,16 @@ test("keyboard picker expands in a workspace draft without sending", async ({
   page,
   daemon,
   commands,
+  openNewWorkspace,
 }) => {
   await commands.write("review-change.md", REVIEW_CHANGE_MD);
   const agentsBefore = await agentCount(daemon);
-  const composer = await openSurface(page, "workspace draft", daemon.state.baseUrl);
+  const composer = await openSurface(
+    page,
+    "workspace draft",
+    daemon.state.baseUrl,
+    openNewWorkspace,
+  );
   const search = SEL.slashCommandSearch(page);
   const status = SEL.slashCommandStatus(page);
   await expect(SEL.commandsButton(page)).toBeVisible();
@@ -173,10 +184,11 @@ for (const surface of ["new workspace", "workspace draft"] as const) {
     page,
     daemon,
     commands,
+    openNewWorkspace,
   }) => {
     await commands.write("review-change.md", REVIEW_CHANGE_MD);
     const agentsBefore = await agentCount(daemon);
-    const composer = await openSurface(page, surface, daemon.state.baseUrl);
+    const composer = await openSurface(page, surface, daemon.state.baseUrl, openNewWorkspace);
     const search = SEL.slashCommandSearch(page);
     await expect(SEL.commandsButton(page)).toBeVisible();
     await composer.fill("the last commit");

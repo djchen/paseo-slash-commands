@@ -161,8 +161,16 @@ test.describe("keyboard picker in existing agents", () => {
     const summarize = SEL.slashCommandRow(page, "summarize");
     await expect(SEL.commandsButton(page)).toBeVisible();
 
-    // The new-workspace composer would offer Expand for this draft; agents don't.
+    // The new-workspace composer would offer Expand for this draft; agents don't. The picker's
+    // helper text proves the plugin has the typed prompt before the absence is checked.
     await composer.fill("/review-change abc");
+    await composer.press("ControlOrMeta+Alt+Slash");
+    await expect(search).toHaveAccessibleDescription(
+      "Picking a command uses your message as its arguments.",
+    );
+    await page.keyboard.press("Escape");
+    await expect(search).toBeHidden();
+    await expect(composer).toHaveValue("/review-change abc");
     await expect(SEL.commandsButton(page)).toBeVisible();
     await expect(
       page.getByRole("button", { name: "Expand /review-change", exact: true }),
