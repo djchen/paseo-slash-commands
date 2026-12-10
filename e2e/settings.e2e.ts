@@ -63,9 +63,10 @@ test("Settings changes reach the disk", async ({ settingsPage: page, commands })
   await expect(name).toHaveValue("e2e-greet-2");
   await commands.write("e2e-greet-2.md", commandMd("Changed elsewhere", "Changed $ARGUMENTS"));
   await expect(
-    page.getByText("This command changed on disk since you opened it. Saving will be refused.", {
-      exact: true,
-    }),
+    page.getByText(
+      "This command's file changed since you opened it, so saving will fail. Copy any changes you want to keep, then reload.",
+      { exact: true },
+    ),
   ).toBeVisible();
   await button(page, "Cancel").click();
 

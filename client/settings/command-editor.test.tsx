@@ -142,11 +142,13 @@ it.each<CommandStoreState>([
 
   const failed = renderSettingsWith(state);
   expect(failed).toContain(lines.join("\n"));
-  expect(failed).not.toContain("on disk");
+  expect(failed).not.toContain("saving will fail");
 
   const recovered = renderSettingsWith({ status: "ready", snapshot: empty });
   for (const line of lines) expect(recovered).not.toContain(line);
-  expect(recovered).toContain("This command was deleted on disk.");
+  expect(recovered).toContain(
+    "This command's file was deleted, so saving will fail. Copy your template, then create a new command.",
+  );
 });
 
 it("locks a pending save, keeps the draft on failure, and closes once on success", async () => {
@@ -180,7 +182,7 @@ it("locks a pending save, keeps the draft on failure, and closes once on success
   // A save, cancel, reload, or text event can already be queued on the previous render.
   void submit();
   control("Cancel", beforeSave).onPress!();
-  control("Load the version on disk", beforeSave).onPress!();
+  control("Discard changes and reload", beforeSave).onPress!();
   control("Command template", beforeSave).onChangeText!("Queued change");
 
   expect(save).toHaveBeenCalledTimes(1);
@@ -191,7 +193,7 @@ it("locks a pending save, keeps the draft on failure, and closes once on success
   });
   expect(onClose).not.toHaveBeenCalled();
   const pending = render();
-  for (const label of ["Saving…", "Cancel", "Load the version on disk"]) {
+  for (const label of ["Saving…", "Cancel", "Discard changes and reload"]) {
     expect(control(label, pending).disabled).toBe(true);
   }
   for (const [label] of inputs) expect(control(label, pending).editable).toBe(false);
@@ -201,7 +203,7 @@ it("locks a pending save, keeps the draft on failure, and closes once on success
   const rejected = render();
   expect(onClose).not.toHaveBeenCalled();
   expect(textIn(rejected)).toContain("Command changed on disk");
-  for (const label of ["Save", "Cancel", "Load the version on disk"]) {
+  for (const label of ["Save", "Cancel", "Discard changes and reload"]) {
     expect(control(label, rejected).disabled).toBe(false);
   }
   for (const [label, value] of inputs) {
@@ -309,14 +311,14 @@ it.each([true, false])(
       editable: previous.descriptionEditable,
       value: previous.description,
     });
-    controlIn(before, "Load the version on disk").onPress!();
+    controlIn(before, "Discard changes and reload").onPress!();
 
     const after = render();
     expect(descriptionIn(after)).toMatchObject({
       editable: descriptionEditable,
       value: onDisk.description,
     });
-    expect(textIn(after)).not.toContain("changed on disk");
+    expect(textIn(after)).not.toContain("changed since you opened it");
   },
 );
 
@@ -346,17 +348,19 @@ it("reports an unreadable file on disk instead of deleted, then falls back if re
     ],
   });
   expect(textIn(broken)).toContain(
-    "This command can't be loaded from disk (empty template). Saving will be refused.",
+    "This command's file can't be loaded (empty template), so saving will fail.",
   );
-  expect(textIn(broken)).not.toContain("deleted on disk");
-  expect(broken.some(({ props }) => props.accessibilityLabel === "Load the version on disk")).toBe(
-    false,
-  );
+  expect(textIn(broken)).not.toContain("was deleted");
+  expect(
+    broken.some(({ props }) => props.accessibilityLabel === "Discard changes and reload"),
+  ).toBe(false);
 
   const deleted = render({ commands: [], problems: [] });
-  expect(textIn(deleted)).toContain("This command was deleted on disk.");
-  expect(textIn(deleted)).not.toContain("can't be loaded from disk");
-  expect(deleted.some(({ props }) => props.accessibilityLabel === "Load the version on disk")).toBe(
-    false,
+  expect(textIn(deleted)).toContain(
+    "This command's file was deleted, so saving will fail. Copy your template, then create a new command.",
   );
+  expect(textIn(deleted)).not.toContain("can't be loaded");
+  expect(
+    deleted.some(({ props }) => props.accessibilityLabel === "Discard changes and reload"),
+  ).toBe(false);
 });

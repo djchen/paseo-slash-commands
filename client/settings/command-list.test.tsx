@@ -1191,15 +1191,14 @@ describe("load state and problems", () => {
     {
       case: "reconnecting",
       state: { status: "reconnecting", lastGood: staleCatalog },
-      message: "Reconnecting… Showing the last list until it's back.",
+      message: "Reconnecting… Showing the last list; slash commands won't run until it's back.",
       color: "muted",
       absent: ["Couldn't load", "Last error:", "Showing the last successful scan."],
     },
     {
       case: "error",
       state: { status: "error", error: "unavailable", lastGood: staleCatalog },
-      message:
-        "Reconnecting… Showing the last list; slash commands are unavailable until it's back.",
+      message: "Reconnecting… Showing the last list; slash commands won't run until it's back.",
       detail: "Last error: unavailable",
       color: "warn",
       absent: ["Couldn't load", "Showing the last successful scan."],

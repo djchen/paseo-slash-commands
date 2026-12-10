@@ -16,7 +16,7 @@ import {
   type Snapshot,
 } from "../../shared/commands";
 import { usesShellBlocks } from "../../shared/template";
-import { errorText, nameError, normalizeNameInput } from "./names";
+import { errorText, inlineReason, nameError, normalizeNameInput } from "./names";
 import { Button, Notes, Row, useStyles, type Theme } from "./ui";
 
 export interface Draft {
@@ -209,7 +209,7 @@ export function CommandEditor({
             <Row>
               <Button
                 theme={theme}
-                label="Load the version on disk"
+                label="Discard changes and reload"
                 disabled={saving}
                 onPress={reload}
               />
@@ -241,8 +241,11 @@ export function CommandEditor({
 }
 
 function diskWarning(onDisk: Command | undefined, problem: Problem | undefined): string {
-  if (onDisk) return "This command changed on disk since you opened it. Saving will be refused.";
-  if (problem)
-    return `This command can't be loaded from disk (${problem.error}). Saving will be refused.`;
-  return "This command was deleted on disk.";
+  if (onDisk) {
+    return "This command's file changed since you opened it, so saving will fail. Copy any changes you want to keep, then reload.";
+  }
+  if (problem) {
+    return `This command's file can't be loaded (${inlineReason(problem.error)}), so saving will fail.`;
+  }
+  return "This command's file was deleted, so saving will fail. Copy your template, then create a new command.";
 }

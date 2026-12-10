@@ -3,7 +3,7 @@ import type { FileHandle } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createCommandStore, MAX_FILE_BYTES, type CommandStore } from "./store";
+import { createCommandStore, displayDir, MAX_FILE_BYTES, type CommandStore } from "./store";
 
 let root: string;
 let dir: string;
@@ -89,6 +89,39 @@ async function problem(fileName: string) {
   if (!found) throw new Error(`no problem ${fileName}`);
   return found;
 }
+
+describe("ensureDir", () => {
+  it("shows the home directory as ~", () => {
+    expect(displayDir(path.join(os.homedir(), ".config", "paseo-commands"))).toBe(
+      path.join("~", ".config", "paseo-commands"),
+    );
+    expect(displayDir(os.homedir())).toBe("~");
+    const sibling = os.homedir() + "x";
+    expect(displayDir(sibling)).toBe(sibling);
+  });
+
+  it("explains a file where the folder should be", async () => {
+    const file = path.join(root, "file");
+    await fs.writeFile(file, "");
+    const log = vi.fn();
+    await expect(createCommandStore(file, { log }).ensureDir()).rejects.toThrow(
+      `The commands folder ${displayDir(file)} is a file, not a folder. Move or remove it.`,
+    );
+    expect(log).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("EEXIST"));
+    await expect(
+      createCommandStore(file, { log }).save({ name: "a", description: "", template: "A" }),
+    ).rejects.toThrow("is a file, not a folder");
+  });
+
+  it("explains a file in place of a parent folder", async () => {
+    const file = path.join(root, "file");
+    await fs.writeFile(file, "");
+    const nested = path.join(file, "commands");
+    await expect(createCommandStore(nested).ensureDir()).rejects.toThrow(
+      `A parent of the commands folder ${displayDir(nested)} is a file, not a folder.`,
+    );
+  });
+});
 
 describe("scan", () => {
   it("returns an empty list when the folder is missing", async () => {
@@ -223,7 +256,9 @@ describe("scan", () => {
 
   it("reports unusable names", async () => {
     await write("Review_Thing.md", "Body");
-    expect((await problem("Review_Thing.md")).error).toMatch(/not usable/);
+    expect((await problem("Review_Thing.md")).error).toBe(
+      "Name not allowed: rename the file using lowercase letters, digits, and dashes, starting with a letter",
+    );
   });
 
   it.skipIf(process.platform !== "linux")(

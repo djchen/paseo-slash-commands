@@ -502,7 +502,9 @@ describe("composer picker", () => {
     render([cmd("only", "$ARGUMENTS")], "the diff");
     openFromButton("the diff").props.onPick("only", "");
     await flush();
-    expect(toast.error).toHaveBeenCalledExactlyOnceWith("/only has no prompt");
+    expect(toast.error).toHaveBeenCalledExactlyOnceWith(
+      "/only needs arguments: its template is empty without them.",
+    );
     expect(setPrompt).not.toHaveBeenCalled();
     expect(renderCurrent("the diff").modal).toBeUndefined();
   });
@@ -627,7 +629,7 @@ describe("composer picker", () => {
     await flush();
 
     expect(toast.error).toHaveBeenCalledExactlyOnceWith(
-      expect.stringContaining("/review was removed"),
+      "/review was removed or can't be read. See Settings → Plugins → Slash Commands.",
     );
     expect(setPrompt).not.toHaveBeenCalled();
     expect(focus).not.toHaveBeenCalled();

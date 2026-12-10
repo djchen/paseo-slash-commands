@@ -24,6 +24,9 @@ export interface LoadNotice {
   detail?: string;
 }
 
+const RECONNECTING =
+  "Reconnecting… Showing the last list; slash commands won't run until it's back.";
+
 /** What Settings shows above the list while the catalog isn't ready, or null. */
 export function loadNotice(state: CommandStoreState): LoadNotice | null {
   switch (state.status) {
@@ -31,11 +34,9 @@ export function loadNotice(state: CommandStoreState): LoadNotice | null {
     case "ready":
       return null;
     case "reconnecting":
-      return { tone: "muted", text: "Reconnecting… Showing the last list until it's back." };
+      return { tone: "muted", text: RECONNECTING };
     case "error": {
-      const text = state.lastGood
-        ? "Reconnecting… Showing the last list; slash commands are unavailable until it's back."
-        : "Couldn't load commands. Retrying…";
+      const text = state.lastGood ? RECONNECTING : "Couldn't load commands. Retrying…";
       return state.error
         ? { tone: "warning", text, detail: `Last error: ${state.error}` }
         : { tone: "warning", text };
@@ -79,8 +80,15 @@ export function requireCommand(store: CommandStore, name: string): Command {
     );
   }
   const command = runnableCommands(state.snapshot).find((candidate) => candidate.name === name);
-  if (!command) throw new Error(`/${name} was removed`);
+  if (!command) throw missingCommandError(name);
   return command;
+}
+
+export const SETTINGS_PATH = "Settings → Plugins → Slash Commands";
+
+/** A command that isn't in the runnable list or that the server couldn't read. */
+export function missingCommandError(name: string): Error {
+  return new Error(`/${name} was removed or can't be read. See ${SETTINGS_PATH}.`);
 }
 
 const MIN_RETRY_MS = 1000;

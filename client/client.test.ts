@@ -153,7 +153,9 @@ describe("registrar", () => {
     publish();
     expect(client.active.size).toBe(0);
     const { promise, rpc, send } = submit(stale, "");
-    await expect(promise).rejects.toThrow("/a was removed");
+    await expect(promise).rejects.toThrow(
+      "/a was removed or can't be read. See Settings → Plugins → Slash Commands.",
+    );
     expect(rpc).not.toHaveBeenCalled();
     expect(send).not.toHaveBeenCalled();
   });
@@ -256,8 +258,14 @@ describe("registrar", () => {
 
   it.each([
     { change: "scan error", message: "Slash commands are unavailable" },
-    { change: "removal", message: "/review was removed" },
-    { change: "disposal", message: "/review was removed" },
+    {
+      change: "removal",
+      message: "/review was removed or can't be read. See Settings → Plugins → Slash Commands.",
+    },
+    {
+      change: "disposal",
+      message: "/review didn't run because Slash Commands was reloaded or turned off. Try again.",
+    },
   ])("rechecks the registrar after $change during the disk lookup", async ({ change, message }) => {
     const { client, calls, publish, remove } = setupRegistrar();
     publish(cmd("review"));
@@ -603,14 +611,14 @@ describe("loadNotice", () => {
   it("is muted while reconnecting", () => {
     expect(loadNotice({ status: "reconnecting", lastGood: snap() })).toEqual({
       tone: "muted",
-      text: "Reconnecting… Showing the last list until it's back.",
+      text: "Reconnecting… Showing the last list; slash commands won't run until it's back.",
     });
   });
 
   it("warns with the last error after the grace", () => {
     expect(loadNotice({ status: "error", error: "offline", lastGood: snap() })).toEqual({
       tone: "warning",
-      text: "Reconnecting… Showing the last list; slash commands are unavailable until it's back.",
+      text: "Reconnecting… Showing the last list; slash commands won't run until it's back.",
       detail: "Last error: offline",
     });
   });

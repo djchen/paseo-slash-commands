@@ -376,7 +376,8 @@ function CommandList({
         info={
           <Text style={styles.muted}>
             Markdown files in ~/.config/paseo-commands/ on this host, in an OpenCode-based format.
-            Type /name in an agent&apos;s composer to send the template.
+            Type /name in an existing agent and send to run it, or use Commands in the message
+            toolbar to insert one.
           </Text>
         }
       >

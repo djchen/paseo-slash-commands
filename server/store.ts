@@ -24,6 +24,14 @@ export function defaultCommandsDir(): string {
   return path.join(os.homedir(), ".config", "paseo-commands");
 }
 
+/** The folder for messages, with the home directory shown as `~`. */
+export function displayDir(dir: string): string {
+  const home = os.homedir();
+  const relative = path.relative(home, dir);
+  if (!home || relative.startsWith("..") || path.isAbsolute(relative)) return dir;
+  return relative ? path.join("~", relative) : "~";
+}
+
 type Entry =
   | {
       kind: "command";
@@ -131,7 +139,23 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
   }
 
   async function ensureDir(): Promise<void> {
-    await fs.mkdir(dir, { recursive: true });
+    try {
+      await fs.mkdir(dir, { recursive: true });
+    } catch (error) {
+      const shown = displayDir(dir);
+      const code = errorCode(error);
+      let message: string | undefined;
+      if (code === "EEXIST") {
+        message = `The commands folder ${shown} is a file, not a folder. Move or remove it.`;
+      } else if (code === "ENOTDIR") {
+        message = `A parent of the commands folder ${shown} is a file, not a folder.`;
+      } else if (code === "EACCES" || code === "EPERM") {
+        message = `Couldn't create the commands folder ${shown}: permission denied.`;
+      }
+      if (message === undefined) throw error;
+      options.log?.(`couldn't create ${dir}: ${errorMessage(error)}`);
+      throw new Error(message, { cause: error });
+    }
   }
 
   // oxlint-disable-next-line complexity -- one lstat/stat/read pass classifies each entry
@@ -214,7 +238,7 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
     const revision = hash(content, symlinkTarget);
     if (!isUsableName(name)) {
       return problem(
-        "Name not usable in Paseo (use lowercase letters, digits, and dashes)",
+        "Name not allowed: rename the file using lowercase letters, digits, and dashes, starting with a letter",
         revision,
       );
     }

@@ -3,10 +3,18 @@ import { displayDescription, getCommand } from "../shared/commands";
 import { expand } from "../shared/template";
 import {
   lastGoodSnapshot,
+  missingCommandError,
   requireCommand,
   runnableCommands,
   type CommandStore,
 } from "./command-store";
+
+function disposedError(name: string): Error {
+  // Dispose also runs when the plugin is turned off or removed, not only on reload.
+  return new Error(
+    `/${name} didn't run because Slash Commands was reloaded or turned off. Try again.`,
+  );
+}
 
 interface Registration {
   description: string;
@@ -39,18 +47,15 @@ export function createRegistrar(
       argumentHint: "",
       context: "agent",
       async onSubmit({ args, agent, paseo, rpc }) {
-        if (disposed) throw new Error(`/${name} was removed`);
+        if (disposed) throw disposedError(name);
         const agentId = agent.id;
         async function submit(): Promise<void> {
-          if (disposed) throw new Error(`/${name} was removed`);
+          if (disposed) throw disposedError(name);
           requireCommand(store, name);
           const { command } = await rpc(getCommand, { name });
-          if (disposed) throw new Error(`/${name} was removed`);
+          if (disposed) throw disposedError(name);
           requireCommand(store, name);
-          if (!command)
-            throw new Error(
-              `/${name} was removed or can't be read. See Slash Commands in Settings.`,
-            );
+          if (!command) throw missingCommandError(name);
           const text = expand(name, command.template, args);
           await paseo.agents.ref(agentId).send(text, { activeTurnBehavior: "steer" });
         }
