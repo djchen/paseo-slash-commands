@@ -386,7 +386,6 @@ async function highlight(locator: Locator): Promise<void> {
 }
 
 async function prepareShot(page: Page): Promise<void> {
-  await page.mouse.move(NEUTRAL_MOUSE.x, NEUTRAL_MOUSE.y);
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
   await redactHost(page);
   // Let hover-out transitions and layout settle.
@@ -398,7 +397,9 @@ type Pad = number | { top: number; right: number; bottom: number; left: number }
 /** Screenshots the padded union of `locators`' boxes into the staging dir. `pad` is in CSS pixels. */
 async function shot(page: Page, name: ShotName, locators: Locator[], pad: Pad = 16): Promise<void> {
   const p = typeof pad === "number" ? { top: pad, right: pad, bottom: pad, left: pad } : pad;
+  const viewport = page.viewportSize() ?? VIEWPORT;
   await locators[0]!.scrollIntoViewIfNeeded();
+  await page.mouse.move(viewport.width - 2, viewport.height - 2);
   await prepareShot(page);
   const boxes = [];
   for (const locator of locators) {
@@ -408,8 +409,8 @@ async function shot(page: Page, name: ShotName, locators: Locator[], pad: Pad = 
   }
   const x0 = Math.max(0, Math.min(...boxes.map((b) => b.x)) - p.left);
   const y0 = Math.max(0, Math.min(...boxes.map((b) => b.y)) - p.top);
-  const x1 = Math.min(VIEWPORT.width, Math.max(...boxes.map((b) => b.x + b.width)) + p.right);
-  const y1 = Math.min(VIEWPORT.height, Math.max(...boxes.map((b) => b.y + b.height)) + p.bottom);
+  const x1 = Math.min(viewport.width, Math.max(...boxes.map((b) => b.x + b.width)) + p.right);
+  const y1 = Math.min(viewport.height, Math.max(...boxes.map((b) => b.y + b.height)) + p.bottom);
   const clip = {
     x: Math.round(x0),
     y: Math.round(y0),
@@ -503,6 +504,7 @@ const captures: Record<ShotName, (page: Page) => Promise<void>> = {
   },
 
   async editor(page) {
+    await page.setViewportSize({ ...VIEWPORT, width: 1000 });
     await page.getByRole("button", { name: /^Edit \/review-panel(,|$)/ }).click();
     const title = await firstVisible(
       page.getByText("Edit /review-panel", { exact: true }),
@@ -523,6 +525,7 @@ const captures: Record<ShotName, (page: Page) => Promise<void>> = {
     await shot(page, "editor", [title, cancel, save, SEL.editorBody(page)]);
     await cancel.click();
     await waitHidden(page.getByText("Edit /review-panel", { exact: true }), "editor");
+    await page.setViewportSize(VIEWPORT);
   },
 
   async "new-agent-picker"(page) {
@@ -555,6 +558,7 @@ const captures: Record<ShotName, (page: Page) => Promise<void>> = {
   },
 
   async expand(page) {
+    await page.setViewportSize({ ...VIEWPORT, width: 780 });
     const composer = await openNewWorkspaceComposer(page, {
       baseUrl: daemonState().baseUrl,
       project: "demo-app",
@@ -566,6 +570,7 @@ const captures: Record<ShotName, (page: Page) => Promise<void>> = {
     );
     await highlight(expand);
     await shot(page, "expand", [SEL.composerBox(page)]);
+    await page.setViewportSize(VIEWPORT);
   },
 
   async autocomplete(page) {
