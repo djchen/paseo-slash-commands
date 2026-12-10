@@ -1,14 +1,16 @@
 # Paseo Slash Commands
 
-Stop retyping the same prompts. This [Paseo](https://paseo.sh) plugin turns Markdown files into
-composer slash commands:
+**Define a workflow once. Run it with any agent in [Paseo](https://paseo.sh).**
+Turn Markdown prompt templates into slash commands that take arguments and work across providers.
 
 ```text
 /ponytail-review uncommitted
 ```
 
-Paseo expands the template into your message, so one command works with every provider Paseo runs
-(Claude Code, Codex, OpenCode, …), with no copy in each provider's commands folder.
+Paseo fills in the template with `uncommitted` and uses the expanded prompt as your message.
+
+Many existing OpenCode commands work as-is.
+See [Coming from OpenCode?](#coming-from-opencode) for details.
 
 <table>
   <tr>
@@ -33,16 +35,16 @@ daemon:
 paseo plugin add git:djchen/paseo-slash-commands --ref main
 ```
 
-> [!TIP]
-> Getting an "already configured" error from an earlier local install? Run
-> `paseo plugin remove slash-commands` first.
-
 ## Quick start
 
 1. Open **Settings → Plugins → Slash Commands** and click **Add example commands** to add
    `/ponytail-review` and `/ponytail-audit` (existing files aren't overwritten).
-2. In an agent, type `/ponytail` to see them in autocomplete.
-3. Send `/ponytail-review the last commit`.
+2. Try a command:
+   - **Existing agent:** Type `/ponytail` in the composer to see both commands in autocomplete,
+     then enter `/ponytail-review the last commit`.
+   - **New agent:** Open **Commands** in the composer toolbar, type
+     `/ponytail-review the last commit` in the search box, and select the result to expand it.
+3. Send the message.
 
 ## Write your own
 
