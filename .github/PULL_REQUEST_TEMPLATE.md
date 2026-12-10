@@ -18,6 +18,8 @@ Closes #
 - [ ] Tests (`test`)
 - [ ] CI, build, or dependencies (`ci`, `build`, `chore(deps)`)
 
+<!-- Keep this comment: it makes the next line its own list, so neither list is spaced out. -->
+
 - [ ] **Breaking change** (`!`): <!-- What changes for existing users and their command files, and what should they do? -->
 
 ### Summary
