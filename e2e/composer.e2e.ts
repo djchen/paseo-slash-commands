@@ -112,6 +112,51 @@ for (const surface of ["new workspace", "workspace draft"] as const) {
     await expect(composer).toBeFocused();
     expect(await agentCount(daemon)).toBe(agentsBefore);
   });
+
+  test(`keyboard picker in ${surface} inserts after a resize re-snapshots the composer`, async ({
+    page,
+    daemon,
+    commands,
+  }) => {
+    await commands.write("review-change.md", REVIEW_CHANGE_MD);
+    const agentsBefore = await agentCount(daemon);
+    const { baseUrl } = daemon.state;
+    if (surface === "new workspace") {
+      await openNewWorkspaceComposer(page, { baseUrl, project: "demo-app" });
+      expect(new URL(page.url()).pathname).toBe("/new");
+    } else {
+      await page.goto(baseUrl);
+      await SEL.sidebarWorkspace(page, "main").click({ timeout: 30_000 });
+      await SEL.workspaceNewTab(page).click();
+      await SEL.workspaceNewAgent(page).click();
+      await expect(SEL.activeDraftTab(page)).toBeVisible();
+      expect(new URL(page.url()).pathname).not.toBe("/new");
+    }
+
+    const composer = SEL.composerInput(page);
+    const search = SEL.slashCommandSearch(page);
+    await expect(SEL.commandsButton(page)).toBeVisible();
+    await composer.fill("the last commit");
+    await composer.press("ControlOrMeta+Alt+Slash");
+    await expect(search).toBeFocused();
+    await expect(SEL.slashCommandStatus(page)).toHaveText(
+      "/review-change, Review a change for bugs, 1 of 1",
+    );
+
+    // Crossing the 1200px breakpoint (staying above the compact layout) gives the draft a new
+    // composer snapshot with the same prompt; the pick still inserts.
+    await page.setViewportSize({ width: 1000, height: 900 });
+    await expect(search).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(search).toBeHidden();
+    await expect(composer).toHaveValue(
+      "Review the last commit for bugs and suggest the smallest fix for each finding.",
+    );
+    await expect(
+      SEL.text(page, "Nothing was inserted because the composer changed. Pick again to insert."),
+    ).toBeHidden();
+    expect(await agentCount(daemon)).toBe(agentsBefore);
+  });
 }
 
 test("keyboard picker keeps its highlight across catalog updates and drops it when the command is removed", async ({
@@ -158,21 +203,15 @@ test("keyboard picker keeps its highlight across catalog updates and drops it wh
   await page.keyboard.press("ArrowUp");
   await expect(status).toHaveText("/review-change, Review a change for bugs, 2 of 2");
 
-  // The catalog change gave the composer a new snapshot, so the pick inserts nothing; the picker
-  // stays open against the new snapshot, and picking again inserts.
-  await page.keyboard.press("Enter");
-  await expect(
-    SEL.text(page, "Nothing was inserted because the composer changed. Pick again to insert."),
-  ).toBeVisible();
-  await expect(search).toBeVisible();
-  await expect(search).toBeFocused();
-  await expect(composer).toHaveValue("the last commit");
-  await expect(status).toHaveText("/review-change, Review a change for bugs, 2 of 2");
+  // The catalog change gave the composer a new snapshot, but the unchanged prompt keeps the pick.
   await page.keyboard.press("Enter");
   await expect(search).toBeHidden();
   await expect(composer).toHaveValue(
     "Review the last commit for bugs and suggest the smallest fix for each finding.",
   );
+  await expect(
+    SEL.text(page, "Nothing was inserted because the composer changed. Pick again to insert."),
+  ).toBeHidden();
 });
 
 test.describe("picker arguments", () => {

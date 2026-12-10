@@ -72,10 +72,11 @@ keep RPC schemas in `shared/commands.ts`.
   settings sheet; **Manage commands** leaves that sheet open over Settings (accepted limitation).
   New workspace has no plugin Command Center items. Native iOS/Android are unverified.
 - Web typing publishes after an animation frame and a timer; `afterTypingPublishes` waits an
-  extra timer. Draft picks compare snapshot identity (equal prompts can belong to different
-  drafts); existing agents compare prompt text within the active scope. A stale pick keeps the
-  modal open, preserves the text, and adopts the latest snapshot for the next pick. Refocusing
-  after **Manage commands** would reopen the agent tab.
+  extra timer. Picks compare prompt text within the active scope in every context. Paseo
+  re-snapshots drafts on unrelated re-renders (width breakpoints, post-load), and each mounted item
+  stays pinned to one composer; a real prompt change (e.g. another browser tab sharing the draft)
+  still refuses. A stale pick keeps the modal open, preserves the text, and adopts the latest
+  snapshot for the next pick. Refocusing after **Manage commands** would reopen the agent tab.
 - Keep the picker's status region empty on mount before announcing its highlight (iOS announces
   directly). If the last usable command disappears while open, web focus moves to the message so
   Enter/Space won't trigger an action; native announces the empty state.

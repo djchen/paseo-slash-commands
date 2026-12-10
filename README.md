@@ -149,8 +149,6 @@ Copy or symlink them into `~/.config/paseo-commands/`. Differences:
   to see Settings. Shrinking a wide window may hide the toolbar controls until you reload. With two
   composers active, the shortcut may target the other one. New workspace has no **Insert slash
   command** in the Command Center.
-- **Composer changes while the picker is open:** The next pick inserts nothing and a toast asks
-  you to pick again. In drafts and New workspace, a model, mode, or command list change counts too.
 - **Failed commands:** Paseo clears the composer before running; on failure a toast explains why,
   but the text isn't restored.
 - **Templates starting with `/name` or a placeholder** may be read as another slash command by
