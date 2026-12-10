@@ -222,6 +222,30 @@ export function SlashCommandsSettings({
     ) : null;
 
   const notice = loadNotice(state);
+  let content: ReactNode;
+  if (editor) {
+    content = (
+      <CommandEditor theme={theme} snapshot={current} target={editor} onClose={closeEditor} />
+    );
+  } else if (state.status === "loading") {
+    content = <Loading />;
+  } else {
+    content = (
+      <CommandList
+        theme={theme}
+        snapshot={listed ?? EMPTY}
+        ready={current !== null}
+        checking={checking}
+        onCheck={runCheck}
+        checkButtonRef={checkButtonRef}
+        warningsByName={report?.warningsByName}
+        checkResults={checkResults}
+        deleteDialog={deleteDialog}
+        onDeleteDialogChange={setDeleteDialog}
+        onEdit={openEditor}
+      />
+    );
+  }
   return (
     <View style={{ gap: 24 }}>
       {Platform.OS === "web" ? (
@@ -235,25 +259,7 @@ export function SlashCommandsSettings({
           {notice.detail ? <Text style={styles.muted}>{notice.detail}</Text> : null}
         </View>
       ) : null}
-      {editor ? (
-        <CommandEditor theme={theme} snapshot={current} target={editor} onClose={closeEditor} />
-      ) : state.status === "loading" ? (
-        <Loading />
-      ) : (
-        <CommandList
-          theme={theme}
-          snapshot={listed ?? EMPTY}
-          ready={current !== null}
-          checking={checking}
-          onCheck={runCheck}
-          checkButtonRef={checkButtonRef}
-          warningsByName={report?.warningsByName}
-          checkResults={checkResults}
-          deleteDialog={deleteDialog}
-          onDeleteDialogChange={setDeleteDialog}
-          onEdit={openEditor}
-        />
-      )}
+      {content}
     </View>
   );
 }

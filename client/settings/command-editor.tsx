@@ -12,6 +12,7 @@ import {
   displayDescription,
   saveCommand,
   type Command,
+  type Problem,
   type Snapshot,
 } from "../../shared/commands";
 import { usesShellBlocks } from "../../shared/template";
@@ -202,13 +203,7 @@ export function CommandEditor({
       </View>
       {changedOnDisk ? (
         <View style={styles.stack}>
-          <Text style={styles.warning}>
-            {onDisk
-              ? "This command changed on disk since you opened it. Saving will be refused."
-              : problemOnDisk
-                ? `This command can't be loaded from disk (${problemOnDisk.error}). Saving will be refused.`
-                : "This command was deleted on disk."}
-          </Text>
+          <Text style={styles.warning}>{diskWarning(onDisk, problemOnDisk)}</Text>
           {onDisk ? (
             <Row>
               <Button
@@ -242,4 +237,11 @@ export function CommandEditor({
       </Row>
     </SettingsSection>
   );
+}
+
+function diskWarning(onDisk: Command | undefined, problem: Problem | undefined): string {
+  if (onDisk) return "This command changed on disk since you opened it. Saving will be refused.";
+  if (problem)
+    return `This command can't be loaded from disk (${problem.error}). Saving will be refused.`;
+  return "This command was deleted on disk.";
 }

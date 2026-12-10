@@ -271,16 +271,16 @@ async function redactHost(page: Page): Promise<void> {
   const { hostname } = daemonState();
   if (hostname === REDACTED_HOST) return;
   await page.evaluate(
-    ({ hostname, replacement }) => {
+    ({ host, replacement }) => {
       const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
       const hits: Node[] = [];
       for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-        if (node.nodeValue && node.nodeValue.includes(hostname)) hits.push(node);
+        if (node.nodeValue && node.nodeValue.includes(host)) hits.push(node);
       }
       for (const node of hits)
-        node.nodeValue = (node.nodeValue ?? "").split(hostname).join(replacement);
+        node.nodeValue = (node.nodeValue ?? "").split(host).join(replacement);
     },
-    { hostname, replacement: REDACTED_HOST },
+    { host: hostname, replacement: REDACTED_HOST },
   );
 }
 
@@ -304,7 +304,7 @@ async function assertNoPersonalText(page: Page, clip: Clip): Promise<void> {
     Boolean(entry.value && entry.value.length >= 3),
   );
   const found = await page.evaluate(
-    ({ clip, forbidden }) => {
+    ({ area, entries }) => {
       const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
       const strip = (text: string, labels: string[]) =>
         labels.reduce(
@@ -322,7 +322,7 @@ async function assertNoPersonalText(page: Page, clip: Clip): Promise<void> {
         texts.push([field, field.value ?? ""]);
       }
       for (const [node, text] of texts) {
-        const match = forbidden.find(({ value, exempt }) =>
+        const match = entries.find(({ value, exempt }) =>
           (exempt ? strip(text, exempt) : text).includes(value),
         );
         if (!match) continue;
@@ -346,10 +346,10 @@ async function assertNoPersonalText(page: Page, clip: Clip): Promise<void> {
         for (const r of Array.from(rects)) {
           if (r.width === 0 || r.height === 0) continue;
           if (
-            r.right > clip.x &&
-            r.left < clip.x + clip.width &&
-            r.bottom > clip.y &&
-            r.top < clip.y + clip.height
+            r.right > area.x &&
+            r.left < area.x + area.width &&
+            r.bottom > area.y &&
+            r.top < area.y + area.height
           ) {
             // Name the category, never the value: the error ends up in terminal and CI logs.
             hits.push(match.kind);
@@ -359,7 +359,7 @@ async function assertNoPersonalText(page: Page, clip: Clip): Promise<void> {
       }
       return hits;
     },
-    { clip, forbidden },
+    { area: clip, entries: forbidden },
   );
   if (found.length)
     throw new Error(

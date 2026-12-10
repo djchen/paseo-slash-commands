@@ -404,11 +404,7 @@ export function CommandPickerModal({
                         style={[styles.muted, { lineHeight: DETAIL_LINE_HEIGHT }]}
                         numberOfLines={2}
                       >
-                        {parsed.mode === "args"
-                          ? parsed.args
-                            ? `Arguments: ${collapseWhitespace(parsed.args)}`
-                            : "No arguments"
-                          : displayDescription(name, description)}
+                        {rowDetail(name, description, parsed)}
                       </Text>
                     </Pressable>
                     {parsed.mode === "search" ? (
@@ -500,6 +496,12 @@ function helperText(parsed: PickerQuery, hasMessage: boolean, web: boolean): str
  * name. In arguments mode it names the arguments instead. Labels start with `/name` and then a
  * comma, if anything, which E2E locators rely on.
  */
+/** The row's second line: the arguments while typing them, otherwise the description. */
+function rowDetail(name: string, description: string, parsed: PickerQuery): string {
+  if (parsed.mode !== "args") return displayDescription(name, description);
+  return parsed.args ? `Arguments: ${collapseWhitespace(parsed.args)}` : "No arguments";
+}
+
 function rowLabel(name: string, description: string, parsed: PickerQuery): string {
   if (parsed.mode === "args") {
     const args = collapseWhitespace(parsed.args);
