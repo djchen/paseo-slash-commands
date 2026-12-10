@@ -22,6 +22,10 @@ description: Review a change for bugs
 Review $ARGUMENTS for bugs and suggest the smallest fix for each finding.
 `;
 
+/** What REVIEW_CHANGE_MD expands to with `args`. */
+export const reviewChangeExpanded = (args: string) =>
+  `Review ${args} for bugs and suggest the smallest fix for each finding.`;
+
 // The README's "Write your own" example (kept in sync by readme-example.test.ts) and screenshot seed.
 export const REVIEW_PANEL_MD = `---
 description: Review changes with two agents on different models

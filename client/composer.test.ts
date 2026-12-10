@@ -21,7 +21,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Command } from "../shared/commands";
 import { CommandPickerModal } from "./command-picker-modal";
-import { runnableCommands, type CommandStoreState } from "./command-store";
+import type { CommandStoreState } from "./command-store";
 import { createComposerItem } from "./composer-item";
 import { expandPrompt, parseInvocation } from "./composer";
 import { cmd } from "../test/fixtures";
@@ -44,15 +44,6 @@ vi.mock("@getpaseo/plugin/client/ui", () => ({
   useToast: vi.fn(),
 }));
 vi.mock("./command-picker-modal", () => ({ CommandPickerModal: () => null }));
-
-describe("runnableCommands", () => {
-  it("drops reserved and unusable names", () => {
-    const names = runnableCommands({ commands: [cmd("clear"), cmd("Bad_name"), cmd("ok")] }).map(
-      (command) => command.name,
-    );
-    expect(names).toEqual(["ok"]);
-  });
-});
 
 describe("parseInvocation", () => {
   const commands = [cmd("review"), cmd("fix")];

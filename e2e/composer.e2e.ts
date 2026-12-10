@@ -7,36 +7,51 @@ import {
   commandMd,
   expect,
   isCommandsSettings,
+  reviewChangeExpanded,
   test,
 } from "./fixtures.ts";
+import type { CommandFiles } from "../scripts/lib/sandbox-files.ts";
 
-test("T5: new-workspace picker expands without sending", async ({ page, daemon, commands }) => {
+test("T5: new-workspace picker expands without sending", async ({
+  page,
+  daemon,
+  commands,
+  openNewWorkspace,
+}) => {
   await commands.write("review-change.md", REVIEW_CHANGE_MD);
   const agentsBefore = await agentCount(daemon);
-  const composer = await openNewWorkspaceComposer(page, {
-    baseUrl: daemon.state.baseUrl,
-    project: "demo-app",
-  });
+  const composer = await openNewWorkspace();
 
   await composer.fill("the last commit");
   await SEL.commandsButton(page).click();
   await SEL.slashCommandRow(page, "review-change").click();
-  await expect(composer).toHaveValue(
-    "Review the last commit for bugs and suggest the smallest fix for each finding.",
-  );
+  await expect(composer).toHaveValue(reviewChangeExpanded("the last commit"));
   await expect(composer).toBeFocused();
 
   // $& and $$ in arguments stay literal.
   await composer.fill("/review-change HEAD~1 $& $$");
   await page.getByRole("button", { name: "Expand /review-change", exact: true }).click();
-  await expect(composer).toHaveValue(
-    "Review HEAD~1 $& $$ for bugs and suggest the smallest fix for each finding.",
-  );
+  await expect(composer).toHaveValue(reviewChangeExpanded("HEAD~1 $& $$"));
 
   // Nothing was sent by either path.
   expect(new URL(page.url()).pathname).toBe("/new");
   expect(await agentCount(daemon)).toBe(agentsBefore);
 });
+
+/** Writes cmd-10 … cmd-39: more commands than the picker shows at once. */
+async function seedLongCatalog(commands: CommandFiles): Promise<void> {
+  await Promise.all(
+    Array.from({ length: 30 }, (_, k) =>
+      commands.write(`cmd-${k + 10}.md`, commandMd(`Command ${k + 10}`, `Run ${k + 10}`)),
+    ),
+  );
+}
+
+/** Narrows the window to a phone width, where Paseo switches to its compact layout. */
+async function useCompactLayout(page: Page): Promise<void> {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(SEL.compactShell(page)).toBeAttached();
+}
 
 type Surface = "new workspace" | "workspace draft";
 
@@ -134,9 +149,7 @@ test("keyboard picker expands in a workspace draft without sending", async ({
   await expect(search).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(search).toBeHidden();
-  await expect(composer).toHaveValue(
-    "Review the last commit for bugs and suggest the smallest fix for each finding.",
-  );
+  await expect(composer).toHaveValue(reviewChangeExpanded("the last commit"));
   await expect(composer).toBeFocused();
   expect(await agentCount(daemon)).toBe(agentsBefore);
 });
@@ -165,9 +178,7 @@ for (const surface of ["new workspace", "workspace draft"] as const) {
     await expect(search).toBeFocused();
     await page.keyboard.press("Enter");
     await expect(search).toBeHidden();
-    await expect(composer).toHaveValue(
-      "Review the last commit for bugs and suggest the smallest fix for each finding.",
-    );
+    await expect(composer).toHaveValue(reviewChangeExpanded("the last commit"));
     await expect(
       SEL.text(page, "Nothing was inserted because the composer changed. Pick again to insert."),
     ).toBeHidden();
@@ -177,15 +188,12 @@ for (const surface of ["new workspace", "workspace draft"] as const) {
 
 test("keyboard picker keeps its highlight across catalog updates and drops it when the command is removed", async ({
   page,
-  daemon,
   commands,
+  openNewWorkspace,
 }) => {
   await commands.write("review-change.md", REVIEW_CHANGE_MD);
   await commands.write("scan-change.md", commandMd("Scan a change for bugs", "Scan $ARGUMENTS"));
-  const composer = await openNewWorkspaceComposer(page, {
-    baseUrl: daemon.state.baseUrl,
-    project: "demo-app",
-  });
+  const composer = await openNewWorkspace();
   const search = SEL.slashCommandSearch(page);
   const status = SEL.slashCommandStatus(page);
   const added = SEL.slashCommandRow(page, "audit-change");
@@ -222,18 +230,13 @@ test("keyboard picker keeps its highlight across catalog updates and drops it wh
   // The catalog change gave the composer a new snapshot, but the unchanged prompt keeps the pick.
   await page.keyboard.press("Enter");
   await expect(search).toBeHidden();
-  await expect(composer).toHaveValue(
-    "Review the last commit for bugs and suggest the smallest fix for each finding.",
-  );
+  await expect(composer).toHaveValue(reviewChangeExpanded("the last commit"));
   await expect(
     SEL.text(page, "Nothing was inserted because the composer changed. Pick again to insert."),
   ).toBeHidden();
 });
 
 test.describe("picker arguments", () => {
-  const reviewExpanded = (args: string) =>
-    `Review ${args} for bugs and suggest the smallest fix for each finding.`;
-
   test.beforeEach(async ({ commands }) => {
     await commands.write("review-change.md", REVIEW_CHANGE_MD);
     await commands.write("review.md", commandMd("Review", "Look over $ARGUMENTS"));
@@ -243,12 +246,10 @@ test.describe("picker arguments", () => {
   test("/name arguments, a unique bare name, Tab, and → insert without sending", async ({
     page,
     daemon,
+    openNewWorkspace,
   }) => {
     const agentsBefore = await agentCount(daemon);
-    const composer = await openNewWorkspaceComposer(page, {
-      baseUrl: daemon.state.baseUrl,
-      project: "demo-app",
-    });
+    const composer = await openNewWorkspace();
     const search = SEL.slashCommandSearch(page);
     const status = SEL.slashCommandStatus(page);
     const open = async () => {
@@ -267,7 +268,7 @@ test.describe("picker arguments", () => {
     await expect(status).toHaveText("/review-change selected. Type arguments, then press Enter.");
     await page.keyboard.press("Enter");
     await expect(search).toBeHidden();
-    await expect(composer).toHaveValue(reviewExpanded("some args"));
+    await expect(composer).toHaveValue(reviewChangeExpanded("some args"));
 
     // A bare name works when no other name contains it.
     await composer.fill("");
@@ -321,12 +322,9 @@ test.describe("picker arguments", () => {
 
   test("`/name ` with no arguments replaces the message instead of using it", async ({
     page,
-    daemon,
+    openNewWorkspace,
   }) => {
-    const composer = await openNewWorkspaceComposer(page, {
-      baseUrl: daemon.state.baseUrl,
-      project: "demo-app",
-    });
+    const composer = await openNewWorkspace();
     const search = SEL.slashCommandSearch(page);
     await composer.fill("the last commit");
     await composer.press("ControlOrMeta+Alt+Slash");
@@ -342,11 +340,8 @@ test.describe("picker arguments", () => {
     await expect(composer).toHaveValue("Summarize");
   });
 
-  test("the search field describes how arguments work", async ({ page, daemon }) => {
-    const composer = await openNewWorkspaceComposer(page, {
-      baseUrl: daemon.state.baseUrl,
-      project: "demo-app",
-    });
+  test("the search field describes how arguments work", async ({ page, openNewWorkspace }) => {
+    const composer = await openNewWorkspace();
     const search = SEL.slashCommandSearch(page);
     const description = async () => {
       const id = await search.getAttribute("aria-describedby");
@@ -381,11 +376,12 @@ test.describe("picker arguments", () => {
   });
 });
 
-test("an empty picker opens Settings with Manage commands", async ({ page, daemon }) => {
-  const composer = await openNewWorkspaceComposer(page, {
-    baseUrl: daemon.state.baseUrl,
-    project: "demo-app",
-  });
+test("an empty picker opens Settings with Manage commands", async ({
+  page,
+  daemon,
+  openNewWorkspace,
+}) => {
+  const composer = await openNewWorkspace();
   const manage = SEL.manageCommandsButton(page);
 
   await composer.press("ControlOrMeta+Alt+Slash");
@@ -409,11 +405,10 @@ test("an empty picker opens Settings with Manage commands", async ({ page, daemo
 
 test("a compact-layout empty picker focuses Manage commands in its sheet", async ({
   page,
-  daemon,
+  openNewWorkspace,
 }) => {
-  await openNewWorkspaceComposer(page, { baseUrl: daemon.state.baseUrl, project: "demo-app" });
-  await page.setViewportSize({ width: 390, height: 844 });
-  await expect(SEL.compactShell(page)).toBeAttached();
+  await openNewWorkspace();
+  await useCompactLayout(page);
 
   // The sheet mounts its content a frame after opening, so the first focus attempt finds nothing.
   await SEL.compactComposerSettings(page).click();
@@ -428,13 +423,10 @@ test("a compact-layout empty picker focuses Manage commands in its sheet", async
 
 test("the picker focuses the empty message when the last command disappears while searching", async ({
   page,
-  daemon,
   commands,
+  openNewWorkspace,
 }) => {
-  const composer = await openNewWorkspaceComposer(page, {
-    baseUrl: daemon.state.baseUrl,
-    project: "demo-app",
-  });
+  const composer = await openNewWorkspace();
   const manage = SEL.manageCommandsButton(page);
   const search = SEL.slashCommandSearch(page);
   const message = page.getByText("No commands yet.", { exact: true });
@@ -463,13 +455,12 @@ test("the picker focuses the empty message when the last command disappears whil
 
 test("a compact-layout picker focuses the empty message when the last command disappears", async ({
   page,
-  daemon,
   commands,
+  openNewWorkspace,
 }) => {
   await commands.write("review-change.md", REVIEW_CHANGE_MD);
-  await openNewWorkspaceComposer(page, { baseUrl: daemon.state.baseUrl, project: "demo-app" });
-  await page.setViewportSize({ width: 390, height: 844 });
-  await expect(SEL.compactShell(page)).toBeAttached();
+  await openNewWorkspace();
+  await useCompactLayout(page);
   await SEL.compactComposerSettings(page).click();
   await SEL.compactCommandsButton(page).click();
   const sheet = SEL.slashCommandSheet(page);
@@ -484,14 +475,12 @@ test("Manage commands in a populated picker opens Settings without sending", asy
   page,
   daemon,
   commands,
+  openNewWorkspace,
 }) => {
   // Written before the page loads, so the first snapshot already has it.
   await commands.write("review-change.md", REVIEW_CHANGE_MD);
   const agentsBefore = await agentCount(daemon);
-  const composer = await openNewWorkspaceComposer(page, {
-    baseUrl: daemon.state.baseUrl,
-    project: "demo-app",
-  });
+  const composer = await openNewWorkspace();
 
   await composer.fill("the last commit");
   await SEL.commandsButton(page).click();
@@ -510,14 +499,14 @@ test("Manage commands in a populated picker opens Settings without sending", asy
   await expect(SEL.manageCommandsButton(page)).toBeHidden();
 });
 
-test("a long picker opens scrolled to its first command", async ({ page, daemon, commands }) => {
+test("a long picker opens scrolled to its first command", async ({
+  page,
+  commands,
+  openNewWorkspace,
+}) => {
   // More commands than fit, so the list scrolls. Written before the page loads.
-  await Promise.all(
-    Array.from({ length: 30 }, (_, k) =>
-      commands.write(`cmd-${k + 10}.md`, commandMd(`Command ${k + 10}`, `Run ${k + 10}`)),
-    ),
-  );
-  await openNewWorkspaceComposer(page, { baseUrl: daemon.state.baseUrl, project: "demo-app" });
+  await seedLongCatalog(commands);
+  await openNewWorkspace();
 
   await SEL.commandsButton(page).click();
   await expect(SEL.slashCommandSearch(page)).toBeFocused();
@@ -530,15 +519,11 @@ test("a long picker opens scrolled to its first command", async ({ page, daemon,
 
 test("a shrinking window keeps the picker's highlight in view", async ({
   page,
-  daemon,
   commands,
+  openNewWorkspace,
 }) => {
-  await Promise.all(
-    Array.from({ length: 30 }, (_, k) =>
-      commands.write(`cmd-${k + 10}.md`, commandMd(`Command ${k + 10}`, `Run ${k + 10}`)),
-    ),
-  );
-  await openNewWorkspaceComposer(page, { baseUrl: daemon.state.baseUrl, project: "demo-app" });
+  await seedLongCatalog(commands);
+  await openNewWorkspace();
   await SEL.commandsButton(page).click();
   const search = SEL.slashCommandSearch(page);
   await expect(search).toBeFocused();
@@ -552,14 +537,11 @@ test("a shrinking window keeps the picker's highlight in view", async ({
 
 test("a short window gives the picker's room to results instead of Manage commands", async ({
   page,
-  daemon,
   commands,
+  openNewWorkspace,
 }) => {
   await commands.write("review-change.md", REVIEW_CHANGE_MD);
-  const composer = await openNewWorkspaceComposer(page, {
-    baseUrl: daemon.state.baseUrl,
-    project: "demo-app",
-  });
+  const composer = await openNewWorkspace();
   await page.setViewportSize({ width: 900, height: 320 });
 
   await SEL.commandsButton(page).click();

@@ -7,12 +7,10 @@ import {
   commandMd,
   expect,
   isCommandsSettings,
+  reviewChangeExpanded,
   test,
   userMessages,
 } from "./fixtures.ts";
-
-const expanded = (args: string) =>
-  `Review ${args} for bugs and suggest the smallest fix for each finding.`;
 
 /** Types `/review-change`, checks autocomplete offers it, then types the arguments and waits for the popover to close. */
 async function typeCommand(page: Page, composer: Locator, args: string): Promise<void> {
@@ -40,13 +38,13 @@ test("T7: typed /cmd sends the expanded template", async ({
   await composer.press("Enter");
 
   // Paseo keeps earlier agent tabs mounted but hidden; on a retry, one may hold the same message.
-  await expect(SEL.text(page, expanded("the last commit")).filter({ visible: true })).toHaveCount(
-    1,
-  );
+  await expect(
+    SEL.text(page, reviewChangeExpanded("the last commit")).filter({ visible: true }),
+  ).toHaveCount(1);
   await expect(SEL.text(page, "/review-change the last commit")).toHaveCount(0);
   await expect
     .poll(async () => (await userMessages(daemon, demo.agentId)).at(-1))
-    .toBe(expanded("the last commit"));
+    .toBe(reviewChangeExpanded("the last commit"));
 
   // A disk edit reaches the next send.
   await commands.write(
@@ -184,7 +182,7 @@ test.describe("keyboard picker in existing agents", () => {
     await expect(search).toBeFocused();
     await review.click();
     await expect(search).toBeHidden();
-    await expect(composer).toHaveValue(expanded("from the shortcut"));
+    await expect(composer).toHaveValue(reviewChangeExpanded("from the shortcut"));
     await expect(composer).toBeFocused();
 
     // The Command Center restores focus to the composer as it closes; keystrokes must still reach the search.
@@ -203,7 +201,7 @@ test.describe("keyboard picker in existing agents", () => {
     );
     await page.keyboard.press("Enter");
     await expect(search).toBeHidden();
-    await expect(composer).toHaveValue(expanded("from Command Center"));
+    await expect(composer).toHaveValue(reviewChangeExpanded("from Command Center"));
     await expect(composer).toBeFocused();
 
     // The Commands button opens the same picker; a clicked row expands the message.
@@ -211,7 +209,7 @@ test.describe("keyboard picker in existing agents", () => {
     await SEL.commandsButton(page).click();
     await review.click();
     await expect(search).toBeHidden();
-    await expect(composer).toHaveValue(expanded("abc"));
+    await expect(composer).toHaveValue(reviewChangeExpanded("abc"));
 
     // Arguments replace the message.
     await composer.fill("replaced");
@@ -220,7 +218,7 @@ test.describe("keyboard picker in existing agents", () => {
     await search.fill("/review-change from the button");
     await page.keyboard.press("Enter");
     await expect(search).toBeHidden();
-    await expect(composer).toHaveValue(expanded("from the button"));
+    await expect(composer).toHaveValue(reviewChangeExpanded("from the button"));
 
     // Dismissing a picker opened from the Command Center returns focus to the composer too.
     await composer.fill("dismissed");
@@ -260,7 +258,9 @@ test("T10: typed /cmd steers a running turn", async ({
     await typeCommand(page, composer, "busy");
     await composer.press("Enter");
 
-    await expect(SEL.text(page, expanded("busy")).filter({ visible: true })).toHaveCount(1);
+    await expect(
+      SEL.text(page, reviewChangeExpanded("busy")).filter({ visible: true }),
+    ).toHaveCount(1);
     await expect(SEL.text(page, "/review-change busy")).toHaveCount(0);
     await expect
       .poll(async () => {
@@ -272,7 +272,7 @@ test("T10: typed /cmd steers a running turn", async ({
           (item) => item.type === "tool_call" && item.status === "running",
         );
         const steerAt = items.findIndex(
-          (item) => item.type === "user_message" && item.text === expanded("busy"),
+          (item) => item.type === "user_message" && item.text === reviewChangeExpanded("busy"),
         );
         return holdAt >= 0 && holdAt < toolAt && toolAt < steerAt;
       })

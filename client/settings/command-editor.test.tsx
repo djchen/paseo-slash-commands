@@ -9,10 +9,10 @@ import {
 import { beforeEach, expect, it, vi } from "vitest";
 import { SnapshotSchema, type Command, type Snapshot } from "../../shared/commands";
 import { loadNotice, type CommandStoreState } from "../command-store";
-import { CommandEditor } from "./command-editor";
+import { CommandEditor, type EditorTarget } from "./command-editor";
 import { SlashCommandsSettings } from "./command-list";
 import type { Theme } from "./ui";
-import { controlIn } from "../../test/fixtures";
+import { controlIn, deferred, elements as walkElements } from "../../test/fixtures";
 
 const { save } = vi.hoisted(() => ({ save: vi.fn() }));
 const state: unknown[] = [];
@@ -68,12 +68,7 @@ type UiProps = {
   onChangeText?: (text: string) => void;
 };
 
-function elements(node: ReactNode): ReactElement<UiProps>[] {
-  if (!isValidElement<UiProps>(node)) return [];
-  if (typeof node.type === "function")
-    return elements((node.type as (props: UiProps) => ReactNode)(node.props));
-  return [node, ...Children.toArray(node.props.children).flatMap(elements)];
-}
+const elements = (node: ReactNode) => walkElements<UiProps>(node);
 
 function textIn(nodes: ReactElement<UiProps>[]) {
   return nodes
@@ -116,6 +111,12 @@ const original: Command = {
   warnings: [],
 };
 const theme = { colors: {} } as Theme;
+
+/** Renders the editor, resetting the hook mocks' call order as a React render would. */
+function renderEditor(snapshot: Snapshot | null, target: EditorTarget, onClose = vi.fn()) {
+  stateIndex = 0;
+  return elements(CommandEditor({ theme, snapshot, target, onClose }));
+}
 
 const staleList = { commands: [{ ...original, revision: "new" }], problems: [] };
 it.each<CommandStoreState>([
@@ -163,9 +164,8 @@ it("locks a pending save, keeps the draft on failure, and closes once on success
     problems: [],
   };
   const render = () => {
-    stateIndex = 0;
     vi.mocked(useRef).mockReturnValueOnce(savePending);
-    return elements(CommandEditor({ theme, snapshot, target, onClose }));
+    return renderEditor(snapshot, target, onClose);
   };
   const control = (label: string, nodes = render()) => controlIn(nodes, label);
   const draft = { name: "audit", description: "Look for bugs", template: "Audit $ARGUMENTS" };
@@ -176,19 +176,9 @@ it("locks a pending save, keeps the draft on failure, and closes once on success
   ] as const;
   for (const [label, value] of inputs) control(label).onChangeText!(value);
 
-  let rejectSave!: (error: Error) => void;
-  let resolveSave!: (result: { revision: string }) => void;
-  save
-    .mockReturnValueOnce(
-      new Promise((_, reject) => {
-        rejectSave = reject;
-      }),
-    )
-    .mockReturnValueOnce(
-      new Promise((resolve) => {
-        resolveSave = resolve;
-      }),
-    );
+  const failedSave = deferred<{ revision: string }>();
+  const savedSave = deferred<{ revision: string }>();
+  save.mockReturnValueOnce(failedSave.promise).mockReturnValueOnce(savedSave.promise);
 
   const beforeSave = render();
   const submit = control("Save", beforeSave).onPress!;
@@ -212,7 +202,7 @@ it("locks a pending save, keeps the draft on failure, and closes once on success
   }
   for (const [label] of inputs) expect(control(label, pending).editable).toBe(false);
 
-  rejectSave(new Error("Command changed on disk"));
+  failedSave.reject(new Error("Command changed on disk"));
   await failed;
   const rejected = render();
   expect(onClose).not.toHaveBeenCalled();
@@ -229,7 +219,7 @@ it("locks a pending save, keeps the draft on failure, and closes once on success
   const succeeded = control("Save").onPress!();
   expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ template: "Retry $ARGUMENTS" }));
   expect(onClose).not.toHaveBeenCalled();
-  resolveSave({ revision: "saved" });
+  savedSave.resolve({ revision: "saved" });
   await succeeded;
   expect(save).toHaveBeenCalledTimes(2);
   expect(onClose).toHaveBeenCalledTimes(1);
@@ -243,10 +233,7 @@ it("keeps a complex description read-only and saves template edits with the orig
   const command = snapshot.commands[0]!;
   const target = { draft: command, original: command };
   const onClose = vi.fn();
-  const render = () => {
-    stateIndex = 0;
-    return elements(CommandEditor({ theme, snapshot, target, onClose }));
-  };
+  const render = () => renderEditor(snapshot, target, onClose);
   const control = (label: string, nodes = render()) => controlIn(nodes, label);
 
   const nodes = render();
@@ -277,18 +264,8 @@ it("keeps a complex description read-only and saves template edits with the orig
 
 it("shows the name for an empty read-only description and saves the description unchanged", async () => {
   const command = { ...original, description: "", descriptionEditable: false };
-  const onClose = vi.fn();
-  const render = () => {
-    stateIndex = 0;
-    return elements(
-      CommandEditor({
-        theme,
-        snapshot: { commands: [command], problems: [] },
-        target: { draft: command, original: command },
-        onClose,
-      }),
-    );
-  };
+  const snapshot = { commands: [command], problems: [] };
+  const render = () => renderEditor(snapshot, { draft: command, original: command });
 
   const nodes = render();
   expect(descriptionIn(nodes)).toEqual({
@@ -298,21 +275,16 @@ it("shows the name for an empty read-only description and saves the description 
     value: command.name,
   });
 
-  controlIn(nodes, "Command name").onChangeText!("");
-  expect(descriptionIn(render())).toEqual({
-    editable: false,
-    label: undefined,
-    selectable: true,
-    value: command.name,
-  });
-
-  controlIn(render(), "Command name").onChangeText!("renamed");
-  expect(descriptionIn(render())).toEqual({
-    editable: false,
-    label: undefined,
-    selectable: true,
-    value: command.name,
-  });
+  // The original name, whatever the name field says.
+  for (const name of ["", "renamed"]) {
+    controlIn(render(), "Command name").onChangeText!(name);
+    expect(descriptionIn(render())).toEqual({
+      editable: false,
+      label: undefined,
+      selectable: true,
+      value: command.name,
+    });
+  }
 
   controlIn(render(), "Command name").onChangeText!(command.name);
   controlIn(render(), "Command template").onChangeText!("A different template");
@@ -336,11 +308,7 @@ it.each([true, false])(
     };
     const target = { draft: previous, original: previous };
     const snapshot = { commands: [onDisk], problems: [] };
-    const onClose = vi.fn();
-    const render = () => {
-      stateIndex = 0;
-      return elements(CommandEditor({ theme, snapshot, target, onClose }));
-    };
+    const render = () => renderEditor(snapshot, target);
 
     const before = render();
     expect(descriptionIn(before)).toMatchObject({
@@ -362,13 +330,7 @@ it.each([
   { name: "", description: "", template: "" },
   { name: "review-copy", description: "First second", template: original.template },
 ])("allows description editing on a new draft ($name)", (draft) => {
-  const render = () => {
-    stateIndex = 0;
-    const nodes = elements(
-      CommandEditor({ theme, snapshot: null, target: { draft }, onClose: vi.fn() }),
-    );
-    return controlIn(nodes, "Command description");
-  };
+  const render = () => controlIn(renderEditor(null, { draft }), "Command description");
   expect(render()).toMatchObject({ editable: true, value: draft.description });
   render().onChangeText!("Changed");
   expect(render().value).toBe("Changed");
@@ -376,11 +338,7 @@ it.each([
 
 it("reports an unreadable file on disk instead of deleted, then falls back if removed", () => {
   const target = { draft: original, original };
-  const onClose = vi.fn();
-  const render = (snapshot: Snapshot) => {
-    stateIndex = 0;
-    return elements(CommandEditor({ theme, snapshot, target, onClose }));
-  };
+  const render = (snapshot: Snapshot) => renderEditor(snapshot, target);
 
   const broken = render({
     commands: [],
