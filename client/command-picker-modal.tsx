@@ -42,6 +42,15 @@ import {
 const MANAGE_COMMANDS_LABEL = "Manage commands";
 /** Matches the gap Paseo's modal content puts between its children. */
 const LIST_FOOTER_GAP = 16;
+/**
+ * Rows, the footer, and the empty message pad their text by this much, and their area bleeds out by
+ * it, so text lines up with the title while highlights extend past it.
+ */
+const ROW_INSET = 12;
+/** Explicit line heights, so a name and a two-line description fit the fixed row on every font. */
+const TITLE_LINE_HEIGHT = 18;
+const DETAIL_LINE_HEIGHT = 16;
+const ROW_HEIGHT = 7 + TITLE_LINE_HEIGHT + 2 * DETAIL_LINE_HEIGHT + 7;
 
 type KeyEvent = {
   key: string;
@@ -133,7 +142,7 @@ export function CommandPickerModal({
   }, []);
   const showedCommands = useRef(!isEmpty);
   const { fontScale } = useWindowDimensions();
-  const rowHeight = Math.ceil(56 * Math.max(1, fontScale));
+  const rowHeight = Math.ceil(ROW_HEIGHT * Math.max(1, fontScale));
   const styles = useStyles(theme);
   const emptyText = catalogEmpty
     ? "No commands yet."
@@ -330,7 +339,12 @@ export function CommandPickerModal({
             </Text>
             <View
               // Fills what the search leaves, whether or not the footer shows, so its height decides that.
-              style={{ flex: 1, minHeight: 0, gap: LIST_FOOTER_GAP }}
+              style={{
+                flex: 1,
+                minHeight: 0,
+                gap: LIST_FOOTER_GAP,
+                marginHorizontal: -ROW_INSET,
+              }}
               onLayout={(event) => setListArea(event.nativeEvent.layout.height)}
             >
               <FlatList
@@ -352,7 +366,9 @@ export function CommandPickerModal({
                 })}
                 ListEmptyComponent={
                   parsed.mode === "search" ? (
-                    <Text style={styles.muted}>{emptyCommandsMessage(parsed.hasWhitespace)}</Text>
+                    <Text style={[styles.muted, { paddingHorizontal: ROW_INSET }]}>
+                      {emptyCommandsMessage(parsed.hasWhitespace)}
+                    </Text>
                   ) : null
                 }
                 renderItem={({ item: { name, description }, index }) => (
@@ -375,13 +391,19 @@ export function CommandPickerModal({
                         minWidth: 0,
                         height: "100%",
                         justifyContent: "center",
-                        paddingHorizontal: 12,
+                        paddingHorizontal: ROW_INSET,
                       }}
                     >
-                      <Text style={styles.title} numberOfLines={1}>
+                      <Text
+                        style={[styles.title, { lineHeight: TITLE_LINE_HEIGHT }]}
+                        numberOfLines={1}
+                      >
                         /{name}
                       </Text>
-                      <Text style={styles.muted} numberOfLines={1}>
+                      <Text
+                        style={[styles.muted, { lineHeight: DETAIL_LINE_HEIGHT }]}
+                        numberOfLines={2}
+                      >
                         {parsed.mode === "args"
                           ? parsed.args
                             ? `Arguments: ${collapseWhitespace(parsed.args)}`
@@ -410,7 +432,7 @@ export function CommandPickerModal({
                   style={{ gap: 4 }}
                   onLayout={(event) => setFooterHeight(event.nativeEvent.layout.height)}
                 >
-                  <View style={styles.divider} />
+                  <View style={[styles.divider, { marginHorizontal: ROW_INSET }]} />
                   <HoverPressable
                     theme={theme}
                     title={MANAGE_COMMANDS_LABEL}
@@ -421,7 +443,7 @@ export function CommandPickerModal({
                       gap: 8,
                       // Pointer targets can be compact; keep native touch targets at 44pt.
                       minHeight: web ? 36 : 44,
-                      paddingHorizontal: 12,
+                      paddingHorizontal: ROW_INSET,
                       borderRadius: 6,
                     }}
                   >

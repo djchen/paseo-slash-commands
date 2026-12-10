@@ -90,6 +90,13 @@ function elements(node: ReactNode): ReactElement<Props>[] {
   );
 }
 
+/** Merges a style or a (nested) style array, as React Native does. Mocked theme styles are `{}`. */
+function flatStyle(style: unknown): Props {
+  return Array.isArray(style)
+    ? Object.assign({}, ...style.map(flatStyle))
+    : ((style ?? {}) as Props);
+}
+
 const onPick = vi.fn();
 const onOpenChange = vi.fn();
 const onManageCommands = vi.fn();
@@ -149,6 +156,10 @@ function render(commands: readonly Command[], message = "") {
       name: `/${item.name}`,
       label: button.accessibilityLabel as string,
       detail: texts[1]!.props.children as string,
+      /** `numberOfLines` of the name and the detail. */
+      lines: texts.map((text) => text.props.numberOfLines as number),
+      /** Explicit `lineHeight` of the name and the detail. */
+      lineHeights: texts.map((text) => flatStyle(text.props.style).lineHeight as number),
       props: button,
       style: row.props.style,
       addArguments: parts.find((element) => element.type === "IconButton")?.props,
@@ -167,6 +178,10 @@ function render(commands: readonly Command[], message = "") {
   )?.props;
   return {
     footer,
+    listAreaStyle: listArea.style,
+    emptyStyle: empty ? flatStyle(empty.props.style) : null,
+    dividerStyle: footerArea ? flatStyle(elements(footerArea.children)[0]!.props.style) : null,
+    itemLayout: (index: number) => list.getItemLayout(list.data, index),
     /** Reports the height left for the list and footer, as the wrapper's onLayout does. */
     layoutArea: (height: number) => listArea.onLayout({ nativeEvent: { layout: { height } } }),
     /** Reports the footer's own height. */
@@ -732,12 +747,42 @@ describe("command picker modal", () => {
       expect(footerIndex).toBeGreaterThan(listIndex);
     });
 
+    it("wraps details to two lines and bleeds rows and the footer to the title's edge", () => {
+      // Paseo caps the desktop card at 520px, so one line truncates most descriptions.
+      const shown = open(commands);
+      expect(shown.listAreaStyle.marginHorizontal).toBe(-12);
+      // Everything in the bled area pads its text back to the title's edge; the divider stays
+      // as wide as the search field.
+      expect(shown.rows[0]!.props.style.paddingHorizontal).toBe(12);
+      expect(shown.footer!.style.paddingHorizontal).toBe(12);
+      expect(shown.dividerStyle!.marginHorizontal).toBe(12);
+      expect(shown.rows.map((row) => row.lines)).toEqual([
+        [1, 2],
+        [1, 2],
+      ]);
+      // Explicit line heights keep the text (18 + 2 × 16) inside the fixed row on any font.
+      expect(shown.rows.map((row) => row.lineHeights)).toEqual([
+        [18, 16],
+        [18, 16],
+      ]);
+      expect(shown.rows[0]!.style.height).toBe(64);
+      expect(shown.itemLayout(1)).toEqual({ length: 64, offset: 64, index: 1 });
+      shown.type("/audit a long argument");
+      expect(render(commands).rows.map((row) => [row.detail, row.lines])).toEqual([
+        ["Arguments: a long argument", [1, 2]],
+      ]);
+      render(commands).type("zzz");
+      const none = render(commands);
+      expect(none.empty).toBe("No matching commands");
+      expect(none.emptyStyle!.paddingHorizontal).toBe(12);
+    });
+
     describe("footer room", () => {
-      // Rows are 56 tall at fontScale 1, and the list and footer are 16 apart.
+      // Rows are 64 tall at fontScale 1, and the list and footer are 16 apart.
       it.each([
-        ["web", 113],
-        ["ios", 121],
-        ["android", 121],
+        ["web", 121],
+        ["ios", 129],
+        ["android", 129],
       ])(
         "on %s, keeps the footer down to a list area of %i before the footer measures itself",
         (os, fits) => {
@@ -758,9 +803,9 @@ describe("command picker modal", () => {
       it("uses the footer's measured height once it reports one", () => {
         const opened = open(commands);
         opened.layoutFooter(60);
-        opened.layoutArea(131);
+        opened.layoutArea(139);
         expect(render(commands).footer).toBeUndefined();
-        render(commands).layoutArea(132);
+        render(commands).layoutArea(140);
         expect(render(commands).footer).toBeDefined();
       });
 
@@ -807,7 +852,7 @@ describe("command picker modal", () => {
         const many = Array.from({ length: 10 }, (_, i) => pickerCmd(`c${i}`));
         open(many);
         for (let i = 0; i < 6; i++) render(many).key("ArrowDown");
-        expect(render(many).highlighted).toEqual(["/c6"]); // Rows 336–392 at 56px each.
+        expect(render(many).highlighted).toEqual(["/c6"]); // Rows 384–448 at 64px each.
         const afterLayout = (height: number, scrollTop: number) => {
           render(many).layout(height);
           const resized = render(many);
@@ -816,10 +861,10 @@ describe("command picker modal", () => {
           return scrolls;
         };
         // Still visible: a wheel-set position survives.
-        expect(afterLayout(300, 120)).toEqual([]);
+        expect(afterLayout(350, 120)).toEqual([]);
         // Below the view, then above it.
-        expect(afterLayout(150, 120)).toEqual([[{ offset: 242, animated: false }]]);
-        expect(afterLayout(140, 400)).toEqual([[{ offset: 336, animated: false }]]);
+        expect(afterLayout(150, 120)).toEqual([[{ offset: 298, animated: false }]]);
+        expect(afterLayout(140, 400)).toEqual([[{ offset: 384, animated: false }]]);
         platform.OS = "android";
         expect(afterLayout(130, 120)).toEqual([]);
       });

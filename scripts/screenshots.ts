@@ -531,12 +531,13 @@ const captures: Record<ShotName, (page: Page) => Promise<void>> = {
       SEL.slashCommandPicker(page).getByText("Slash commands", { exact: true }),
       '"Slash commands" title',
     );
-    // The modal has a fixed height; crop off the empty list below the single row.
+    // The modal has a fixed height; crop off the empty list below the single row. The row bleeds
+    // 12px past the search field, so its side padding is 12px less.
     await shot(page, "new-agent-picker", [title, search, row], {
       top: 28,
-      right: 28,
+      right: 16,
       bottom: 24,
-      left: 28,
+      left: 16,
     });
     await page.keyboard.press("Escape");
   },
