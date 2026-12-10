@@ -1,7 +1,3 @@
-// The row and footer markup carries the picker's accessibility and focus behavior (status region,
-// iOS announcements, web focus transfer); extracting components to cut nesting would change what
-// the element-tree unit tests cover.
-/* oxlint-disable react/jsx-max-depth */
 import { FlatList, Icon, Modal, TextInput } from "@getpaseo/plugin/client/ui";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
@@ -401,12 +397,14 @@ export function CommandPickerModal({
                         paddingHorizontal: ROW_INSET,
                       }}
                     >
+                      {/* oxlint-disable-next-line react/jsx-max-depth -- row markup carries the a11y the element-tree tests cover */}
                       <Text
                         style={[styles.title, { lineHeight: TITLE_LINE_HEIGHT }]}
                         numberOfLines={1}
                       >
                         /{name}
                       </Text>
+                      {/* oxlint-disable-next-line react/jsx-max-depth -- see above */}
                       <Text
                         style={[styles.muted, { lineHeight: DETAIL_LINE_HEIGHT }]}
                         numberOfLines={2}
@@ -452,11 +450,13 @@ export function CommandPickerModal({
                   >
                     {(active) => (
                       <>
+                        {/* oxlint-disable-next-line react/jsx-max-depth -- footer markup, as for rows above */}
                         <Icon
                           name="Settings"
                           size={16}
                           color={active ? theme.colors.foreground : theme.colors.foregroundMuted}
                         />
+                        {/* oxlint-disable-next-line react/jsx-max-depth -- see above */}
                         <Text
                           style={[
                             styles.muted,
@@ -498,17 +498,17 @@ function helperText(parsed: PickerQuery, hasMessage: boolean, web: boolean): str
   return web ? "Press Tab to add arguments." : "Tap → to add arguments.";
 }
 
-/**
- * The row's accessible name: like the status message, it skips a description that repeats the
- * name. In arguments mode it names the arguments instead. Labels start with `/name` and then a
- * comma, if anything, which E2E locators rely on.
- */
 /** The row's second line: the arguments while typing them, otherwise the description. */
 function rowDetail(name: string, description: string, parsed: PickerQuery): string {
   if (parsed.mode !== "args") return displayDescription(name, description);
   return parsed.args ? `Arguments: ${collapseWhitespace(parsed.args)}` : "No arguments";
 }
 
+/**
+ * The row's accessible name: like the status message, it skips a description that repeats the
+ * name. In arguments mode it names the arguments instead. Labels start with `/name` and then a
+ * comma, if anything, which E2E locators rely on.
+ */
 function rowLabel(name: string, description: string, parsed: PickerQuery): string {
   if (parsed.mode === "args") {
     const args = collapseWhitespace(parsed.args);
