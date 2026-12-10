@@ -384,6 +384,27 @@ it("hides Template required on a pristine New form, but shows it for a whitespac
   expect(templateErrors("Review")).toEqual({ required: false, save: false });
 });
 
+it("shows required errors once a field is cleared, on New and Edit", () => {
+  const requiredErrors = (target: EditorTarget) => {
+    hookStates.length = 0;
+    let nodes = renderEditor(null, target);
+    controlIn(nodes, "Command name").onChangeText!("");
+    controlIn(nodes, "Command template").onChangeText!("");
+    nodes = renderEditor(null, target);
+    const nameRow = nodes.find(
+      ({ type, props }) => type === "SettingsRow" && props.label === "Name",
+    );
+    return {
+      name: (nameRow!.props as { error?: string | null }).error,
+      template: textIn(nodes).includes("Template required"),
+      save: controlIn(nodes, "Save").disabled,
+    };
+  };
+  const cleared = { name: "Name required", template: true, save: true };
+  expect(requiredErrors({ draft: { name: "", description: "", template: "" } })).toEqual(cleared);
+  expect(requiredErrors({ draft: original, original })).toEqual(cleared);
+});
+
 it("titles the editor for New, Edit, and Duplicate", () => {
   const titleOf = (target: EditorTarget) => {
     hookStates.length = 0;

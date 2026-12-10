@@ -1209,7 +1209,7 @@ describe("load state and problems", () => {
       case: "unreadable",
       state: { status: "unreadable", error: "permission denied", lastGood: staleCatalog },
       message:
-        "Couldn't read the commands folder (~/.config/paseo-commands): permission denied. Showing the last list; slash commands won't run until the folder can be read.",
+        "Couldn't read the commands folder: permission denied. Showing the last list; slash commands won't run until the folder can be read.",
       color: "danger",
       absent: ["Last error:"],
     },
@@ -1220,8 +1220,7 @@ describe("load state and problems", () => {
         error: "the folder or one of its parents is a file",
         lastGood: null,
       },
-      message:
-        "Couldn't read the commands folder (~/.config/paseo-commands): the folder or one of its parents is a file.",
+      message: "Couldn't read the commands folder: the folder or one of its parents is a file.",
       color: "danger",
       absent: ["Last error:", "No commands yet.", "Showing the last list"],
     },
@@ -1577,7 +1576,7 @@ describe("example commands", () => {
     },
   );
 
-  it("keeps example failures inline until a later attempt returns results", async () => {
+  it("shows only the latest attempt's example failures", async () => {
     const render = () => readySettings([]);
     addExampleCommands.mockResolvedValueOnce({
       results: [
@@ -1602,10 +1601,11 @@ describe("example commands", () => {
       results: [{ name: "ponytail-audit", status: "failed", error: "EACCES" }],
     });
     await controlIn(render(), "Add example commands").onPress!();
+    expect(textOf(render())).toContain("Couldn't add /ponytail-audit: EACCES");
     addExampleCommands.mockRejectedValueOnce(new Error("offline"));
     await controlIn(render(), "Add example commands").onPress!();
     expect(toast.error).toHaveBeenLastCalledWith("offline");
-    expect(textOf(render())).toContain("Couldn't add /ponytail-audit: EACCES");
+    expect(textOf(render())).not.toContain("Couldn't add");
   });
 });
 

@@ -353,6 +353,8 @@ function CommandList({
       setExampleFailures(results.filter((result) => result.status === "failed"));
       notifyExampleResults(toast, results);
     } catch (error) {
+      // The failures shown belong to the latest attempt, which returned none.
+      setExampleFailures([]);
       toast.error(errorText(error));
     } finally {
       addExamplesPending.current = false;

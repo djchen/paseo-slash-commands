@@ -66,6 +66,8 @@ export function CommandEditor({
   const save = useRpc(saveCommand);
   const [original, setOriginal] = useState(target.original);
   const [draft, setDraft] = useState(target.draft);
+  // A blank New form hides "required" errors until the user edits that field.
+  const [edited, setEdited] = useState<Partial<Record<keyof Draft, true>>>({});
   const [saving, setSaving] = useState(false);
   // Events can still reach the previous render's handlers before the controls update.
   const savePending = useRef(false);
@@ -94,6 +96,10 @@ export function CommandEditor({
   const update = useCallback((patch: Partial<Draft>) => {
     if (savePending.current) return;
     setDraft((current) => ({ ...current, ...patch }));
+    setEdited((current) => ({
+      ...current,
+      ...Object.fromEntries(Object.keys(patch).map((key) => [key, true])),
+    }));
     setError(null);
   }, []);
 
@@ -101,6 +107,7 @@ export function CommandEditor({
     if (savePending.current || !onDisk) return;
     setOriginal(onDisk);
     setDraft(draftOf(onDisk));
+    setEdited({});
     setError(null);
   }, [onDisk]);
 
@@ -134,7 +141,7 @@ export function CommandEditor({
   return (
     <SettingsSection title={title}>
       <SettingsCard>
-        <SettingsRow label="Name" error={draft.name ? nameProblem : null}>
+        <SettingsRow label="Name" error={draft.name || edited.name ? nameProblem : null}>
           <TextInput
             accessibilityLabel="Command name"
             editable={!saving}
@@ -195,7 +202,7 @@ export function CommandEditor({
         />
         <Notes
           theme={theme}
-          errors={draft.template && templateProblem ? [templateProblem] : []}
+          errors={(draft.template || edited.template) && templateProblem ? [templateProblem] : []}
           warnings={templateWarnings}
         />
         {HINTS.map((hint) => (
