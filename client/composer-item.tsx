@@ -49,6 +49,10 @@ export function createComposerItem(
       [state],
     );
     const enabled = state.status === "ready";
+    // A token that changes when this mounted item moves to another host or composer context, so
+    // callbacks from the old one are refused. Depending on the whole snapshot would also refuse
+    // valid picks after unrelated re-renders.
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- the deps are the invalidation keys
     const scope = useMemo(() => ({}), [composer.context, host.id]);
     const active = useRef<CurrentComposer | null>(null);
     const [opened, setOpened] = useState<OpenedPicker | null>(null);

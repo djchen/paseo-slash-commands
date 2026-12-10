@@ -1,3 +1,7 @@
+// The row and footer markup carries the picker's accessibility and focus behavior (status region,
+// iOS announcements, web focus transfer); extracting components to cut nesting would change what
+// the element-tree unit tests cover.
+/* oxlint-disable react/jsx-max-depth */
 import { FlatList, Icon, Modal, TextInput } from "@getpaseo/plugin/client/ui";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
@@ -61,6 +65,7 @@ type KeyEvent = {
   metaKey?: boolean;
 };
 
+// oxlint-disable-next-line complexity -- one render owns the picker's highlight, focus, and announcements
 export function CommandPickerModal({
   onOpenChange,
   commands,
@@ -93,6 +98,7 @@ export function CommandPickerModal({
   // render doesn't rerun the scroll effect (extraData still re-renders the row's arguments).
   const matches = useMemo(
     () => parsedMatches(parsed),
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- see the comment above
     [parsed.mode === "args" ? parsed.command : parsed],
   );
   // Catalog updates keep the highlighted command by name; if it's gone, or the same query now
@@ -230,6 +236,7 @@ export function CommandPickerModal({
     const target = Math.min(top, Math.max(offset, top + rowHeight - listHeight));
     if (target !== offset) list.current?.scrollToOffset({ offset: target, animated: false });
     // Only a resize: a new highlight or matches already re-centered above.
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- deliberately resize-only (see above)
   }, [listHeight]);
 
   return (

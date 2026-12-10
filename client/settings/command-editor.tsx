@@ -47,6 +47,7 @@ function draftOf(command: Command): Draft {
   return { name: command.name, description: command.description, template: command.template };
 }
 
+// oxlint-disable-next-line complexity -- a form: each field and on-disk state adds a branch to one render
 export function CommandEditor({
   theme,
   snapshot,

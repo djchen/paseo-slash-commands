@@ -616,6 +616,7 @@ export function attachDaemon(state: DaemonState): DaemonClient {
 // ---------------------------------------------------------------------------
 // Throwaway daemon
 
+// oxlint-disable-next-line complexity -- sequential setup steps, each with its own failure handling
 export async function startThrowawayDaemon(options: ThrowawayDaemonOptions): Promise<Daemon> {
   const log = options.log ?? (() => {});
   const { signal } = options;
@@ -1133,6 +1134,7 @@ function credentialFiles(home: string): string[] {
  * the environment (forward them with `passEnv`) or were copied, false if none were found.
  * Copies are removed by `stop()`.
  */
+// oxlint-disable-next-line complexity -- per-platform credential sources with fallbacks
 export async function copyClaudeCredentials(
   home: string,
   opts: { inheritAnthropicEnv: boolean },

@@ -73,6 +73,7 @@ const closeDialog = (prev: DeleteDialog | null) => prev && { ...prev, open: fals
 /** `failure`: why the latest refresh failed, while `checks` are the previous check's. */
 type CheckResult = { checks: ProviderCheck[]; failure: string | null };
 
+// oxlint-disable-next-line complexity -- the settings screen wires store state, checks, the editor, and dialogs
 export function SlashCommandsSettings({
   theme,
   store,

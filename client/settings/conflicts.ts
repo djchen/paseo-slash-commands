@@ -43,6 +43,8 @@ export async function checkProviders(paseo: PluginPaseoApi): Promise<ProviderChe
   }
 
   return Promise.all(
+    // Each provider gets fresh result objects; sharing and mutating `base` would save nothing here.
+    // oxlint-disable-next-line oxc/no-map-spread -- a handful of providers
     providers.map(async (entry): Promise<ProviderCheck> => {
       const base = { provider: entry.provider, label: entry.label ?? entry.provider, commands: [] };
       const target = chosen.get(entry.provider);

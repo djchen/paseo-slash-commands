@@ -134,6 +134,7 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
     await fs.mkdir(dir, { recursive: true });
   }
 
+  // oxlint-disable-next-line complexity -- one lstat/stat/read pass classifies each entry
   async function inspect(fileName: string): Promise<Entry | null> {
     const filePath = path.join(dir, fileName);
     const name = fileName.slice(0, -".md".length);
@@ -342,6 +343,8 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
     } catch (error) {
       if (errorCode(error) === "ENOENT") return;
       const message = `Couldn't clean up ${file}: ${errorMessage(error)}`;
+      // The original failure stays the cause; the cleanup failure is in the message.
+      // oxlint-disable-next-line preserve-caught-error -- cause is set, to `cause ?? error`
       throw new Error(cause === undefined ? message : `${errorMessage(cause)}; ${message}`, {
         cause: cause ?? error,
       });
@@ -454,6 +457,7 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
     return entry;
   }
 
+  // oxlint-disable-next-line complexity -- revision checks and writes stay in one serialized transaction
   async function save(input: SaveInput): Promise<{ revision: string }> {
     if (!input.template.trim()) throw new Error("Template required");
     const filePath = filePathFor(input.name);
