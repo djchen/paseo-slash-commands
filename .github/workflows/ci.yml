@@ -17,7 +17,8 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  typecheck:
+  check:
+    name: check (typecheck, format, lint)
     if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
