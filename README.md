@@ -1,16 +1,24 @@
 # Paseo Slash Commands
 
-Stop retyping the same prompts. This [Paseo](https://paseo.sh) plugin turns Markdown files into
-composer slash commands:
+**Define a workflow once. Run it with any agent in [Paseo](https://paseo.sh).**
+Turn Markdown prompt templates into slash commands that take arguments and work across providers.
 
-```text
-/ponytail-review uncommitted
-```
+Many existing OpenCode commands work as-is.
+See [Coming from OpenCode?](#coming-from-opencode) for details.
 
-Paseo expands the template and sends it as your message, so one command works with every provider
-Paseo runs (Claude Code, Codex, OpenCode, …), with no copy in each provider's commands folder.
-
-![Autocomplete listing /ponytail-review and /review-panel, tagged Slash Commands, alongside Claude Code skills](docs/images/autocomplete.png)
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/images/new-agent.png" alt="Slash commands picker on a new agent, searching &quot;review&quot;, listing /review-panel and /ponytail-review with their descriptions">
+      <br><b>New agent:</b> pick a command from <b>Commands</b> to expand it into the composer.
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/images/autocomplete.png" alt="Autocomplete in an existing agent listing /ponytail-review and /review-panel, tagged Slash Commands, alongside Claude Code skills">
+      <br><b>Existing agent:</b> type <code>/review</code> and autocomplete lists your commands beside
+      the provider's skills.
+    </td>
+  </tr>
+</table>
 
 ## Install
 
@@ -21,16 +29,17 @@ daemon:
 paseo plugin add git:djchen/paseo-slash-commands --ref main
 ```
 
-> [!TIP]
-> Getting an "already configured" error from an earlier local install? Run
-> `paseo plugin remove slash-commands` first.
-
 ## Quick start
 
 1. Open **Settings → Plugins → Slash Commands** and click **Add example commands** to add
    `/ponytail-review` and `/ponytail-audit` (existing files aren't overwritten).
-2. In an agent, type `/ponytail` to see them in autocomplete.
-3. Send `/ponytail-review the last commit`.
+2. Try a command:
+   - **Existing agent:** Type `/ponytail` in the composer to see both commands in autocomplete,
+     then enter `/ponytail-review the last commit`.
+   - **New agent:** Click **Commands** (the square with a slash) in the composer toolbar.
+     If you don’t see it, look in the toolbar’s overflow menu. Type
+     `/ponytail-review the last commit` in the search box and select the result to expand it.
+3. Send the message.
 
 ## Write your own
 
@@ -79,8 +88,6 @@ elsewhere; rebind in **Settings → Shortcuts**), or **Insert slash command** in
   message.
 - **Manage commands** opens Settings.
 
-![Slash commands picker with "/review-panel uncommitted" typed, showing /review-panel with the argument "uncommitted"](docs/images/new-agent-picker.png)
-
 ## Manage in Settings
 
 **Settings → Plugins → Slash Commands** lists your commands, flags invalid files, and lets you
@@ -96,7 +103,9 @@ differ between projects.
 ## Coming from OpenCode?
 
 Commands use the [OpenCode command format](https://opencode.ai/docs/commands/), so many work as-is.
-Copy or symlink them into `~/.config/paseo-commands/`. Differences:
+Copy or symlink them into `~/.config/paseo-commands/`.
+
+Differences:
 
 - Only the prompt and `description` are used; other header fields (`agent`, `model`, …) are
   ignored but preserved.
@@ -104,24 +113,26 @@ Copy or symlink them into `~/.config/paseo-commands/`. Differences:
 - Commands containing shell blocks (`` !`cmd` ``) refuse to run.
 - `.opencode/commands/` and `opencode.json` aren't read.
 
-## Known limits
+## Limitations
 
 - **Narrow composers:** Under about 800px (running agents), the shortcut is unavailable; use
   **Commands** in the overflow menu. **Manage commands** opens Settings behind that menu; close it
   to see Settings. Shrinking a wide window may hide the toolbar controls until you reload. With two
   composers active, the shortcut may target the other one. New workspace has no **Insert slash
   command** in the Command Center.
-- **Failed commands:** Paseo clears the composer before running; on failure a toast explains why,
-  but the text isn't restored.
-- **Templates starting with `/name` or a placeholder** may be read as another slash command by
-  Paseo or the provider. Start with plain text.
 - **Reconnects:** Autocomplete may briefly be stale, and commands won't run while the list refreshes
   or the folder is unreadable.
-- **Filesystems without hard links:** Creating, duplicating, adding examples, and renaming in
-  Settings fail; edit files directly.
+- **Failed commands:** Paseo clears the composer before running; on failure a toast explains why,
+  but the text isn't restored.
+- **Start templates with plain text.** If the expanded message starts with `/name`, Paseo or the
+  provider may treat it as another command. Use `Review $ARGUMENTS` instead of starting with
+  `$ARGUMENTS`, which could expand to a slash command.
 - **Windows:** Renaming symlinked commands in Settings needs symlink permission (e.g. Developer
   Mode); rename read-only commands directly.
-- **Multiple slash-command plugins:** The first plugin in Paseo's catalog wins a name clash.
+- **Filesystems without hard links:** Creating, duplicating, adding examples, and renaming in
+  Settings fail; edit files directly.
+- **Duplicate command names:** If two plugins use the same name, the one listed first in Paseo's
+  catalog wins.
 
 ## Development
 

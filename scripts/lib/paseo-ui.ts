@@ -239,16 +239,15 @@ export async function openNewWorkspaceComposer(
   return composer;
 }
 
-/** Opens `workspace` from the sidebar; resolves with its agent composer. */
+/** Opens `workspace` from the sidebar. */
 export async function openWorkspace(
   page: Page,
   { baseUrl, workspace }: { baseUrl: string; workspace: string },
-): Promise<Locator> {
+): Promise<void> {
   await page.goto(baseUrl);
   await (
     await visible(SEL.sidebarWorkspace(page, workspace), `sidebar workspace "${workspace}"`, 30_000)
   ).click();
-  return visible(SEL.composerInput(page), "agent composer", 30_000);
 }
 
 /** Opens the agent titled `title` in `workspace`; resolves with its composer. */

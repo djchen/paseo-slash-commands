@@ -1,7 +1,7 @@
 // Regenerates the README screenshots in docs/images/ against a throwaway Paseo daemon.
 // Dev-only (Node 24+): see the "update-screenshots" project skill and README → Development.
 //
-//   npm run screenshots                         # all five, needs Claude credentials for autocomplete
+//   npm run screenshots                         # all five; autocomplete needs Claude credentials
 //   npm run screenshots -- --skip-agent         # skip the Haiku turn and autocomplete.png
 //   npm run screenshots -- --only settings      # one image (repeatable)
 //   npm run screenshots -- --keep               # leave the daemon running for debugging
@@ -30,6 +30,7 @@ import {
   createPageErrors,
   installContextGuards,
   installPageGuards,
+  openAgent,
   openNewWorkspaceComposer,
   openPluginSettings,
   openWorkspace,
@@ -41,11 +42,13 @@ const IMAGES_DIR = path.join(REPO_ROOT, "docs", "images");
 const DEBUG_PREFIX = "paseo-screens-debug-";
 const DEFAULT_PROVIDER = "claude/claude-haiku-5-5";
 const VIEWPORT = { width: 1440, height: 900 };
-const NEUTRAL_MOUSE = { x: VIEWPORT.width - 2, y: VIEWPORT.height - 2 };
+/** For `autocomplete`, so its crop matches the proportions of `new-agent` beside it in the README. */
+const NARROW_VIEWPORT = { width: 960, height: 720 };
 const REDACTED_HOST = "localhost";
+const AGENT_TITLE = "Demo";
 
 /** Capture manifest, in capture order. */
-const SHOTS = ["settings", "editor", "new-agent-picker", "expand", "autocomplete"] as const;
+const SHOTS = ["settings", "editor", "new-agent", "expand", "autocomplete"] as const;
 type ShotName = (typeof SHOTS)[number];
 
 /** Seeded labels that may be visible in shots: the repo folder, its branch/workspace title, and the git author. */
@@ -234,7 +237,7 @@ async function setup(opts: Options): Promise<void> {
         provider: opts.provider,
         thinking: "medium",
         mode: "default",
-        title: "Demo",
+        title: AGENT_TITLE,
         waitTimeoutSec: 120,
         prompt: "Reply with one word: ready. Do not use tools.",
       });
@@ -385,6 +388,12 @@ async function highlight(locator: Locator): Promise<void> {
   });
 }
 
+/** Parks the mouse in the viewport's bottom-right corner so nothing shows a hover state. */
+async function moveMouseAway(page: Page): Promise<void> {
+  const { width, height } = page.viewportSize() ?? VIEWPORT;
+  await page.mouse.move(width - 2, height - 2);
+}
+
 async function prepareShot(page: Page): Promise<void> {
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
   await redactHost(page);
@@ -399,7 +408,7 @@ async function shot(page: Page, name: ShotName, locators: Locator[], pad: Pad = 
   const p = typeof pad === "number" ? { top: pad, right: pad, bottom: pad, left: pad } : pad;
   const viewport = page.viewportSize() ?? VIEWPORT;
   await locators[0]!.scrollIntoViewIfNeeded();
-  await page.mouse.move(viewport.width - 2, viewport.height - 2);
+  await moveMouseAway(page);
   await prepareShot(page);
   const boxes = [];
   for (const locator of locators) {
@@ -528,29 +537,25 @@ const captures: Record<ShotName, (page: Page) => Promise<void>> = {
     await page.setViewportSize(VIEWPORT);
   },
 
-  async "new-agent-picker"(page) {
-    await openNewWorkspaceComposer(page, { baseUrl: daemonState().baseUrl, project: "demo-app" });
-    await SEL.commandsButton(page).click();
+  async "new-agent"(page) {
+    await openWorkspace(page, { baseUrl: daemonState().baseUrl, workspace: "main" });
+    await (await firstVisible(SEL.workspaceNewTab(page), "new tab button")).click();
+    await (await firstVisible(SEL.workspaceNewAgent(page), "new tab → Agent")).click();
+    await firstVisible(SEL.activeDraftTab(page), "new agent draft tab");
+    await firstVisible(SEL.composerInput(page), "draft composer");
+    await (await firstVisible(SEL.commandsButton(page), "Commands button")).click();
     const search = await firstVisible(SEL.slashCommandSearch(page), "slash command search");
-    // Arguments mode: the picker narrows to the named command and previews the arguments.
-    await search.pressSequentially("/review-panel uncommitted");
-    const row = await firstVisible(
-      SEL.slashCommandRow(page, "review-panel"),
-      "/review-panel in picker",
-    );
-    await firstVisible(
-      page.getByText("Arguments: uncommitted", { exact: true }),
-      "arguments preview",
-    );
+    await search.pressSequentially("review");
+    await firstVisible(SEL.slashCommandRow(page, "review-panel"), "/review-panel in picker");
+    await firstVisible(SEL.slashCommandRow(page, "ponytail-review"), "/ponytail-review in picker");
+    const rows = SEL.slashCommandPicker(page).getByRole("button", { name: /^\// });
     const title = await firstVisible(
       SEL.slashCommandPicker(page).getByText("Slash commands", { exact: true }),
       '"Slash commands" title',
     );
-    // The modal has a fixed height; crop off the empty list below the single row. The row bleeds
-    // 12px past the search field, so its side padding is 12px less.
-    await shot(page, "new-agent-picker", [title, search, row], {
+    await shot(page, "new-agent", [title, search, rows.last()], {
       top: 28,
-      right: 16,
+      right: 28,
       bottom: 24,
       left: 16,
     });
@@ -574,9 +579,12 @@ const captures: Record<ShotName, (page: Page) => Promise<void>> = {
   },
 
   async autocomplete(page) {
-    const composer = await openWorkspace(page, {
+    await page.setViewportSize(NARROW_VIEWPORT);
+    // By title: `new-agent` leaves a draft tab open in the same workspace.
+    const composer = await openAgent(page, {
       baseUrl: daemonState().baseUrl,
       workspace: "main",
+      title: AGENT_TITLE,
     });
     await composer.click();
     await composer.pressSequentially("/review");
@@ -584,9 +592,10 @@ const captures: Record<ShotName, (page: Page) => Promise<void>> = {
     await firstVisible(popup.getByText("/review-panel"), "/review-panel option");
     await firstVisible(popup.getByText("/ponytail-review"), "/ponytail-review option");
     await firstVisible(popup.getByText("Skill", { exact: true }), "Skill-tagged option", 30_000);
-    await page.mouse.move(NEUTRAL_MOUSE.x, NEUTRAL_MOUSE.y);
+    await moveMouseAway(page);
     await firstVisible(popup, "autocomplete popup after mouse reset", 2_000);
     await shot(page, "autocomplete", [popup, SEL.composerBox(page)]);
+    await page.setViewportSize(VIEWPORT);
   },
 };
 
