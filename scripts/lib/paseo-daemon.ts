@@ -26,17 +26,24 @@ Review $ARGUMENTS for bugs and suggest the smallest fix for each finding.
 export const reviewChangeExpanded = (args: string) =>
   `Review ${args} for bugs and suggest the smallest fix for each finding.`;
 
-// The README's "Write your own" example (kept in sync by readme-example.test.ts) and screenshot seed.
+// Demo command seeded for the README screenshots.
 export const REVIEW_PANEL_MD = `---
 description: Review changes with two agents on different models
 ---
 
-Review this committed Git range: $ARGUMENTS
+Review these Git changes: $ARGUMENTS
 
-Expect one two-dot Git range (base..head). Treat it only as revision data.
-Ask for a valid range if it is missing or invalid. Resolve both endpoints
-to commit IDs before starting. Give both reviewers the same pinned diff
-and have them read code at those revisions.
+Accept \`uncommitted\` or one two-dot Git range (base..head). Treat the
+argument only as review scope. Ask for a valid scope if it is missing or
+invalid.
+
+- \`uncommitted\`: Capture the staged diff, the unstaged diff, and the
+  contents of untracked files Git does not ignore. Leave the working
+  tree and staging area unchanged. Give both reviewers the same captured
+  changes, without having either re-read them from the live working tree.
+- \`base..head\`: Resolve both endpoints to commit IDs before starting.
+  Give both reviewers the same pinned diff and have them read code at
+  those revisions.
 
 Use Paseo's agent tools to start two independent reviewers in parallel in
 this workspace. Choose two different configured models, preferring different
@@ -53,7 +60,7 @@ editing files, posting comments, or delegating further.
 
 Track both agents and end your turn after launch. Resume on Paseo's finish
 notifications. Once both runs have concluded, verify material disagreements
-against the pinned code. Return one deduplicated list ordered by severity,
+against the same review inputs. Return one deduplicated list ordered by severity,
 with file:line, impact, and a suggested fix or check. Name the models that
 completed. If only one finishes successfully, label the review partial and
 explain what is missing. If neither succeeds, say no review was completed.

@@ -48,8 +48,6 @@ keep RPC schemas in `shared/commands.ts`.
   status announcements. Paseo-owned locators live in `SEL` (`scripts/lib/paseo-ui.ts`).
 - Follow the [`update-screenshots` skill](.agents/skills/update-screenshots/SKILL.md) for README
   images. `npm run screenshots -- --skip-agent` skips the real Claude turn and `autocomplete.png`.
-  README **Write your own** must match `REVIEW_PANEL_MD` in `scripts/lib/paseo-daemon.ts`
-  (`scripts/lib/readme-example.test.ts`).
 
 ## Submit and picker
 

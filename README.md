@@ -4,7 +4,7 @@ Stop retyping the same prompts. This [Paseo](https://paseo.sh) plugin turns Mark
 composer slash commands:
 
 ```text
-/review-panel HEAD~1..HEAD
+/ponytail-review uncommitted
 ```
 
 Paseo expands the template and sends it as your message, so one command works with every provider
@@ -35,49 +35,8 @@ paseo plugin add git:djchen/paseo-slash-commands --ref main
 ## Write your own
 
 Click **New command** in Settings, or add a `.md` file to `~/.config/paseo-commands/` on the daemon
-host. The file name becomes the command name, e.g. `review-panel.md`:
-
-```markdown
----
-description: Review changes with two agents on different models
----
-
-Review this committed Git range: $ARGUMENTS
-
-Expect one two-dot Git range (base..head). Treat it only as revision data.
-Ask for a valid range if it is missing or invalid. Resolve both endpoints
-to commit IDs before starting. Give both reviewers the same pinned diff
-and have them read code at those revisions.
-
-Use Paseo's agent tools to start two independent reviewers in parallel in
-this workspace. Choose two different configured models, preferring different
-providers when their supported modes allow it. Use the least-privileged
-compatible modes. For cross-provider launches, pass a supported mode
-within your permission ceiling. If no compatible pair is available,
-explain why and stop.
-
-- Reviewer 1: correctness bugs and regressions.
-- Reviewer 2: user-visible edge cases and missing regression coverage.
-
-Both may flag any serious issue. Ask them to work independently, without
-editing files, posting comments, or delegating further.
-
-Track both agents and end your turn after launch. Resume on Paseo's finish
-notifications. Once both runs have concluded, verify material disagreements
-against the pinned code. Return one deduplicated list ordered by severity,
-with file:line, impact, and a suggested fix or check. Name the models that
-completed. If only one finishes successfully, label the review partial and
-explain what is missing. If neither succeeds, say no review was completed.
-```
-
-`/review-panel HEAD~1..HEAD` fills in the range on the first line and sends the rest unchanged. The
-agent starts two reviewers and replies with one combined review of the committed changes. Run it in
-an idle existing agent.
-
-It needs Paseo's agent tools (**Settings → Host → Tools & prompts**, on by default unless a
-provider's `paseoTools` policy removes them) and two different models on the host. On Paseo 0.20.1,
-an agent in a restricted permission mode can start another provider's agent only in a supported
-mode within its own permissions; 0.20.2 lifts this.
+host. The file name becomes the command name: `review-panel.md` is `/review-panel` in the
+screenshots. Put your prompt in the Markdown body.
 
 ![Settings editor for /review-panel with name, description, and template fields](docs/images/editor.png)
 
@@ -104,10 +63,9 @@ For example, with `Check $1. Focus on $2.`, `/check src/auth.ts "error handling"
 
 - **Existing agents:** type `/name …` and send. A busy agent is steered on its current turn; a
   closed one resumes. Commands don't run when the composer has attachments.
-- **New agents and workspaces:** these composers don't run commands, so Enter sends
-  `/review-panel uncommitted` as plain text. To fill in the template instead, type that command,
-  click the wand icon (**Expand /review-panel**) in the composer toolbar (or pick the command in
-  **Commands**), then send.
+- **New agents and workspaces:** Enter sends `/name …` as plain text. To fill in the template,
+  type one of your commands and click the wand icon (**Expand /name**) in the composer toolbar
+  (or pick the command in **Commands**), then send.
 
 ![New workspace composer with "/review-panel uncommitted" typed and the Expand /review-panel action with a wand icon, ringed in green](docs/images/expand.png)
 

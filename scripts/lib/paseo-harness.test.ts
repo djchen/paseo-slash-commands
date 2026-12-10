@@ -7,12 +7,14 @@ import type { BrowserContext, Locator, Page } from "@playwright/test";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   AbortedError,
+  REVIEW_CHANGE_MD,
   buildConfig,
   copyClaudeCredentials,
   isAlive,
   isGroupAlive,
   killGroup,
   paseoEnv,
+  reviewChangeExpanded,
   startThrowawayDaemon,
   waitFor,
   type PaseoInstall,
@@ -33,6 +35,11 @@ afterEach(async () => {
     const dir = tempDirs.pop()!;
     await fsp.rm(dir, { recursive: true, force: true }).catch(() => {});
   }
+});
+
+it("keeps reviewChangeExpanded in sync with REVIEW_CHANGE_MD", () => {
+  // A hand-written copy, not derived, so E2E checks don't expand with the code under test.
+  expect(REVIEW_CHANGE_MD).toContain(`\n${reviewChangeExpanded("$ARGUMENTS")}\n`);
 });
 
 describe("paseoEnv", () => {
