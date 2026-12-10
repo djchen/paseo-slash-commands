@@ -55,7 +55,7 @@ keep RPC schemas in `shared/commands.ts`.
   via `commands.get` and serialize sends per agent. Keep last-good names registered during
   reconnect/read failure so a known `/cmd` still reaches the handler and fails visibly. Paseo
   silently drops built-in name collisions; keep `shared/reserved.ts` aligned with the host.
-  E2E T4 checks it against the daemon's web bundle; if it fails, re-read the host's client commands
+  E2E T4a checks it against the daemon's web bundle; if it fails, re-read the host's client commands
   and update `shared/reserved.ts`.
 - `client/command-store.ts`: a failure from `ready` enters `reconnecting` (last-good list, not
   ready) and escalates to `error` after 5 s with no snapshot, even with a retry in flight (it may

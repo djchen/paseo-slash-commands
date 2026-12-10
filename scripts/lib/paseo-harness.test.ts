@@ -131,6 +131,20 @@ describe("extractBuiltinClientCommands", () => {
     expect(() => extractBuiltinClientCommands(js)).toThrow(/literal string list/);
   });
 
+  it.each(["aliases", "...e", '["aliases"]:["q"]', "[k]:['q']"])(
+    "throws when a command has an unreadable %s property",
+    (property) => {
+      const js = `[{name:"exit",${property},descriptionKey:"composer.clientCommands.x"}]`;
+      expect(() => extractBuiltinClientCommands(js)).toThrow(/spread, computed, or shorthand/);
+    },
+  );
+
+  it("ignores property-like text inside strings", () => {
+    const js =
+      '[{name:"exit",description:"Wait... a, b, c,[d]",descriptionKey:"composer.clientCommands.x"}]';
+    expect(extractBuiltinClientCommands(js)).toEqual(["exit"]);
+  });
+
   it("accepts empty aliases", () => {
     const js = '[{name:"exit",aliases:[],descriptionKey:"composer.clientCommands.x"}]';
     expect(extractBuiltinClientCommands(js)).toEqual(["exit"]);
@@ -197,6 +211,36 @@ describe("readBuiltinClientCommands", () => {
       "q",
       "quit",
     ]);
+  });
+
+  it.each(["https://cdn.example.com/a.js", "http://127.0.0.1:6767/a.js", "//localhost:4001/a.js"])(
+    "refuses a script off the daemon: %s",
+    async (src) => {
+      const fetchMock = stubFetch({
+        "http://127.0.0.1:4000/": { body: `<script src="${src}"></script>` },
+      });
+      await expect(readBuiltinClientCommands("http://127.0.0.1:4000")).rejects.toThrow(
+        /Refusing to fetch .*not on the throwaway daemon/,
+      );
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("accepts scripts on localhost at the daemon's port", async () => {
+    stubFetch({
+      "http://127.0.0.1:4000/": { body: '<script src="http://localhost:4000/a.js"></script>' },
+      "http://localhost:4000/a.js": { body: PASEO_CLIENT_COMMANDS_JS },
+    });
+    await expect(readBuiltinClientCommands("http://127.0.0.1:4000")).resolves.toHaveLength(5);
+  });
+
+  it("refuses a redirect off the daemon", async () => {
+    stubFetch({
+      "http://127.0.0.1:4000/": { body: "", redirectedTo: "https://example.com/" },
+    });
+    await expect(readBuiltinClientCommands("http://127.0.0.1:4000")).rejects.toThrow(
+      /Refusing to fetch https:\/\/example\.com\/: not on the throwaway daemon/,
+    );
   });
 
   it("explains a 401 on a script as auth", async () => {

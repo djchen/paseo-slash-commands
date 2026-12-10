@@ -252,12 +252,17 @@ const COMMAND_ALIASES_FIELD = /\baliases["']?\s*:/g;
 const COMMAND_ALIASES = /[{,\s]aliases:\s*\[([^\]]*)\]\s*[,}]/;
 const STRING_LIST = /^\s*(?:(?:"[^"]*"|'[^']*')\s*(?:,\s*(?:"[^"]*"|'[^']*')\s*)*,?\s*)?$/;
 const STRING_LITERAL = /"([^"]*)"|'([^']*)'/g;
+// Spreads, computed keys, and shorthand properties can carry `aliases` without spelling `aliases:`.
+// Checked with strings blanked, so their text can't match.
+const ANY_STRING_LITERAL = /"[^"]*"|'[^']*'|`[^`]*`/g;
+const UNREADABLE_PROPERTY = /[{,]\s*(?:\.\.\.|\[|[A-Za-z_$][\w$]*\s*[,}])/;
 
 /**
  * Paseo's built-in client command names and aliases, in source order, from one web UI script.
  * Returns `[]` when the script has none. Throws when a command object can't be fully parsed: it
- * has nested braces, doesn't start with a literal `name`, or has anything other than one `aliases`
- * field whose whole value is a literal list of strings.
+ * has nested braces, doesn't start with a literal `name`, has a spread, computed, or shorthand
+ * property, or has anything other than one `aliases` field whose whole value is a literal list of
+ * strings.
  */
 export function extractBuiltinClientCommands(js: string): string[] {
   const objects = [...js.matchAll(CLIENT_COMMAND_OBJECT)].map(([object]) => object);
@@ -272,6 +277,11 @@ export function extractBuiltinClientCommands(js: string): string[] {
     const name = COMMAND_NAME.exec(object);
     if (!name) throw new Error(`Paseo client command doesn't start with a literal name: ${object}`);
     names.push(name[1] ?? name[2]!);
+    if (UNREADABLE_PROPERTY.test(object.replace(ANY_STRING_LITERAL, '""'))) {
+      throw new Error(
+        `Paseo client command has a spread, computed, or shorthand property: ${object}`,
+      );
+    }
     const aliasFields = object.match(COMMAND_ALIASES_FIELD)?.length ?? 0;
     if (aliasFields === 0) continue;
     const aliases = aliasFields === 1 ? COMMAND_ALIASES.exec(object)?.[1] : undefined;
@@ -283,9 +293,30 @@ export function extractBuiltinClientCommands(js: string): string[] {
   return names;
 }
 
-/** The body and final URL (after redirects) of a web UI file. */
-async function fetchWebUi(url: string): Promise<{ text: string; url: string }> {
+/**
+ * Throws unless `url` is on the throwaway daemon, matching the browser's `installContextGuards`: the
+ * web UI uses 127.0.0.1 and localhost interchangeably.
+ */
+function assertDaemonUrl(url: string, daemon: URL): void {
+  const { protocol, hostname, port } = new URL(url);
+  if (
+    protocol !== daemon.protocol ||
+    (hostname !== "127.0.0.1" && hostname !== "localhost") ||
+    port !== daemon.port
+  ) {
+    throw new Error(`Refusing to fetch ${url}: not on the throwaway daemon at ${daemon.origin}`);
+  }
+}
+
+/**
+ * The body and final URL (after redirects) of a web UI file on the throwaway daemon.
+ * shortcut: a redirect is checked only after it's followed, so an off-daemon hop is requested once
+ * before this throws; acceptable for read-only GETs whose only expected redirects stay on the daemon.
+ */
+async function fetchWebUi(url: string, daemon: URL): Promise<{ text: string; url: string }> {
+  assertDaemonUrl(url, daemon);
   const response = await fetch(url, { signal: NodeAbortSignal.timeout(10_000) });
+  if (response.url) assertDaemonUrl(response.url, daemon);
   if (!response.ok) {
     const authHint =
       response.status === 401 || response.status === 403
@@ -298,8 +329,9 @@ async function fetchWebUi(url: string): Promise<{ text: string; url: string }> {
 
 /** Paseo's built-in client command names and aliases, sorted, from the daemon's served web UI. */
 export async function readBuiltinClientCommands(baseUrl: string): Promise<string[]> {
-  const indexUrl = new URL("/", baseUrl).href;
-  const index = await fetchWebUi(indexUrl);
+  const daemon = new URL(baseUrl);
+  const indexUrl = new URL("/", daemon).href;
+  const index = await fetchWebUi(indexUrl, daemon);
   const scriptUrls = [
     ...index.text.matchAll(/<script\b[^>]*\ssrc=(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/gi),
   ].map((match) => new URL(match[1] ?? match[2] ?? match[3]!, index.url).href);
@@ -308,7 +340,8 @@ export async function readBuiltinClientCommands(baseUrl: string): Promise<string
   }
   const names = new Set<string>();
   for (const url of scriptUrls) {
-    for (const name of extractBuiltinClientCommands((await fetchWebUi(url)).text)) names.add(name);
+    for (const name of extractBuiltinClientCommands((await fetchWebUi(url, daemon)).text))
+      names.add(name);
   }
   if (names.size === 0) {
     throw new Error(

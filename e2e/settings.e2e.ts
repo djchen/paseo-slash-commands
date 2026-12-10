@@ -76,10 +76,13 @@ test("T3: UI changes reach the disk", async ({ settingsPage: page, commands }) =
   await expect.poll(() => commands.exists("e2e-greet-2.md")).toBe(false);
 });
 
-test("T4: reserved names", async ({ settingsPage: page, commands, daemon, openNewWorkspace }) => {
-  // Drift guard: Paseo silently drops plugin commands that collide with its built-ins.
+// Drift guard, separate from T4 so a Paseo update that adds a built-in doesn't skip T4's checks.
+test("T4a: reserved names match Paseo's built-in commands", async ({ daemon }) => {
+  // Paseo silently drops plugin commands that collide with its built-ins.
   expect(await readBuiltinClientCommands(daemon.state.baseUrl)).toEqual([...RESERVED_NAMES].sort());
+});
 
+test("T4: reserved names", async ({ settingsPage: page, commands, openNewWorkspace }) => {
   const clearMd = commandMd("Reserved", "Clear $ARGUMENTS");
   await commands.write("clear.md", clearMd);
   await commands.write("ok-cmd.md", commandMd("Fine", "Okay $ARGUMENTS"));
