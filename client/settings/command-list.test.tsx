@@ -1,11 +1,11 @@
 import { Children, createElement, isValidElement, type ReactElement, type ReactNode } from "react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SnapshotSchema, type Command, type ExampleResult } from "../../shared/commands";
 import type { CommandStoreState } from "../command-store";
 import type { EditorTarget } from "./command-editor";
 import { SlashCommandsSettings } from "./command-list";
 import type { Theme } from "./ui";
-import { cmd, controlIn } from "../../test/fixtures";
+import { cmd, controlIn, deferred, elements as walkElements } from "../../test/fixtures";
 
 const { usePaseo, remove, addExampleCommands, toast, modal, platform, announce } = vi.hoisted(
   () => ({
@@ -166,12 +166,7 @@ function renderChildren(children: UiProps["children"]) {
   return typeof children === "function" ? children({ pressed: false }) : children;
 }
 
-function elements(node: ReactNode): ReactElement<UiProps>[] {
-  if (!isValidElement<UiProps>(node)) return [];
-  if (typeof node.type === "function")
-    return elements((node.type as (props: UiProps) => ReactNode)(node.props));
-  return [node, ...Children.toArray(renderChildren(node.props.children)).flatMap(elements)];
-}
+const elements = (node: ReactNode) => walkElements<UiProps>(node, renderChildren);
 
 function renderSettings(state: CommandStoreState, colors: Partial<Theme["colors"]> = {}) {
   stateIndex = 0;
@@ -193,6 +188,18 @@ function renderSettings(state: CommandStoreState, colors: Partial<Theme["colors"
   for (const run of pendingEffects.splice(0)) run();
   return nodes;
 }
+
+/** Settings over a ready catalog of `commands`. */
+const readySettings = (commands: Command[], colors?: Partial<Theme["colors"]>) =>
+  renderSettings({ status: "ready", snapshot: { commands, problems: [] } }, colors);
+
+type Nodes = ReturnType<typeof renderSettings>;
+
+/** Presses Check conflicts on a fresh render. */
+const check = (render: () => Nodes) => controlIn(render(), "Check conflicts").onPress!();
+
+/** Reads the status region after a second render: the announcement effect clears it one render after a change. */
+const settledStatus = (render: () => Nodes) => (render(), ownText(statusRegion(render())!));
 
 function textOf(nodes: ReactElement<UiProps>[]) {
   return nodes
@@ -231,16 +238,6 @@ function mockPaseo(
       }),
     },
   });
-}
-
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  let reject!: (error: unknown) => void;
-  const promise = new Promise<T>((res, rej) => {
-    resolve = res;
-    reject = rej;
-  });
-  return { promise, resolve, reject };
 }
 
 const flat = (style: unknown): Record<string, unknown> =>
@@ -304,1430 +301,1389 @@ const colors = {
   surface2: "s2",
 };
 
-it("uses the full runnable catalog with the checked inventory even when filtered or stale", async () => {
+describe("conflict check catalog", () => {
   const providers = ["A", "B", "C", "D"].map((label) => ({ provider: label, label }));
-  const snapshot = vi
-    .fn()
-    .mockRejectedValueOnce(new Error("not ready"))
-    .mockResolvedValueOnce({ entries: providers })
-    .mockRejectedValueOnce(new Error("offline"))
-    .mockResolvedValueOnce({ entries: [providers[0]] })
-    .mockRejectedValueOnce(new Error("timeout"));
-  mockPaseo(
-    snapshot,
-    {
-      A: { error: null, commands: [{ name: "/audit" }, { name: "/review" }, { name: "/clear" }] },
-      B: { commands: [{ name: "/review", kind: "skill" }] },
-      D: { error: "", commands: [{ name: "/deploy" }] },
-    },
-    { A: "Alpha" },
-  );
-
   const review = cmd("review", "Run it");
   const audit = { ...cmd("audit", "Run it"), warnings: ["Keep this note"] };
   const deploy = cmd("deploy", "Run it");
   const clear = cmd("clear", "Run it");
-  let commands = [review, clear, deploy];
-  const render = () => renderSettings({ status: "ready", snapshot: { commands, problems: [] } });
-  const control = (label: string) => controlIn(render(), label);
-  const text = () => textOf(render());
-  const chips = () => render().filter(isChip).map(titleOf);
-  const check = () => control("Check conflicts").onPress!();
 
-  await check();
-  expect(toast.error).toHaveBeenCalledWith("Couldn't check conflicts: not ready");
-  expect(text()).not.toContain("Couldn't refresh");
-  expect(chips()).toEqual([]);
-
-  await check();
-  const initial = text();
-  expect(initial).toContain("⚠︎");
-  expect(initial).toContain(
-    "1 command hides a provider command or skill: /review (2 of 4 providers checked)",
-  );
-  expect(initial).toContain("Checked in Alpha.");
-  expect(chips()).toEqual([
-    "A: conflicts with /review. Checked 3 commands in Alpha.",
-    "B: conflicts with /review. Checked 1 skill.",
-    "C: not checked (no open agent). Open an agent, then check again.",
-    "D: couldn't check (unknown error).",
-  ]);
-  expect(initial).toContain("Hides A's /review command (checked in Alpha)");
-  expect(initial).toContain("Hides B's /review skill");
-  expect(initial).toContain("/clear is reserved by Paseo");
-  expect(initial).not.toContain("Hides A's /clear");
-  expect(initial).not.toContain("Hides D's /deploy");
-
-  commands = [review, audit, clear, deploy];
-  control("Search commands").onChangeText!("audit");
-  const filtered = text();
-  expect(filtered).toContain("2 commands hide provider commands or skills: /review, /audit");
-  expect(chips()[0]).toBe("A: conflicts with /review, /audit. Checked 3 commands in Alpha.");
-  expect(filtered).toContain("Hides A's /audit command");
-  expect(filtered).toContain("Keep this note");
-  expect(filtered).not.toContain("Hides A's /review command");
-
-  commands = [audit, deploy];
-  expect(text()).toContain("1 command hides a provider command or skill: /audit");
-
-  await check();
-  // Toasted as well, since the inline warning isn't always visible.
-  expect(toast.error).toHaveBeenLastCalledWith("Couldn't check conflicts: offline");
-  control("Search commands").onChangeText!("");
-  commands = [review, clear, deploy];
-  const failed = text();
-  expect(failed).toContain("Couldn't refresh: offline — showing results from the previous check.");
-  expect(failed).toContain("1 command hides a provider command or skill: /review");
-  expect(chips()).toEqual([
-    "A: conflicts with /review. Checked 3 commands in Alpha. From the previous check.",
-    "B: conflicts with /review. Checked 1 skill. From the previous check.",
-    "C: not checked (no open agent). From the previous check.",
-    "D: couldn't check (unknown error). From the previous check.",
-  ]);
-  expect(failed).toContain("Hides A's /review command");
-  expect(failed).not.toContain("/audit");
-
-  commands = [clear];
-  expect(text()).toContain("No commands to check.");
-  expect(chips()[0]).toBe(
-    "A: checked 3 commands in Alpha. No plugin commands to compare. From the previous check.",
-  );
-  expect(text()).not.toContain("Hides A's");
-
-  commands = [clear, deploy];
-  expect(text()).toContain("No conflicts in checked providers; couldn't check 1 provider");
-  expect(chips()[0]).toBe("A: no conflicts. Checked 3 commands in Alpha. From the previous check.");
-
-  await check();
-  expect(text()).not.toContain("Couldn't refresh");
-  expect(text()).toContain("✓");
-  expect(text()).toContain("No conflicts");
-  expect(chips()).toEqual(["A: no conflicts. Checked 3 commands in Alpha."]);
-
-  await check();
-  expect(text()).toContain("Couldn't refresh: timeout — showing results from the previous check.");
-  expect(text()).toContain("No conflicts");
-  expect(text()).not.toContain("✓");
-  expect(snapshot).toHaveBeenCalledTimes(5);
-
-  // The report and row warnings stay hidden while the catalog is unavailable.
-  commands = [review, clear, deploy];
-  const unavailable = textOf(
-    renderSettings({
-      status: "error",
-      error: "offline",
-      lastGood: { commands, problems: [] },
-    }),
-  );
-  expect(unavailable).not.toContain("No conflicts");
-  expect(unavailable).not.toContain("Hides");
-});
-
-it("replaces stale conflicts when a recheck returns a provider error", async () => {
-  const providers = { entries: [{ provider: "a", label: "A" }] };
-  const snapshot = vi
-    .fn()
-    .mockResolvedValueOnce(providers)
-    .mockRejectedValueOnce(new Error("offline"))
-    .mockResolvedValueOnce(providers);
-  const commands = vi
-    .fn()
-    .mockResolvedValueOnce({ commands: [{ name: "/review" }] })
-    .mockResolvedValueOnce({ commands: [], error: "agent unavailable" });
-  mockPaseo(snapshot, { a: commands });
-  const catalog = { commands: [cmd("review", "Run it")], problems: [] };
-  const render = () => renderSettings({ status: "ready", snapshot: catalog });
-  const check = () => controlIn(render(), "Check conflicts").onPress!();
-
-  await check();
-  chipIn(render(), "A: conflicts with /review. Checked 1 command.")!.props.onPress!();
-  await check();
-  const staleNodes = render();
-  const stale = textOf(staleNodes);
-  const staleDetail = "A: conflicts with /review. Checked 1 command. From the previous check.";
-  expect(stale).toContain("Couldn't refresh: offline — showing results from the previous check.");
-  expect(stale).toContain("1 command hides a provider command or skill: /review");
-  expect(chipIn(staleNodes, staleDetail)!.props["aria-expanded"]).toBe(true);
-  expect(stale).toContain(staleDetail);
-  expect(stale).toContain("Hides A's /review command");
-
-  await check();
-  const currentNodes = render();
-  const current = textOf(currentNodes);
-  expect(current).toContain("Couldn't check any provider.");
-  expect(chipIn(currentNodes, "A: couldn't check (agent unavailable).")).toBeDefined();
-  expect(current).not.toContain("Couldn't refresh");
-  expect(current).not.toContain("hides a provider command");
-  expect(current).not.toContain("conflicts with /review");
-  expect(current).not.toContain("Hides A's /review command");
-});
-
-it("renders provider chips with status icons, tones, borders, and accessible details", async () => {
-  mockPaseo(
-    async () => ({
-      entries: [
-        { provider: "claude", label: "Claude" },
-        { provider: "opencode", label: "OpenCode" },
-        { provider: "antigravity", label: "Antigravity" },
-        { provider: "codex", label: "Codex" },
-      ],
-    }),
-    {
-      claude: { commands: [{ name: "/review" }, { name: "/audit" }] },
-      opencode: { commands: [{ name: "init", kind: "skill" }] },
-      codex: { error: "agent unavailable", commands: [] },
-    },
-    { claude: "demo-app", opencode: "demo-app", codex: "demo-app" },
-  );
-  const catalog = { commands: [cmd("review"), cmd("audit")], problems: [] };
-  const render = () => renderSettings({ status: "ready", snapshot: catalog }, colors);
-  await controlIn(render(), "Check conflicts").onPress!();
-
-  const details = {
-    claude: "Claude: conflicts with /review, /audit. Checked 2 commands in demo-app.",
-    opencode: "OpenCode: no conflicts. Checked 1 skill in demo-app.",
-    antigravity: "Antigravity: not checked (no open agent). Open an agent, then check again.",
-    codex: "Codex: couldn't check in demo-app (agent unavailable).",
-  };
-  const nodes = render();
-  const parts = Object.fromEntries(
-    Object.entries(details).map(([id, detail]) => [id, chipParts(chipIn(nodes, detail)!)]),
-  );
-  for (const [id, detail] of Object.entries(details)) {
-    expect(parts[id]).toMatchObject({
-      title: detail,
-      expanded: false,
-      role: "button",
-      providerIcon: { provider: id, size: 14, color: "fg" },
-    });
-    expect(parts[id]!.style).toMatchObject({ minHeight: 44 });
-  }
-  // The short name is the accessible name; the detail is only the tooltip and expanded text.
-  expect(Object.values(parts).map(({ name }) => name)).toEqual([
-    "Claude: 2 conflicts",
-    "OpenCode: no conflicts",
-    "Antigravity: not checked",
-    "Codex: couldn't check",
-  ]);
-  expect(Object.values(parts).map(({ label }) => label)).toEqual([
-    { text: "Claude", style: expect.objectContaining({ color: "fg" }) },
-    { text: "OpenCode", style: expect.objectContaining({ color: "fg" }) },
-    { text: "Antigravity", style: expect.objectContaining({ color: "muted" }) },
-    { text: "Codex", style: expect.objectContaining({ color: "fg" }) },
-  ]);
-  expect(Object.values(parts).map(({ status }) => [status.name, status.color])).toEqual([
-    ["TriangleAlert", "warn"],
-    ["Check", "ok"],
-    ["Minus", "muted"],
-    ["CircleAlert", "warn"],
-  ]);
-  expect(Object.values(parts).map(({ style }) => style.borderColor)).toEqual([
-    "warn",
-    "border",
-    "border",
-    "warn",
-  ]);
-  expect(Object.values(parts).map(({ iconWrapper }) => iconWrapper.opacity)).toEqual([
-    undefined,
-    undefined,
-    0.5,
-    undefined,
-  ]);
-  expect(parts.claude!.count).toEqual({
-    text: "2",
-    style: expect.objectContaining({ color: "warn" }),
-  });
-  expect(Object.values(parts).filter(({ count }) => count)).toHaveLength(1);
-  expect(textOf(nodes)).toContain("Checked in demo-app.");
-  // Details stay out of the visible text until a chip is expanded.
-  expect(textOf(nodes)).not.toContain(details.opencode);
-});
-
-it("expands, switches, and collapses chip details, keeping them across rechecks", async () => {
-  let entries = [
-    { provider: "a", label: "Alpha" },
-    { provider: "b", label: "Beta" },
-  ];
-  const inventories: Record<string, Inventory> = {
-    a: { commands: [{ name: "/review" }] },
-    b: { commands: [] },
-  };
-  mockPaseo(async () => ({ entries }), inventories);
-  const render = () =>
-    renderSettings(
-      { status: "ready", snapshot: { commands: [cmd("review")], problems: [] } },
-      colors,
-    );
-  const check = () => controlIn(render(), "Check conflicts").onPress!();
-  const alpha = "Alpha: conflicts with /review. Checked 1 command.";
-  const beta = "Beta: no conflicts. Checked 0 commands and skills.";
-  const expanded = (nodes: ReturnType<typeof render>, title: string) => {
-    const chip = chipIn(nodes, title);
-    return chip && chipParts(chip).expanded;
-  };
-  const state = (nodes = render()) => ({
-    alpha: expanded(nodes, alpha),
-    beta: expanded(nodes, beta),
-  });
-
-  await check();
-  expect(state()).toEqual({ alpha: false, beta: false });
-
-  chipIn(render(), alpha)!.props.onPress!();
-  let nodes = render();
-  expect(state(nodes)).toEqual({ alpha: true, beta: false });
-  expect(chipParts(chipIn(nodes, alpha)!).style.backgroundColor).toBe("s2");
-  expect(chipParts(chipIn(nodes, beta)!).style.backgroundColor).toBe("transparent");
-  expect(flat(textNode(nodes, alpha)!.props.style).color).toBe("warn");
-
-  chipIn(render(), beta)!.props.onPress!();
-  nodes = render();
-  expect(state(nodes)).toEqual({ alpha: false, beta: true });
-  expect(textNode(nodes, alpha)).toBeUndefined();
-  expect(flat(textNode(nodes, beta)!.props.style).color).toBe("muted");
-
-  chipIn(render(), beta)!.props.onPress!();
-  expect(state()).toEqual({ alpha: false, beta: false });
-  expect(textOf(render())).not.toContain(beta);
-
-  // An updated provider stays expanded with its new detail.
-  chipIn(render(), alpha)!.props.onPress!();
-  inventories.a = { commands: [{ name: "/review" }, { name: "/init", kind: "skill" }] };
-  await check();
-  const updated = "Alpha: conflicts with /review. Checked 2 commands and skills.";
-  nodes = render();
-  expect(chipParts(chipIn(nodes, updated)!).expanded).toBe(true);
-  expect(textNode(nodes, updated)).toBeDefined();
-
-  // A removed provider clears the selection, so it returns collapsed.
-  entries = [{ provider: "b", label: "Beta" }];
-  await check();
-  expect(textOf(render())).not.toContain("Alpha");
-  entries = [
-    { provider: "a", label: "Alpha" },
-    { provider: "b", label: "Beta" },
-  ];
-  await check();
-  nodes = render();
-  expect(chipParts(chipIn(nodes, updated)!).expanded).toBe(false);
-  expect(textNode(nodes, updated)).toBeUndefined();
-});
-
-it("keeps check results and the expanded chip across an editor round-trip", async () => {
-  mockPaseo(async () => ({ entries: [{ provider: "a", label: "A" }] }), {
-    a: { commands: [{ name: "/review" }] },
-  });
-  let commands = [cmd("review"), cmd("deploy")];
-  const render = () => renderSettings({ status: "ready", snapshot: { commands, problems: [] } });
-  await controlIn(render(), "Check conflicts").onPress!();
-  chipIn(render(), "A: conflicts with /review. Checked 1 command.")!.props.onPress!();
-  expect(textOf(render())).toContain("Hides A's /review command");
-
-  controlIn(render(), "Edit /review").onPress!();
-  const editor = render().find(({ type }) => type === "CommandEditor")!;
-  expect(textOf(render())).not.toContain("hides a provider command");
-  // The editor renames /review.
-  commands = [cmd("review-2"), cmd("deploy")];
-  editor.props.onClose!();
-
-  const nodes = render();
-  const text = textOf(nodes);
-  expect(text).toContain("✓");
-  expect(text).toContain("No conflicts");
-  expect(text).not.toContain("Hides A's /review command");
-  const detail = "A: no conflicts. Checked 1 command.";
-  expect(chipParts(chipIn(nodes, detail)!).expanded).toBe(true);
-  expect(text).toContain(detail);
-});
-
-it("dismissing clears the report, row notes, and expanded chip", async () => {
-  mockPaseo(
-    async () => ({ entries: [{ provider: "a", label: "A" }] }),
-    { a: { commands: [{ name: "/review" }] } },
-    { a: "Alpha" },
-  );
-  const render = () =>
-    renderSettings({
-      status: "ready",
-      snapshot: { commands: [cmd("review"), cmd("deploy")], problems: [] },
-    });
-  const check = () => controlIn(render(), "Check conflicts").onPress!();
-  const headline = "1 command hides a provider command or skill: /review";
-  const detail = "A: conflicts with /review. Checked 1 command in Alpha.";
-
-  await check();
-  chipIn(render(), detail)!.props.onPress!();
-  let nodes = render();
-  expect(textOf(nodes)).toContain("Hides A's /review command");
-  // Headline, then the project note, then the chips.
-  const textIndex = (text: string) =>
-    nodes.findIndex((node) => node.type === "Text" && ownText(node).startsWith(text));
-  const order = [
-    textIndex(headline),
-    textIndex("Checked in Alpha."),
-    nodes.indexOf(chipIn(nodes, detail)!),
-  ];
-  expect(order.every((index) => index >= 0)).toBe(true);
-  expect(order).toEqual([...order].sort((a, b) => a - b));
-
-  controlIn(render(), "Dismiss conflict results").onPress!();
-  nodes = render();
-  const text = textOf(nodes);
-  expect(text).not.toContain(headline);
-  expect(text).not.toContain("Hides A's /review command");
-  expect(nodes.some(isChip)).toBe(false);
-  expect(busyContainer(nodes)).toBeUndefined();
-
-  await check();
-  nodes = render();
-  expect(textOf(nodes)).toContain(headline);
-  expect(chipParts(chipIn(nodes, detail)!).expanded).toBe(false);
-});
-
-it("dims the report and marks it busy while rechecking, keeping chips interactive", async () => {
-  const snapshot = vi
-    .fn<() => Promise<{ entries: ProviderEntry[] }>>()
-    .mockResolvedValue({ entries: [{ provider: "a", label: "A" }] });
-  mockPaseo(snapshot, { a: { commands: [] } });
-  const render = () =>
-    renderSettings(
-      { status: "ready", snapshot: { commands: [cmd("review")], problems: [] } },
-      colors,
-    );
-  await controlIn(render(), "Check conflicts").onPress!();
-  const idleNodes = render();
-  const idle = busyContainer(idleNodes)!;
-  expect(idle.props["aria-busy"]).toBe(false);
-  expect(flat(idle.props.style).opacity).toBeUndefined();
-  expect(flat(idle.props.style)).toMatchObject({
-    backgroundColor: "s1",
-    borderWidth: 1,
-    padding: 12,
-  });
-  const staleDismiss = controlIn(idleNodes, "Dismiss conflict results");
-  expect(staleDismiss.disabled).toBe(false);
-
-  const pending = deferred<{ entries: ProviderEntry[] }>();
-  snapshot.mockReturnValueOnce(pending.promise);
-  const rechecking = controlIn(render(), "Check conflicts").onPress!();
-  const busy = render();
-  expect(busyContainer(busy)!.props["aria-busy"]).toBe(true);
-  expect(flat(busyContainer(busy)!.props.style).opacity).toBe(0.6);
-  expect(controlIn(busy, "Checking…").disabled).toBe(true);
-  expect(controlIn(busy, "Dismiss conflict results").disabled).toBe(true);
-  // A handler from before the recheck started can't dismiss the result it would bring back.
-  staleDismiss.onPress!();
-  expect(textOf(render())).toContain("No conflicts");
-
-  const detail = "A: no conflicts. Checked 0 commands and skills.";
-  chipIn(busy, detail)!.props.onPress!();
-  expect(chipParts(chipIn(render(), detail)!).expanded).toBe(true);
-
-  pending.resolve({ entries: [{ provider: "a", label: "A" }] });
-  await rechecking;
-  expect(busyContainer(render())!.props["aria-busy"]).toBe(false);
-  expect(chipParts(chipIn(render(), detail)!).expanded).toBe(true);
-});
-
-it("renders the zero-provider headline in the stacked heading style", async () => {
-  mockPaseo(async () => ({ entries: [] }), {});
-  const render = () =>
-    renderSettings(
-      { status: "ready", snapshot: { commands: [cmd("review")], problems: [] } },
-      colors,
-    );
-  await controlIn(render(), "Check conflicts").onPress!();
-  const headline = textNode(render(), "No enabled providers.")!;
-  expect(flat(headline.props.style)).toMatchObject({
-    color: "muted",
-    fontSize: 14,
-    fontWeight: "600",
-  });
-});
-
-it("announces check results on web through a polite status region", async () => {
-  vi.useFakeTimers();
-  const snapshot = vi
-    .fn()
-    .mockRejectedValueOnce(new Error("not ready"))
-    .mockResolvedValueOnce({ entries: [{ provider: "a", label: "A" }] })
-    .mockResolvedValueOnce({ entries: [{ provider: "a", label: "A" }] })
-    .mockResolvedValueOnce({ entries: [{ provider: "a", label: "A" }] })
-    .mockRejectedValueOnce(new Error("offline"));
-  mockPaseo(snapshot, { a: { commands: [{ name: "/review" }] } });
-  const render = () =>
-    renderSettings({ status: "ready", snapshot: { commands: [cmd("review")], problems: [] } });
-  const status = () => {
-    render(); // The announcement effect clears the region one render after a change.
-    const region = statusRegion(render())!;
-    return { text: ownText(region), live: region.props["aria-live"], type: region.type };
-  };
-  const check = () => controlIn(render(), "Check conflicts").onPress!();
-
-  expect(status()).toEqual({ text: "", live: "polite", type: "Text" });
-  expect(flat(statusRegion(render())!.props.style)).toMatchObject({ position: "absolute" });
-
-  // A first failure is only toasted: Paseo's toast is an alert, so announcing it would repeat it.
-  await check();
-  vi.advanceTimersByTime(100);
-  expect(status().text).toBe("");
-  expect(toast.error).toHaveBeenCalledExactlyOnceWith("Couldn't check conflicts: not ready");
-
-  const headline = "1 command hides a provider command or skill: /review";
-  await check();
-  expect(status().text).toBe("");
-  vi.advanceTimersByTime(99);
-  expect(status().text).toBe("");
-  vi.advanceTimersByTime(1);
-  expect(status().text).toBe(headline);
-
-  // An identical result is announced again.
-  await check();
-  expect(status().text).toBe("");
-  vi.advanceTimersByTime(100);
-  expect(status().text).toBe(headline);
-
-  // Dismissing clears the status, and the next check is announced again.
-  controlIn(render(), "Dismiss conflict results").onPress!();
-  expect(status().text).toBe("");
-  await check();
-  expect(status().text).toBe("");
-  vi.advanceTimersByTime(100);
-  expect(status().text).toBe(headline);
-
-  // A failed refresh clears the status (its toast is the announcement).
-  await check();
-  expect(status().text).toBe("");
-  vi.advanceTimersByTime(100);
-  expect(status().text).toBe("");
-  expect(toast.error).toHaveBeenLastCalledWith("Couldn't check conflicts: offline");
-  expect(announce).not.toHaveBeenCalled();
-});
-
-it("announces check results through AccessibilityInfo on native", async () => {
-  platform.OS = "ios";
-  const snapshot = vi
-    .fn()
-    .mockRejectedValueOnce(new Error("not ready"))
-    .mockResolvedValueOnce({ entries: [{ provider: "a", label: "A" }] })
-    .mockRejectedValueOnce(new Error("offline"));
-  mockPaseo(snapshot, { a: { commands: [] } });
-  const render = () =>
-    renderSettings({ status: "ready", snapshot: { commands: [cmd("review")], problems: [] } });
-  const check = () => controlIn(render(), "Check conflicts").onPress!();
-  expect(statusRegion(render())).toBeUndefined();
-
-  await check();
-  await check();
-  render();
-  await check();
-  render();
-  expect(announce.mock.calls).toEqual([
-    ["Couldn't check conflicts: not ready"],
-    ["No conflicts"],
-    ["Couldn't check conflicts: offline"],
-  ]);
-
-  // Dismissing has no focus target on native, so it's confirmed aloud.
-  controlIn(render(), "Dismiss conflict results").onPress!();
-  expect(textOf(render())).not.toContain("No conflicts");
-  expect(announce).toHaveBeenLastCalledWith("Conflict results dismissed");
-  expect(toast.error.mock.calls).toEqual([
-    ["Couldn't check conflicts: not ready"],
-    ["Couldn't check conflicts: offline"],
-  ]);
-});
-
-it("announces the catalog the report renders when commands change during a check", async () => {
-  platform.OS = "ios";
-  const pending = deferred<{ entries: ProviderEntry[] }>();
-  mockPaseo(() => pending.promise, { a: { commands: [{ name: "/review" }] } });
-  let state: CommandStoreState = {
-    status: "ready",
-    snapshot: { commands: [cmd("deploy")], problems: [] },
-  };
-  const render = () => renderSettings(state);
-  const checking = controlIn(render(), "Check conflicts").onPress!();
-
-  state = { status: "ready", snapshot: { commands: [cmd("review")], problems: [] } };
-  pending.resolve({ entries: [{ provider: "a", label: "A" }] });
-  await checking;
-  const headline = "1 command hides a provider command or skill: /review";
-  expect(textOf(render())).toContain(headline);
-  expect(announce.mock.calls).toEqual([[headline]]);
-});
-
-it("announces a check that settles while the catalog is unavailable once it recovers", async () => {
-  platform.OS = "ios";
-  const pending = deferred<{ entries: ProviderEntry[] }>();
-  mockPaseo(() => pending.promise, { a: { commands: [] } });
-  const snapshot = { commands: [cmd("review")], problems: [] };
-  let state: CommandStoreState = { status: "ready", snapshot };
-  const render = () => renderSettings(state);
-  const checking = controlIn(render(), "Check conflicts").onPress!();
-
-  state = { status: "error", error: "offline", lastGood: snapshot };
-  pending.resolve({ entries: [{ provider: "a", label: "A" }] });
-  await checking;
-  render();
-  expect(announce).not.toHaveBeenCalled();
-
-  state = { status: "ready", snapshot };
-  render();
-  render();
-  expect(announce.mock.calls).toEqual([["No conflicts"]]);
-});
-
-it("announces a check that settles while the editor is open once it closes, then not again", async () => {
-  vi.useFakeTimers();
-  const pending = deferred<{ entries: ProviderEntry[] }>();
-  mockPaseo(() => pending.promise, { a: { commands: [{ name: "/review" }] } });
-  let commands = [cmd("review"), cmd("deploy")];
-  const render = () => renderSettings({ status: "ready", snapshot: { commands, problems: [] } });
-  // Render twice: the announcement effect clears the region one render after a change.
-  const status = () => (render(), ownText(statusRegion(render())!));
-  const checking = controlIn(render(), "Check conflicts").onPress!();
-  controlIn(render(), "Edit /review").onPress!();
-  const editor = render().find(({ type }) => type === "CommandEditor")!;
-  pending.resolve({ entries: [{ provider: "a", label: "A" }] });
-  await checking;
-  vi.advanceTimersByTime(100);
-  expect(status()).toBe("");
-
-  editor.props.onClose!();
-  const headline = "1 command hides a provider command or skill: /review";
-  const nodes = render();
-  expect(ownText(statusRegion(nodes)!)).toBe("");
-  expect(textOf(nodes)).toContain(headline);
-  expect(textOf(nodes)).toContain("Hides A's /review command");
-  expect(controlIn(nodes, "Check conflicts").disabled).toBe(false);
-  vi.advanceTimersByTime(100);
-  expect(status()).toBe(headline);
-
-  // Cleared while the editor is open, and stays empty when it closes, so it isn't announced again.
-  controlIn(render(), "Edit /deploy").onPress!();
-  expect(status()).toBe("");
-  render().find(({ type }) => type === "CommandEditor")!.props.onClose!();
-  render();
-  vi.advanceTimersByTime(100);
-  expect(status()).toBe("");
-  expect(textOf(render())).toContain(headline);
-
-  // A catalog change that alters the headline clears the status without announcing.
-  commands = [cmd("review-2"), cmd("deploy")];
-  expect(textOf(render())).toContain("No conflicts");
-  vi.advanceTimersByTime(100);
-  expect(status()).toBe("");
-});
-
-it("announces a check that settles while the Delete dialog is open once its exit has finished", async () => {
-  vi.useFakeTimers();
-  const pending = deferred<{ entries: ProviderEntry[] }>();
-  mockPaseo(() => pending.promise, { a: { commands: [{ name: "/review" }] } });
-  const render = () =>
-    renderSettings({ status: "ready", snapshot: { commands: [cmd("review")], problems: [] } });
-  // Render twice: the announcement effect clears the region one render after a change.
-  const status = () => (render(), ownText(statusRegion(render())!));
-  const checking = controlIn(render(), "Check conflicts").onPress!();
-  controlIn(render(), "Delete /review").onPress!();
-  pending.resolve({ entries: [{ provider: "a", label: "A" }] });
-  await checking;
-  vi.advanceTimersByTime(100);
-  expect(status()).toBe("");
-
-  // Paseo keeps the closing dialog (aria-modal) mounted for 160 ms, so nothing is published then.
-  controlIn(render(), "Cancel").onPress!();
-  expect(status()).toBe("");
-  vi.advanceTimersByTime(200);
-  expect(status()).toBe("");
-  vi.advanceTimersByTime(50);
-  expect(status()).toBe("");
-  vi.advanceTimersByTime(99);
-  expect(status()).toBe("");
-  vi.advanceTimersByTime(1);
-  const headline = "1 command hides a provider command or skill: /review";
-  expect(status()).toBe(headline);
-
-  // Reopening and closing the dialog doesn't announce it again.
-  controlIn(render(), "Delete /review").onPress!();
-  expect(status()).toBe("");
-  controlIn(render(), "Cancel").onPress!();
-  render();
-  vi.advanceTimersByTime(250);
-  render();
-  vi.advanceTimersByTime(100);
-  expect(status()).toBe("");
-});
-
-it("restarts the exit wait when the Delete dialog reopens before it finishes", async () => {
-  vi.useFakeTimers();
-  const pending = deferred<{ entries: ProviderEntry[] }>();
-  mockPaseo(() => pending.promise, { a: { commands: [] } });
-  const render = () =>
-    renderSettings({ status: "ready", snapshot: { commands: [cmd("review")], problems: [] } });
-  const status = () => ownText(statusRegion(render())!);
-  const checking = controlIn(render(), "Check conflicts").onPress!();
-  controlIn(render(), "Delete /review").onPress!();
-  pending.resolve({ entries: [{ provider: "a", label: "A" }] });
-  await checking;
-
-  controlIn(render(), "Cancel").onPress!();
-  render();
-  vi.advanceTimersByTime(200);
-  // Reopen and close again before the first 250 ms wait ends; it must not settle early.
-  controlIn(render(), "Delete /review").onPress!();
-  render();
-  vi.advanceTimersByTime(40);
-  controlIn(render(), "Cancel").onPress!();
-  render();
-  vi.advanceTimersByTime(10);
-  expect(status()).toBe("");
-  vi.advanceTimersByTime(100);
-  expect(status()).toBe("");
-  vi.advanceTimersByTime(139);
-  expect(status()).toBe("");
-  vi.advanceTimersByTime(1);
-  expect(status()).toBe("");
-  vi.advanceTimersByTime(100);
-  expect(status()).toBe("No conflicts");
-});
-
-it("defers the native announcement until the Delete dialog closes", async () => {
-  platform.OS = "ios";
-  const pending = deferred<{ entries: ProviderEntry[] }>();
-  mockPaseo(() => pending.promise, { a: { commands: [] } });
-  const render = () =>
-    renderSettings({ status: "ready", snapshot: { commands: [cmd("review")], problems: [] } });
-  const checking = controlIn(render(), "Check conflicts").onPress!();
-  controlIn(render(), "Delete /review").onPress!();
-  pending.resolve({ entries: [{ provider: "a", label: "A" }] });
-  await checking;
-  render();
-  expect(announce).not.toHaveBeenCalled();
-
-  controlIn(render(), "Cancel").onPress!();
-  render();
-  render();
-  expect(announce.mock.calls).toEqual([["No conflicts"]]);
-});
-
-it("gives chips their detail as a native hint, and none on web where the tooltip describes them", async () => {
-  mockPaseo(async () => ({ entries: [{ provider: "a", label: "A" }] }), {
-    a: { commands: [{ name: "/review" }] },
-  });
-  const render = () =>
-    renderSettings({ status: "ready", snapshot: { commands: [cmd("review")], problems: [] } });
-  const detail = "A: conflicts with /review. Checked 1 command.";
-  await controlIn(render(), "Check conflicts").onPress!();
-  expect(chipIn(render(), detail)!.props.accessibilityHint).toBeUndefined();
-
-  platform.OS = "android";
-  expect(chipIn(render(), detail)!.props.accessibilityHint).toBe(detail);
-});
-
-it("doesn't announce a check again when the catalog recovers to the same report", async () => {
-  vi.useFakeTimers();
-  mockPaseo(async () => ({ entries: [{ provider: "a", label: "A" }] }), {
-    a: { commands: [{ name: "/review" }] },
-  });
-  const snapshot = { commands: [cmd("review")], problems: [] };
-  let state: CommandStoreState = { status: "ready", snapshot };
-  const render = () => renderSettings(state);
-  // Render twice: the announcement effect clears the region one render after a change.
-  const status = () => (render(), ownText(statusRegion(render())!));
-  await controlIn(render(), "Check conflicts").onPress!();
-  expect(status()).toBe("");
-  vi.advanceTimersByTime(100);
-  const headline = "1 command hides a provider command or skill: /review";
-  expect(status()).toBe(headline);
-
-  state = { status: "error", error: "offline", lastGood: snapshot };
-  expect(status()).toBe("");
-  state = { status: "ready", snapshot };
-  expect(status()).toBe("");
-  vi.advanceTimersByTime(100);
-  expect(status()).toBe("");
-});
-
-it("toasts a failed refresh while the editor is open or the catalog is unavailable", async () => {
-  const snapshot = vi
-    .fn<() => Promise<{ entries: ProviderEntry[] }>>()
-    .mockResolvedValueOnce({ entries: [{ provider: "a", label: "A" }] });
-  mockPaseo(snapshot, { a: { commands: [{ name: "/review" }] } });
-  const catalog = { commands: [cmd("review")], problems: [] };
-  let state: CommandStoreState = { status: "ready", snapshot: catalog };
-  const render = () => renderSettings(state);
-  await controlIn(render(), "Check conflicts").onPress!();
-
-  const editorOpen = deferred<{ entries: ProviderEntry[] }>();
-  snapshot.mockReturnValueOnce(editorOpen.promise);
-  const checking = controlIn(render(), "Check conflicts").onPress!();
-  controlIn(render(), "Edit /review").onPress!();
-  editorOpen.reject(new Error("offline"));
-  await checking;
-  expect(toast.error).toHaveBeenCalledExactlyOnceWith("Couldn't check conflicts: offline");
-  render().find(({ type }) => type === "CommandEditor")!.props.onClose!();
-  expect(textOf(render())).toContain(
-    "Couldn't refresh: offline — showing results from the previous check.",
-  );
-
-  const unavailable = deferred<{ entries: ProviderEntry[] }>();
-  snapshot.mockReturnValueOnce(unavailable.promise);
-  const rechecking = controlIn(render(), "Check conflicts").onPress!();
-  state = { status: "error", error: "unreadable", lastGood: catalog };
-  unavailable.reject(new Error("timeout"));
-  await rechecking;
-  expect(textOf(render())).not.toContain("Couldn't refresh");
-  expect(toast.error).toHaveBeenLastCalledWith("Couldn't check conflicts: timeout");
-});
-
-it.each([
-  { label: "succeeds", os: "ios", fail: false },
-  { label: "fails", os: "ios", fail: true },
-  { label: "succeeds on web", os: "web", fail: false },
-])("stays silent when a check $label after Settings unmounts", async ({ os, fail }) => {
-  vi.useFakeTimers();
-  platform.OS = os;
-  const gate = deferred<void>();
-  mockPaseo(async () => {
-    await gate.promise;
-    if (fail) throw new Error("offline");
-    return { entries: [] };
-  }, {});
-  const render = () =>
-    renderSettings({ status: "ready", snapshot: { commands: [cmd("review")], problems: [] } });
-  const checking = controlIn(render(), "Check conflicts").onPress!();
-
-  unmount();
-  gate.resolve();
-  await checking;
-  vi.advanceTimersByTime(100);
-  expect(announce).not.toHaveBeenCalled();
-  expect(toast.error).not.toHaveBeenCalled();
-  expect(vi.getTimerCount()).toBe(0);
-});
-
-it("keeps problem rows visible and offers Delete only when marked deletable", () => {
-  const snapshot = SnapshotSchema.parse({
-    commands: [],
-    problems: [
-      {
-        name: ".notes",
-        fileName: ".notes.md",
-        revision: "r",
-        error: "Name not usable",
-        deletable: false,
-      },
-      { name: "team", fileName: "team.md", revision: "r", error: "Is a folder", deletable: false },
-      {
-        name: "linked",
-        fileName: "linked.md",
-        revision: "r",
-        error: "Is a folder",
-        deletable: true,
-      },
-      {
-        name: "dangling",
-        fileName: "dangling.md",
-        revision: "r",
-        error: "Target is missing",
-        deletable: true,
-      },
-      { name: "legacy", fileName: "legacy.md", revision: "r", error: "Template is empty" },
-    ],
-  });
-  const render = () => renderSettings({ status: "ready", snapshot });
-  const search = controlIn(render(), "Search commands");
-  for (const problem of snapshot.problems) {
-    for (const query of [problem.name, problem.fileName]) {
-      search.onChangeText!(query);
-      const nodes = render();
-      expect(textOf(nodes)).toContain(problem.fileName);
-      expect(textOf(nodes)).toContain(problem.error);
-      expect(
-        nodes.some(({ props }) => props.accessibilityLabel === `Delete ${problem.fileName}`),
-      ).toBe(problem.deletable === true);
+  /** Settings over a mutable catalog; each check reads the next of `results` as the provider list. */
+  function setup(...results: (ProviderEntry[] | Error)[]) {
+    const snapshot = vi.fn();
+    for (const result of results) {
+      if (result instanceof Error) snapshot.mockRejectedValueOnce(result);
+      else snapshot.mockResolvedValueOnce({ entries: result });
     }
-  }
-});
-
-it("matches problem filenames with runs of whitespace", () => {
-  const snapshot = SnapshotSchema.parse({
-    commands: [],
-    problems: [
+    mockPaseo(
+      snapshot,
       {
-        name: "team  review",
-        fileName: "team  review.md",
-        revision: "r",
-        error: "Name not usable",
+        A: { error: null, commands: [{ name: "/audit" }, { name: "/review" }, { name: "/clear" }] },
+        B: { commands: [{ name: "/review", kind: "skill" }] },
+        D: { error: "", commands: [{ name: "/deploy" }] },
       },
-    ],
-  });
-  const render = () => renderSettings({ status: "ready", snapshot });
-  const search = controlIn(render(), "Search commands");
-  for (const query of ["team  review", "team review", " TEAM\treview ", "team review.md"]) {
-    search.onChangeText!(query);
-    expect(textOf(render())).toContain("team  review.md");
+      { A: "Alpha" },
+    );
+    let commands = [review, clear, deploy];
+    const render = () => readySettings(commands);
+    const control = (label: string) => controlIn(render(), label);
+    return {
+      snapshot,
+      setCommands: (next: Command[]) => {
+        commands = next;
+      },
+      text: () => textOf(render()),
+      chips: () => render().filter(isChip).map(titleOf),
+      check: () => check(render),
+      search: (query: string) => control("Search commands").onChangeText!(query),
+    };
   }
-});
 
-it("shows the scan error in settings", () => {
-  const nodes = renderSettings({
-    status: "unreadable",
-    error: "ENOTDIR: not a directory",
-    lastGood: null,
+  it("shows only a toast when the first check fails", async () => {
+    const { check, text, chips } = setup(new Error("not ready"));
+    await check();
+    expect(toast.error).toHaveBeenCalledExactlyOnceWith("Couldn't check conflicts: not ready");
+    expect(text()).not.toContain("Couldn't refresh");
+    expect(text()).not.toContain("hides a provider command");
+    expect(chips()).toEqual([]);
   });
-  expect(textOf(nodes)).toContain("Couldn't read the commands folder: ENOTDIR: not a directory");
-  expect(textOf(nodes)).not.toContain("No commands yet.");
+
+  it("checks the full catalog even when filtered, excluding reserved names", async () => {
+    const { check, text, chips, setCommands, search } = setup(providers);
+    await check();
+    const initial = text();
+    expect(initial).toContain("⚠︎");
+    expect(initial).toContain(
+      "1 command hides a provider command or skill: /review (2 of 4 providers checked)",
+    );
+    expect(initial).toContain("Checked in Alpha.");
+    expect(chips()[0]).toBe("A: conflicts with /review. Checked 3 commands in Alpha.");
+    expect(initial).toContain("Hides A's /review command (checked in Alpha)");
+    expect(initial).toContain("Hides B's /review skill");
+    expect(initial).toContain("/clear is reserved by Paseo");
+    expect(initial).not.toContain("Hides A's /clear");
+    expect(initial).not.toContain("Hides D's /deploy");
+
+    setCommands([review, audit, clear, deploy]);
+    search("audit");
+    const filtered = text();
+    expect(filtered).toContain("2 commands hide provider commands or skills: /review, /audit");
+    expect(filtered).toContain("Hides A's /audit command");
+    expect(filtered).toContain("Keep this note");
+    expect(filtered).not.toContain("Hides A's /review command");
+  });
+
+  it("recomputes warnings from a new snapshot without rechecking", async () => {
+    const { check, text, setCommands, snapshot } = setup(providers);
+    await check();
+
+    setCommands([audit, deploy]);
+    expect(text()).toContain("1 command hides a provider command or skill: /audit");
+    expect(text()).toContain("Hides A's /audit command");
+    expect(text()).not.toContain("/review");
+
+    setCommands([clear]);
+    expect(text()).toContain("No commands to check.");
+    expect(text()).not.toContain("Hides A's");
+
+    setCommands([clear, deploy]);
+    expect(text()).toContain("No conflicts in checked providers; couldn't check 1 provider");
+    expect(snapshot).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the previous inventory when a refresh fails", async () => {
+    const { check, text, chips, snapshot } = setup(providers, new Error("offline"));
+    await check();
+    await check();
+    // Toasted as well, since the inline warning isn't always visible.
+    expect(toast.error).toHaveBeenLastCalledWith("Couldn't check conflicts: offline");
+    const failed = text();
+    expect(failed).toContain(
+      "Couldn't refresh: offline — showing results from the previous check.",
+    );
+    expect(failed).toContain("1 command hides a provider command or skill: /review");
+    expect(chips()[0]).toBe(
+      "A: conflicts with /review. Checked 3 commands in Alpha. From the previous check.",
+    );
+    expect(failed).toContain("Hides A's /review command");
+    expect(snapshot).toHaveBeenCalledTimes(2);
+  });
+
+  it("hides the report and row warnings while the catalog is unavailable", async () => {
+    const { check } = setup(providers);
+    await check();
+    const unavailable = textOf(
+      renderSettings({
+        status: "error",
+        error: "offline",
+        lastGood: { commands: [review, clear, deploy], problems: [] },
+      }),
+    );
+    expect(unavailable).not.toContain("hides a provider command");
+    expect(unavailable).not.toContain("Hides");
+  });
 });
 
-it.each([
-  {
-    status: "reconnecting",
-    message: "Reconnecting… Showing the last list until it's back.",
-    color: "muted",
-    absent: ["Couldn't load", "Last error:", "Showing the last successful scan."],
-  },
-  {
-    status: "error",
-    message: "Reconnecting… Showing the last list; slash commands are unavailable until it's back.",
-    detail: "Last error: unavailable",
-    color: "warn",
-    absent: ["Couldn't load", "Showing the last successful scan."],
-  },
-  {
-    status: "unreadable",
-    message:
-      "Couldn't read the commands folder: unavailable. Showing the last successful scan. Slash commands are unavailable.",
-    color: "danger",
-    absent: ["Last error:"],
-  },
-] as const)(
-  "shows the last successful list and disables row actions when $status",
-  ({ status, message, detail, color, absent }) => {
-    const lastGood = {
-      commands: [cmd("review", "Run it")],
+describe("conflict report", () => {
+  it("replaces stale conflicts when a recheck returns a provider error", async () => {
+    const providers = { entries: [{ provider: "a", label: "A" }] };
+    const snapshot = vi
+      .fn()
+      .mockResolvedValueOnce(providers)
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce(providers);
+    const commands = vi
+      .fn()
+      .mockResolvedValueOnce({ commands: [{ name: "/review" }] })
+      .mockResolvedValueOnce({ commands: [], error: "agent unavailable" });
+    mockPaseo(snapshot, { a: commands });
+    const catalog = { commands: [cmd("review", "Run it")], problems: [] };
+    const render = () => renderSettings({ status: "ready", snapshot: catalog });
+
+    await check(render);
+    chipIn(render(), "A: conflicts with /review. Checked 1 command.")!.props.onPress!();
+    await check(render);
+    const staleNodes = render();
+    const stale = textOf(staleNodes);
+    const staleDetail = "A: conflicts with /review. Checked 1 command. From the previous check.";
+    expect(stale).toContain("Couldn't refresh: offline — showing results from the previous check.");
+    expect(stale).toContain("1 command hides a provider command or skill: /review");
+    expect(chipIn(staleNodes, staleDetail)!.props["aria-expanded"]).toBe(true);
+    expect(stale).toContain(staleDetail);
+    expect(stale).toContain("Hides A's /review command");
+
+    await check(render);
+    const currentNodes = render();
+    const current = textOf(currentNodes);
+    expect(current).toContain("Couldn't check any provider.");
+    expect(chipIn(currentNodes, "A: couldn't check (agent unavailable).")).toBeDefined();
+    expect(current).not.toContain("Couldn't refresh");
+    expect(current).not.toContain("hides a provider command");
+    expect(current).not.toContain("conflicts with /review");
+    expect(current).not.toContain("Hides A's /review command");
+  });
+
+  it("renders provider chips with status icons, tones, borders, and accessible details", async () => {
+    mockPaseo(
+      async () => ({
+        entries: [
+          { provider: "claude", label: "Claude" },
+          { provider: "opencode", label: "OpenCode" },
+          { provider: "antigravity", label: "Antigravity" },
+          { provider: "codex", label: "Codex" },
+        ],
+      }),
+      {
+        claude: { commands: [{ name: "/review" }, { name: "/audit" }] },
+        opencode: { commands: [{ name: "init", kind: "skill" }] },
+        codex: { error: "agent unavailable", commands: [] },
+      },
+      { claude: "demo-app", opencode: "demo-app", codex: "demo-app" },
+    );
+    const catalog = { commands: [cmd("review"), cmd("audit")], problems: [] };
+    const render = () => renderSettings({ status: "ready", snapshot: catalog }, colors);
+    await check(render);
+
+    const details = {
+      claude: "Claude: conflicts with /review, /audit. Checked 2 commands in demo-app.",
+      opencode: "OpenCode: no conflicts. Checked 1 skill in demo-app.",
+      antigravity: "Antigravity: not checked (no open agent). Open an agent, then check again.",
+      codex: "Codex: couldn't check in demo-app (agent unavailable).",
+    };
+    const nodes = render();
+    const parts = Object.fromEntries(
+      Object.entries(details).map(([id, detail]) => [id, chipParts(chipIn(nodes, detail)!)]),
+    );
+    for (const [id, detail] of Object.entries(details)) {
+      expect(parts[id]).toMatchObject({
+        title: detail,
+        expanded: false,
+        role: "button",
+        providerIcon: { provider: id, size: 14, color: "fg" },
+      });
+      expect(parts[id]!.style).toMatchObject({ minHeight: 44 });
+    }
+    // The short name is the accessible name; the detail is only the tooltip and expanded text.
+    expect(Object.values(parts).map(({ name }) => name)).toEqual([
+      "Claude: 2 conflicts",
+      "OpenCode: no conflicts",
+      "Antigravity: not checked",
+      "Codex: couldn't check",
+    ]);
+    expect(Object.values(parts).map(({ label }) => label)).toEqual([
+      { text: "Claude", style: expect.objectContaining({ color: "fg" }) },
+      { text: "OpenCode", style: expect.objectContaining({ color: "fg" }) },
+      { text: "Antigravity", style: expect.objectContaining({ color: "muted" }) },
+      { text: "Codex", style: expect.objectContaining({ color: "fg" }) },
+    ]);
+    expect(Object.values(parts).map(({ status }) => [status.name, status.color])).toEqual([
+      ["TriangleAlert", "warn"],
+      ["Check", "ok"],
+      ["Minus", "muted"],
+      ["CircleAlert", "warn"],
+    ]);
+    expect(Object.values(parts).map(({ style }) => style.borderColor)).toEqual([
+      "warn",
+      "border",
+      "border",
+      "warn",
+    ]);
+    expect(Object.values(parts).map(({ iconWrapper }) => iconWrapper.opacity)).toEqual([
+      undefined,
+      undefined,
+      0.5,
+      undefined,
+    ]);
+    expect(parts.claude!.count).toEqual({
+      text: "2",
+      style: expect.objectContaining({ color: "warn" }),
+    });
+    expect(Object.values(parts).filter(({ count }) => count)).toHaveLength(1);
+    expect(textOf(nodes)).toContain("Checked in demo-app.");
+    // Details stay out of the visible text until a chip is expanded.
+    expect(textOf(nodes)).not.toContain(details.opencode);
+  });
+
+  it("expands, switches, and collapses chip details, keeping them across rechecks", async () => {
+    let entries = [
+      { provider: "a", label: "Alpha" },
+      { provider: "b", label: "Beta" },
+    ];
+    const inventories: Record<string, Inventory> = {
+      a: { commands: [{ name: "/review" }] },
+      b: { commands: [] },
+    };
+    mockPaseo(async () => ({ entries }), inventories);
+    const render = () => readySettings([cmd("review")], colors);
+    const alpha = "Alpha: conflicts with /review. Checked 1 command.";
+    const beta = "Beta: no conflicts. Checked 0 commands and skills.";
+    const expanded = (nodes: ReturnType<typeof render>, title: string) => {
+      const chip = chipIn(nodes, title);
+      return chip && chipParts(chip).expanded;
+    };
+    const state = (nodes = render()) => ({
+      alpha: expanded(nodes, alpha),
+      beta: expanded(nodes, beta),
+    });
+
+    await check(render);
+    expect(state()).toEqual({ alpha: false, beta: false });
+
+    chipIn(render(), alpha)!.props.onPress!();
+    let nodes = render();
+    expect(state(nodes)).toEqual({ alpha: true, beta: false });
+    expect(chipParts(chipIn(nodes, alpha)!).style.backgroundColor).toBe("s2");
+    expect(chipParts(chipIn(nodes, beta)!).style.backgroundColor).toBe("transparent");
+    expect(flat(textNode(nodes, alpha)!.props.style).color).toBe("warn");
+
+    chipIn(render(), beta)!.props.onPress!();
+    nodes = render();
+    expect(state(nodes)).toEqual({ alpha: false, beta: true });
+    expect(textNode(nodes, alpha)).toBeUndefined();
+    expect(flat(textNode(nodes, beta)!.props.style).color).toBe("muted");
+
+    chipIn(render(), beta)!.props.onPress!();
+    expect(state()).toEqual({ alpha: false, beta: false });
+    expect(textOf(render())).not.toContain(beta);
+
+    // An updated provider stays expanded with its new detail.
+    chipIn(render(), alpha)!.props.onPress!();
+    inventories.a = { commands: [{ name: "/review" }, { name: "/init", kind: "skill" }] };
+    await check(render);
+    const updated = "Alpha: conflicts with /review. Checked 2 commands and skills.";
+    nodes = render();
+    expect(chipParts(chipIn(nodes, updated)!).expanded).toBe(true);
+    expect(textNode(nodes, updated)).toBeDefined();
+
+    // A removed provider clears the selection, so it returns collapsed.
+    entries = [{ provider: "b", label: "Beta" }];
+    await check(render);
+    expect(textOf(render())).not.toContain("Alpha");
+    entries = [
+      { provider: "a", label: "Alpha" },
+      { provider: "b", label: "Beta" },
+    ];
+    await check(render);
+    nodes = render();
+    expect(chipParts(chipIn(nodes, updated)!).expanded).toBe(false);
+    expect(textNode(nodes, updated)).toBeUndefined();
+  });
+
+  it("keeps check results and the expanded chip across an editor round-trip", async () => {
+    mockPaseo(async () => ({ entries: [{ provider: "a", label: "A" }] }), {
+      a: { commands: [{ name: "/review" }] },
+    });
+    let commands = [cmd("review"), cmd("deploy")];
+    const render = () => readySettings(commands);
+    await check(render);
+    chipIn(render(), "A: conflicts with /review. Checked 1 command.")!.props.onPress!();
+    expect(textOf(render())).toContain("Hides A's /review command");
+
+    controlIn(render(), "Edit /review").onPress!();
+    const editor = render().find(({ type }) => type === "CommandEditor")!;
+    expect(textOf(render())).not.toContain("hides a provider command");
+    // The editor renames /review.
+    commands = [cmd("review-2"), cmd("deploy")];
+    editor.props.onClose!();
+
+    const nodes = render();
+    const text = textOf(nodes);
+    expect(text).toContain("✓");
+    expect(text).toContain("No conflicts");
+    expect(text).not.toContain("Hides A's /review command");
+    const detail = "A: no conflicts. Checked 1 command.";
+    expect(chipParts(chipIn(nodes, detail)!).expanded).toBe(true);
+    expect(text).toContain(detail);
+  });
+
+  it("dismissing clears the report, row notes, and expanded chip", async () => {
+    mockPaseo(
+      async () => ({ entries: [{ provider: "a", label: "A" }] }),
+      { a: { commands: [{ name: "/review" }] } },
+      { a: "Alpha" },
+    );
+    const render = () => readySettings([cmd("review"), cmd("deploy")]);
+    const headline = "1 command hides a provider command or skill: /review";
+    const detail = "A: conflicts with /review. Checked 1 command in Alpha.";
+
+    await check(render);
+    chipIn(render(), detail)!.props.onPress!();
+    let nodes = render();
+    expect(textOf(nodes)).toContain("Hides A's /review command");
+    // Headline, then the project note, then the chips.
+    const textIndex = (text: string) =>
+      nodes.findIndex((node) => node.type === "Text" && ownText(node).startsWith(text));
+    const order = [
+      textIndex(headline),
+      textIndex("Checked in Alpha."),
+      nodes.indexOf(chipIn(nodes, detail)!),
+    ];
+    expect(order.every((index) => index >= 0)).toBe(true);
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+
+    controlIn(render(), "Dismiss conflict results").onPress!();
+    nodes = render();
+    const text = textOf(nodes);
+    expect(text).not.toContain(headline);
+    expect(text).not.toContain("Hides A's /review command");
+    expect(nodes.some(isChip)).toBe(false);
+    expect(busyContainer(nodes)).toBeUndefined();
+
+    await check(render);
+    nodes = render();
+    expect(textOf(nodes)).toContain(headline);
+    expect(chipParts(chipIn(nodes, detail)!).expanded).toBe(false);
+  });
+
+  it("dims the report and marks it busy while rechecking, keeping chips interactive", async () => {
+    const snapshot = vi
+      .fn<() => Promise<{ entries: ProviderEntry[] }>>()
+      .mockResolvedValue({ entries: [{ provider: "a", label: "A" }] });
+    mockPaseo(snapshot, { a: { commands: [] } });
+    const render = () => readySettings([cmd("review")], colors);
+    await check(render);
+    const idleNodes = render();
+    const idle = busyContainer(idleNodes)!;
+    expect(idle.props["aria-busy"]).toBe(false);
+    expect(flat(idle.props.style).opacity).toBeUndefined();
+    expect(flat(idle.props.style)).toMatchObject({
+      backgroundColor: "s1",
+      borderWidth: 1,
+      padding: 12,
+    });
+    const staleDismiss = controlIn(idleNodes, "Dismiss conflict results");
+    expect(staleDismiss.disabled).toBe(false);
+
+    const pending = deferred<{ entries: ProviderEntry[] }>();
+    snapshot.mockReturnValueOnce(pending.promise);
+    const rechecking = check(render);
+    const busy = render();
+    expect(busyContainer(busy)!.props["aria-busy"]).toBe(true);
+    expect(flat(busyContainer(busy)!.props.style).opacity).toBe(0.6);
+    expect(controlIn(busy, "Checking…").disabled).toBe(true);
+    expect(controlIn(busy, "Dismiss conflict results").disabled).toBe(true);
+    // A handler from before the recheck started can't dismiss the result it would bring back.
+    staleDismiss.onPress!();
+    expect(textOf(render())).toContain("No conflicts");
+
+    const detail = "A: no conflicts. Checked 0 commands and skills.";
+    chipIn(busy, detail)!.props.onPress!();
+    expect(chipParts(chipIn(render(), detail)!).expanded).toBe(true);
+
+    pending.resolve({ entries: [{ provider: "a", label: "A" }] });
+    await rechecking;
+    expect(busyContainer(render())!.props["aria-busy"]).toBe(false);
+    expect(chipParts(chipIn(render(), detail)!).expanded).toBe(true);
+  });
+
+  it("renders the zero-provider headline in the stacked heading style", async () => {
+    mockPaseo(async () => ({ entries: [] }), {});
+    const render = () => readySettings([cmd("review")], colors);
+    await check(render);
+    const headline = textNode(render(), "No enabled providers.")!;
+    expect(flat(headline.props.style)).toMatchObject({
+      color: "muted",
+      fontSize: 14,
+      fontWeight: "600",
+    });
+  });
+
+  it("gives chips their detail as a native hint, and none on web where the tooltip describes them", async () => {
+    mockPaseo(async () => ({ entries: [{ provider: "a", label: "A" }] }), {
+      a: { commands: [{ name: "/review" }] },
+    });
+    const render = () => readySettings([cmd("review")]);
+    const detail = "A: conflicts with /review. Checked 1 command.";
+    await check(render);
+    expect(chipIn(render(), detail)!.props.accessibilityHint).toBeUndefined();
+
+    platform.OS = "android";
+    expect(chipIn(render(), detail)!.props.accessibilityHint).toBe(detail);
+  });
+});
+
+describe("check announcements", () => {
+  it("announces check results on web through a polite status region", async () => {
+    vi.useFakeTimers();
+    const snapshot = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("not ready"))
+      .mockResolvedValueOnce({ entries: [{ provider: "a", label: "A" }] })
+      .mockResolvedValueOnce({ entries: [{ provider: "a", label: "A" }] })
+      .mockResolvedValueOnce({ entries: [{ provider: "a", label: "A" }] })
+      .mockRejectedValueOnce(new Error("offline"));
+    mockPaseo(snapshot, { a: { commands: [{ name: "/review" }] } });
+    const render = () => readySettings([cmd("review")]);
+    const status = () => {
+      render(); // The announcement effect clears the region one render after a change.
+      const region = statusRegion(render())!;
+      return { text: ownText(region), live: region.props["aria-live"], type: region.type };
+    };
+
+    expect(status()).toEqual({ text: "", live: "polite", type: "Text" });
+    expect(flat(statusRegion(render())!.props.style)).toMatchObject({ position: "absolute" });
+
+    // A first failure is only toasted: Paseo's toast is an alert, so announcing it would repeat it.
+    await check(render);
+    vi.advanceTimersByTime(100);
+    expect(status().text).toBe("");
+    expect(toast.error).toHaveBeenCalledExactlyOnceWith("Couldn't check conflicts: not ready");
+
+    const headline = "1 command hides a provider command or skill: /review";
+    await check(render);
+    expect(status().text).toBe("");
+    vi.advanceTimersByTime(99);
+    expect(status().text).toBe("");
+    vi.advanceTimersByTime(1);
+    expect(status().text).toBe(headline);
+
+    // An identical result is announced again.
+    await check(render);
+    expect(status().text).toBe("");
+    vi.advanceTimersByTime(100);
+    expect(status().text).toBe(headline);
+
+    // Dismissing clears the status, and the next check is announced again.
+    controlIn(render(), "Dismiss conflict results").onPress!();
+    expect(status().text).toBe("");
+    await check(render);
+    expect(status().text).toBe("");
+    vi.advanceTimersByTime(100);
+    expect(status().text).toBe(headline);
+
+    // A failed refresh clears the status (its toast is the announcement).
+    await check(render);
+    expect(status().text).toBe("");
+    vi.advanceTimersByTime(100);
+    expect(status().text).toBe("");
+    expect(toast.error).toHaveBeenLastCalledWith("Couldn't check conflicts: offline");
+    expect(announce).not.toHaveBeenCalled();
+  });
+
+  it("announces check results through AccessibilityInfo on native", async () => {
+    platform.OS = "ios";
+    const snapshot = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("not ready"))
+      .mockResolvedValueOnce({ entries: [{ provider: "a", label: "A" }] })
+      .mockRejectedValueOnce(new Error("offline"));
+    mockPaseo(snapshot, { a: { commands: [] } });
+    const render = () => readySettings([cmd("review")]);
+    expect(statusRegion(render())).toBeUndefined();
+
+    await check(render);
+    await check(render);
+    render();
+    await check(render);
+    render();
+    expect(announce.mock.calls).toEqual([
+      ["Couldn't check conflicts: not ready"],
+      ["No conflicts"],
+      ["Couldn't check conflicts: offline"],
+    ]);
+
+    // Dismissing has no focus target on native, so it's confirmed aloud.
+    controlIn(render(), "Dismiss conflict results").onPress!();
+    expect(textOf(render())).not.toContain("No conflicts");
+    expect(announce).toHaveBeenLastCalledWith("Conflict results dismissed");
+    expect(toast.error.mock.calls).toEqual([
+      ["Couldn't check conflicts: not ready"],
+      ["Couldn't check conflicts: offline"],
+    ]);
+  });
+
+  it("announces the catalog the report renders when commands change during a check", async () => {
+    platform.OS = "ios";
+    const pending = deferred<{ entries: ProviderEntry[] }>();
+    mockPaseo(() => pending.promise, { a: { commands: [{ name: "/review" }] } });
+    let state: CommandStoreState = {
+      status: "ready",
+      snapshot: { commands: [cmd("deploy")], problems: [] },
+    };
+    const render = () => renderSettings(state);
+    const checking = check(render);
+
+    state = { status: "ready", snapshot: { commands: [cmd("review")], problems: [] } };
+    pending.resolve({ entries: [{ provider: "a", label: "A" }] });
+    await checking;
+    const headline = "1 command hides a provider command or skill: /review";
+    expect(textOf(render())).toContain(headline);
+    expect(announce.mock.calls).toEqual([[headline]]);
+  });
+
+  it("announces a check that settles while the catalog is unavailable once it recovers", async () => {
+    platform.OS = "ios";
+    const pending = deferred<{ entries: ProviderEntry[] }>();
+    mockPaseo(() => pending.promise, { a: { commands: [] } });
+    const snapshot = { commands: [cmd("review")], problems: [] };
+    let state: CommandStoreState = { status: "ready", snapshot };
+    const render = () => renderSettings(state);
+    const checking = check(render);
+
+    state = { status: "error", error: "offline", lastGood: snapshot };
+    pending.resolve({ entries: [{ provider: "a", label: "A" }] });
+    await checking;
+    render();
+    expect(announce).not.toHaveBeenCalled();
+
+    state = { status: "ready", snapshot };
+    render();
+    render();
+    expect(announce.mock.calls).toEqual([["No conflicts"]]);
+  });
+
+  it("announces a check that settles while the editor is open once it closes, then not again", async () => {
+    vi.useFakeTimers();
+    const pending = deferred<{ entries: ProviderEntry[] }>();
+    mockPaseo(() => pending.promise, { a: { commands: [{ name: "/review" }] } });
+    let commands = [cmd("review"), cmd("deploy")];
+    const render = () => readySettings(commands);
+    const status = () => settledStatus(render);
+    const checking = check(render);
+    controlIn(render(), "Edit /review").onPress!();
+    const editor = render().find(({ type }) => type === "CommandEditor")!;
+    pending.resolve({ entries: [{ provider: "a", label: "A" }] });
+    await checking;
+    vi.advanceTimersByTime(100);
+    expect(status()).toBe("");
+
+    editor.props.onClose!();
+    const headline = "1 command hides a provider command or skill: /review";
+    const nodes = render();
+    expect(ownText(statusRegion(nodes)!)).toBe("");
+    expect(textOf(nodes)).toContain(headline);
+    expect(textOf(nodes)).toContain("Hides A's /review command");
+    expect(controlIn(nodes, "Check conflicts").disabled).toBe(false);
+    vi.advanceTimersByTime(100);
+    expect(status()).toBe(headline);
+
+    // Cleared while the editor is open, and stays empty when it closes, so it isn't announced again.
+    controlIn(render(), "Edit /deploy").onPress!();
+    expect(status()).toBe("");
+    render().find(({ type }) => type === "CommandEditor")!.props.onClose!();
+    render();
+    vi.advanceTimersByTime(100);
+    expect(status()).toBe("");
+    expect(textOf(render())).toContain(headline);
+
+    // A catalog change that alters the headline clears the status without announcing.
+    commands = [cmd("review-2"), cmd("deploy")];
+    expect(textOf(render())).toContain("No conflicts");
+    vi.advanceTimersByTime(100);
+    expect(status()).toBe("");
+  });
+
+  it("announces a check that settles while the Delete dialog is open once its exit has finished", async () => {
+    vi.useFakeTimers();
+    const pending = deferred<{ entries: ProviderEntry[] }>();
+    mockPaseo(() => pending.promise, { a: { commands: [{ name: "/review" }] } });
+    const render = () => readySettings([cmd("review")]);
+    const status = () => settledStatus(render);
+    const checking = check(render);
+    controlIn(render(), "Delete /review").onPress!();
+    pending.resolve({ entries: [{ provider: "a", label: "A" }] });
+    await checking;
+    vi.advanceTimersByTime(100);
+    expect(status()).toBe("");
+
+    // Paseo keeps the closing dialog (aria-modal) mounted for 160 ms, so nothing is published then.
+    controlIn(render(), "Cancel").onPress!();
+    expect(status()).toBe("");
+    vi.advanceTimersByTime(200);
+    expect(status()).toBe("");
+    vi.advanceTimersByTime(50);
+    expect(status()).toBe("");
+    vi.advanceTimersByTime(99);
+    expect(status()).toBe("");
+    vi.advanceTimersByTime(1);
+    const headline = "1 command hides a provider command or skill: /review";
+    expect(status()).toBe(headline);
+
+    // Reopening and closing the dialog doesn't announce it again.
+    controlIn(render(), "Delete /review").onPress!();
+    expect(status()).toBe("");
+    controlIn(render(), "Cancel").onPress!();
+    render();
+    vi.advanceTimersByTime(250);
+    render();
+    vi.advanceTimersByTime(100);
+    expect(status()).toBe("");
+  });
+
+  it("restarts the exit wait when the Delete dialog reopens before it finishes", async () => {
+    vi.useFakeTimers();
+    const pending = deferred<{ entries: ProviderEntry[] }>();
+    mockPaseo(() => pending.promise, { a: { commands: [] } });
+    const render = () => readySettings([cmd("review")]);
+    const status = () => ownText(statusRegion(render())!);
+    const checking = check(render);
+    controlIn(render(), "Delete /review").onPress!();
+    pending.resolve({ entries: [{ provider: "a", label: "A" }] });
+    await checking;
+
+    controlIn(render(), "Cancel").onPress!();
+    render();
+    vi.advanceTimersByTime(200);
+    // Reopen and close again before the first 250 ms wait ends; it must not settle early.
+    controlIn(render(), "Delete /review").onPress!();
+    render();
+    vi.advanceTimersByTime(40);
+    controlIn(render(), "Cancel").onPress!();
+    render();
+    vi.advanceTimersByTime(10);
+    expect(status()).toBe("");
+    vi.advanceTimersByTime(100);
+    expect(status()).toBe("");
+    vi.advanceTimersByTime(139);
+    expect(status()).toBe("");
+    vi.advanceTimersByTime(1);
+    expect(status()).toBe("");
+    vi.advanceTimersByTime(100);
+    expect(status()).toBe("No conflicts");
+  });
+
+  it("defers the native announcement until the Delete dialog closes", async () => {
+    platform.OS = "ios";
+    const pending = deferred<{ entries: ProviderEntry[] }>();
+    mockPaseo(() => pending.promise, { a: { commands: [] } });
+    const render = () => readySettings([cmd("review")]);
+    const checking = check(render);
+    controlIn(render(), "Delete /review").onPress!();
+    pending.resolve({ entries: [{ provider: "a", label: "A" }] });
+    await checking;
+    render();
+    expect(announce).not.toHaveBeenCalled();
+
+    controlIn(render(), "Cancel").onPress!();
+    render();
+    render();
+    expect(announce.mock.calls).toEqual([["No conflicts"]]);
+  });
+
+  it("doesn't announce a check again when the catalog recovers to the same report", async () => {
+    vi.useFakeTimers();
+    mockPaseo(async () => ({ entries: [{ provider: "a", label: "A" }] }), {
+      a: { commands: [{ name: "/review" }] },
+    });
+    const snapshot = { commands: [cmd("review")], problems: [] };
+    let state: CommandStoreState = { status: "ready", snapshot };
+    const render = () => renderSettings(state);
+    const status = () => settledStatus(render);
+    await check(render);
+    expect(status()).toBe("");
+    vi.advanceTimersByTime(100);
+    const headline = "1 command hides a provider command or skill: /review";
+    expect(status()).toBe(headline);
+
+    state = { status: "error", error: "offline", lastGood: snapshot };
+    expect(status()).toBe("");
+    state = { status: "ready", snapshot };
+    expect(status()).toBe("");
+    vi.advanceTimersByTime(100);
+    expect(status()).toBe("");
+  });
+
+  it.each([
+    { label: "succeeds", os: "ios", fail: false },
+    { label: "fails", os: "ios", fail: true },
+    { label: "succeeds on web", os: "web", fail: false },
+  ])("stays silent when a check $label after Settings unmounts", async ({ os, fail }) => {
+    vi.useFakeTimers();
+    platform.OS = os;
+    const gate = deferred<void>();
+    mockPaseo(async () => {
+      await gate.promise;
+      if (fail) throw new Error("offline");
+      return { entries: [] };
+    }, {});
+    const render = () => readySettings([cmd("review")]);
+    const checking = check(render);
+
+    unmount();
+    gate.resolve();
+    await checking;
+    vi.advanceTimersByTime(100);
+    expect(announce).not.toHaveBeenCalled();
+    expect(toast.error).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe("check failures", () => {
+  it("toasts a failed refresh while the editor is open or the catalog is unavailable", async () => {
+    const snapshot = vi
+      .fn<() => Promise<{ entries: ProviderEntry[] }>>()
+      .mockResolvedValueOnce({ entries: [{ provider: "a", label: "A" }] });
+    mockPaseo(snapshot, { a: { commands: [{ name: "/review" }] } });
+    const catalog = { commands: [cmd("review")], problems: [] };
+    let state: CommandStoreState = { status: "ready", snapshot: catalog };
+    const render = () => renderSettings(state);
+    await check(render);
+
+    const editorOpen = deferred<{ entries: ProviderEntry[] }>();
+    snapshot.mockReturnValueOnce(editorOpen.promise);
+    const checking = check(render);
+    controlIn(render(), "Edit /review").onPress!();
+    editorOpen.reject(new Error("offline"));
+    await checking;
+    expect(toast.error).toHaveBeenCalledExactlyOnceWith("Couldn't check conflicts: offline");
+    render().find(({ type }) => type === "CommandEditor")!.props.onClose!();
+    expect(textOf(render())).toContain(
+      "Couldn't refresh: offline — showing results from the previous check.",
+    );
+
+    const unavailable = deferred<{ entries: ProviderEntry[] }>();
+    snapshot.mockReturnValueOnce(unavailable.promise);
+    const rechecking = check(render);
+    state = { status: "error", error: "unreadable", lastGood: catalog };
+    unavailable.reject(new Error("timeout"));
+    await rechecking;
+    expect(textOf(render())).not.toContain("Couldn't refresh");
+    expect(toast.error).toHaveBeenLastCalledWith("Couldn't check conflicts: timeout");
+  });
+
+  it("drops a trailing period from a failed refresh reason, but not an ellipsis", async () => {
+    const snapshot = vi
+      .fn<() => Promise<{ entries: ProviderEntry[] }>>()
+      .mockResolvedValueOnce({ entries: [{ provider: "a", label: "A" }] })
+      .mockRejectedValueOnce(new Error("Connection lost."))
+      .mockRejectedValueOnce(new Error("Still waiting..."));
+    mockPaseo(snapshot, { a: { commands: [{ name: "/review" }] } });
+    const catalog = { commands: [cmd("review")], problems: [] };
+    const render = () => renderSettings({ status: "ready", snapshot: catalog });
+
+    await check(render);
+    await check(render);
+    expect(toast.error).toHaveBeenLastCalledWith("Couldn't check conflicts: Connection lost");
+    expect(textOf(render())).toContain(
+      "Couldn't refresh: Connection lost — showing results from the previous check.",
+    );
+
+    await check(render);
+    expect(toast.error).toHaveBeenLastCalledWith("Couldn't check conflicts: Still waiting...");
+  });
+});
+
+describe("load state and problems", () => {
+  it("keeps problem rows visible and offers Delete only when marked deletable", () => {
+    const snapshot = SnapshotSchema.parse({
+      commands: [],
       problems: [
         {
-          name: "broken",
-          fileName: "broken.md",
+          name: ".notes",
+          fileName: ".notes.md",
           revision: "r",
-          error: "Empty template",
+          error: "Name not usable",
+          deletable: false,
+        },
+        {
+          name: "team",
+          fileName: "team.md",
+          revision: "r",
+          error: "Is a folder",
+          deletable: false,
+        },
+        {
+          name: "linked",
+          fileName: "linked.md",
+          revision: "r",
+          error: "Is a folder",
           deletable: true,
         },
+        {
+          name: "dangling",
+          fileName: "dangling.md",
+          revision: "r",
+          error: "Target is missing",
+          deletable: true,
+        },
+        { name: "legacy", fileName: "legacy.md", revision: "r", error: "Template is empty" },
       ],
-    };
-    const state: CommandStoreState =
-      status === "reconnecting" ? { status, lastGood } : { status, error: "unavailable", lastGood };
-    const stale = renderSettings(state, {
-      foregroundMuted: "muted",
-      statusWarning: "warn",
-      statusDanger: "danger",
     });
-    const line = (text: string) =>
-      stale.find((node) => node.type === "Text" && ownText(node) === text);
-    expect(flat(line(message)?.props.style).color).toBe(color);
-    if (detail) expect(flat(line(detail)?.props.style).color).toBe("muted");
-    for (const text of absent) expect(textOf(stale)).not.toContain(text);
-    expect(textOf(stale)).toContain("/review");
-    expect(textOf(stale)).toContain("broken.md");
-    const labels = ["Edit /review", "Duplicate /review", "Delete /review", "Delete broken.md"];
-    const actions = (nodes: typeof stale) =>
-      labels.map((label) => {
-        const props = controlIn(nodes, label);
-        return { disabled: props.disabled, stateDisabled: props.accessibilityState?.disabled };
-      });
-    expect(actions(stale)).toEqual(labels.map(() => ({ disabled: true, stateDisabled: true })));
-    expect(actions(renderSettings({ status: "ready", snapshot: lastGood }))).toEqual(
-      labels.map(() => ({ disabled: false, stateDisabled: false })),
-    );
-  },
-);
-
-it("ignores duplicate delete clicks and modal dismissal while a delete is in flight", async () => {
-  const snapshot = { commands: [cmd("review", "Run it")], problems: [] };
-  const render = () => renderSettings({ status: "ready", snapshot });
-  let resolveDelete!: () => void;
-  remove.mockReturnValueOnce(
-    new Promise<void>((resolve) => {
-      resolveDelete = resolve;
-    }),
-  );
-
-  controlIn(render(), "Delete /review").onPress!();
-  const openModal = render();
-  const modal = openModal.find(({ type }) => type === "Modal")!;
-  const confirm = controlIn(openModal, "Delete");
-
-  const first = confirm.onPress!();
-  void confirm.onPress!();
-  controlIn(openModal, "Cancel").onPress!();
-  modal.props.onOpenChange!(false);
-
-  expect(remove).toHaveBeenCalledExactlyOnceWith({ fileName: "review.md", revision: "r" });
-  const pending = render();
-  expect(pending.some(({ type }) => type === "Modal")).toBe(true);
-  expect(controlIn(pending, "Deleting…").disabled).toBe(true);
-  expect(controlIn(pending, "Cancel").disabled).toBe(true);
-
-  resolveDelete();
-  await first;
-  expect(toast.show).toHaveBeenCalledExactlyOnceWith("Deleted /review", { variant: "success" });
-  expect(toast.error).not.toHaveBeenCalled();
-  expect(render().some(({ type }) => type === "Modal")).toBe(false);
-
-  // A subsequent delete works once the ref resets.
-  remove.mockResolvedValueOnce({ ok: true });
-  controlIn(render(), "Delete /review").onPress!();
-  await controlIn(render(), "Delete").onPress!();
-  expect(remove).toHaveBeenCalledTimes(2);
-});
-
-it("ignores rapid duplicate clicks on Check conflicts and Add example commands", async () => {
-  let resolveProviders!: (value: { entries: { provider: string; label: string }[] }) => void;
-  const snapshot = vi.fn(
-    () =>
-      new Promise<{ entries: { provider: string; label: string }[] }>((resolve) => {
-        resolveProviders = resolve;
-      }),
-  );
-  usePaseo.mockReturnValue({
-    providers: { snapshot },
-    agents: { list: async () => ({ entries: [], pageInfo: {} }), ref: vi.fn() },
+    const render = () => renderSettings({ status: "ready", snapshot });
+    const search = controlIn(render(), "Search commands");
+    for (const problem of snapshot.problems) {
+      for (const query of [problem.name, problem.fileName]) {
+        search.onChangeText!(query);
+        const nodes = render();
+        expect(textOf(nodes)).toContain(problem.fileName);
+        expect(textOf(nodes)).toContain(problem.error);
+        expect(
+          nodes.some(({ props }) => props.accessibilityLabel === `Delete ${problem.fileName}`),
+        ).toBe(problem.deletable === true);
+      }
+    }
   });
-  let resolveExamples!: (value: { results: { name: string; status: "added" }[] }) => void;
-  addExampleCommands.mockReturnValueOnce(
-    new Promise((resolve) => {
-      resolveExamples = resolve;
-    }),
-  );
 
-  const render = () =>
-    renderSettings({
-      status: "ready",
-      snapshot: { commands: [cmd("review", "Run it")], problems: [] },
+  it("matches problem filenames with runs of whitespace", () => {
+    const snapshot = SnapshotSchema.parse({
+      commands: [],
+      problems: [
+        {
+          name: "team  review",
+          fileName: "team  review.md",
+          revision: "r",
+          error: "Name not usable",
+        },
+      ],
     });
-  const initial = render();
-  const check = controlIn(initial, "Check conflicts").onPress!;
-  const add = controlIn(initial, "Add example commands").onPress!;
-
-  const pendingCheck = check();
-  void check();
-  const pendingAdd = add();
-  void add();
-
-  expect(snapshot).toHaveBeenCalledTimes(1);
-  expect(addExampleCommands).toHaveBeenCalledTimes(1);
-  const busy = render();
-  expect(controlIn(busy, "Checking…").disabled).toBe(true);
-  expect(controlIn(busy, "Adding…").disabled).toBe(true);
-
-  resolveProviders({ entries: [] });
-  resolveExamples({ results: [{ name: "ponytail-review", status: "added" }] });
-  await Promise.all([pendingCheck, pendingAdd]);
-
-  const done = render();
-  expect(controlIn(done, "Check conflicts").disabled).toBe(false);
-  expect(controlIn(done, "Add example commands").disabled).toBe(false);
-  expect(toast.show).toHaveBeenCalledExactlyOnceWith("Added /ponytail-review", {
-    variant: "success",
-  });
-  expect(textOf(done)).not.toContain("/ponytail-review");
-});
-
-it.each([
-  {
-    label: "all added",
-    results: [
-      { name: "ponytail-review", status: "added" },
-      { name: "ponytail-audit", status: "added" },
-    ] satisfies ExampleResult[],
-    show: ["Added /ponytail-review, /ponytail-audit", { variant: "success" }],
-  },
-  {
-    label: "mixed added, already present, and failed",
-    results: [
-      { name: "ponytail-review", status: "added" },
-      { name: "ponytail-audit", status: "exists" },
-      { name: "extra", status: "failed", error: "ENOSPC" },
-    ] satisfies ExampleResult[],
-    show: ["Added /ponytail-review", { variant: "success" }],
-  },
-  {
-    label: "all already present",
-    results: [
-      { name: "ponytail-review", status: "exists" },
-      { name: "ponytail-audit", status: "exists" },
-    ] satisfies ExampleResult[],
-    show: ["Examples already present", { variant: "info" }],
-  },
-  {
-    label: "already present and failed",
-    results: [
-      { name: "ponytail-review", status: "exists" },
-      { name: "ponytail-audit", status: "failed", error: "EACCES" },
-    ] satisfies ExampleResult[],
-  },
-  {
-    label: "all failed",
-    results: [
-      { name: "ponytail-review", status: "failed", error: "EACCES" },
-      { name: "ponytail-audit", status: "failed" },
-    ] satisfies ExampleResult[],
-  },
-  {
-    label: "empty results",
-    results: [] satisfies ExampleResult[],
-  },
-] as { label: string; results: ExampleResult[]; show?: Parameters<typeof toast.show> }[])(
-  "notifies Add example commands results when $label",
-  async ({ results, show }) => {
-    addExampleCommands.mockResolvedValueOnce({ results });
-    const render = () =>
-      renderSettings({ status: "ready", snapshot: { commands: [], problems: [] } });
-    await controlIn(render(), "Add example commands").onPress!();
-
-    if (show) expect(toast.show).toHaveBeenCalledExactlyOnceWith(...show);
-    else expect(toast.show).not.toHaveBeenCalled();
-    expect(toast.error).not.toHaveBeenCalled();
-    const rendered = textOf(render());
-    expect(rendered).not.toContain("already present");
-    const failures = results
-      .filter((result) => result.status === "failed")
-      .map(
-        (result) =>
-          `Couldn't add /${result.name}: ${("error" in result && result.error) || "unknown error"}`,
-      );
-    for (const failure of failures) expect(rendered).toContain(failure);
-    if (failures.length === 0) expect(rendered).not.toContain("Couldn't add");
-  },
-);
-
-it("keeps example failures inline until a later attempt returns results", async () => {
-  const render = () =>
-    renderSettings({ status: "ready", snapshot: { commands: [], problems: [] } });
-  addExampleCommands.mockResolvedValueOnce({
-    results: [
-      { name: "ponytail-review", status: "added" },
-      { name: "ponytail-audit", status: "failed", error: "ENOSPC" },
-    ],
-  });
-  await controlIn(render(), "Add example commands").onPress!();
-  expect(textOf(render())).toContain("Couldn't add /ponytail-audit: ENOSPC");
-  expect(textOf(render())).not.toContain("Couldn't add /ponytail-review");
-
-  addExampleCommands.mockResolvedValueOnce({
-    results: [
-      { name: "ponytail-review", status: "exists" },
-      { name: "ponytail-audit", status: "added" },
-    ],
-  });
-  await controlIn(render(), "Add example commands").onPress!();
-  expect(textOf(render())).not.toContain("Couldn't add");
-
-  addExampleCommands.mockResolvedValueOnce({
-    results: [{ name: "ponytail-audit", status: "failed", error: "EACCES" }],
-  });
-  await controlIn(render(), "Add example commands").onPress!();
-  addExampleCommands.mockRejectedValueOnce(new Error("offline"));
-  await controlIn(render(), "Add example commands").onPress!();
-  expect(toast.error).toHaveBeenLastCalledWith("offline");
-  expect(textOf(render())).toContain("Couldn't add /ponytail-audit: EACCES");
-});
-
-it("renders only the Commands section, after the catalog loads", () => {
-  const loadingNodes = renderSettings({ status: "loading" });
-  expect(loadingNodes.some(({ type }) => type === "Loading")).toBe(true);
-  expect(loadingNodes.some(({ type }) => type === "SettingsSection")).toBe(false);
-
-  const readyNodes = renderSettings({ status: "ready", snapshot: { commands: [], problems: [] } });
-  const sections = readyNodes
-    .filter(({ type }) => type === "SettingsSection")
-    .map(({ props }) => props.title);
-  expect(sections).toEqual(["Commands"]);
-});
-
-it("hands off the original command on Edit and an unsaved copy on Duplicate", () => {
-  const review: Command = {
-    ...cmd("review", "Run it"),
-    description: "Check recent changes\nfor regressions",
-    template: "Review $ARGUMENTS carefully",
-  };
-  const snapshot = { commands: [review, cmd("review-copy", "Run it")], problems: [] };
-  const render = () => renderSettings({ status: "ready", snapshot });
-
-  controlIn(render(), "Edit /review, Check recent changes for regressions").onPress!();
-  const editView = render();
-  const editEditor = editView.find(({ type }) => type === "CommandEditor")!;
-  expect(editEditor.props.target).toEqual({ draft: { ...review }, original: review });
-
-  editEditor.props.onClose!();
-  const listView = render();
-  expect(listView.some(({ type }) => type === "CommandEditor")).toBe(false);
-
-  controlIn(listView, "Duplicate /review").onPress!();
-  const duplicateEditor = render().find(({ type }) => type === "CommandEditor")!;
-  expect(duplicateEditor.props.target).toEqual({
-    draft: {
-      name: "review-copy-2",
-      description: review.description,
-      template: review.template,
-    },
-  });
-  expect(duplicateEditor.props.target?.original).toBeUndefined();
-});
-
-it("renders compact row semantics, icons, clamped text, and unclamped diagnostics", () => {
-  const documented: Command = {
-    ...cmd("review", "Run it"),
-    description: "Check diffs\n  for bugs",
-    warnings: ["Uses deprecated syntax"],
-  };
-  const plain = cmd("deploy", "Run it");
-  const problem = {
-    name: "very-long-broken-name",
-    fileName: "very-long-broken-name.md",
-    revision: "r",
-    error: "Template is empty",
-    deletable: true,
-  };
-  const nodes = renderSettings({
-    status: "ready",
-    snapshot: { commands: [documented, plain], problems: [problem] },
+    const render = () => renderSettings({ status: "ready", snapshot });
+    const search = controlIn(render(), "Search commands");
+    for (const query of ["team  review", "team review", " TEAM\treview ", "team review.md"]) {
+      search.onChangeText!(query);
+      expect(textOf(render())).toContain("team  review.md");
+    }
   });
 
-  const editReview = nodes.find(
-    ({ props }) => props.accessibilityLabel === "Edit /review, Check diffs for bugs",
-  )!;
-  expect(editReview.props.accessibilityRole).toBe("button");
-  expect(editReview.props.accessibilityHint).toBeUndefined();
-
-  const editDeploy = nodes.find(({ props }) => props.accessibilityLabel === "Edit /deploy")!;
-  expect(editDeploy.props.accessibilityRole).toBe("button");
-  expect(editDeploy.props.accessibilityHint).toBeUndefined();
-
-  const textNodeFor = (expected: string) =>
-    nodes.find(
-      ({ type, props }) =>
-        type === "Text" && Children.toArray(renderChildren(props.children)).join("") === expected,
-    )!;
-
-  expect(textNodeFor("/review").props).toMatchObject({ numberOfLines: 1, ellipsizeMode: "tail" });
-  expect(textNodeFor("Check diffs for bugs").props).toMatchObject({
-    numberOfLines: 1,
-    ellipsizeMode: "tail",
-  });
-  expect(textNodeFor("/deploy").props).toMatchObject({ numberOfLines: 1, ellipsizeMode: "tail" });
-  expect(textNodeFor("deploy").props).toMatchObject({ numberOfLines: 1, ellipsizeMode: "tail" });
-
-  expect(textOf(elements(editReview))).not.toContain("Uses deprecated syntax");
-  expect(textNodeFor("Uses deprecated syntax").props.numberOfLines).toBeUndefined();
-  expect(textNodeFor(problem.fileName).props.numberOfLines).toBeUndefined();
-  expect(textNodeFor(problem.error).props.numberOfLines).toBeUndefined();
-
-  expect(nodes.filter(({ type }) => type === "Icon").map(({ props }) => props.name)).toEqual([
-    "Pencil",
-    "Copy",
-    "Trash2",
-    "Pencil",
-    "Copy",
-    "Trash2",
-    "Trash2",
-  ]);
-
-  for (const [label, title = label] of [
-    ["Edit /review, Check diffs for bugs", "Edit /review"],
-    ["Duplicate /review"],
-    ["Delete /review"],
-    [`Delete ${problem.fileName}`],
-  ]) {
-    const setAttribute = vi.fn();
-    const ref = controlIn(nodes, label!).ref!;
-    ref({ setAttribute });
-    expect(setAttribute).toHaveBeenCalledExactlyOnceWith("title", title);
-    expect(() => ref(null)).not.toThrow();
-    expect(() => ref({})).not.toThrow();
-  }
-});
-
-it("matches search terms beyond the first line of a multiline description", () => {
-  const review: Command = {
-    ...cmd("review", "Run it"),
-    description:
-      "Short summary on line one\nDetailed checklist mentioning security-audit on line two",
-  };
-  const deploy: Command = {
-    ...cmd("deploy", "Run it"),
-    description: "Ship the latest build",
-  };
-  const render = () =>
-    renderSettings({ status: "ready", snapshot: { commands: [review, deploy], problems: [] } });
-
-  controlIn(render(), "Search commands").onChangeText!("security-audit");
-  const filtered = textOf(render());
-  expect(filtered).toContain("/review");
-  expect(filtered).not.toContain("/deploy");
-});
-
-it("matches search terms across line breaks and repeated spaces in descriptions", () => {
-  const review: Command = { ...cmd("review", "Run it"), description: "Check diffs\n  for   bugs" };
-  const deploy: Command = { ...cmd("deploy", "Run it"), description: "Ship the latest build" };
-  const render = () =>
-    renderSettings({ status: "ready", snapshot: { commands: [review, deploy], problems: [] } });
-
-  controlIn(render(), "Search commands").onChangeText!("  Diffs FOR bugs ");
-  const filtered = textOf(render());
-  expect(filtered).toContain("/review");
-  expect(filtered).not.toContain("/deploy");
-});
-
-it("caps the description in the Edit label like the one-line preview", () => {
-  const long = `${"word ".repeat(30)}end`;
-  const nodes = renderSettings({
-    status: "ready",
-    snapshot: { commands: [{ ...cmd("review", "Run it"), description: long }], problems: [] },
-  });
-  const label = nodes.find(({ props }) => props.accessibilityLabel?.startsWith("Edit /review, "))!
-    .props.accessibilityLabel!;
-  const spoken = label.slice("Edit /review, ".length);
-  expect(Array.from(spoken)).toHaveLength(80);
-  expect(spoken).toMatch(/^word word .*…$/);
-  expect(spoken).not.toContain("end");
-  expect(long.startsWith(spoken.slice(0, -1))).toBe(true);
-});
-
-it("highlights row controls and icons on hover when enabled", () => {
-  const colors = {
-    surface2: "#222",
-    foreground: "#fff",
-    foregroundMuted: "#888",
-    statusDanger: "#f44",
-  };
-  const snapshot = { commands: [cmd("review", "Run it")], problems: [] };
-  const render = (ready = true) =>
-    renderSettings(
-      ready
-        ? { status: "ready", snapshot }
-        : { status: "error", error: "offline", lastGood: snapshot },
-      colors,
-    );
-  const visualOf = (nodes: ReturnType<typeof render>, label: string) => {
-    const node = nodes.find(({ props }) => props.accessibilityLabel === label)!;
-    const style =
-      typeof node.props.style === "function"
-        ? (node.props.style as (state: { pressed: boolean }) => unknown[])({ pressed: false })
-        : [];
-    const icon = elements(node).find(({ type }) => type === "Icon")!;
-    return {
-      bg: (style.at(-1) as { backgroundColor?: string }).backgroundColor,
-      color: icon.props.color,
-    };
-  };
-
-  const rest = render();
-  for (const label of ["Edit /review", "Duplicate /review", "Delete /review"]) {
-    expect(controlIn(rest, label)["aria-expanded"]).toBeUndefined();
-  }
-  expect(visualOf(rest, "Edit /review")).toEqual({ bg: "transparent", color: "#888" });
-  expect(visualOf(rest, "Duplicate /review")).toEqual({ bg: "transparent", color: "#888" });
-  expect(visualOf(rest, "Delete /review")).toEqual({ bg: "transparent", color: "#888" });
-
-  controlIn(rest, "Edit /review").onHoverIn!();
-  const editHovered = render();
-  expect(visualOf(editHovered, "Edit /review")).toEqual({ bg: "#222", color: "#fff" });
-  expect(visualOf(editHovered, "Duplicate /review")).toEqual({ bg: "transparent", color: "#888" });
-
-  // Moving to another button keeps the new hover active even if the previous hover-out fires late.
-  controlIn(editHovered, "Delete /review").onHoverIn!();
-  controlIn(editHovered, "Edit /review").onHoverOut!();
-  const deleteHovered = render();
-  expect(visualOf(deleteHovered, "Delete /review")).toEqual({ bg: "#222", color: "#f44" });
-  expect(visualOf(deleteHovered, "Edit /review")).toEqual({ bg: "transparent", color: "#888" });
-
-  // Disabling clears hover even without a hover-out event.
-  expect(visualOf(render(false), "Delete /review")).toEqual({ bg: "transparent", color: "#888" });
-  expect(visualOf(render(), "Delete /review")).toEqual({ bg: "transparent", color: "#888" });
-});
-
-it("explains that deleting a symlink removes only the link", () => {
-  const render = () =>
-    renderSettings({
-      status: "ready",
-      snapshot: { commands: [cmd("review", "Run it")], problems: [] },
-    });
-  controlIn(render(), "Delete /review").onPress!();
-  const modal = render().find(({ type }) => type === "Modal")!;
-  expect(textOf(elements(modal))).toContain(
-    "This deletes review.md from the commands folder. If it's a symlink, only the link is removed, not what it points to.",
-  );
-});
-
-it("keeps the delete confirmation title and message populated while the modal closes", async () => {
-  const snapshot = {
+  const staleCatalog = {
     commands: [cmd("review", "Run it")],
-    problems: [],
+    problems: [
+      {
+        name: "broken",
+        fileName: "broken.md",
+        revision: "r",
+        error: "Empty template",
+        deletable: true,
+      },
+    ],
   };
-  const render = () => renderSettings({ status: "ready", snapshot });
+  it.each([
+    {
+      case: "reconnecting",
+      state: { status: "reconnecting", lastGood: staleCatalog },
+      message: "Reconnecting… Showing the last list until it's back.",
+      color: "muted",
+      absent: ["Couldn't load", "Last error:", "Showing the last successful scan."],
+    },
+    {
+      case: "error",
+      state: { status: "error", error: "unavailable", lastGood: staleCatalog },
+      message:
+        "Reconnecting… Showing the last list; slash commands are unavailable until it's back.",
+      detail: "Last error: unavailable",
+      color: "warn",
+      absent: ["Couldn't load", "Showing the last successful scan."],
+    },
+    {
+      case: "unreadable",
+      state: { status: "unreadable", error: "unavailable", lastGood: staleCatalog },
+      message:
+        "Couldn't read the commands folder: unavailable. Showing the last successful scan. Slash commands are unavailable.",
+      color: "danger",
+      absent: ["Last error:"],
+    },
+    {
+      case: "unreadable without a last scan",
+      state: { status: "unreadable", error: "ENOTDIR: not a directory", lastGood: null },
+      message: "Couldn't read the commands folder: ENOTDIR: not a directory.",
+      color: "danger",
+      absent: ["Last error:", "No commands yet.", "Showing the last successful scan."],
+    },
+  ] as const)(
+    "shows the load notice and the last successful list, with row actions disabled, when $case",
+    ({ state, message, color, absent, ...row }) => {
+      const detail = "detail" in row ? row.detail : undefined;
+      const stale = renderSettings(state, {
+        foregroundMuted: "muted",
+        statusWarning: "warn",
+        statusDanger: "danger",
+      });
+      const line = (text: string) =>
+        stale.find((node) => node.type === "Text" && ownText(node) === text);
+      expect(flat(line(message)?.props.style).color).toBe(color);
+      if (detail) expect(flat(line(detail)?.props.style).color).toBe("muted");
+      for (const text of absent) expect(textOf(stale)).not.toContain(text);
 
-  controlIn(render(), "Delete /review").onPress!();
-  const openNodes = render();
-  expect(modal.lastProps?.open).toBe(true);
-  expect(modal.lastProps?.title).toBe("Delete /review?");
-
-  controlIn(openNodes, "Cancel").onPress!();
-  expect(render().some(({ type }) => type === "Modal")).toBe(false);
-  expect(modal.lastProps?.open).toBe(false);
-  expect(modal.lastProps?.title).toBe("Delete /review?");
-  expect(textOf(elements(modal.lastProps?.children))).toContain(
-    "This deletes review.md from the commands folder.",
+      const shown = state.lastGood ? ["/review", "broken.md"] : [];
+      for (const text of shown) expect(textOf(stale)).toContain(text);
+      const labels = state.lastGood
+        ? ["Edit /review", "Duplicate /review", "Delete /review", "Delete broken.md"]
+        : [];
+      const actions = (nodes: typeof stale) =>
+        labels.map((label) => {
+          const props = controlIn(nodes, label);
+          return { disabled: props.disabled, stateDisabled: props.accessibilityState?.disabled };
+        });
+      expect(actions(stale)).toEqual(labels.map(() => ({ disabled: true, stateDisabled: true })));
+      expect(actions(renderSettings({ status: "ready", snapshot: staleCatalog }))).toEqual(
+        labels.map(() => ({ disabled: false, stateDisabled: false })),
+      );
+    },
   );
 
-  remove.mockResolvedValueOnce({ ok: true });
-  controlIn(render(), "Delete /review").onPress!();
-  await controlIn(render(), "Delete").onPress!();
-  expect(render().some(({ type }) => type === "Modal")).toBe(false);
-  expect(modal.lastProps?.open).toBe(false);
-  expect(modal.lastProps?.title).toBe("Delete /review?");
-  expect(textOf(elements(modal.lastProps?.children))).toContain(
-    "This deletes review.md from the commands folder.",
-  );
+  it("renders only the Commands section, after the catalog loads", () => {
+    const loadingNodes = renderSettings({ status: "loading" });
+    expect(loadingNodes.some(({ type }) => type === "Loading")).toBe(true);
+    expect(loadingNodes.some(({ type }) => type === "SettingsSection")).toBe(false);
+
+    const readyNodes = readySettings([]);
+    const sections = readyNodes
+      .filter(({ type }) => type === "SettingsSection")
+      .map(({ props }) => props.title);
+    expect(sections).toEqual(["Commands"]);
+  });
 });
 
-it("closes the Delete dialog when the editor opens behind it", () => {
-  const snapshot = { commands: [cmd("review", "Run it")], problems: [] };
-  const render = () => renderSettings({ status: "ready", snapshot });
+describe("command rows", () => {
+  it("hands off the original command on Edit and an unsaved copy on Duplicate", () => {
+    const review: Command = {
+      ...cmd("review", "Run it"),
+      description: "Check recent changes\nfor regressions",
+      template: "Review $ARGUMENTS carefully",
+    };
+    const snapshot = { commands: [review, cmd("review-copy", "Run it")], problems: [] };
+    const render = () => renderSettings({ status: "ready", snapshot });
 
-  const listNodes = render();
-  controlIn(listNodes, "Delete /review").onPress!();
-  render();
-  expect(modal.lastProps?.open).toBe(true);
+    controlIn(render(), "Edit /review, Check recent changes for regressions").onPress!();
+    const editView = render();
+    const editEditor = editView.find(({ type }) => type === "CommandEditor")!;
+    expect(editEditor.props.target).toEqual({ draft: { ...review }, original: review });
 
-  // An edit control from behind the dialog unmounts the list while the dialog is open.
-  controlIn(listNodes, "New command").onPress!();
-  render().find(({ type }) => type === "CommandEditor")!.props.onClose!();
-  render();
-  expect(modal.lastProps?.open).toBe(false);
-  expect(modal.lastProps?.title).toBe("Delete /review?");
+    editEditor.props.onClose!();
+    const listView = render();
+    expect(listView.some(({ type }) => type === "CommandEditor")).toBe(false);
+
+    controlIn(listView, "Duplicate /review").onPress!();
+    const duplicateEditor = render().find(({ type }) => type === "CommandEditor")!;
+    expect(duplicateEditor.props.target).toEqual({
+      draft: {
+        name: "review-copy-2",
+        description: review.description,
+        template: review.template,
+      },
+    });
+    expect(duplicateEditor.props.target?.original).toBeUndefined();
+  });
+
+  it("renders compact row semantics, icons, clamped text, and unclamped diagnostics", () => {
+    const documented: Command = {
+      ...cmd("review", "Run it"),
+      description: "Check diffs\n  for bugs",
+      warnings: ["Uses deprecated syntax"],
+    };
+    const plain = cmd("deploy", "Run it");
+    const problem = {
+      name: "very-long-broken-name",
+      fileName: "very-long-broken-name.md",
+      revision: "r",
+      error: "Template is empty",
+      deletable: true,
+    };
+    const nodes = renderSettings({
+      status: "ready",
+      snapshot: { commands: [documented, plain], problems: [problem] },
+    });
+
+    const editReview = nodes.find(
+      ({ props }) => props.accessibilityLabel === "Edit /review, Check diffs for bugs",
+    )!;
+    expect(editReview.props.accessibilityRole).toBe("button");
+    expect(editReview.props.accessibilityHint).toBeUndefined();
+
+    const editDeploy = nodes.find(({ props }) => props.accessibilityLabel === "Edit /deploy")!;
+    expect(editDeploy.props.accessibilityRole).toBe("button");
+    expect(editDeploy.props.accessibilityHint).toBeUndefined();
+
+    const textNodeFor = (expected: string) =>
+      nodes.find(
+        ({ type, props }) =>
+          type === "Text" && Children.toArray(renderChildren(props.children)).join("") === expected,
+      )!;
+
+    expect(textNodeFor("/review").props).toMatchObject({ numberOfLines: 1, ellipsizeMode: "tail" });
+    expect(textNodeFor("Check diffs for bugs").props).toMatchObject({
+      numberOfLines: 1,
+      ellipsizeMode: "tail",
+    });
+    expect(textNodeFor("/deploy").props).toMatchObject({ numberOfLines: 1, ellipsizeMode: "tail" });
+    expect(textNodeFor("deploy").props).toMatchObject({ numberOfLines: 1, ellipsizeMode: "tail" });
+
+    expect(textOf(elements(editReview))).not.toContain("Uses deprecated syntax");
+    expect(textNodeFor("Uses deprecated syntax").props.numberOfLines).toBeUndefined();
+    expect(textNodeFor(problem.fileName).props.numberOfLines).toBeUndefined();
+    expect(textNodeFor(problem.error).props.numberOfLines).toBeUndefined();
+
+    expect(nodes.filter(({ type }) => type === "Icon").map(({ props }) => props.name)).toEqual([
+      "Pencil",
+      "Copy",
+      "Trash2",
+      "Pencil",
+      "Copy",
+      "Trash2",
+      "Trash2",
+    ]);
+
+    for (const [label, title = label] of [
+      ["Edit /review, Check diffs for bugs", "Edit /review"],
+      ["Duplicate /review"],
+      ["Delete /review"],
+      [`Delete ${problem.fileName}`],
+    ]) {
+      const setAttribute = vi.fn();
+      const ref = controlIn(nodes, label!).ref!;
+      ref({ setAttribute });
+      expect(setAttribute).toHaveBeenCalledExactlyOnceWith("title", title);
+      expect(() => ref(null)).not.toThrow();
+      expect(() => ref({})).not.toThrow();
+    }
+  });
+
+  it.each([
+    {
+      where: "beyond the first line of a multiline description",
+      description:
+        "Short summary on line one\nDetailed checklist mentioning security-audit on line two",
+      query: "security-audit",
+    },
+    {
+      where: "across line breaks and repeated spaces in descriptions",
+      description: "Check diffs\n  for   bugs",
+      query: "  Diffs FOR bugs ",
+    },
+  ])("matches search terms $where", ({ description, query }) => {
+    const review: Command = { ...cmd("review", "Run it"), description };
+    const deploy: Command = { ...cmd("deploy", "Run it"), description: "Ship the latest build" };
+    const render = () => readySettings([review, deploy]);
+
+    controlIn(render(), "Search commands").onChangeText!(query);
+    const filtered = textOf(render());
+    expect(filtered).toContain("/review");
+    expect(filtered).not.toContain("/deploy");
+  });
+
+  it("caps the description in the Edit label like the one-line preview", () => {
+    const long = `${"word ".repeat(30)}end`;
+    const nodes = renderSettings({
+      status: "ready",
+      snapshot: { commands: [{ ...cmd("review", "Run it"), description: long }], problems: [] },
+    });
+    const label = nodes.find(({ props }) => props.accessibilityLabel?.startsWith("Edit /review, "))!
+      .props.accessibilityLabel!;
+    const spoken = label.slice("Edit /review, ".length);
+    expect(Array.from(spoken)).toHaveLength(80);
+    expect(spoken).toMatch(/^word word .*…$/);
+    expect(spoken).not.toContain("end");
+    expect(long.startsWith(spoken.slice(0, -1))).toBe(true);
+  });
+
+  it("highlights row controls and icons on hover when enabled", () => {
+    const hoverColors = {
+      surface2: "#222",
+      foreground: "#fff",
+      foregroundMuted: "#888",
+      statusDanger: "#f44",
+    };
+    const snapshot = { commands: [cmd("review", "Run it")], problems: [] };
+    const render = (ready = true) =>
+      renderSettings(
+        ready
+          ? { status: "ready", snapshot }
+          : { status: "error", error: "offline", lastGood: snapshot },
+        hoverColors,
+      );
+    const visualOf = (nodes: ReturnType<typeof render>, label: string) => {
+      const node = nodes.find(({ props }) => props.accessibilityLabel === label)!;
+      const style =
+        typeof node.props.style === "function"
+          ? (node.props.style as (state: { pressed: boolean }) => unknown[])({ pressed: false })
+          : [];
+      const icon = elements(node).find(({ type }) => type === "Icon")!;
+      return {
+        bg: (style.at(-1) as { backgroundColor?: string }).backgroundColor,
+        color: icon.props.color,
+      };
+    };
+
+    const rest = render();
+    for (const label of ["Edit /review", "Duplicate /review", "Delete /review"]) {
+      expect(controlIn(rest, label)["aria-expanded"]).toBeUndefined();
+    }
+    expect(visualOf(rest, "Edit /review")).toEqual({ bg: "transparent", color: "#888" });
+    expect(visualOf(rest, "Duplicate /review")).toEqual({ bg: "transparent", color: "#888" });
+    expect(visualOf(rest, "Delete /review")).toEqual({ bg: "transparent", color: "#888" });
+
+    controlIn(rest, "Edit /review").onHoverIn!();
+    const editHovered = render();
+    expect(visualOf(editHovered, "Edit /review")).toEqual({ bg: "#222", color: "#fff" });
+    expect(visualOf(editHovered, "Duplicate /review")).toEqual({
+      bg: "transparent",
+      color: "#888",
+    });
+
+    // Moving to another button keeps the new hover active even if the previous hover-out fires late.
+    controlIn(editHovered, "Delete /review").onHoverIn!();
+    controlIn(editHovered, "Edit /review").onHoverOut!();
+    const deleteHovered = render();
+    expect(visualOf(deleteHovered, "Delete /review")).toEqual({ bg: "#222", color: "#f44" });
+    expect(visualOf(deleteHovered, "Edit /review")).toEqual({ bg: "transparent", color: "#888" });
+
+    // Disabling clears hover even without a hover-out event.
+    expect(visualOf(render(false), "Delete /review")).toEqual({ bg: "transparent", color: "#888" });
+    expect(visualOf(render(), "Delete /review")).toEqual({ bg: "transparent", color: "#888" });
+  });
 });
 
-it("drops a trailing period from a failed refresh reason, but not an ellipsis", async () => {
-  const snapshot = vi
-    .fn<() => Promise<{ entries: ProviderEntry[] }>>()
-    .mockResolvedValueOnce({ entries: [{ provider: "a", label: "A" }] })
-    .mockRejectedValueOnce(new Error("Connection lost."))
-    .mockRejectedValueOnce(new Error("Still waiting..."));
-  mockPaseo(snapshot, { a: { commands: [{ name: "/review" }] } });
-  const catalog = { commands: [cmd("review")], problems: [] };
-  const render = () => renderSettings({ status: "ready", snapshot: catalog });
-  const check = () => controlIn(render(), "Check conflicts").onPress!();
+describe("example commands", () => {
+  it("ignores rapid duplicate clicks on Check conflicts and Add example commands", async () => {
+    const providers = deferred<{ entries: ProviderEntry[] }>();
+    const snapshot = vi.fn(() => providers.promise);
+    usePaseo.mockReturnValue({
+      providers: { snapshot },
+      agents: { list: async () => ({ entries: [], pageInfo: {} }), ref: vi.fn() },
+    });
+    const examples = deferred<{ results: { name: string; status: "added" }[] }>();
+    addExampleCommands.mockReturnValueOnce(examples.promise);
 
-  await check();
-  await check();
-  expect(toast.error).toHaveBeenLastCalledWith("Couldn't check conflicts: Connection lost");
-  expect(textOf(render())).toContain(
-    "Couldn't refresh: Connection lost — showing results from the previous check.",
+    const render = () => readySettings([cmd("review", "Run it")]);
+    const initial = render();
+    const pressCheck = controlIn(initial, "Check conflicts").onPress!;
+    const add = controlIn(initial, "Add example commands").onPress!;
+
+    const pendingCheck = pressCheck();
+    void pressCheck();
+    const pendingAdd = add();
+    void add();
+
+    expect(snapshot).toHaveBeenCalledTimes(1);
+    expect(addExampleCommands).toHaveBeenCalledTimes(1);
+    const busy = render();
+    expect(controlIn(busy, "Checking…").disabled).toBe(true);
+    expect(controlIn(busy, "Adding…").disabled).toBe(true);
+
+    providers.resolve({ entries: [] });
+    examples.resolve({ results: [{ name: "ponytail-review", status: "added" }] });
+    await Promise.all([pendingCheck, pendingAdd]);
+
+    const done = render();
+    expect(controlIn(done, "Check conflicts").disabled).toBe(false);
+    expect(controlIn(done, "Add example commands").disabled).toBe(false);
+    expect(toast.show).toHaveBeenCalledExactlyOnceWith("Added /ponytail-review", {
+      variant: "success",
+    });
+    expect(textOf(done)).not.toContain("/ponytail-review");
+  });
+
+  it.each([
+    {
+      label: "all added",
+      results: [
+        { name: "ponytail-review", status: "added" },
+        { name: "ponytail-audit", status: "added" },
+      ] satisfies ExampleResult[],
+      show: ["Added /ponytail-review, /ponytail-audit", { variant: "success" }],
+    },
+    {
+      label: "mixed added, already present, and failed",
+      results: [
+        { name: "ponytail-review", status: "added" },
+        { name: "ponytail-audit", status: "exists" },
+        { name: "extra", status: "failed", error: "ENOSPC" },
+      ] satisfies ExampleResult[],
+      show: ["Added /ponytail-review", { variant: "success" }],
+    },
+    {
+      label: "all already present",
+      results: [
+        { name: "ponytail-review", status: "exists" },
+        { name: "ponytail-audit", status: "exists" },
+      ] satisfies ExampleResult[],
+      show: ["Examples already present", { variant: "info" }],
+    },
+    {
+      label: "already present and failed",
+      results: [
+        { name: "ponytail-review", status: "exists" },
+        { name: "ponytail-audit", status: "failed", error: "EACCES" },
+      ] satisfies ExampleResult[],
+    },
+    {
+      label: "all failed",
+      results: [
+        { name: "ponytail-review", status: "failed", error: "EACCES" },
+        { name: "ponytail-audit", status: "failed" },
+      ] satisfies ExampleResult[],
+    },
+    {
+      label: "empty results",
+      results: [] satisfies ExampleResult[],
+    },
+  ] as { label: string; results: ExampleResult[]; show?: Parameters<typeof toast.show> }[])(
+    "notifies Add example commands results when $label",
+    async ({ results, show }) => {
+      addExampleCommands.mockResolvedValueOnce({ results });
+      const render = () => readySettings([]);
+      await controlIn(render(), "Add example commands").onPress!();
+
+      if (show) expect(toast.show).toHaveBeenCalledExactlyOnceWith(...show);
+      else expect(toast.show).not.toHaveBeenCalled();
+      expect(toast.error).not.toHaveBeenCalled();
+      const rendered = textOf(render());
+      expect(rendered).not.toContain("already present");
+      const failures = results
+        .filter((result) => result.status === "failed")
+        .map(
+          (result) =>
+            `Couldn't add /${result.name}: ${("error" in result && result.error) || "unknown error"}`,
+        );
+      for (const failure of failures) expect(rendered).toContain(failure);
+      if (failures.length === 0) expect(rendered).not.toContain("Couldn't add");
+    },
   );
 
-  await check();
-  expect(toast.error).toHaveBeenLastCalledWith("Couldn't check conflicts: Still waiting...");
+  it("keeps example failures inline until a later attempt returns results", async () => {
+    const render = () => readySettings([]);
+    addExampleCommands.mockResolvedValueOnce({
+      results: [
+        { name: "ponytail-review", status: "added" },
+        { name: "ponytail-audit", status: "failed", error: "ENOSPC" },
+      ],
+    });
+    await controlIn(render(), "Add example commands").onPress!();
+    expect(textOf(render())).toContain("Couldn't add /ponytail-audit: ENOSPC");
+    expect(textOf(render())).not.toContain("Couldn't add /ponytail-review");
+
+    addExampleCommands.mockResolvedValueOnce({
+      results: [
+        { name: "ponytail-review", status: "exists" },
+        { name: "ponytail-audit", status: "added" },
+      ],
+    });
+    await controlIn(render(), "Add example commands").onPress!();
+    expect(textOf(render())).not.toContain("Couldn't add");
+
+    addExampleCommands.mockResolvedValueOnce({
+      results: [{ name: "ponytail-audit", status: "failed", error: "EACCES" }],
+    });
+    await controlIn(render(), "Add example commands").onPress!();
+    addExampleCommands.mockRejectedValueOnce(new Error("offline"));
+    await controlIn(render(), "Add example commands").onPress!();
+    expect(toast.error).toHaveBeenLastCalledWith("offline");
+    expect(textOf(render())).toContain("Couldn't add /ponytail-audit: EACCES");
+  });
+});
+
+describe("delete dialog", () => {
+  it("ignores duplicate delete clicks and modal dismissal while a delete is in flight", async () => {
+    const snapshot = { commands: [cmd("review", "Run it")], problems: [] };
+    const render = () => renderSettings({ status: "ready", snapshot });
+    const deleting = deferred();
+    remove.mockReturnValueOnce(deleting.promise);
+
+    controlIn(render(), "Delete /review").onPress!();
+    const openModal = render();
+    const modal = openModal.find(({ type }) => type === "Modal")!;
+    const confirm = controlIn(openModal, "Delete");
+
+    const first = confirm.onPress!();
+    void confirm.onPress!();
+    controlIn(openModal, "Cancel").onPress!();
+    modal.props.onOpenChange!(false);
+
+    expect(remove).toHaveBeenCalledExactlyOnceWith({ fileName: "review.md", revision: "r" });
+    const pending = render();
+    expect(pending.some(({ type }) => type === "Modal")).toBe(true);
+    expect(controlIn(pending, "Deleting…").disabled).toBe(true);
+    expect(controlIn(pending, "Cancel").disabled).toBe(true);
+
+    deleting.resolve();
+    await first;
+    expect(toast.show).toHaveBeenCalledExactlyOnceWith("Deleted /review", { variant: "success" });
+    expect(toast.error).not.toHaveBeenCalled();
+    expect(render().some(({ type }) => type === "Modal")).toBe(false);
+
+    // A subsequent delete works once the ref resets.
+    remove.mockResolvedValueOnce({ ok: true });
+    controlIn(render(), "Delete /review").onPress!();
+    await controlIn(render(), "Delete").onPress!();
+    expect(remove).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps the delete confirmation title and message populated while the modal closes", async () => {
+    const snapshot = {
+      commands: [cmd("review", "Run it")],
+      problems: [],
+    };
+    const render = () => renderSettings({ status: "ready", snapshot });
+
+    controlIn(render(), "Delete /review").onPress!();
+    const openNodes = render();
+    expect(modal.lastProps?.open).toBe(true);
+    expect(modal.lastProps?.title).toBe("Delete /review?");
+
+    // Deleting a symlink removes only the link.
+    const explanation =
+      "This deletes review.md from the commands folder. If it's a symlink, only the link is removed, not what it points to.";
+    expect(textOf(elements(modal.lastProps?.children))).toContain(explanation);
+
+    controlIn(openNodes, "Cancel").onPress!();
+    expect(render().some(({ type }) => type === "Modal")).toBe(false);
+    expect(modal.lastProps?.open).toBe(false);
+    expect(modal.lastProps?.title).toBe("Delete /review?");
+    expect(textOf(elements(modal.lastProps?.children))).toContain(explanation);
+
+    remove.mockResolvedValueOnce({ ok: true });
+    controlIn(render(), "Delete /review").onPress!();
+    await controlIn(render(), "Delete").onPress!();
+    expect(render().some(({ type }) => type === "Modal")).toBe(false);
+    expect(modal.lastProps?.open).toBe(false);
+    expect(modal.lastProps?.title).toBe("Delete /review?");
+    expect(textOf(elements(modal.lastProps?.children))).toContain(explanation);
+  });
+
+  it("closes the Delete dialog when the editor opens behind it", () => {
+    const snapshot = { commands: [cmd("review", "Run it")], problems: [] };
+    const render = () => renderSettings({ status: "ready", snapshot });
+
+    const listNodes = render();
+    controlIn(listNodes, "Delete /review").onPress!();
+    render();
+    expect(modal.lastProps?.open).toBe(true);
+
+    // An edit control from behind the dialog unmounts the list while the dialog is open.
+    controlIn(listNodes, "New command").onPress!();
+    render().find(({ type }) => type === "CommandEditor")!.props.onClose!();
+    render();
+    expect(modal.lastProps?.open).toBe(false);
+    expect(modal.lastProps?.title).toBe("Delete /review?");
+  });
 });

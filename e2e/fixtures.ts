@@ -5,6 +5,7 @@ import { test as base, expect, type Locator, type Page } from "@playwright/test"
 import {
   REVIEW_CHANGE_MD,
   attachDaemon,
+  reviewChangeExpanded,
   type DaemonClient,
   type DaemonState,
   type RunAgentOptions,
@@ -18,11 +19,12 @@ import {
   installPageGuards,
   isCommandsSettings,
   openAgent,
+  openNewWorkspaceComposer,
   openPluginSettings,
 } from "../scripts/lib/paseo-ui.ts";
 import { assertSandbox, commandFiles, type CommandFiles } from "../scripts/lib/sandbox-files.ts";
 
-export { expect, isCommandsSettings, REVIEW_CHANGE_MD, SEL };
+export { expect, isCommandsSettings, REVIEW_CHANGE_MD, reviewChangeExpanded, SEL };
 
 export interface Agent {
   agentId: string;
@@ -45,6 +47,8 @@ export interface TestFixtures {
   ) => Promise<Agent>;
   /** Opens an agent created with `agent` and returns its composer. */
   openAgent: (agent: Agent) => Promise<Locator>;
+  /** Opens a new-workspace composer in project `demo-app` and returns it. Loads nothing until called. */
+  openNewWorkspace: () => Promise<Locator>;
 }
 
 function daemonState(): DaemonState {
@@ -123,6 +127,12 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
   openAgent: async ({ page, daemon }, use) => {
     await use((agent) =>
       openAgent(page, { baseUrl: daemon.state.baseUrl, workspace: "main", title: agent.title }),
+    );
+  },
+
+  openNewWorkspace: async ({ page, daemon }, use) => {
+    await use(() =>
+      openNewWorkspaceComposer(page, { baseUrl: daemon.state.baseUrl, project: "demo-app" }),
     );
   },
 });

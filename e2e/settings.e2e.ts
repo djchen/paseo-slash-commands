@@ -1,4 +1,3 @@
-import { openNewWorkspaceComposer } from "../scripts/lib/paseo-ui.ts";
 import { SEL, commandMd, expect, test } from "./fixtures.ts";
 
 const editButton = (page: import("@playwright/test").Page, name: string, description?: string) =>
@@ -75,7 +74,7 @@ test("T3: UI changes reach the disk", async ({ settingsPage: page, commands }) =
   await expect.poll(() => commands.exists("e2e-greet-2.md")).toBe(false);
 });
 
-test("T4: reserved names", async ({ settingsPage: page, commands, daemon }) => {
+test("T4: reserved names", async ({ settingsPage: page, commands, openNewWorkspace }) => {
   const clearMd = commandMd("Reserved", "Clear $ARGUMENTS");
   await commands.write("clear.md", clearMd);
   await commands.write("ok-cmd.md", commandMd("Fine", "Okay $ARGUMENTS"));
@@ -102,13 +101,16 @@ test("T4: reserved names", async ({ settingsPage: page, commands, daemon }) => {
   expect(await commands.exists("new.md")).toBe(false);
   expect(await commands.read("clear.md")).toBe(clearMd);
 
-  await openNewWorkspaceComposer(page, { baseUrl: daemon.state.baseUrl, project: "demo-app" });
+  await openNewWorkspace();
   await button(page, "Commands").click();
   await expect(SEL.slashCommandRow(page, "ok-cmd")).toBeVisible();
   await expect(SEL.slashCommandRow(page, "clear")).toHaveCount(0);
 });
 
 test("T6: example commands", async ({ settingsPage: page, commands }) => {
+  // Commands reset before each test, so the folder starts empty.
+  await expect(page.getByText("No commands yet.", { exact: true })).toBeVisible();
+  await expect(button(page, "Add example commands")).toBeVisible();
   await button(page, "Add example commands").click();
   await expect(page.getByText(/Added \/ponytail-review/)).toBeVisible();
   await expect

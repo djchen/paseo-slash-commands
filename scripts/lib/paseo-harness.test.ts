@@ -70,6 +70,8 @@ describe("paseoEnv", () => {
   it("forwards opted-in passEnv and sets PASEO_NODE_ENV only for the mock provider", () => {
     vi.stubEnv("ANTHROPIC_API_KEY", "sk-test");
     vi.stubEnv("PASEO_NODE_ENV", "development");
+    vi.stubEnv("MISSING_VAR", "");
+    delete process.env.MISSING_VAR;
     const env = paseoEnv(baseState, { passEnv: ["ANTHROPIC_API_KEY", "MISSING_VAR"] });
     expect(env.ANTHROPIC_API_KEY).toBe("sk-test");
     expect("MISSING_VAR" in env).toBe(false);
@@ -77,21 +79,18 @@ describe("paseoEnv", () => {
     expect(paseoEnv(baseState, { mockProvider: true }).PASEO_NODE_ENV).toBe("development");
   });
 
-  it("rejects forbidden sandbox keys in passEnv", () => {
-    const forbidden = [
-      "HOME",
-      "PATH",
-      "PORT",
-      "PASEO_HOME",
-      "PASEO_PASSWORD",
-      "PASEO_PORT",
-      "PASEO_NODE_ENV",
-      "XDG_CONFIG_HOME",
-      "GIT_CONFIG_GLOBAL",
-    ];
-    for (const key of forbidden) {
-      expect(() => paseoEnv(baseState, { passEnv: [key] })).toThrow(`passEnv may not set ${key}`);
-    }
+  it.each([
+    "HOME",
+    "PATH",
+    "PORT",
+    "PASEO_HOME",
+    "PASEO_PASSWORD",
+    "PASEO_PORT",
+    "PASEO_NODE_ENV",
+    "XDG_CONFIG_HOME",
+    "GIT_CONFIG_GLOBAL",
+  ])("rejects the forbidden sandbox key %s in passEnv", (key) => {
+    expect(() => paseoEnv(baseState, { passEnv: [key] })).toThrow(`passEnv may not set ${key}`);
   });
 });
 
@@ -133,31 +132,43 @@ describe("copyClaudeCredentials", () => {
     delete process.env.CLAUDE_CONFIG_DIR;
   }
 
-  it("short-circuits without copying when env credentials are present", async () => {
+  /** A real home (with `.claude/` when `claudeDir`) and an empty sandbox home, with Claude env cleared. */
+  async function homes({ claudeDir = false } = {}) {
     const root = await makeTempDir();
     const realHome = path.join(root, "real");
     const sandboxHome = path.join(root, "sandbox");
-    await fsp.mkdir(realHome, { recursive: true });
+    await fsp.mkdir(claudeDir ? path.join(realHome, ".claude") : realHome, { recursive: true });
     await fsp.mkdir(sandboxHome, { recursive: true });
     clearClaudeEnv(realHome);
+    return { root, realHome, sandboxHome };
+  }
+
+  it("short-circuits without copying when env credentials are present", async () => {
+    const { realHome, sandboxHome } = await homes();
 
     vi.stubEnv("ANTHROPIC_AUTH_TOKEN", "tok");
+    // An empty real home has nothing to copy, so a key that isn't inherited doesn't count.
     expect(await copyClaudeCredentials(sandboxHome, { inheritAnthropicEnv: false })).toBe(false);
+
+    await fsp.mkdir(path.join(realHome, ".claude"));
+    await fsp.writeFile(path.join(realHome, ".claude", ".credentials.json"), '{"token":"abc"}\n');
+    await fsp.writeFile(path.join(realHome, ".claude.json"), JSON.stringify({ userID: "u" }));
+    const copied = () =>
+      [".claude.json", path.join(".claude", ".credentials.json")].filter((file) =>
+        fs.existsSync(path.join(sandboxHome, file)),
+      );
+
     expect(await copyClaudeCredentials(sandboxHome, { inheritAnthropicEnv: true })).toBe(true);
-    expect(fs.existsSync(path.join(sandboxHome, ".claude.json"))).toBe(false);
+    expect(copied()).toEqual([]);
 
     delete process.env.ANTHROPIC_AUTH_TOKEN;
     vi.stubEnv("CLAUDE_CODE_OAUTH_TOKEN", "oauth");
     expect(await copyClaudeCredentials(sandboxHome, { inheritAnthropicEnv: false })).toBe(true);
+    expect(copied()).toEqual([]);
   });
 
   it("copies .credentials.json and filters .claude.json to auth keys only", async () => {
-    const root = await makeTempDir();
-    const realHome = path.join(root, "real");
-    const sandboxHome = path.join(root, "sandbox");
-    await fsp.mkdir(path.join(realHome, ".claude"), { recursive: true });
-    await fsp.mkdir(sandboxHome, { recursive: true });
-    clearClaudeEnv(realHome);
+    const { realHome, sandboxHome } = await homes({ claudeDir: true });
 
     await fsp.writeFile(path.join(realHome, ".claude", ".credentials.json"), '{"token":"abc"}\n');
     await fsp.writeFile(
@@ -187,14 +198,9 @@ describe("copyClaudeCredentials", () => {
   });
 
   it("respects CLAUDE_CONFIG_DIR when copying credentials", async () => {
-    const root = await makeTempDir();
-    const realHome = path.join(root, "real");
+    const { root, sandboxHome } = await homes();
     const customDir = path.join(root, "custom-claude");
-    const sandboxHome = path.join(root, "sandbox");
-    await fsp.mkdir(realHome, { recursive: true });
-    await fsp.mkdir(customDir, { recursive: true });
-    await fsp.mkdir(sandboxHome, { recursive: true });
-    clearClaudeEnv(realHome);
+    await fsp.mkdir(customDir);
     vi.stubEnv("CLAUDE_CONFIG_DIR", customDir);
 
     await fsp.writeFile(path.join(customDir, ".credentials.json"), '{"from":"custom"}\n');
@@ -207,15 +213,13 @@ describe("copyClaudeCredentials", () => {
     expect(JSON.parse(await fsp.readFile(path.join(sandboxHome, ".claude.json"), "utf8"))).toEqual({
       userID: "custom",
     });
+    expect(await fsp.readFile(path.join(sandboxHome, ".claude", ".credentials.json"), "utf8")).toBe(
+      '{"from":"custom"}\n',
+    );
   });
 
   it("falls back to ~/.claude/.credentials.json when CLAUDE_CONFIG_DIR is empty", async () => {
-    const root = await makeTempDir();
-    const realHome = path.join(root, "real");
-    const sandboxHome = path.join(root, "sandbox");
-    await fsp.mkdir(path.join(realHome, ".claude"), { recursive: true });
-    await fsp.mkdir(sandboxHome, { recursive: true });
-    clearClaudeEnv(realHome);
+    const { realHome, sandboxHome } = await homes({ claudeDir: true });
     vi.stubEnv("CLAUDE_CONFIG_DIR", "");
 
     await fsp.writeFile(
@@ -591,6 +595,15 @@ function fakeDaemonStop() {
 }
 `;
 
+  /** A fake CLI script: `script` is an if/else chain, and `paseo daemon stop` runs fakeDaemonStop. */
+  const withDaemonStop = (script: string) => `${FAKE_DAEMON_STOP}
+${script.trim()}
+else if (args[0] === "daemon" && args[1] === "stop") {
+  fakeDaemonStop();
+  process.exit(0);
+}
+`;
+
   async function tmpEntries(prefix: string): Promise<string[]> {
     return (await fsp.readdir(os.tmpdir())).filter((name) => name.startsWith(prefix));
   }
@@ -632,23 +645,14 @@ function fakeDaemonStop() {
     const work = await makeTempDir();
     const wrapperPidFile = path.join(work, "wrapper.pid");
     const childPidFile = path.join(work, "child.pid");
-    const sentinel = path.join(work, "supervisor-survived");
     const prefix = uniquePrefix("prepid");
 
-    // No SIGTERM handler: dies on the group SIGTERM. Survivors would write the sentinel, then paseo.pid,
-    // after more than 3.5 s (longer than the old 2 s late-pid window).
-    const supervisor = `
-const fs = require("node:fs");
-const path = require("node:path");
-setTimeout(() => {
-  fs.writeFileSync(${JSON.stringify(sentinel)}, "1");
-  fs.writeFileSync(path.join(process.env.PASEO_HOME, "paseo.pid"), JSON.stringify({ pid: process.pid }));
-}, 4000);
-setTimeout(() => {}, 30000);
-`;
+    // No SIGTERM handler: dies on the group SIGTERM. It never writes paseo.pid, so only the group
+    // signal can stop it; the checks below that both recorded pids are gone catch a survivor.
+    const supervisor = `setTimeout(() => {}, 30000);`;
     const paseo = await writeFakePaseo(
       work,
-      `${FAKE_DAEMON_STOP}
+      withDaemonStop(`
 if (args[0] === "daemon" && args[1] === "run") {
   fs.writeFileSync(${JSON.stringify(wrapperPidFile)}, String(process.pid));
   const child = spawn(process.execPath, ["-e", ${JSON.stringify(supervisor)}], {
@@ -659,11 +663,8 @@ if (args[0] === "daemon" && args[1] === "run") {
   // Deliberately does not forward SIGTERM: only a process-group signal reaches the supervisor.
   process.on("SIGTERM", () => {});
   child.once("exit", (code) => process.exit(code ?? 1));
-} else if (args[0] === "daemon" && args[1] === "stop") {
-  fakeDaemonStop();
-  process.exit(0);
 }
-`,
+`),
     );
 
     const controller = new AbortController();
@@ -690,31 +691,28 @@ if (args[0] === "daemon" && args[1] === "run") {
     expect(isAlive(wrapperPid)).toBe(false);
     expect(isAlive(childPid)).toBe(false);
     expect(await tmpEntries(prefix)).toEqual([]);
-    // Give a surviving supervisor time to show itself.
-    await new Promise((resolve) => setTimeout(resolve, 4_500));
-    expect(fs.existsSync(sentinel)).toBe(false);
-  }, 15_000);
+  }, 10_000);
 
-  it("fails fast with the exit code and daemon.log tail when the daemon exits before ready", async () => {
+  it("fails fast with the exit code and both log tails when the daemon exits before ready", async () => {
     const work = await makeTempDir();
     const prefix = uniquePrefix("early-exit");
     const paseo = await writeFakePaseo(
       work,
-      `${FAKE_DAEMON_STOP}
+      withDaemonStop(`
 if (args[0] === "daemon" && args[1] === "run") {
   fs.appendFileSync(path.join(paseoHome, "daemon.log"), "fatal: invalid config for test\\n");
+  console.error("Error: boom\\n    at wrapperFrame (cli.js:1:1)");
   process.exit(1);
-} else if (args[0] === "daemon" && args[1] === "stop") {
-  fakeDaemonStop();
-  process.exit(0);
 }
-`,
+`),
     );
 
     const started = Date.now();
     await expect(
       startThrowawayDaemon({ paseo, tmpPrefix: prefix, signal: new AbortController().signal }),
-    ).rejects.toThrow(/Daemon exited before ready \(code 1\)[\s\S]*fatal: invalid config for test/);
+    ).rejects.toThrow(
+      /Daemon exited before ready \(code 1\)[\s\S]*daemon\.log[\s\S]*fatal: invalid config for test[\s\S]*daemon-run\.log[\s\S]*at wrapperFrame/,
+    );
     expect(Date.now() - started).toBeLessThan(5_000);
     expect(await tmpEntries(prefix)).toEqual([]);
   }, 15_000);
@@ -725,15 +723,12 @@ if (args[0] === "daemon" && args[1] === "run") {
     const prefix = uniquePrefix("wrapper-exit");
     const paseo = await writeFakePaseo(
       work,
-      `${FAKE_DAEMON_STOP}
+      withDaemonStop(`
 if (args[0] === "daemon" && args[1] === "run") {
   console.error("Error: Cannot find module '@getpaseo/server'");
   process.exit(2);
-} else if (args[0] === "daemon" && args[1] === "stop") {
-  fakeDaemonStop();
-  process.exit(0);
 }
-`,
+`),
     );
 
     await expect(
@@ -761,7 +756,7 @@ if (args[0] === "daemon" && args[1] === "run") {
 
     const paseo = await writeFakePaseo(
       work,
-      `${FAKE_DAEMON_STOP}
+      withDaemonStop(`
 if (args[0] === "daemon" && args[1] === "run") {
   fs.writeFileSync(path.join(paseoHome, "daemon.log"), "daemon startup line\\n");
 }
@@ -770,11 +765,8 @@ else if (args[0] === "plugin" && args[1] === "logs") {
   fs.appendFileSync(${JSON.stringify(eventsFile)}, "plugin:logs\\n");
   console.log("unexpected plugin logs");
   process.exit(0);
-} else if (args[0] === "daemon" && args[1] === "stop") {
-  fakeDaemonStop();
-  process.exit(0);
 }
-`,
+`),
     );
 
     await expect(
@@ -878,13 +870,9 @@ else if (args[0] === "plugin" && args[1] === "install") {
     const work = await makeTempDir();
     const paseo = await writeFakePaseo(
       work,
-      `${FAKE_DAEMON_STOP}
+      withDaemonStop(`
 ${fakeDaemonRun(fakeSupervisor({ checkAuth: true, workerSrc: fakeWorker({ lingerMs: 1_500 }), orphanWorker: true }))}
-else if (args[0] === "daemon" && args[1] === "stop") {
-  fakeDaemonStop();
-  process.exit(0);
-}
-`,
+`),
     );
 
     const daemon = await startThrowawayDaemon({
@@ -914,13 +902,9 @@ setTimeout(() => {}, 30000);
 `;
     const paseo = await writeFakePaseo(
       work,
-      `${FAKE_DAEMON_STOP}
+      withDaemonStop(`
 ${fakeDaemonRun(supervisor)}
-else if (args[0] === "daemon" && args[1] === "stop") {
-  fakeDaemonStop();
-  process.exit(0);
-}
-`,
+`),
     );
 
     const controller = new AbortController();
@@ -946,31 +930,6 @@ else if (args[0] === "daemon" && args[1] === "stop") {
     expect(await tmpEntries(prefix)).toEqual([]);
   }, 20_000);
 
-  it("includes both daemon.log and wrapper output when the daemon exits before ready", async () => {
-    const work = await makeTempDir();
-    const prefix = uniquePrefix("both-logs");
-    const paseo = await writeFakePaseo(
-      work,
-      `${FAKE_DAEMON_STOP}
-if (args[0] === "daemon" && args[1] === "run") {
-  fs.appendFileSync(path.join(paseoHome, "daemon.log"), "supervisor: starting\\n");
-  console.error("Error: boom\\n    at wrapperFrame (cli.js:1:1)");
-  process.exit(1);
-} else if (args[0] === "daemon" && args[1] === "stop") {
-  fakeDaemonStop();
-  process.exit(0);
-}
-`,
-    );
-
-    await expect(
-      startThrowawayDaemon({ paseo, tmpPrefix: prefix, signal: new AbortController().signal }),
-    ).rejects.toThrow(
-      /daemon\.log[\s\S]*supervisor: starting[\s\S]*daemon-run\.log[\s\S]*at wrapperFrame/,
-    );
-    expect(await tmpEntries(prefix)).toEqual([]);
-  }, 15_000);
-
   it("refreshes a stale workerPid at stop instead of waiting on a reused pid", async () => {
     const work = await makeTempDir();
     const prefix = uniquePrefix("stale-worker");
@@ -981,13 +940,9 @@ if (args[0] === "daemon" && args[1] === "run") {
     try {
       const paseo = await writeFakePaseo(
         work,
-        `${FAKE_DAEMON_STOP}
+        withDaemonStop(`
 ${fakeDaemonRun(fakeSupervisor({ checkAuth: true }))}
-else if (args[0] === "daemon" && args[1] === "stop") {
-  fakeDaemonStop();
-  process.exit(0);
-}
-`,
+`),
       );
       // The first `daemon status` reports the unrelated pid as the worker.
       const daemon = await startThrowawayDaemon({
@@ -1016,13 +971,9 @@ else if (args[0] === "daemon" && args[1] === "stop") {
     const wrapperPidFile = path.join(work, "wrapper.pid");
     const paseo = await writeFakePaseo(
       work,
-      `${FAKE_DAEMON_STOP}
+      withDaemonStop(`
 ${fakeDaemonRun(fakeSupervisor({ checkAuth: true }), { wrapperPidFile })}
-else if (args[0] === "daemon" && args[1] === "stop") {
-  fakeDaemonStop();
-  process.exit(0);
-}
-`,
+`),
     );
 
     const daemon = await startThrowawayDaemon({

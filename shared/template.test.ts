@@ -94,9 +94,10 @@ describe("expand with positional arguments", () => {
   });
 
   it.each([
-    ["Diff !`git diff` $1", "x", "/x uses shell blocks, which Paseo doesn't run yet."],
     ["$1", "", "/x has no prompt"],
     ["$1", '""', "/x has no prompt"],
+    ["Diff !`git diff` $1", "x", "/x uses shell blocks, which Paseo doesn't run yet."],
+    ["Diff !`git diff` $ARGUMENTS", "x", "/x uses shell blocks, which Paseo doesn't run yet."],
   ])("refuses %j with %j", (template, args, message) => {
     expect(() => expand("x", template, args)).toThrow(message);
   });
