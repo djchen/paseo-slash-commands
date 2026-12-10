@@ -190,12 +190,12 @@ describe("composer picker", () => {
       });
       let commit: (() => void) | undefined;
       vi.mocked(useLayoutEffect).mockImplementation((effect, deps) => {
-        const unchanged =
+        const sameDeps =
           deps !== undefined &&
           effectDeps !== undefined &&
           deps.length === effectDeps.length &&
           deps.every((dep, i) => Object.is(dep, effectDeps![i]));
-        if (unchanged) return;
+        if (sameDeps) return;
         commit = () => {
           cleanup?.();
           effectDeps = deps;

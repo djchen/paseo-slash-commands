@@ -25,7 +25,7 @@ const { usePaseo, remove, addExampleCommands, toast, modal, platform, announce }
     toast: { show: vi.fn(), error: vi.fn() },
   }),
 );
-const state: unknown[] = [];
+const hookStates: unknown[] = [];
 const refs: { current: unknown }[] = [];
 // Mounted effects by hook index. Only SlashCommandsSettings uses effects, and it calls its hooks
 // before any child renders, so the indexes are stable.
@@ -50,7 +50,7 @@ function unmount() {
 
 beforeEach(() => {
   unmount();
-  state.length = 0;
+  hookStates.length = 0;
   refs.length = 0;
   remove.mockReset();
   addExampleCommands.mockReset();
@@ -86,11 +86,11 @@ vi.mock("react", async (importOriginal) => ({
   },
   useState: (initial: unknown) => {
     const index = stateIndex++;
-    if (index === state.length) state.push(initial);
+    if (index === hookStates.length) hookStates.push(initial);
     return [
-      state[index],
+      hookStates[index],
       (next: unknown) => {
-        state[index] = typeof next === "function" ? next(state[index]) : next;
+        hookStates[index] = typeof next === "function" ? next(hookStates[index]) : next;
       },
     ];
   },
@@ -196,7 +196,7 @@ const readySettings = (commands: Command[], colors?: Partial<Theme["colors"]>) =
 type Nodes = ReturnType<typeof renderSettings>;
 
 /** Presses Check conflicts on a fresh render. */
-const check = (render: () => Nodes) => controlIn(render(), "Check conflicts").onPress!();
+const checkConflicts = (render: () => Nodes) => controlIn(render(), "Check conflicts").onPress!();
 
 /** Reads the status region after a second render: the announcement effect clears it one render after a change. */
 const settledStatus = (render: () => Nodes) => (render(), ownText(statusRegion(render())!));
@@ -334,7 +334,7 @@ describe("conflict check catalog", () => {
       },
       text: () => textOf(render()),
       chips: () => render().filter(isChip).map(titleOf),
-      check: () => check(render),
+      check: () => checkConflicts(render),
       search: (query: string) => control("Search commands").onChangeText!(query),
     };
   }
@@ -440,9 +440,9 @@ describe("conflict report", () => {
     const catalog = { commands: [cmd("review", "Run it")], problems: [] };
     const render = () => renderSettings({ status: "ready", snapshot: catalog });
 
-    await check(render);
+    await checkConflicts(render);
     chipIn(render(), "A: conflicts with /review. Checked 1 command.")!.props.onPress!();
-    await check(render);
+    await checkConflicts(render);
     const staleNodes = render();
     const stale = textOf(staleNodes);
     const staleDetail = "A: conflicts with /review. Checked 1 command. From the previous check.";
@@ -452,7 +452,7 @@ describe("conflict report", () => {
     expect(stale).toContain(staleDetail);
     expect(stale).toContain("Hides A's /review command");
 
-    await check(render);
+    await checkConflicts(render);
     const currentNodes = render();
     const current = textOf(currentNodes);
     expect(current).toContain("Couldn't check any provider.");
@@ -482,7 +482,7 @@ describe("conflict report", () => {
     );
     const catalog = { commands: [cmd("review"), cmd("audit")], problems: [] };
     const render = () => renderSettings({ status: "ready", snapshot: catalog }, colors);
-    await check(render);
+    await checkConflicts(render);
 
     const details = {
       claude: "Claude: conflicts with /review, /audit. Checked 2 commands in demo-app.",
@@ -566,7 +566,7 @@ describe("conflict report", () => {
       beta: expanded(nodes, beta),
     });
 
-    await check(render);
+    await checkConflicts(render);
     expect(state()).toEqual({ alpha: false, beta: false });
 
     chipIn(render(), alpha)!.props.onPress!();
@@ -589,7 +589,7 @@ describe("conflict report", () => {
     // An updated provider stays expanded with its new detail.
     chipIn(render(), alpha)!.props.onPress!();
     inventories.a = { commands: [{ name: "/review" }, { name: "/init", kind: "skill" }] };
-    await check(render);
+    await checkConflicts(render);
     const updated = "Alpha: conflicts with /review. Checked 2 commands and skills.";
     nodes = render();
     expect(chipParts(chipIn(nodes, updated)!).expanded).toBe(true);
@@ -597,13 +597,13 @@ describe("conflict report", () => {
 
     // A removed provider clears the selection, so it returns collapsed.
     entries = [{ provider: "b", label: "Beta" }];
-    await check(render);
+    await checkConflicts(render);
     expect(textOf(render())).not.toContain("Alpha");
     entries = [
       { provider: "a", label: "Alpha" },
       { provider: "b", label: "Beta" },
     ];
-    await check(render);
+    await checkConflicts(render);
     nodes = render();
     expect(chipParts(chipIn(nodes, updated)!).expanded).toBe(false);
     expect(textNode(nodes, updated)).toBeUndefined();
@@ -615,7 +615,7 @@ describe("conflict report", () => {
     });
     let commands = [cmd("review"), cmd("deploy")];
     const render = () => readySettings(commands);
-    await check(render);
+    await checkConflicts(render);
     chipIn(render(), "A: conflicts with /review. Checked 1 command.")!.props.onPress!();
     expect(textOf(render())).toContain("Hides A's /review command");
 
@@ -646,7 +646,7 @@ describe("conflict report", () => {
     const headline = "1 command hides a provider command or skill: /review";
     const detail = "A: conflicts with /review. Checked 1 command in Alpha.";
 
-    await check(render);
+    await checkConflicts(render);
     chipIn(render(), detail)!.props.onPress!();
     let nodes = render();
     expect(textOf(nodes)).toContain("Hides A's /review command");
@@ -669,7 +669,7 @@ describe("conflict report", () => {
     expect(nodes.some(isChip)).toBe(false);
     expect(busyContainer(nodes)).toBeUndefined();
 
-    await check(render);
+    await checkConflicts(render);
     nodes = render();
     expect(textOf(nodes)).toContain(headline);
     expect(chipParts(chipIn(nodes, detail)!).expanded).toBe(false);
@@ -681,7 +681,7 @@ describe("conflict report", () => {
       .mockResolvedValue({ entries: [{ provider: "a", label: "A" }] });
     mockPaseo(snapshot, { a: { commands: [] } });
     const render = () => readySettings([cmd("review")], colors);
-    await check(render);
+    await checkConflicts(render);
     const idleNodes = render();
     const idle = busyContainer(idleNodes)!;
     expect(idle.props["aria-busy"]).toBe(false);
@@ -696,7 +696,7 @@ describe("conflict report", () => {
 
     const pending = deferred<{ entries: ProviderEntry[] }>();
     snapshot.mockReturnValueOnce(pending.promise);
-    const rechecking = check(render);
+    const rechecking = checkConflicts(render);
     const busy = render();
     expect(busyContainer(busy)!.props["aria-busy"]).toBe(true);
     expect(flat(busyContainer(busy)!.props.style).opacity).toBe(0.6);
@@ -719,7 +719,7 @@ describe("conflict report", () => {
   it("renders the zero-provider headline in the stacked heading style", async () => {
     mockPaseo(async () => ({ entries: [] }), {});
     const render = () => readySettings([cmd("review")], colors);
-    await check(render);
+    await checkConflicts(render);
     const headline = textNode(render(), "No enabled providers.")!;
     expect(flat(headline.props.style)).toMatchObject({
       color: "muted",
@@ -734,7 +734,7 @@ describe("conflict report", () => {
     });
     const render = () => readySettings([cmd("review")]);
     const detail = "A: conflicts with /review. Checked 1 command.";
-    await check(render);
+    await checkConflicts(render);
     expect(chipIn(render(), detail)!.props.accessibilityHint).toBeUndefined();
 
     platform.OS = "android";
@@ -764,13 +764,13 @@ describe("check announcements", () => {
     expect(flat(statusRegion(render())!.props.style)).toMatchObject({ position: "absolute" });
 
     // A first failure is only toasted: Paseo's toast is an alert, so announcing it would repeat it.
-    await check(render);
+    await checkConflicts(render);
     vi.advanceTimersByTime(100);
     expect(status().text).toBe("");
     expect(toast.error).toHaveBeenCalledExactlyOnceWith("Couldn't check conflicts: not ready");
 
     const headline = "1 command hides a provider command or skill: /review";
-    await check(render);
+    await checkConflicts(render);
     expect(status().text).toBe("");
     vi.advanceTimersByTime(99);
     expect(status().text).toBe("");
@@ -778,7 +778,7 @@ describe("check announcements", () => {
     expect(status().text).toBe(headline);
 
     // An identical result is announced again.
-    await check(render);
+    await checkConflicts(render);
     expect(status().text).toBe("");
     vi.advanceTimersByTime(100);
     expect(status().text).toBe(headline);
@@ -786,13 +786,13 @@ describe("check announcements", () => {
     // Dismissing clears the status, and the next check is announced again.
     controlIn(render(), "Dismiss conflict results").onPress!();
     expect(status().text).toBe("");
-    await check(render);
+    await checkConflicts(render);
     expect(status().text).toBe("");
     vi.advanceTimersByTime(100);
     expect(status().text).toBe(headline);
 
     // A failed refresh clears the status (its toast is the announcement).
-    await check(render);
+    await checkConflicts(render);
     expect(status().text).toBe("");
     vi.advanceTimersByTime(100);
     expect(status().text).toBe("");
@@ -811,10 +811,10 @@ describe("check announcements", () => {
     const render = () => readySettings([cmd("review")]);
     expect(statusRegion(render())).toBeUndefined();
 
-    await check(render);
-    await check(render);
+    await checkConflicts(render);
+    await checkConflicts(render);
     render();
-    await check(render);
+    await checkConflicts(render);
     render();
     expect(announce.mock.calls).toEqual([
       ["Couldn't check conflicts: not ready"],
@@ -841,7 +841,7 @@ describe("check announcements", () => {
       snapshot: { commands: [cmd("deploy")], problems: [] },
     };
     const render = () => renderSettings(state);
-    const checking = check(render);
+    const checking = checkConflicts(render);
 
     state = { status: "ready", snapshot: { commands: [cmd("review")], problems: [] } };
     pending.resolve({ entries: [{ provider: "a", label: "A" }] });
@@ -858,7 +858,7 @@ describe("check announcements", () => {
     const snapshot = { commands: [cmd("review")], problems: [] };
     let state: CommandStoreState = { status: "ready", snapshot };
     const render = () => renderSettings(state);
-    const checking = check(render);
+    const checking = checkConflicts(render);
 
     state = { status: "error", error: "offline", lastGood: snapshot };
     pending.resolve({ entries: [{ provider: "a", label: "A" }] });
@@ -879,7 +879,7 @@ describe("check announcements", () => {
     let commands = [cmd("review"), cmd("deploy")];
     const render = () => readySettings(commands);
     const status = () => settledStatus(render);
-    const checking = check(render);
+    const checking = checkConflicts(render);
     controlIn(render(), "Edit /review").onPress!();
     const editor = render().find(({ type }) => type === "CommandEditor")!;
     pending.resolve({ entries: [{ provider: "a", label: "A" }] });
@@ -919,7 +919,7 @@ describe("check announcements", () => {
     mockPaseo(() => pending.promise, { a: { commands: [{ name: "/review" }] } });
     const render = () => readySettings([cmd("review")]);
     const status = () => settledStatus(render);
-    const checking = check(render);
+    const checking = checkConflicts(render);
     controlIn(render(), "Delete /review").onPress!();
     pending.resolve({ entries: [{ provider: "a", label: "A" }] });
     await checking;
@@ -956,7 +956,7 @@ describe("check announcements", () => {
     mockPaseo(() => pending.promise, { a: { commands: [] } });
     const render = () => readySettings([cmd("review")]);
     const status = () => ownText(statusRegion(render())!);
-    const checking = check(render);
+    const checking = checkConflicts(render);
     controlIn(render(), "Delete /review").onPress!();
     pending.resolve({ entries: [{ provider: "a", label: "A" }] });
     await checking;
@@ -987,7 +987,7 @@ describe("check announcements", () => {
     const pending = deferred<{ entries: ProviderEntry[] }>();
     mockPaseo(() => pending.promise, { a: { commands: [] } });
     const render = () => readySettings([cmd("review")]);
-    const checking = check(render);
+    const checking = checkConflicts(render);
     controlIn(render(), "Delete /review").onPress!();
     pending.resolve({ entries: [{ provider: "a", label: "A" }] });
     await checking;
@@ -1009,7 +1009,7 @@ describe("check announcements", () => {
     let state: CommandStoreState = { status: "ready", snapshot };
     const render = () => renderSettings(state);
     const status = () => settledStatus(render);
-    await check(render);
+    await checkConflicts(render);
     expect(status()).toBe("");
     vi.advanceTimersByTime(100);
     const headline = "1 command hides a provider command or skill: /review";
@@ -1037,7 +1037,7 @@ describe("check announcements", () => {
       return { entries: [] };
     }, {});
     const render = () => readySettings([cmd("review")]);
-    const checking = check(render);
+    const checking = checkConflicts(render);
 
     unmount();
     gate.resolve();
@@ -1058,11 +1058,11 @@ describe("check failures", () => {
     const catalog = { commands: [cmd("review")], problems: [] };
     let state: CommandStoreState = { status: "ready", snapshot: catalog };
     const render = () => renderSettings(state);
-    await check(render);
+    await checkConflicts(render);
 
     const editorOpen = deferred<{ entries: ProviderEntry[] }>();
     snapshot.mockReturnValueOnce(editorOpen.promise);
-    const checking = check(render);
+    const checking = checkConflicts(render);
     controlIn(render(), "Edit /review").onPress!();
     editorOpen.reject(new Error("offline"));
     await checking;
@@ -1074,7 +1074,7 @@ describe("check failures", () => {
 
     const unavailable = deferred<{ entries: ProviderEntry[] }>();
     snapshot.mockReturnValueOnce(unavailable.promise);
-    const rechecking = check(render);
+    const rechecking = checkConflicts(render);
     state = { status: "error", error: "unreadable", lastGood: catalog };
     unavailable.reject(new Error("timeout"));
     await rechecking;
@@ -1092,14 +1092,14 @@ describe("check failures", () => {
     const catalog = { commands: [cmd("review")], problems: [] };
     const render = () => renderSettings({ status: "ready", snapshot: catalog });
 
-    await check(render);
-    await check(render);
+    await checkConflicts(render);
+    await checkConflicts(render);
     expect(toast.error).toHaveBeenLastCalledWith("Couldn't check conflicts: Connection lost");
     expect(textOf(render())).toContain(
       "Couldn't refresh: Connection lost — showing results from the previous check.",
     );
 
-    await check(render);
+    await checkConflicts(render);
     expect(toast.error).toHaveBeenLastCalledWith("Couldn't check conflicts: Still waiting...");
   });
 });
@@ -1611,13 +1611,13 @@ describe("delete dialog", () => {
 
     controlIn(render(), "Delete /review").onPress!();
     const openModal = render();
-    const modal = openModal.find(({ type }) => type === "Modal")!;
+    const dialog = openModal.find(({ type }) => type === "Modal")!;
     const confirm = controlIn(openModal, "Delete");
 
     const first = confirm.onPress!();
     void confirm.onPress!();
     controlIn(openModal, "Cancel").onPress!();
-    modal.props.onOpenChange!(false);
+    dialog.props.onOpenChange!(false);
 
     expect(remove).toHaveBeenCalledExactlyOnceWith({ fileName: "review.md", revision: "r" });
     const pending = render();

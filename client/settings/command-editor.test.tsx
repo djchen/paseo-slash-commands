@@ -8,7 +8,7 @@ import type { Theme } from "./ui";
 import { controlIn, deferred, elements as walkElements } from "../../test/fixtures";
 
 const { save } = vi.hoisted(() => ({ save: vi.fn() }));
-const state: unknown[] = [];
+const hookStates: unknown[] = [];
 let stateIndex = 0;
 
 vi.mock("react", async (importOriginal) => ({
@@ -19,11 +19,11 @@ vi.mock("react", async (importOriginal) => ({
   useRef: vi.fn((initial: unknown) => ({ current: initial })),
   useState: vi.fn((initial: unknown) => {
     const index = stateIndex++;
-    if (index === state.length) state.push(initial);
+    if (index === hookStates.length) hookStates.push(initial);
     return [
-      state[index],
+      hookStates[index],
       (next: unknown) => {
-        state[index] = typeof next === "function" ? next(state[index]) : next;
+        hookStates[index] = typeof next === "function" ? next(hookStates[index]) : next;
       },
     ];
   }),
@@ -91,7 +91,7 @@ function descriptionIn(nodes: ReactElement<UiProps>[]) {
 }
 
 beforeEach(() => {
-  state.length = 0;
+  hookStates.length = 0;
   save.mockReset();
 });
 
@@ -121,7 +121,7 @@ it.each<CommandStoreState>([
   // loadNotice's own suite in client.test.ts pins the wording; this checks Settings renders it.
   const notice = loadNotice(state)!;
   const lines = notice.detail ? [notice.text, notice.detail] : [notice.text];
-  function renderSettingsWith(state: CommandStoreState) {
+  function renderSettingsWith(storeState: CommandStoreState) {
     stateIndex = 0;
     vi.mocked(useState).mockReturnValueOnce([{ draft: original, original }, vi.fn()]);
     return textIn(
@@ -131,7 +131,7 @@ it.each<CommandStoreState>([
           host: { id: "host", label: "Host" },
           layout: { compact: false, platform: "web" },
           store: {
-            getState: () => state,
+            getState: () => storeState,
             listen: () => () => {},
             dispose: () => {},
           },

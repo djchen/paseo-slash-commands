@@ -326,7 +326,7 @@ describe("conflict report", () => {
     ];
     const chips = (stale: boolean) =>
       analyzeChecks(checks, ["review", "audit"], { stale }).providers.map(
-        ({ detail, status, skipped }) => ({ detail, status, skipped }),
+        ({ detail, status, skipped: isSkipped }) => ({ detail, status, skipped: isSkipped }),
       );
     expect(chips(false)).toEqual([
       {

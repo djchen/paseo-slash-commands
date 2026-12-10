@@ -1,3 +1,4 @@
+import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { getCommand, type Command, type Snapshot } from "../shared/commands";
 import { createCommandStore, loadNotice, runnableCommands } from "./command-store";
@@ -8,13 +9,16 @@ const snap = (...commands: Command[]): Snapshot => ({ commands, problems: [] });
 const UNAVAILABLE =
   "Request failed: Plugin is not available: slash-commands requestType=plugin.rpc.subscribe.request code=handler_error";
 
+type Contribution = Parameters<PluginClientContext["addSlashCommand"]>[0];
+type AgentSubmitInput = Parameters<Extract<Contribution, { context: "agent" }>["onSubmit"]>[0];
+
 function fakeClient() {
-  const active = new Map<string, any>();
+  const active = new Map<string, Contribution>();
   const log: string[] = [];
   return {
     active,
     log,
-    addSlashCommand: vi.fn((contribution: any) => {
+    addSlashCommand: vi.fn((contribution: Contribution) => {
       if (active.has(contribution.name)) throw new Error("Duplicate");
       active.set(contribution.name, contribution);
       log.push(`add ${contribution.name}`);
@@ -34,14 +38,22 @@ function fakeSubscribe() {
     acknowledge(): void;
     reject(e: Error): void;
   }[] = [];
-  const subscribe = vi.fn((_c: unknown, _i: unknown, onEvent: any, options: any) => {
+  const subscribe = vi.fn<PluginClientContext["subscribe"]>((_c, _i, onEvent, options) => {
+    const onClosed = options?.onClosed;
+    if (!onClosed) throw new Error("the store must handle closed subscriptions");
     let acknowledge!: () => void;
     let reject!: (e: Error) => void;
     const ready = new Promise<void>((resolve, rejectReady) => {
       acknowledge = resolve;
       reject = rejectReady;
     });
-    const call = { onEvent, onClosed: options.onClosed, released: false, acknowledge, reject };
+    const call = {
+      onEvent: onEvent as (e: Snapshot) => void,
+      onClosed,
+      released: false,
+      acknowledge,
+      reject,
+    };
     calls.push(call);
     return Object.assign(() => {}, {
       ready,
@@ -68,7 +80,7 @@ function setupRegistrar() {
 }
 
 function submit(
-  contribution: { onSubmit(input: any): Promise<void> },
+  contribution: Contribution | undefined,
   args: string,
   rpc = vi
     .fn<
@@ -77,13 +89,10 @@ function submit(
     .mockResolvedValue({ command: null }),
   { agentId = "agent-1", send = vi.fn(async () => {}) } = {},
 ) {
+  if (contribution?.context !== "agent") throw new Error("expected a registered agent command");
   const ref = vi.fn(() => ({ send }));
-  const promise = contribution.onSubmit({
-    args,
-    agent: { id: agentId },
-    paseo: { agents: { ref } },
-    rpc,
-  });
+  const input = { args, agent: { id: agentId }, paseo: { agents: { ref } }, rpc };
+  const promise = contribution.onSubmit(input as unknown as AgentSubmitInput);
   return { promise, send, ref, rpc };
 }
 
@@ -98,7 +107,7 @@ describe("registrar", () => {
       argumentHint: "",
       context: "agent",
     });
-    expect(client.active.get("fix").description).toBe("Fix it");
+    expect(client.active.get("fix")?.description).toBe("Fix it");
   });
 
   it("skips reserved names", () => {
@@ -274,7 +283,7 @@ describe("registrar", () => {
 
   it("keeps going when one registration throws", () => {
     const { client, publish } = setupRegistrar();
-    client.active.set("taken", {});
+    client.active.set("taken", {} as Contribution);
     publish(cmd("taken"), cmd("fine"));
     expect(client.active.has("fine")).toBe(true);
   });
@@ -537,7 +546,7 @@ describe("command store", () => {
     const implementation = subscribe.getMockImplementation()!;
     subscribe.mockImplementationOnce((contract, input, onEvent, options) => {
       const handle = implementation(contract, input, onEvent, options);
-      options.onClosed({});
+      options?.onClosed?.({}); // implementation() already required onClosed
       return handle;
     });
     const store = createCommandStore({ subscribe });
