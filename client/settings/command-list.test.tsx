@@ -300,6 +300,7 @@ const colors = {
   statusWarning: "warn",
   statusSuccess: "ok",
   border: "border",
+  surface1: "s1",
   surface2: "s2",
 };
 
@@ -639,17 +640,72 @@ it("keeps check results and the expanded chip across an editor round-trip", asyn
   expect(text).toContain(detail);
 });
 
+it("dismissing clears the report, row notes, and expanded chip", async () => {
+  mockPaseo(
+    async () => ({ entries: [{ provider: "a", label: "A" }] }),
+    { a: { commands: [{ name: "/review" }] } },
+    { a: "Alpha" },
+  );
+  const render = () =>
+    renderSettings({
+      status: "ready",
+      snapshot: { commands: [cmd("review"), cmd("deploy")], problems: [] },
+    });
+  const check = () => controlIn(render(), "Check conflicts").onPress!();
+  const headline = "1 command hides a provider command or skill: /review";
+  const detail = "A: conflicts with /review. Checked 1 command in Alpha.";
+
+  await check();
+  chipIn(render(), detail)!.props.onPress!();
+  let nodes = render();
+  expect(textOf(nodes)).toContain("Hides A's /review command");
+  // Headline, then the project note, then the chips.
+  const textIndex = (text: string) =>
+    nodes.findIndex((node) => node.type === "Text" && ownText(node).startsWith(text));
+  const order = [
+    textIndex(headline),
+    textIndex("Checked in Alpha."),
+    nodes.indexOf(chipIn(nodes, detail)!),
+  ];
+  expect(order.every((index) => index >= 0)).toBe(true);
+  expect(order).toEqual([...order].sort((a, b) => a - b));
+
+  controlIn(render(), "Dismiss conflict results").onPress!();
+  nodes = render();
+  const text = textOf(nodes);
+  expect(text).not.toContain(headline);
+  expect(text).not.toContain("Hides A's /review command");
+  expect(nodes.some(isChip)).toBe(false);
+  expect(busyContainer(nodes)).toBeUndefined();
+
+  await check();
+  nodes = render();
+  expect(textOf(nodes)).toContain(headline);
+  expect(chipParts(chipIn(nodes, detail)!).expanded).toBe(false);
+});
+
 it("dims the report and marks it busy while rechecking, keeping chips interactive", async () => {
   const snapshot = vi
     .fn<() => Promise<{ entries: ProviderEntry[] }>>()
     .mockResolvedValue({ entries: [{ provider: "a", label: "A" }] });
   mockPaseo(snapshot, { a: { commands: [] } });
   const render = () =>
-    renderSettings({ status: "ready", snapshot: { commands: [cmd("review")], problems: [] } });
+    renderSettings(
+      { status: "ready", snapshot: { commands: [cmd("review")], problems: [] } },
+      colors,
+    );
   await controlIn(render(), "Check conflicts").onPress!();
-  const idle = busyContainer(render())!;
+  const idleNodes = render();
+  const idle = busyContainer(idleNodes)!;
   expect(idle.props["aria-busy"]).toBe(false);
   expect(flat(idle.props.style).opacity).toBeUndefined();
+  expect(flat(idle.props.style)).toMatchObject({
+    backgroundColor: "s1",
+    borderWidth: 1,
+    padding: 12,
+  });
+  const staleDismiss = controlIn(idleNodes, "Dismiss conflict results");
+  expect(staleDismiss.disabled).toBe(false);
 
   const pending = deferred<{ entries: ProviderEntry[] }>();
   snapshot.mockReturnValueOnce(pending.promise);
@@ -658,6 +714,10 @@ it("dims the report and marks it busy while rechecking, keeping chips interactiv
   expect(busyContainer(busy)!.props["aria-busy"]).toBe(true);
   expect(flat(busyContainer(busy)!.props.style).opacity).toBe(0.6);
   expect(controlIn(busy, "Checking…").disabled).toBe(true);
+  expect(controlIn(busy, "Dismiss conflict results").disabled).toBe(true);
+  // A handler from before the recheck started can't dismiss the result it would bring back.
+  staleDismiss.onPress!();
+  expect(textOf(render())).toContain("No conflicts");
 
   const detail = "A: no conflicts. Checked 0 commands and skills.";
   chipIn(busy, detail)!.props.onPress!();
@@ -678,7 +738,11 @@ it("renders the zero-provider headline in the stacked heading style", async () =
     );
   await controlIn(render(), "Check conflicts").onPress!();
   const headline = textNode(render(), "No enabled providers.")!;
-  expect(flat(headline.props.style)).toEqual({ color: "muted", fontSize: 14, fontWeight: "600" });
+  expect(flat(headline.props.style)).toMatchObject({
+    color: "muted",
+    fontSize: 14,
+    fontWeight: "600",
+  });
 });
 
 it("announces check results on web through a polite status region", async () => {
@@ -686,6 +750,7 @@ it("announces check results on web through a polite status region", async () => 
   const snapshot = vi
     .fn()
     .mockRejectedValueOnce(new Error("not ready"))
+    .mockResolvedValueOnce({ entries: [{ provider: "a", label: "A" }] })
     .mockResolvedValueOnce({ entries: [{ provider: "a", label: "A" }] })
     .mockResolvedValueOnce({ entries: [{ provider: "a", label: "A" }] })
     .mockRejectedValueOnce(new Error("offline"));
@@ -717,6 +782,14 @@ it("announces check results on web through a polite status region", async () => 
   expect(status().text).toBe(headline);
 
   // An identical result is announced again.
+  await check();
+  expect(status().text).toBe("");
+  vi.advanceTimersByTime(100);
+  expect(status().text).toBe(headline);
+
+  // Dismissing clears the status, and the next check is announced again.
+  controlIn(render(), "Dismiss conflict results").onPress!();
+  expect(status().text).toBe("");
   await check();
   expect(status().text).toBe("");
   vi.advanceTimersByTime(100);
@@ -754,6 +827,11 @@ it("announces check results through AccessibilityInfo on native", async () => {
     ["No conflicts"],
     ["Couldn't check conflicts: offline"],
   ]);
+
+  // Dismissing has no focus target on native, so it's confirmed aloud.
+  controlIn(render(), "Dismiss conflict results").onPress!();
+  expect(textOf(render())).not.toContain("No conflicts");
+  expect(announce).toHaveBeenLastCalledWith("Conflict results dismissed");
   expect(toast.error.mock.calls).toEqual([
     ["Couldn't check conflicts: not ready"],
     ["Couldn't check conflicts: offline"],

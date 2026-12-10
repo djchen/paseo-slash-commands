@@ -167,4 +167,11 @@ test("T11: Check conflicts reports the mock provider's /mock", async ({
   await expect(expandedDetail).toBeVisible();
   await expect(warning).toBeVisible();
   await expect(button(page, "Check conflicts")).toBeEnabled();
+
+  // Dismissing by keyboard clears the results and keeps focus off <body>.
+  await button(page, "Dismiss conflict results").focus();
+  await page.keyboard.press("Enter");
+  await expect(headline).toHaveCount(0);
+  await expect(warning).toHaveCount(0);
+  await expect(button(page, "Check conflicts")).toBeFocused();
 });

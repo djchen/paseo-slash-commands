@@ -19,6 +19,7 @@ import {
   useState,
   useSyncExternalStore,
   type ReactNode,
+  type Ref,
 } from "react";
 import { AccessibilityInfo, Platform, StyleSheet, Text, View } from "react-native";
 import {
@@ -111,6 +112,7 @@ export function SlashCommandsSettings({
   // A check can settle after Settings closes; its toast would then interrupt whatever screen the
   // user moved to.
   const mounted = useRef(true);
+  const checkButtonRef = useRef<View>(null);
 
   useEffect(() => {
     mounted.current = true;
@@ -190,6 +192,19 @@ export function SlashCommandsSettings({
     }
   }, [current, paseo, toast]);
 
+  // Forgets the check, including the per-row notes; Check conflicts brings it back.
+  const dismissCheck = useCallback(() => {
+    // A stale handler can fire after a check starts but before the button re-renders disabled.
+    if (checkPending.current) return;
+    setResult(null);
+    setExpandedProvider(null);
+    // The dismiss button unmounts; Check conflicts is enabled here (the report needs a ready
+    // catalog and dismissing is disabled while checking). Native has no reliable focus target, so
+    // confirm it aloud instead.
+    if (Platform.OS === "web") checkButtonRef.current?.focus?.();
+    else AccessibilityInfo.announceForAccessibility("Conflict results dismissed");
+  }, []);
+
   // Built here, above the editor/list switch, so results survive the editor.
   const checkResults =
     result && report ? (
@@ -202,6 +217,7 @@ export function SlashCommandsSettings({
         onToggle={(provider) =>
           setExpandedProvider((prev) => (prev === provider ? null : provider))
         }
+        onDismiss={dismissCheck}
       />
     ) : null;
 
@@ -230,6 +246,7 @@ export function SlashCommandsSettings({
           ready={current !== null}
           checking={checking}
           onCheck={runCheck}
+          checkButtonRef={checkButtonRef}
           warningsByName={report?.warningsByName}
           checkResults={checkResults}
           deleteDialog={deleteDialog}
@@ -247,6 +264,7 @@ function CommandList({
   ready,
   checking,
   onCheck,
+  checkButtonRef,
   warningsByName,
   checkResults,
   deleteDialog,
@@ -259,6 +277,7 @@ function CommandList({
   ready: boolean;
   checking: boolean;
   onCheck(): void;
+  checkButtonRef: Ref<View>;
   /** Undefined while there's no report. */
   warningsByName: Map<string, string[]> | undefined;
   checkResults: ReactNode;
@@ -363,6 +382,7 @@ function CommandList({
             onPress={runAddExamples}
           />
           <Button
+            ref={checkButtonRef}
             theme={theme}
             label={checking ? "Checking…" : "Check conflicts"}
             disabled={checking || !ready}
@@ -619,6 +639,7 @@ function ProviderChecks({
   checking,
   expandedProvider,
   onToggle,
+  onDismiss,
 }: {
   theme: Theme;
   report: CheckReport;
@@ -626,21 +647,43 @@ function ProviderChecks({
   checking: boolean;
   expandedProvider: string | null;
   onToggle(provider: string): void;
+  onDismiss(): void;
 }) {
   const styles = useStyles(theme);
   const { providers, headline, projectNote } = report;
   const expanded = providers.find((check) => check.provider === expandedProvider);
   return (
-    <View style={[styles.stack, checking ? { opacity: 0.6 } : null]} aria-busy={checking}>
+    <View style={[styles.panel, checking ? { opacity: 0.6 } : null]} aria-busy={checking}>
+      {/* Negative margins on the row, not the button, pull it into the panel's padding while keeping
+          the whole 44×44 hit area inside its parent (native drops touches outside it). */}
+      <View
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 8,
+          marginTop: -8,
+          marginRight: -8,
+        }}
+      >
+        <Text style={[styles[headline.tone], styles.heading, { flex: 1, minWidth: 0 }]}>
+          {headline.indicator ? <Text aria-hidden>{headline.indicator} </Text> : null}
+          {headline.text}
+        </Text>
+        {/* Disabled while checking: the pending result would reappear right after. */}
+        <IconButton
+          theme={theme}
+          name="X"
+          label="Dismiss conflict results"
+          disabled={checking}
+          onPress={onDismiss}
+        />
+      </View>
       {failure !== null ? (
         <Text style={styles.warning}>
           Couldn't refresh: {failure} — showing results from the previous check.
         </Text>
       ) : null}
-      <Text style={[styles[headline.tone], styles.heading]}>
-        {headline.indicator ? <Text aria-hidden>{headline.indicator} </Text> : null}
-        {headline.text}
-      </Text>
+      {projectNote ? <Text style={styles.muted}>{projectNote}</Text> : null}
       {providers.length > 0 ? (
         <Row>
           {providers.map((check) => (
@@ -654,12 +697,12 @@ function ProviderChecks({
           ))}
         </Row>
       ) : null}
+      {/* Directly under the chips: it describes the expanded one. */}
       {expanded ? (
         <Text style={expanded.status.tone === "warning" ? styles.warning : styles.muted}>
           {expanded.detail}
         </Text>
       ) : null}
-      {projectNote ? <Text style={styles.muted}>{projectNote}</Text> : null}
     </View>
   );
 }
