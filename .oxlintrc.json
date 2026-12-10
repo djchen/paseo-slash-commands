@@ -1,0 +1,84 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  // Based on upstream Paseo's .oxlintrc.json (generic rules only). Deviations are commented.
+  // Fix findings or use narrow, commented overrides / inline disables; no directory-wide exceptions.
+  "options": {
+    "typeAware": false
+  },
+  "ignorePatterns": ["test-results/**", "playwright-report/**", "blob-report/**"],
+  // No react-perf: children are Paseo host / React Native components whose memoization we don't
+  // control, the catalog is small, and hoisting props into useMemo/useCallback would add
+  // dependency arrays to code with deliberate dependency semantics (composer pinning, picker
+  // stale-pick and status handling). Revisit only on measured render cost.
+  "plugins": ["react", "unicorn", "typescript", "oxc", "import", "promise"],
+  "categories": {
+    "correctness": "error",
+    "suspicious": "error",
+    "perf": "error"
+  },
+  "rules": {
+    "react/react-in-jsx-scope": "off",
+    "no-await-in-loop": "off",
+    "no-unused-expressions": "error",
+    "no-useless-catch": "error",
+    "preserve-caught-error": "error",
+    "require-await": "off",
+    "no-async-promise-executor": "error",
+    "no-useless-escape": "error",
+    "no-empty-pattern": "error",
+    "no-self-assign": "error",
+    "no-shadow": "error",
+    "unicorn/consistent-function-scoping": "off",
+    "unicorn/no-array-sort": "off",
+    "unicorn/no-useless-spread": "error",
+    "unicorn/no-useless-fallback-in-spread": "error",
+    "unicorn/no-new-array": "error",
+    "unicorn/no-empty-file": "error",
+    "promise/always-return": "error",
+    "promise/no-multiple-resolved": "error",
+    "react/no-array-index-key": "error",
+    "react/jsx-no-useless-fragment": "error",
+    "react/jsx-no-constructed-context-values": "error",
+    "react/no-unescaped-entities": "error",
+    "react/button-has-type": "error",
+    "react/jsx-max-depth": ["error", { "max": 6 }],
+    "react-hooks/rules-of-hooks": "error",
+    "react-hooks/exhaustive-deps": "error",
+    "oxc/no-map-spread": "error",
+    "oxc/no-async-endpoint-handlers": "error",
+    "oxc/only-used-in-recursion": "error",
+    "typescript/no-explicit-any": "error",
+    "typescript/prefer-as-const": "error",
+    "typescript/no-this-alias": "error",
+    "typescript/no-unnecessary-type-assertion": "error",
+    // Deferred: `type` → `interface` is style only; do it as a separate mechanical change.
+    "typescript/consistent-type-definitions": "off",
+    // Paseo's allow-list covers its own entry points; this repo has no side-effect imports. This
+    // rule does not enforce client/server/shared bundle boundaries.
+    "import/no-unassigned-import": "error",
+    "no-nested-ternary": "error",
+    "no-unneeded-ternary": "error",
+    "complexity": ["error", { "max": 20 }],
+    "max-depth": ["error", { "max": 4 }],
+    "max-nested-callbacks": ["error", { "max": 3 }]
+  },
+  "overrides": [
+    {
+      // Test nesting comes from the framework (describe/it/vi.mock/act, test.describe/step/
+      // expect.poll), and test tables build fresh rows by spreading. complexity and max-depth
+      // still apply.
+      "files": ["**/*.test.{ts,tsx}", "e2e/**"],
+      "rules": {
+        "max-nested-callbacks": "off",
+        "oxc/no-map-spread": "off"
+      }
+    },
+    {
+      // Playwright fixtures that use no other fixtures take `async ({}, provide)`.
+      "files": ["e2e/fixtures.ts"],
+      "rules": {
+        "no-empty-pattern": "off"
+      }
+    }
+  ]
+}

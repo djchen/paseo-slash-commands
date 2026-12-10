@@ -16,16 +16,19 @@ keep RPC schemas in `shared/commands.ts`.
   or declare `dependencies` and a `paseo-plugin.json` `build` step. Bundle boundaries apply to type
   imports too: no Node or server imports in `client/`, no React or client imports in `server/`,
   and only runtime-neutral imports in `shared/`.
-- After `npm ci`, run `npm test`, `npm run typecheck`, and `npm run format:check` (`npm run format`
-  fixes formatting). Vitest doesn't type-check tests. Single suite: `npm test -- server/store.test.ts`.
+- After `npm ci`, run `npm test`, `npm run typecheck`, `npm run format:check` (`npm run format`
+  fixes formatting), and `npm run lint`. Vitest doesn't type-check tests. Single suite:
+  `npm test -- server/store.test.ts`.
   Plugin code and Vitest suites, including harness tests, must work on Node 22.13 (CI minimum).
 - UI unit tests mock React hooks and Paseo surfaces and inspect element trees without a DOM.
   `scripts/` and `e2e/` use erasable TypeScript, `import type`, and explicit `.ts` relative imports.
   Only `scripts/screenshots.ts` is type-checked with DOM globals.
 - On `@getpaseo/plugin` bumps, match its `@types/react`, `react`, `react-native`, and `zod`
   declarations and update the manifest minimum and README install version (`paseo-sdk.test.ts`).
-  Match upstream Paseo's `oxfmt`; keep the `tinypool` override until it uses 2.1.2+. Keep the
-  `i18next` → `typescript: "$typescript"` override for `npm ci` on Node 22's npm 10.
+  Match upstream Paseo's `oxfmt`, and its `oxlint` version and generic rules (deviations are
+  commented in `.oxlintrc.json`). Fix lint findings, or use narrow, commented overrides or inline
+  disables; no directory-wide exceptions. Keep the `tinypool` override until it uses 2.1.2+.
+  Keep the `i18next` → `typescript: "$typescript"` override for `npm ci` on Node 22's npm 10.
 - Commits follow Conventional Commits. PR bodies fill in `.github/PULL_REQUEST_TEMPLATE.md`;
   `gh pr create --body` replaces the template rather than filling it.
 
