@@ -184,14 +184,14 @@ export function createCommandsWatcher(options: WatcherOptions): CommandsWatcher 
   }
 
   function activate(): Activation {
-    const activation: Activation = {
-      ready: Promise.resolve().then(async () => {
-        if (active !== activation) return;
-        // Attach before the first read so no change is missed.
-        await sync(activation);
-        if (active === activation) pollTimer = setInterval(() => void poll(activation), pollMs);
-      }),
-    };
+    async function start(): Promise<void> {
+      if (active !== activation) return;
+      // Attach before the first read so no change is missed.
+      await sync(activation);
+      if (active === activation) pollTimer = setInterval(() => void poll(activation), pollMs);
+    }
+    // Deferred so `active` is assigned before start() checks it.
+    const activation: Activation = { ready: Promise.resolve().then(start) };
     active = activation;
     return activation;
   }

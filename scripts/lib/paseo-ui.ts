@@ -126,6 +126,7 @@ export async function visible(locator: Locator, label: string, timeout = 15_000)
   } catch (error) {
     throw new Error(
       `timed out waiting for ${label}: ${error instanceof Error ? error.message.split("\n")[0] : error}`,
+      { cause: error },
     );
   }
   return locator;

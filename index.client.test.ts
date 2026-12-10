@@ -13,7 +13,7 @@ describe("index.client", () => {
     const calls: string[] = [];
     const cleanups: string[] = [];
     const add = (name: string) =>
-      vi.fn((contribution: unknown) => {
+      vi.fn((_contribution: unknown) => {
         calls.push(name);
         return () => {
           cleanups.push(name);

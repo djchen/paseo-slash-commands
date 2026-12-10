@@ -534,7 +534,7 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
         await fs.symlink(link, filePath);
       } catch (error) {
         const code = errorCode(error);
-        if (code === "EEXIST") throw new Error(`/${input.name} name exists`);
+        if (code === "EEXIST") throw new Error(`/${input.name} name exists`, { cause: error });
         if (code === "EPERM" && os.platform() === "win32") {
           throw new Error(
             `Can't rename ${label} to /${input.name}: Windows refused to create the new symlink (EPERM). ` +
@@ -583,6 +583,7 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
       if (!published) throw error;
       throw new Error(
         `Created /${input.name}, but couldn't finish renaming /${input.previousName} (${errorMessage(error)}). Check both names before retrying.`,
+        { cause: error },
       );
     }
     return { revision };

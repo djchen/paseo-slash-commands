@@ -157,10 +157,11 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
   });
 }
 
-function fatal(error: unknown): void {
+// `reason`, not `error`: this is an uncaughtException/unhandledRejection handler, not a Node-style callback.
+function fatal(reason: unknown): void {
   if (interrupted) return;
   console.error(
-    `\nScreenshots crashed at step "${run.step}": ${error instanceof Error ? error.stack : error}`,
+    `\nScreenshots crashed at step "${run.step}": ${reason instanceof Error ? reason.stack : reason}`,
   );
   void cleanup().finally(() => process.exit(1));
 }
@@ -240,6 +241,7 @@ async function setup(opts: Options): Promise<void> {
     } catch (error) {
       throw new Error(
         `${error instanceof Error ? error.message : error}; check the provider login`,
+        { cause: error },
       );
     }
   }

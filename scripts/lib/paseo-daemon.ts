@@ -531,6 +531,7 @@ export async function resolvePaseo(): Promise<PaseoInstall> {
   } catch (error) {
     throw new Error(
       `Could not resolve @getpaseo/server/auth next to ${bin}: ${errorMessage(error)}`,
+      { cause: error },
     );
   }
   const { hashDaemonPassword } = (await import(pathToFileURL(authModule).href)) as {
