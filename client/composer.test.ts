@@ -585,48 +585,50 @@ describe("composer picker", () => {
     expect(renderCurrent("the diff").modal).toBeUndefined();
   });
 
-  it.each([
-    {
-      change: "a newer prompt",
-      prompt: "a newer prompt",
-      options: {},
-      expected: "Review a newer prompt",
-    },
-    {
-      change: "a new snapshot with the same prompt",
-      prompt: "the diff",
-      options: { setPrompt: vi.fn() },
-      expected: "Review the diff",
-    },
-  ])(
-    "keeps the picker open after $change, inserting on the next pick",
-    async ({ prompt, options, expected }) => {
-      const { render, renderCurrent, setPrompt, focus, toast } = picker();
-      const { binding } = render([cmd("review", "Review $ARGUMENTS")], "the diff");
-      await binding![1]({ action: "picker.open" });
-      const { modal } = renderCurrent("the diff");
-      expect(modal).toBeDefined();
-      await settle();
+  it.each(["draft", "new-workspace", "agent"] as const)(
+    "in a %s, inserts after a new snapshot with the same prompt and refuses a newer prompt until picked again",
+    async (context) => {
+      for (const edited of [false, true]) {
+        const { render, renderCurrent, setPrompt, focus, toast } = picker();
+        const { binding } = render([cmd("review", "Review $ARGUMENTS")], "the diff", context);
+        await binding![1]({ action: "picker.open" });
+        expect(renderCurrent("the diff", context).modal).toBeDefined();
+        await settle();
 
-      const latest = renderCurrent(prompt, "draft", options);
-      expect(latest.modal).toBeDefined();
-      latest.modal!.props.onPick("review");
+        // A new snapshot, as when a draft crosses a width breakpoint or an agent's metadata changes.
+        const latestSetPrompt = vi.fn();
+        const prompt = edited ? "a newer prompt" : "the diff";
+        const latest = renderCurrent(prompt, context, { setPrompt: latestSetPrompt });
+        expect(latest.modal).toBeDefined();
+        latest.modal!.props.onPick("review");
+        expect(setPrompt).not.toHaveBeenCalled();
+        expect(toast.error).not.toHaveBeenCalled();
 
-      expect(toast.show).toHaveBeenCalledExactlyOnceWith(
-        "Nothing was inserted because the composer changed. Pick again to insert.",
-        { variant: "warning" },
-      );
-      expect(toast.error).not.toHaveBeenCalled();
-      expect(setPrompt).not.toHaveBeenCalled();
-      expect(focus).not.toHaveBeenCalled();
-      if (options.setPrompt) expect(options.setPrompt).not.toHaveBeenCalled();
+        if (!edited) {
+          expect(latestSetPrompt).toHaveBeenCalledExactlyOnceWith("Review the diff");
+          expect(toast.show).not.toHaveBeenCalled();
+          expect(
+            renderCurrent(prompt, context, { setPrompt: latestSetPrompt }).modal,
+          ).toBeUndefined();
+          continue;
+        }
 
-      const rebased = renderCurrent(prompt, "draft", options);
-      expect(rebased.modal).toBeDefined();
-      rebased.modal!.props.onPick("review");
-      expect(options.setPrompt ?? setPrompt).toHaveBeenCalledExactlyOnceWith(expected);
-      expect(toast.show).toHaveBeenCalledOnce();
-      expect(renderCurrent(prompt, "draft", options).modal).toBeUndefined();
+        expect(toast.show).toHaveBeenCalledExactlyOnceWith(
+          "Nothing was inserted because the composer changed. Pick again to insert.",
+          { variant: "warning" },
+        );
+        expect(latestSetPrompt).not.toHaveBeenCalled();
+        expect(focus).not.toHaveBeenCalled();
+
+        const rebased = renderCurrent(prompt, context, { setPrompt: latestSetPrompt });
+        expect(rebased.modal).toBeDefined();
+        rebased.modal!.props.onPick("review");
+        expect(latestSetPrompt).toHaveBeenCalledExactlyOnceWith("Review a newer prompt");
+        expect(toast.show).toHaveBeenCalledOnce();
+        expect(
+          renderCurrent(prompt, context, { setPrompt: latestSetPrompt }).modal,
+        ).toBeUndefined();
+      }
     },
   );
 
@@ -647,35 +649,6 @@ describe("composer picker", () => {
     expect(toast.show).not.toHaveBeenCalled();
     expect(setPrompt).toHaveBeenCalledExactlyOnceWith("Review the last commit");
     expect(renderCurrent("the last commit").modal).toBeUndefined();
-  });
-
-  it("keeps an agent pick when only something other than the prompt changed, and rebases on a prompt edit", async () => {
-    for (const edited of [false, true]) {
-      const { render, renderCurrent, setPrompt, toast } = picker();
-      const { binding } = render([cmd("review", "Review $ARGUMENTS")], "the diff", "agent");
-      await binding![1]({ action: "picker.open" });
-      expect(renderCurrent("the diff", "agent").modal).toBeDefined();
-      await settle();
-
-      // A new snapshot, as when the running agent's metadata or model changes.
-      const latestSetPrompt = vi.fn();
-      const prompt = edited ? "the diff, edited" : "the diff";
-      const latest = renderCurrent(prompt, "agent", { setPrompt: latestSetPrompt });
-      latest.modal!.props.onPick("review");
-
-      expect(setPrompt).not.toHaveBeenCalled();
-      if (edited) {
-        expect(latestSetPrompt).not.toHaveBeenCalled();
-        expect(toast.show).toHaveBeenCalledOnce();
-        const rebased = renderCurrent(prompt, "agent", { setPrompt: latestSetPrompt });
-        expect(rebased.modal).toBeDefined();
-        rebased.modal!.props.onPick("review");
-        expect(latestSetPrompt).toHaveBeenCalledExactlyOnceWith("Review the diff, edited");
-      } else {
-        expect(latestSetPrompt).toHaveBeenCalledExactlyOnceWith("Review the diff");
-        expect(toast.show).not.toHaveBeenCalled();
-      }
-    }
   });
 
   it.each(["host", "unmount"] as const)(

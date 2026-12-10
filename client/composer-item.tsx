@@ -207,18 +207,16 @@ function afterTypingPublishes(callback: () => void): void {
 
 /**
  * Whether a modal pick may still expand into the composer that opened the picker. The SDK has no
- * stable composer id, and Paseo hands out a new snapshot whenever anything in it changes: the
- * prompt, the agent's model, mode, options, or metadata, or the command catalog (names and
- * descriptions; template-only edits keep the snapshot, and the pick uses the latest template).
+ * stable composer id, and Paseo hands out a new snapshot on re-renders unrelated to the prompt:
+ * the agent's model, mode, options, or metadata, the command catalog (names and descriptions), and
+ * for drafts and New workspace also window-width breakpoints and post-load settling.
  *
- * Paseo mounts an agent's composer items under that agent's tab, so an unchanged scope already
- * pins the agent, and only a prompt edit should cancel the pick there; otherwise a running agent's
- * metadata updates would keep cancelling it. Drafts and New workspace keep the strict check: two
- * drafts can share a prompt, often an empty one.
+ * Each mounted composer item stays pinned to one composer: workspace tabs are keyed by id and only
+ * retargeted across contexts (draft to agent and back), New workspace is keyed by its draft, and
+ * `scope` resets on a context or host change. So only a prompt edit cancels the pick. Such an edit
+ * can still arrive while the picker is open, e.g. from another browser tab sharing the draft. If
+ * Paseo ever retargets a mounted composer to another draft, switch to an SDK composer id.
  */
 function unchangedSince(opener: PluginComposer, current: PluginComposer): boolean {
-  if (opener === current) return true;
-  return (
-    opener.context === "agent" && current.context === "agent" && opener.prompt === current.prompt
-  );
+  return opener.prompt === current.prompt;
 }
