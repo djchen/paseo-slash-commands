@@ -11,7 +11,7 @@ import {
 } from "./fixtures.ts";
 import type { CommandFiles } from "../scripts/lib/sandbox-files.ts";
 
-test("T5: new-workspace picker expands without sending", async ({
+test("Commands button in a new workspace expands without sending", async ({
   page,
   daemon,
   commands,

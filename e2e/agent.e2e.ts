@@ -23,7 +23,7 @@ async function typeCommand(page: Page, composer: Locator, args: string): Promise
   await expect(popover).toBeHidden();
 }
 
-test("T7: typed /cmd sends the expanded template", async ({
+test("typed /cmd sends the expanded template", async ({
   page,
   daemon,
   commands,
@@ -69,7 +69,7 @@ test("T7: typed /cmd sends the expanded template", async ({
     .toBe("Check a b then c d");
 });
 
-test.describe("T8: unreadable commands folder", () => {
+test.describe("unreadable commands folder", () => {
   test.skip(process.getuid?.() === 0, "root ignores folder permissions");
 
   test("typed /cmd fails cleanly", async ({ page, daemon, commands, agent, openAgent }) => {
@@ -242,13 +242,7 @@ test.describe("keyboard picker in existing agents", () => {
   });
 });
 
-test("T10: typed /cmd steers a running turn", async ({
-  page,
-  daemon,
-  commands,
-  agent,
-  openAgent,
-}) => {
+test("typed /cmd steers a running turn", async ({ page, daemon, commands, agent, openAgent }) => {
   await commands.write("review-change.md", REVIEW_CHANGE_MD);
   const hold = "hold a running shell tool call for 300000ms";
   // Holds longer than the test timeout; stopped in `finally`.

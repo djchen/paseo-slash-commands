@@ -235,118 +235,60 @@ async function fetchWithTimeout(
   }
 }
 
-// shortcut: parsed from Paseo's minified web bundle; replace if Paseo ever exposes its built-in commands.
-// Relies on every built-in having a `composer.clientCommands.*` descriptionKey (required by Paseo's
-// ClientSlashCommand type) and on the list being in a script index.html loads directly. Shapes it
-// doesn't recognize throw rather than being skipped, but it can't prove the list is complete.
-// Counts every quoted or template `composer.clientCommands.*` string, however the property is spelled.
-const CLIENT_COMMAND_KEY = /["'`]composer\.clientCommands\./g;
-// Only array elements count, so an inner object nested in a command leaves the count mismatched.
-const CLIENT_COMMAND_OBJECT =
-  /(?<=[[,]\s*)\{[^{}]*descriptionKey:\s*["']composer\.clientCommands\.[^"']*["'][^{}]*\}/g;
-// `name` must be the first field (as in Paseo's source), so text inside other strings can't match.
-const COMMAND_NAME = /^\{\s*name:\s*(?:"([^"]*)"|'([^']*)')\s*[,}]/;
-// Any spelling of `aliases:`, including quoted keys and text inside strings, must be the one real field.
-const COMMAND_ALIASES_FIELD = /\baliases["']?\s*:/g;
-// The literal array must be the whole value, so `["a"].concat(…)` doesn't parse as `["a"]`.
-const COMMAND_ALIASES = /[{,\s]aliases:\s*\[([^\]]*)\]\s*[,}]/;
-const STRING_LIST = /^\s*(?:(?:"[^"]*"|'[^']*')\s*(?:,\s*(?:"[^"]*"|'[^']*')\s*)*,?\s*)?$/;
-const STRING_LITERAL = /"([^"]*)"|'([^']*)'/g;
-// Spreads, computed keys, and shorthand properties can carry `aliases` without spelling `aliases:`.
-// Checked with strings blanked, so their text can't match.
-const ANY_STRING_LITERAL = /"[^"]*"|'[^']*'|`[^`]*`/g;
-const UNREADABLE_PROPERTY = /[{,]\s*(?:\.\.\.|\[|[A-Za-z_$][\w$]*\s*[,}])/;
+// shortcut: parsed from Paseo's minified web bundle; replace if Paseo exposes its built-in commands.
+// Relies on each built-in having a `composer.clientCommands.*` descriptionKey and being in a script
+// that index.html loads.
+const CLIENT_COMMAND_KEY = /composer\.clientCommands\./g;
+const CLIENT_COMMAND =
+  /\{name:"([^"]+)"([^{}]*descriptionKey:"composer\.clientCommands\.[^{}]*)\}/g;
+const COMMAND_ALIASES = /,aliases:\[((?:"[^"]*",?)*)\][,}]/;
 
 /**
  * Paseo's built-in client command names and aliases, in source order, from one web UI script.
- * Returns `[]` when the script has none. Throws when a command object can't be fully parsed: it
- * has nested braces, doesn't start with a literal `name`, has a spread, computed, or shorthand
- * property, or has anything other than one `aliases` field whose whole value is a literal list of
- * strings.
+ * Throws when the bundle shape changed or aliases aren't a literal string list.
  */
 export function extractBuiltinClientCommands(js: string): string[] {
-  const objects = [...js.matchAll(CLIENT_COMMAND_OBJECT)].map(([object]) => object);
+  const commands = [...js.matchAll(CLIENT_COMMAND)];
   const keyCount = [...js.matchAll(CLIENT_COMMAND_KEY)].length;
-  if (keyCount !== objects.length) {
+  if (keyCount !== commands.length) {
     throw new Error(
-      `Found ${keyCount} composer.clientCommands strings but parsed ${objects.length} command objects; the bundle shape changed`,
+      `Found ${keyCount} composer.clientCommands strings but parsed ${commands.length} commands; the bundle shape changed`,
     );
   }
   const names: string[] = [];
-  for (const object of objects) {
-    const name = COMMAND_NAME.exec(object);
-    if (!name) throw new Error(`Paseo client command doesn't start with a literal name: ${object}`);
-    names.push(name[1] ?? name[2]!);
-    if (UNREADABLE_PROPERTY.test(object.replace(ANY_STRING_LITERAL, '""'))) {
-      throw new Error(
-        `Paseo client command has a spread, computed, or shorthand property: ${object}`,
-      );
-    }
-    const aliasFields = object.match(COMMAND_ALIASES_FIELD)?.length ?? 0;
-    if (aliasFields === 0) continue;
-    const aliases = aliasFields === 1 ? COMMAND_ALIASES.exec(object)?.[1] : undefined;
-    if (aliases === undefined || !STRING_LIST.test(aliases)) {
+  for (const [object, name, body] of commands) {
+    names.push(name!);
+    if (!body!.includes("aliases")) continue;
+    const aliases = COMMAND_ALIASES.exec(object);
+    if (!aliases) {
       throw new Error(`Paseo client command aliases aren't a literal string list: ${object}`);
     }
-    for (const alias of aliases.matchAll(STRING_LITERAL)) names.push(alias[1] ?? alias[2]!);
+    for (const alias of aliases[1]!.matchAll(/"([^"]*)"/g)) names.push(alias[1]!);
   }
   return names;
 }
 
-/**
- * Throws unless `url` is on the throwaway daemon, matching the browser's `installContextGuards`: the
- * web UI uses 127.0.0.1 and localhost interchangeably.
- */
-function assertDaemonUrl(url: string, daemon: URL): void {
-  const { protocol, hostname, port } = new URL(url);
-  if (
-    protocol !== daemon.protocol ||
-    (hostname !== "127.0.0.1" && hostname !== "localhost") ||
-    port !== daemon.port
-  ) {
-    throw new Error(`Refusing to fetch ${url}: not on the throwaway daemon at ${daemon.origin}`);
-  }
-}
-
-/**
- * The body and final URL (after redirects) of a web UI file on the throwaway daemon.
- * shortcut: a redirect is checked only after it's followed, so an off-daemon hop is requested once
- * before this throws; acceptable for read-only GETs whose only expected redirects stay on the daemon.
- */
-async function fetchWebUi(url: string, daemon: URL): Promise<{ text: string; url: string }> {
-  assertDaemonUrl(url, daemon);
-  const response = await fetch(url, { signal: NodeAbortSignal.timeout(10_000) });
-  if (response.url) assertDaemonUrl(response.url, daemon);
-  if (!response.ok) {
-    const authHint =
-      response.status === 401 || response.status === 403
-        ? "; Paseo may now serve the web UI behind auth, so send the bearer header"
-        : "";
-    throw new Error(`GET ${url} failed with HTTP ${response.status}${authHint}`);
-  }
-  return { text: await response.text(), url: response.url || url };
-}
-
 /** Paseo's built-in client command names and aliases, sorted, from the daemon's served web UI. */
 export async function readBuiltinClientCommands(baseUrl: string): Promise<string[]> {
-  const daemon = new URL(baseUrl);
-  const indexUrl = new URL("/", daemon).href;
-  const index = await fetchWebUi(indexUrl, daemon);
+  const get = async (url: string): Promise<string> => {
+    const response = await fetch(url, {
+      redirect: "error",
+      signal: NodeAbortSignal.timeout(10_000),
+    });
+    if (!response.ok) throw new Error(`GET ${url}: HTTP ${response.status}`);
+    return response.text();
+  };
+  const base = new URL(baseUrl);
+  const index = await get(new URL("/", base).href);
   const scriptUrls = [
-    ...index.text.matchAll(/<script\b[^>]*\ssrc=(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/gi),
-  ].map((match) => new URL(match[1] ?? match[2] ?? match[3]!, index.url).href);
-  if (scriptUrls.length === 0) {
-    throw new Error(`No <script src> tags in ${indexUrl}; Paseo's web UI shape changed`);
-  }
+    ...index.matchAll(/<script\b[^>]*\ssrc=(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/gi),
+  ].map((match) => new URL(match[1] ?? match[2] ?? match[3]!, base));
   const names = new Set<string>();
   for (const url of scriptUrls) {
-    for (const name of extractBuiltinClientCommands((await fetchWebUi(url, daemon)).text))
-      names.add(name);
-  }
-  if (names.size === 0) {
-    throw new Error(
-      `No Paseo client commands found in the web UI scripts; the bundle shape changed:\n${scriptUrls.join("\n")}`,
-    );
+    if (url.origin !== base.origin) {
+      throw new Error(`Refusing to fetch ${url.href}: not on the daemon at ${base.origin}`);
+    }
+    for (const name of extractBuiltinClientCommands(await get(url.href))) names.add(name);
   }
   return [...names].sort();
 }

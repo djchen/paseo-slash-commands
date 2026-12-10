@@ -14,7 +14,7 @@ const editButton = (page: import("@playwright/test").Page, name: string, descrip
 const button = (page: import("@playwright/test").Page, name: string) =>
   page.getByRole("button", { name, exact: true });
 
-test("T2: disk changes reach the UI", async ({ settingsPage: page, commands }) => {
+test("disk changes reach Settings", async ({ settingsPage: page, commands }) => {
   await commands.write("e2e-hello.md", commandMd("First", "Hello $ARGUMENTS"));
   await expect(editButton(page, "e2e-hello", "First")).toBeVisible();
 
@@ -32,7 +32,7 @@ test("T2: disk changes reach the UI", async ({ settingsPage: page, commands }) =
   await expect(page.getByText("No commands yet.", { exact: true })).toBeVisible();
 });
 
-test("T3: UI changes reach the disk", async ({ settingsPage: page, commands }) => {
+test("Settings changes reach the disk", async ({ settingsPage: page, commands }) => {
   await button(page, "New command").click();
   const name = page.getByLabel("Command name");
   await name.fill("E2E Greet");
@@ -76,46 +76,54 @@ test("T3: UI changes reach the disk", async ({ settingsPage: page, commands }) =
   await expect.poll(() => commands.exists("e2e-greet-2.md")).toBe(false);
 });
 
-// Drift guard, separate from T4 so a Paseo update that adds a built-in doesn't skip T4's checks.
-test("T4a: reserved names match Paseo's built-in commands", async ({ daemon }) => {
-  // Paseo silently drops plugin commands that collide with its built-ins.
-  expect(await readBuiltinClientCommands(daemon.state.baseUrl)).toEqual([...RESERVED_NAMES].sort());
+test.describe("reserved names", () => {
+  // Drift guard, separate from the UI test so a Paseo update that adds a built-in doesn't skip it.
+  test("match Paseo's built-in commands", async ({ daemon }) => {
+    // Paseo silently drops plugin commands that collide with its built-ins.
+    expect(await readBuiltinClientCommands(daemon.state.baseUrl)).toEqual(
+      [...RESERVED_NAMES].sort(),
+    );
+  });
+
+  test("are flagged in Settings, can't be saved, and stay out of the picker", async ({
+    settingsPage: page,
+    commands,
+    openNewWorkspace,
+  }) => {
+    const clearMd = commandMd("Reserved", "Clear $ARGUMENTS");
+    await commands.write("clear.md", clearMd);
+    await commands.write("ok-cmd.md", commandMd("Fine", "Okay $ARGUMENTS"));
+    await expect(
+      page.getByText("/clear is reserved by Paseo, so this command never runs. Rename it.", {
+        exact: true,
+      }),
+    ).toBeVisible();
+
+    await button(page, "New command").click();
+    await page.getByLabel("Command template").fill("Something $ARGUMENTS");
+    const name = page.getByLabel("Command name");
+    const save = button(page, "Save");
+    const reserved = page.getByText("Name not allowed: reserved by Paseo", { exact: true });
+    await name.fill("ok-two");
+    await expect(save).toBeEnabled();
+    await expect(reserved).toHaveCount(0);
+    for (const reservedName of ["clear", "new"]) {
+      await name.fill(reservedName);
+      await expect(reserved).toBeVisible();
+      await expect(save).toBeDisabled();
+    }
+    await button(page, "Cancel").click();
+    expect(await commands.exists("new.md")).toBe(false);
+    expect(await commands.read("clear.md")).toBe(clearMd);
+
+    await openNewWorkspace();
+    await button(page, "Commands").click();
+    await expect(SEL.slashCommandRow(page, "ok-cmd")).toBeVisible();
+    await expect(SEL.slashCommandRow(page, "clear")).toHaveCount(0);
+  });
 });
 
-test("T4: reserved names", async ({ settingsPage: page, commands, openNewWorkspace }) => {
-  const clearMd = commandMd("Reserved", "Clear $ARGUMENTS");
-  await commands.write("clear.md", clearMd);
-  await commands.write("ok-cmd.md", commandMd("Fine", "Okay $ARGUMENTS"));
-  await expect(
-    page.getByText("/clear is reserved by Paseo, so this command never runs. Rename it.", {
-      exact: true,
-    }),
-  ).toBeVisible();
-
-  await button(page, "New command").click();
-  await page.getByLabel("Command template").fill("Something $ARGUMENTS");
-  const name = page.getByLabel("Command name");
-  const save = button(page, "Save");
-  const reserved = page.getByText("Name not allowed: reserved by Paseo", { exact: true });
-  await name.fill("ok-two");
-  await expect(save).toBeEnabled();
-  await expect(reserved).toHaveCount(0);
-  for (const reservedName of ["clear", "new"]) {
-    await name.fill(reservedName);
-    await expect(reserved).toBeVisible();
-    await expect(save).toBeDisabled();
-  }
-  await button(page, "Cancel").click();
-  expect(await commands.exists("new.md")).toBe(false);
-  expect(await commands.read("clear.md")).toBe(clearMd);
-
-  await openNewWorkspace();
-  await button(page, "Commands").click();
-  await expect(SEL.slashCommandRow(page, "ok-cmd")).toBeVisible();
-  await expect(SEL.slashCommandRow(page, "clear")).toHaveCount(0);
-});
-
-test("T6: example commands", async ({ settingsPage: page, commands }) => {
+test("Add example commands writes the examples once", async ({ settingsPage: page, commands }) => {
   // Commands reset before each test, so the folder starts empty.
   await expect(page.getByText("No commands yet.", { exact: true })).toBeVisible();
   await expect(button(page, "Add example commands")).toBeVisible();
@@ -129,7 +137,7 @@ test("T6: example commands", async ({ settingsPage: page, commands }) => {
   await expect(page.getByText("Examples already present", { exact: true })).toBeVisible();
 });
 
-test("T11: Check conflicts reports the mock provider's /mock", async ({
+test("Check conflicts reports the mock provider's /mock", async ({
   settingsPage: page,
   commands,
   agent,
