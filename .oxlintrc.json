@@ -50,6 +50,7 @@
     "typescript/no-explicit-any": "error",
     "typescript/prefer-as-const": "error",
     "typescript/no-this-alias": "error",
+    // Kept for upstream parity; needs type-aware linting, so it's inactive while typeAware is false.
     "typescript/no-unnecessary-type-assertion": "error",
     // Deferred: `type` → `interface` is style only; do it as a separate mechanical change.
     "typescript/consistent-type-definitions": "off",
@@ -64,10 +65,9 @@
   },
   "overrides": [
     {
-      // Test nesting comes from the framework (describe/it/vi.mock/act, test.describe/step/
-      // expect.poll), and test tables build fresh rows by spreading. complexity and max-depth
-      // still apply.
-      "files": ["**/*.test.{ts,tsx}", "e2e/**"],
+      // Test nesting comes from the framework (describe/it/vi.mock/act), and test tables build
+      // fresh rows by spreading. complexity and max-depth still apply.
+      "files": ["**/*.test.{ts,tsx}"],
       "rules": {
         "max-nested-callbacks": "off",
         "oxc/no-map-spread": "off"
