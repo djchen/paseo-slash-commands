@@ -555,7 +555,7 @@ const captures: Record<ShotName, (page: Page) => Promise<void>> = {
     );
     await shot(page, "new-agent", [title, search, rows.last()], {
       top: 28,
-      right: 16,
+      right: 28,
       bottom: 24,
       left: 16,
     });
