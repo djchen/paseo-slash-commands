@@ -10,10 +10,12 @@ import {
   REVIEW_CHANGE_MD,
   buildConfig,
   copyClaudeCredentials,
+  extractBuiltinClientCommands,
   isAlive,
   isGroupAlive,
   killGroup,
   paseoEnv,
+  readBuiltinClientCommands,
   reviewChangeExpanded,
   startThrowawayDaemon,
   waitFor,
@@ -31,6 +33,7 @@ async function makeTempDir(prefix = "paseo-harness-test-"): Promise<string> {
 
 afterEach(async () => {
   vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop()!;
     await fsp.rm(dir, { recursive: true, force: true }).catch(() => {});
@@ -40,6 +43,191 @@ afterEach(async () => {
 it("keeps reviewChangeExpanded in sync with REVIEW_CHANGE_MD", () => {
   // A hand-written copy, not derived, so E2E checks don't expand with the code under test.
   expect(REVIEW_CHANGE_MD).toContain(`\n${reviewChangeExpanded("$ARGUMENTS")}\n`);
+});
+
+// Copied verbatim from Paseo 0.20.1's web UI index bundle (unchanged in 0.20.3).
+const PASEO_CLIENT_COMMANDS_JS =
+  'const t=[{name:"exit",aliases:["quit","q"],description:"Archive the current agent",descriptionKey:"composer.clientCommands.archiveAgent",argumentHint:"",kind:"archive-agent",execution:"immediate"},{name:"clear",aliases:["new"],description:"Archive this agent and start a fresh draft",descriptionKey:"composer.clientCommands.freshDraft",argumentHint:"",kind:"replace-agent-with-draft",execution:"immediate"}],n=new Map';
+
+describe("extractBuiltinClientCommands", () => {
+  it("reads Paseo's client commands and aliases in source order", () => {
+    expect(extractBuiltinClientCommands(PASEO_CLIENT_COMMANDS_JS)).toEqual([
+      "exit",
+      "quit",
+      "q",
+      "clear",
+      "new",
+    ]);
+  });
+
+  it("accepts other field orders after name, single quotes, and missing aliases", () => {
+    const js =
+      "x=[{name:'a',descriptionKey:'composer.clientCommands.a',displayName:'no',aliases:['b','c']}," +
+      '{ name: "d", descriptionKey: "composer.clientCommands.d"}]';
+    expect(extractBuiltinClientCommands(js)).toEqual(["a", "b", "c", "d"]);
+  });
+
+  it.each([
+    '{aliases:["x"],descriptionKey:"composer.clientCommands.x"}',
+    // A `name:` inside an earlier string must not stand in for the real name.
+    '{description:\'Use name:"clear"\',name:"reset",descriptionKey:"composer.clientCommands.x"}',
+  ])("throws unless the object starts with a literal name: %s", (object) => {
+    expect(() => extractBuiltinClientCommands(`[${object}]`)).toThrow(
+      /doesn't start with a literal name/,
+    );
+  });
+
+  it("throws when a command object has nested braces", () => {
+    const js = PASEO_CLIENT_COMMANDS_JS.replace(
+      "],n=new Map",
+      ',{name:"model",run(){return 1},descriptionKey:"composer.clientCommands.model"}],n=new Map',
+    );
+    expect(() => extractBuiltinClientCommands(js)).toThrow(
+      /Found 3 composer\.clientCommands strings but parsed 2/,
+    );
+  });
+
+  it("throws when a command object is nested inside another object", () => {
+    const js = PASEO_CLIENT_COMMANDS_JS.replace(
+      "],n=new Map",
+      ',{name:"model",meta:{name:"picker",descriptionKey:"composer.clientCommands.model"}}],n=new Map',
+    );
+    expect(() => extractBuiltinClientCommands(js)).toThrow(
+      /Found 3 composer\.clientCommands strings but parsed 2/,
+    );
+  });
+
+  it("throws when a command's descriptionKey is a template literal", () => {
+    const js = PASEO_CLIENT_COMMANDS_JS.replace(
+      "],n=new Map",
+      ',{name:"model",descriptionKey:`composer.clientCommands.model`}],n=new Map',
+    );
+    expect(() => extractBuiltinClientCommands(js)).toThrow(
+      /Found 3 composer\.clientCommands strings but parsed 2/,
+    );
+  });
+
+  it("throws when a command spells its descriptionKey property differently", () => {
+    const js = PASEO_CLIENT_COMMANDS_JS.replace(
+      "],n=new Map",
+      ',{name:"model","descriptionKey":"composer.clientCommands.model"}],n=new Map',
+    );
+    expect(() => extractBuiltinClientCommands(js)).toThrow(
+      /Found 3 composer\.clientCommands strings but parsed 2/,
+    );
+  });
+
+  it.each([
+    "aliases:r",
+    'aliases:[...r,"q"]',
+    'aliases:["q"].concat("extra")',
+    '"aliases":["q"]',
+    "'aliases':['q']",
+    'description:"Close; aliases: see docs"',
+    'description:\'x,aliases:["zz"],y\',aliases:["q"]',
+    'aliases:["q"],description:\'x,aliases:["zz"],y\'',
+  ])("throws when %s isn't a literal string list", (aliases) => {
+    const js = `[{name:"exit",${aliases},descriptionKey:"composer.clientCommands.x"}]`;
+    expect(() => extractBuiltinClientCommands(js)).toThrow(/literal string list/);
+  });
+
+  it("accepts empty aliases", () => {
+    const js = '[{name:"exit",aliases:[],descriptionKey:"composer.clientCommands.x"}]';
+    expect(extractBuiltinClientCommands(js)).toEqual(["exit"]);
+  });
+
+  it("returns nothing for a script without client commands", () => {
+    expect(extractBuiltinClientCommands('const a={name:"exit",aliases:["q"]};')).toEqual([]);
+  });
+});
+
+describe("readBuiltinClientCommands", () => {
+  function stubFetch(
+    responses: Record<string, { status?: number; body: string; redirectedTo?: string }>,
+  ) {
+    const fetchMock = vi.fn(async (input: string | URL) => {
+      const url = String(input);
+      const response = responses[url];
+      if (!response) throw new Error(`unexpected fetch ${url}`);
+      const result = new Response(response.body, { status: response.status ?? 200 });
+      if (response.redirectedTo)
+        Object.defineProperty(result, "url", { value: response.redirectedTo });
+      return result;
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    return fetchMock;
+  }
+
+  it("resolves script URLs and merges names sorted and deduplicated", async () => {
+    const fetchMock = stubFetch({
+      "http://127.0.0.1:4000/": {
+        body:
+          '<script src="/_expo/a.js" defer></script><script type="module" src=\'b.js\'></script>' +
+          '<script data-src="/lazy.js"></script><script defer src=/c.js></script>',
+      },
+      "http://127.0.0.1:4000/_expo/a.js": { body: PASEO_CLIENT_COMMANDS_JS },
+      "http://127.0.0.1:4000/b.js": {
+        body: '[{name:"exit",aliases:["zz"],descriptionKey:"composer.clientCommands.x"}]',
+      },
+      "http://127.0.0.1:4000/c.js": { body: "c()" },
+    });
+    await expect(readBuiltinClientCommands("http://127.0.0.1:4000")).resolves.toEqual([
+      "clear",
+      "exit",
+      "new",
+      "q",
+      "quit",
+      "zz",
+    ]);
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+  });
+
+  it("resolves script URLs against the index page's final URL after a redirect", async () => {
+    stubFetch({
+      "http://127.0.0.1:4000/": {
+        body: '<script src="index.js"></script>',
+        redirectedTo: "http://127.0.0.1:4000/web/",
+      },
+      "http://127.0.0.1:4000/web/index.js": { body: PASEO_CLIENT_COMMANDS_JS },
+    });
+    await expect(readBuiltinClientCommands("http://127.0.0.1:4000")).resolves.toEqual([
+      "clear",
+      "exit",
+      "new",
+      "q",
+      "quit",
+    ]);
+  });
+
+  it("explains a 401 on a script as auth", async () => {
+    stubFetch({
+      "http://127.0.0.1:4000/": { body: '<script src="/index.js"></script>' },
+      "http://127.0.0.1:4000/index.js": { status: 401, body: "" },
+    });
+    await expect(readBuiltinClientCommands("http://127.0.0.1:4000")).rejects.toThrow(
+      /http:\/\/127\.0\.0\.1:4000\/index\.js failed with HTTP 401.*behind auth/,
+    );
+  });
+
+  it("lists the scripts it read when none has client commands", async () => {
+    stubFetch({
+      "http://127.0.0.1:4000/": {
+        body: '<script src="/one.js"></script><script src="/two.js"></script>',
+      },
+      "http://127.0.0.1:4000/one.js": { body: "a()" },
+      "http://127.0.0.1:4000/two.js": { body: "b()" },
+    });
+    await expect(readBuiltinClientCommands("http://127.0.0.1:4000")).rejects.toThrow(
+      "bundle shape changed:\nhttp://127.0.0.1:4000/one.js\nhttp://127.0.0.1:4000/two.js",
+    );
+  });
+
+  it("throws when the page has no scripts", async () => {
+    stubFetch({ "http://127.0.0.1:4000/": { body: "<html></html>" } });
+    await expect(readBuiltinClientCommands("http://127.0.0.1:4000")).rejects.toThrow(
+      /No <script src> tags/,
+    );
+  });
 });
 
 describe("paseoEnv", () => {

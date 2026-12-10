@@ -1,3 +1,5 @@
+import { readBuiltinClientCommands } from "../scripts/lib/paseo-daemon.ts";
+import { RESERVED_NAMES } from "../shared/reserved.ts";
 import { SEL, commandMd, expect, test } from "./fixtures.ts";
 
 const editButton = (page: import("@playwright/test").Page, name: string, description?: string) =>
@@ -74,7 +76,10 @@ test("T3: UI changes reach the disk", async ({ settingsPage: page, commands }) =
   await expect.poll(() => commands.exists("e2e-greet-2.md")).toBe(false);
 });
 
-test("T4: reserved names", async ({ settingsPage: page, commands, openNewWorkspace }) => {
+test("T4: reserved names", async ({ settingsPage: page, commands, daemon, openNewWorkspace }) => {
+  // Drift guard: Paseo silently drops plugin commands that collide with its built-ins.
+  expect(await readBuiltinClientCommands(daemon.state.baseUrl)).toEqual([...RESERVED_NAMES].sort());
+
   const clearMd = commandMd("Reserved", "Clear $ARGUMENTS");
   await commands.write("clear.md", clearMd);
   await commands.write("ok-cmd.md", commandMd("Fine", "Okay $ARGUMENTS"));
