@@ -530,13 +530,13 @@ const captures: Record<ShotName, (page: Page) => Promise<void>> = {
     await SEL.commandsButton(page).click();
     const search = await firstVisible(SEL.slashCommandSearch(page), "slash command search");
     // Arguments mode: the picker narrows to the named command and previews the arguments.
-    await search.pressSequentially("/review-panel HEAD~1..HEAD");
+    await search.pressSequentially("/review-panel uncommitted");
     const row = await firstVisible(
       SEL.slashCommandRow(page, "review-panel"),
       "/review-panel in picker",
     );
     await firstVisible(
-      page.getByText("Arguments: HEAD~1..HEAD", { exact: true }),
+      page.getByText("Arguments: uncommitted", { exact: true }),
       "arguments preview",
     );
     const title = await firstVisible(

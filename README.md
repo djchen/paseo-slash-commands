@@ -79,7 +79,7 @@ elsewhere; rebind in **Settings → Shortcuts**), or **Insert slash command** in
   message.
 - **Manage commands** opens Settings.
 
-![Slash commands picker with "/review-panel HEAD~1..HEAD" typed, showing /review-panel with the arguments "HEAD~1..HEAD"](docs/images/new-agent-picker.png)
+![Slash commands picker with "/review-panel uncommitted" typed, showing /review-panel with the argument "uncommitted"](docs/images/new-agent-picker.png)
 
 ## Manage in Settings
 
