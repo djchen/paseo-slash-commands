@@ -109,7 +109,7 @@ For example, with `Check $1. Focus on $2.`, `/check src/auth.ts "error handling"
   click the wand icon (**Expand /review-panel**) in the composer toolbar (or pick the command in
   **Commands**), then send.
 
-![New workspace composer with "/review-panel uncommitted" typed and an Expand /review-panel action with a wand icon](docs/images/expand.png)
+![New workspace composer with "/review-panel uncommitted" typed and the Expand /review-panel action with a wand icon, ringed in green](docs/images/expand.png)
 
 The picker expands a command into any composer so you can edit it (or keep attachments) before
 sending. Open it with **Commands** in the composer toolbar, **Mod+Alt+/** (⌘⌥/ on macOS, Ctrl+Alt+/

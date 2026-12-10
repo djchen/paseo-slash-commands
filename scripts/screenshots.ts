@@ -375,6 +375,16 @@ function assertNoPageErrors(): void {
   if (errors.length) throw new Error(`[${run.step}] page errors:\n  ${errors.join("\n  ")}`);
 }
 
+/** Rings a control in the captured page so a screenshot can point at it. */
+async function highlight(locator: Locator): Promise<void> {
+  await locator.evaluate((element: HTMLElement) => {
+    // Inset: the composer's overflow clips an outer outline's top and bottom.
+    element.style.boxShadow = "inset 0 0 0 2px #5fd39a";
+    element.style.backgroundColor = "rgba(95, 211, 154, 0.14)";
+    element.style.borderRadius = "8px";
+  });
+}
+
 async function prepareShot(page: Page): Promise<void> {
   await page.mouse.move(NEUTRAL_MOUSE.x, NEUTRAL_MOUSE.y);
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
@@ -550,10 +560,11 @@ const captures: Record<ShotName, (page: Page) => Promise<void>> = {
       project: "demo-app",
     });
     await composer.fill("/review-panel uncommitted");
-    await firstVisible(
+    const expand = await firstVisible(
       page.getByRole("button", { name: "Expand /review-panel", exact: true }),
       "Expand /review-panel button",
     );
+    await highlight(expand);
     await shot(page, "expand", [SEL.composerBox(page)]);
   },
 
