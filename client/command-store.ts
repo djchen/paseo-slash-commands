@@ -47,7 +47,7 @@ export function loadNotice(state: CommandStoreState): LoadNotice | null {
         : "";
       return {
         tone: "danger",
-        text: `Couldn't read the commands folder (~/.config/paseo-commands): ${inlineReason(state.error)}.${stale}`,
+        text: `Couldn't read the commands folder: ${inlineReason(state.error)}.${stale}`,
       };
     }
   }

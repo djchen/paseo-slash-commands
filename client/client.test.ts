@@ -649,20 +649,20 @@ describe("loadNotice", () => {
       loadNotice({ status: "unreadable", error: "permission denied", lastGood: null }),
     ).toEqual({
       tone: "danger",
-      text: "Couldn't read the commands folder (~/.config/paseo-commands): permission denied.",
+      text: "Couldn't read the commands folder: permission denied.",
     });
     expect(
       loadNotice({ status: "unreadable", error: "permission denied", lastGood: snap() }),
     ).toEqual({
       tone: "danger",
-      text: "Couldn't read the commands folder (~/.config/paseo-commands): permission denied. Showing the last list; slash commands won't run until the folder can be read.",
+      text: "Couldn't read the commands folder: permission denied. Showing the last list; slash commands won't run until the folder can be read.",
     });
   });
 
   it("reports a folder error even with an empty message", () => {
     expect(loadNotice({ status: "unreadable", error: "", lastGood: null })).toEqual({
       tone: "danger",
-      text: "Couldn't read the commands folder (~/.config/paseo-commands): unknown error.",
+      text: "Couldn't read the commands folder: unknown error.",
     });
   });
 });

@@ -99,7 +99,7 @@ describe("expand with positional arguments", () => {
 
   it.each([
     ["$1", "", "/x needs arguments: its template is empty without them."],
-    ["$1", '""', "/x needs arguments: its template is empty without them."],
+    ["$1", '""', "/x expanded to an empty prompt."],
     [
       "Diff !`git diff` $1",
       "x",

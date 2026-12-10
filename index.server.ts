@@ -7,6 +7,7 @@ import {
   watchCommands,
 } from "./shared/commands";
 import { errorMessage } from "./shared/errors";
+import { errorCode } from "./server/fs-errors";
 import { createCommandStore, defaultCommandsDir } from "./server/store";
 import { createCommandsWatcher } from "./server/watch";
 
@@ -23,7 +24,10 @@ export default function contribute(server: PluginServerContext) {
   const watcher = createCommandsWatcher({ dir, scan: () => store.scan(), log });
 
   // Created empty if missing. Nothing is written automatically; the watcher polls until it exists.
-  store.ensureDir().catch((error) => log(`couldn't create ${dir}: ${errorMessage(error)}`));
+  store.ensureDir().catch((error) => {
+    // ensureDir logs the raw errors it rewrites; those rewritten errors have no code.
+    if (errorCode(error) !== undefined) log(`couldn't create ${dir}: ${errorMessage(error)}`);
+  });
 
   server.handle(watchCommands, (_input, { push, signal }) => {
     if (signal.aborted) return;

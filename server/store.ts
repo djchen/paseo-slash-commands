@@ -30,7 +30,8 @@ export function defaultCommandsDir(): string {
 export function displayDir(dir: string): string {
   const home = os.homedir();
   const relative = path.relative(home, dir);
-  if (!home || relative.startsWith("..") || path.isAbsolute(relative)) return dir;
+  const outside = relative === ".." || relative.startsWith(`..${path.sep}`);
+  if (!home || outside || path.isAbsolute(relative)) return dir;
   return relative ? path.join("~", relative) : "~";
 }
 
@@ -60,9 +61,11 @@ function sameMetadata(before: Stats, after: Stats): boolean {
 /** A file changed under a mutation. `reason` is a fragment for use inside other messages. */
 class ConflictError extends Error {
   readonly reason: string;
-  constructor(reason: string, advice?: string) {
-    super(advice ? `${reason}. ${advice}` : `${reason}.`);
+  readonly advice?: string;
+  constructor(reason: string, advice?: string, options?: ErrorOptions) {
+    super(advice ? `${reason}. ${advice}` : `${reason}.`, options);
     this.reason = reason;
+    this.advice = advice;
   }
 }
 
@@ -182,10 +185,11 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
       } else if (code === "ENOTDIR") {
         message = `A parent of the commands folder ${shown} is a file, not a folder.`;
       } else if (code === "EACCES" || code === "EPERM") {
-        message = `Couldn't create the commands folder ${shown}: permission denied.`;
+        // An unsearchable ancestor blocks mkdir and lstat alike, so we can't tell which applies.
+        message = `Couldn't create or access the commands folder ${shown}: permission denied.`;
       }
       if (message === undefined) throw error;
-      options.log?.(`couldn't create ${dir}: ${errorMessage(error)}`);
+      options.log?.(`couldn't create or access ${dir}: ${errorMessage(error)}`);
       throw new Error(message, { cause: error });
     }
   }
@@ -366,8 +370,9 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
         try {
           await checkMetadata(path.join(dir, fileName), entry, () => changedError(`/${name}`));
           return entry.command;
-        } catch {
-          // Retry once if an external edit raced with the read.
+        } catch (error) {
+          // Retry once if an external edit raced with the read; report other failures.
+          if (!(error instanceof ConflictError) && errorCode(error) !== "ENOENT") throw error;
         }
       }
       throw new Error(`/${name} kept changing while it was being read. Try again.`);
@@ -408,7 +413,12 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
       if (cause === undefined) throw error;
       options.log?.(`couldn't remove temporary file ${file}: ${errorMessage(error)}`);
       // The original failure stays the cause; the cleanup failure is in the message, without the path.
-      const message = `${shortReason(cause)}; also couldn't clean up a temporary file: ${describeFsError(error)}`;
+      // Our own code-less errors (e.g. an unidentified stage) are internal detail; the log has them.
+      const detail = errorCode(error) === undefined ? "" : `: ${describeFsError(error)}`;
+      const message = `${shortReason(cause)}; also couldn't clean up a temporary file${detail}`;
+      // Keep a conflict's advice (e.g. "Reload and try again.") after the cleanup clause.
+      // oxlint-disable-next-line preserve-caught-error -- the original failure is the cause
+      if (cause instanceof ConflictError) throw new ConflictError(message, cause.advice, { cause });
       // oxlint-disable-next-line preserve-caught-error -- the original failure is the cause
       throw fsFailureReason(cause) === undefined
         ? new Error(message, { cause })
@@ -420,7 +430,7 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
     const file = path.join(path.dirname(target), `.paseo-${randomBytes(12).toString("hex")}.tmp`);
     const handle = await fs.open(file, "wx", mode).catch((error) => {
       if (errorCode(error) === "EEXIST")
-        throw new Error("Couldn't save: a leftover temporary file is in the way. Try again.", {
+        throw new FsFailure("a leftover temporary file is in the way. Try again.", {
           cause: error,
         });
       throw error;
@@ -465,25 +475,35 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
     try {
       await fs.link(file, filePath);
     } catch (error) {
-      await discardStage(file, created, error);
       const code = errorCode(error);
-      if (code === "EEXIST") return "exists";
-      // libuv maps Windows ERROR_INVALID_FUNCTION from CreateHardLinkW to EISDIR.
+      if (code === "EEXIST") {
+        // Another writer won the name; a leftover stage doesn't change that.
+        await discardStage(file, created).catch((cleanup) =>
+          options.log?.(`couldn't remove temporary file: ${errorMessage(cleanup)}`),
+        );
+        return "exists";
+      }
+      let failure = error;
+      // Linux reports a file system without hard links (e.g. vfat, exFAT) as EPERM; on Windows
+      // EPERM is access denied. libuv maps Windows ERROR_INVALID_FUNCTION from CreateHardLinkW
+      // to EISDIR.
       if (
-        code === "EPERM" ||
+        (code === "EPERM" && os.platform() === "linux") ||
         code === "ENOTSUP" ||
         code === "EOPNOTSUPP" ||
         code === "ENOSYS" ||
         (windows && code === "EISDIR")
       ) {
         options.log?.(`hard link failed for ${filePath}: ${errorMessage(error)}`);
-        throw new Error(
-          `Couldn't save ${path.basename(filePath)}: this file system doesn't support the hard links used to avoid overwriting files. ` +
+        failure = new FsFailure(
+          "this file system doesn't support the hard links used to avoid overwriting files. " +
             `Create or rename the file in ${displayDir(dir)} instead.`,
           { cause: error },
         );
       }
-      throw error;
+      // Build the hard-link advice first so a cleanup failure keeps it.
+      await discardStage(file, created, failure);
+      throw failure;
     }
     try {
       await discardStage(file, created);
@@ -734,11 +754,11 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
   }
 
   async function addExamples(): Promise<ExampleResult[]> {
+    await explainFsErrors("create", () => `the commands folder ${displayDir(dir)}`, ensureDir);
     const results: ExampleResult[] = [];
     for (const example of EXAMPLES) {
       try {
         const filePath = filePathFor(example.name);
-        await ensureDir();
         const status = await createExclusive(filePath, example.content);
         results.push({ name: example.name, status });
       } catch (error) {

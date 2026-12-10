@@ -8,7 +8,7 @@ const REASONS: Record<string, string> = {
   EACCES: "permission denied",
   EPERM: "permission denied",
   ENOENT: "not found",
-  ENOTDIR: "a parent path is a file",
+  ENOTDIR: "a file is where a folder should be",
   EISDIR: "is a folder",
   ELOOP: "too many symlinks",
   ENOSPC: "disk full",

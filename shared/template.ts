@@ -53,6 +53,12 @@ export function expand(name: string, template: string, args: string): string {
     text = template;
   }
   text = text.trim();
-  if (!text) throw new Error(`/${name} needs arguments: its template is empty without them.`);
+  if (!text) {
+    throw new Error(
+      args.trim()
+        ? `/${name} expanded to an empty prompt.`
+        : `/${name} needs arguments: its template is empty without them.`,
+    );
+  }
   return text;
 }

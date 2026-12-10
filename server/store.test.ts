@@ -98,6 +98,9 @@ describe("ensureDir", () => {
     expect(displayDir(os.homedir())).toBe("~");
     const sibling = os.homedir() + "x";
     expect(displayDir(sibling)).toBe(sibling);
+    expect(displayDir(path.join(os.homedir(), "..cmds"))).toBe(path.join("~", "..cmds"));
+    const parent = path.dirname(os.homedir());
+    expect(displayDir(parent)).toBe(parent);
   });
 
   it("explains a file where the folder should be", async () => {
@@ -418,6 +421,22 @@ describe("get", () => {
     expect(reads).toHaveLength(2);
   });
 
+  it("reports a file-system error from the read check instead of retrying", async () => {
+    await write("fix.md", "Old");
+    const lstat = fs.lstat.bind(fs);
+    let readDone = false;
+    spyOnRead(async (_file, openHandle) =>
+      afterClose(await openHandle(), () => void (readDone = true)),
+    );
+    // Fail the metadata check that follows the read, as if access was lost in between.
+    vi.spyOn(fs, "lstat").mockImplementation(async (file, ...rest) => {
+      if (readDone && String(file).endsWith("fix.md")) throw errno("EACCES");
+      return lstat(file, ...rest);
+    });
+
+    await expect(store.get("fix")).rejects.toThrow("Couldn't read /fix: permission denied");
+  });
+
   it("retries a lookup overtaken by a queued mutation", async () => {
     await write("fix.md", "Old");
     const { revision } = await command("fix");
@@ -528,7 +547,7 @@ describe("save", () => {
       return openStage();
     });
     await expect(edit("fix", revision, "New")).rejects.toThrow(
-      "Couldn't save: a leftover temporary file is in the way. Try again.",
+      "Couldn't save /fix: a leftover temporary file is in the way. Try again.",
     );
     expect(await read("fix.md")).toBe("Old");
     expect(await fs.readFile(temp, "utf8")).toBe("Someone else's temp");
@@ -549,7 +568,7 @@ describe("save", () => {
       const open = vi.spyOn(fs, "open");
 
       await expect(store.save({ name: "fix", description: "", template: "New" })).rejects.toThrow(
-        "Couldn't save fix.md: this file system doesn't support the hard links used to avoid " +
+        "Couldn't save /fix: this file system doesn't support the hard links used to avoid " +
           `overwriting files. Create or rename the file in ${displayDir(dir)} instead.`,
       );
       expect(open).toHaveBeenCalledExactlyOnceWith(
@@ -563,25 +582,29 @@ describe("save", () => {
   );
 
   it.each([
-    ["EACCES", "permission denied"],
-    ["EIO", "I/O error"],
-    ["ENOSPC", "disk full"],
-    ["EISDIR", "is a folder"],
-  ])("describes the original link error %s on POSIX and logs it", async (code, reason) => {
-    const log = vi.fn();
-    store = createCommandStore(dir, { log });
-    vi.spyOn(os, "platform").mockReturnValue("linux");
-    const failure = errno(code, `${code}: raw, link '${dir}/.paseo-x.tmp'`);
-    vi.spyOn(fs, "link").mockRejectedValueOnce(failure);
-    const open = vi.spyOn(fs, "open");
+    ["EACCES", "linux", "permission denied"],
+    ["EIO", "linux", "I/O error"],
+    ["ENOSPC", "linux", "disk full"],
+    ["EISDIR", "linux", "is a folder"],
+    ["EPERM", "win32", "permission denied"],
+  ] as const)(
+    "describes the original link error %s on %s and logs it",
+    async (code, platform, reason) => {
+      const log = vi.fn();
+      store = createCommandStore(dir, { log });
+      vi.spyOn(os, "platform").mockReturnValue(platform);
+      const failure = errno(code, `${code}: raw, link '${dir}/.paseo-x.tmp'`);
+      vi.spyOn(fs, "link").mockRejectedValueOnce(failure);
+      const open = vi.spyOn(fs, "open");
 
-    await expect(
-      store.save({ name: "fix", description: "", template: "New" }),
-    ).rejects.toMatchObject({ message: `Couldn't save /fix: ${reason}`, cause: failure });
-    expect(log).toHaveBeenCalledExactlyOnceWith(`couldn't save /fix: ${failure.message}`);
-    expect(open).toHaveBeenCalledTimes(1);
-    expect(await fs.readdir(dir)).toEqual([]);
-  });
+      await expect(
+        store.save({ name: "fix", description: "", template: "New" }),
+      ).rejects.toMatchObject({ message: `Couldn't save /fix: ${reason}`, cause: failure });
+      expect(log).toHaveBeenCalledExactlyOnceWith(`couldn't save /fix: ${failure.message}`);
+      expect(open).toHaveBeenCalledTimes(1);
+      expect(await fs.readdir(dir)).toEqual([]);
+    },
+  );
 
   it("reports stage cleanup failure without publishing the destination", async () => {
     vi.spyOn(fs, "link").mockRejectedValueOnce(errno("ENOTSUP"));
@@ -589,10 +612,24 @@ describe("save", () => {
     const open = vi.spyOn(fs, "open");
 
     await expect(store.save({ name: "fix", description: "", template: "New" })).rejects.toThrow(
-      "Couldn't save /fix: not supported; also couldn't clean up a temporary file: permission denied",
+      "Couldn't save /fix: this file system doesn't support the hard links used to avoid " +
+        `overwriting files. Create or rename the file in ${displayDir(dir)} instead; also ` +
+        "couldn't clean up a temporary file: permission denied",
     );
     expect(open).toHaveBeenCalledTimes(1);
     await expect(read("fix.md")).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("keeps internal detail out of the message when it can't identify the stage to clean up", async () => {
+    onNextStageOpen(async (_file, openStage) => {
+      const handle = await openStage();
+      vi.spyOn(handle, "stat").mockRejectedValueOnce(errno("EIO"));
+      return handle;
+    });
+
+    await expect(store.save({ name: "fix", description: "", template: "New" })).rejects.toThrow(
+      /^Couldn't save \/fix: I\/O error; also couldn't clean up a temporary file$/,
+    );
   });
 
   it("rejects an empty template", async () => {
@@ -1119,6 +1156,19 @@ describe("save", () => {
     expect(await fs.readFile(path.join(dir, "old.md"))).toEqual(replacement);
   });
 
+  it("keeps the reload advice when a conflict's stage cleanup also fails", async () => {
+    await write("old.md", "Old");
+    const { revision } = await command("old");
+    onNextStageOpen(async (_file, openStage) =>
+      afterClose(await openStage(), () => fs.writeFile(path.join(dir, "old.md"), "Changed")),
+    );
+    vi.spyOn(fs, "unlink").mockRejectedValueOnce(errno("EACCES"));
+
+    await expect(edit("old", revision, "Mine")).rejects.toThrow(
+      "/old changed since you opened it; also couldn't clean up a temporary file: permission denied. Reload and try again.",
+    );
+  });
+
   it.each(["regular file", "symlink target"])(
     "keeps a rewrite of the %s after the last save read",
     async (kind) => {
@@ -1210,7 +1260,7 @@ describe("save", () => {
     vi.spyOn(fs, "link").mockRejectedValueOnce(errno("ENOTSUP"));
 
     await expect(edit("old", revision, "Mine", "renamed")).rejects.toThrow(
-      "Couldn't save renamed.md: this file system doesn't support the hard links",
+      "Couldn't save /old: this file system doesn't support the hard links",
     );
     expect(await read("old.md")).toBe("Old");
     expect(await fs.readdir(dir)).toEqual(["old.md"]);
@@ -1775,6 +1825,42 @@ describe("addExamples", () => {
       }
     },
   );
+
+  it("reports a lost race as exists even if the stage can't be removed", async () => {
+    const log = vi.fn();
+    store = createCommandStore(dir, { log });
+    vi.spyOn(fs, "link").mockRejectedValueOnce(errno("EEXIST"));
+    vi.spyOn(fs, "unlink").mockRejectedValueOnce(errno("EPERM"));
+
+    expect(await store.addExamples()).toEqual([
+      { name: "ponytail-review", status: "exists" },
+      { name: "ponytail-audit", status: "added" },
+    ]);
+    expect(log).toHaveBeenCalledWith(expect.stringContaining("couldn't remove temporary file"));
+  });
+
+  it("states a hard-link failure once per example, without a second verb", async () => {
+    vi.spyOn(fs, "link").mockRejectedValue(errno("ENOTSUP"));
+
+    const failed = {
+      name: expect.any(String),
+      status: "failed",
+      error: expect.stringMatching(/^this file system doesn't support the hard links/),
+    };
+    expect(await store.addExamples()).toEqual([failed, failed]);
+  });
+
+  it("rejects once when the commands folder can't be created", async () => {
+    const log = vi.fn();
+    await fs.rmdir(dir);
+    await fs.writeFile(dir, "");
+    store = createCommandStore(dir, { log });
+
+    await expect(store.addExamples()).rejects.toThrow(
+      `The commands folder ${displayDir(dir)} is a file, not a folder. Move or remove it.`,
+    );
+    expect(log).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("EEXIST"));
+  });
 
   it("keeps a partially written stage private on disk-full and adds the example on retry", async () => {
     let scan: ReturnType<CommandStore["scan"]> | undefined;
