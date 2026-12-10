@@ -1,11 +1,4 @@
-import {
-  Children,
-  isValidElement,
-  useRef,
-  useState,
-  type ReactElement,
-  type ReactNode,
-} from "react";
+import { Children, useRef, useState, type ReactElement, type ReactNode } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { SnapshotSchema, type Command, type Snapshot } from "../../shared/commands";
 import { loadNotice, type CommandStoreState } from "../command-store";
@@ -125,6 +118,7 @@ it.each<CommandStoreState>([
   { status: "unreadable", error: "unavailable", lastGood: staleList },
 ])("waits for a successful scan before comparing revisions in the editor when $status", (state) => {
   const empty = { commands: [], problems: [] };
+  // loadNotice's own suite in client.test.ts pins the wording; this checks Settings renders it.
   const notice = loadNotice(state)!;
   const lines = notice.detail ? [notice.text, notice.detail] : [notice.text];
   function renderSettingsWith(state: CommandStoreState) {
@@ -151,7 +145,7 @@ it.each<CommandStoreState>([
   expect(failed).not.toContain("on disk");
 
   const recovered = renderSettingsWith({ status: "ready", snapshot: empty });
-  expect(recovered).not.toContain(notice.text);
+  for (const line of lines) expect(recovered).not.toContain(line);
   expect(recovered).toContain("This command was deleted on disk.");
 });
 

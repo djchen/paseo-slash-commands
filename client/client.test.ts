@@ -118,6 +118,16 @@ describe("registrar", () => {
     expect(send).toHaveBeenCalledWith("Review the diff", { activeTurnBehavior: "steer" });
   });
 
+  it("groups quoted arguments and joins the rest into the last placeholder", async () => {
+    const { client, publish } = setupRegistrar();
+    publish(cmd("p", "One $1 two $2"));
+    const rpc = vi.fn().mockResolvedValue({ command: cmd("p", "One $1 two $2") });
+    // Quotes group and keep their inner spacing; the last placeholder takes the remaining tokens.
+    const { promise, send } = submit(client.active.get("p"), '"a  b" c  d', rpc);
+    await promise;
+    expect(send).toHaveBeenCalledWith("One a  b two c d", { activeTurnBehavior: "steer" });
+  });
+
   it("updates a template in place and re-adds on a description change", () => {
     const { client, publish } = setupRegistrar();
     publish(cmd("a", "One"));

@@ -478,6 +478,8 @@ describe("composer picker", () => {
     ["", "Review"],
     // Arguments that look like an invocation stay literal.
     ["/review foo", "Review /review foo"],
+    // Inner whitespace reaches the template unchanged; only the finished prompt is trimmed.
+    [" a  b\nc ", "Review  a  b\nc"],
   ])("uses picker arguments %j as typed instead of the message", (args, expected) => {
     const { render, openFromButton, setPrompt, focus } = picker();
     render([cmd("review", "Review $ARGUMENTS")], "/review the diff");
@@ -486,6 +488,13 @@ describe("composer picker", () => {
     expect(focus).toHaveBeenCalledExactlyOnceWith({
       selection: { start: expected.length, end: expected.length },
     });
+  });
+
+  it("fills positional placeholders from quoted picker arguments", () => {
+    const { render, openFromButton, setPrompt } = picker();
+    render([cmd("check", "Check $1 then $2")], "the diff");
+    openFromButton("the diff").props.onPick("check", '"a b" c d');
+    expect(setPrompt).toHaveBeenCalledExactlyOnceWith("Check a b then c d");
   });
 
   it("closes the picker and reports empty arguments for an $ARGUMENTS-only template", async () => {
