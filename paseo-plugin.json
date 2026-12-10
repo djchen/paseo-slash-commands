@@ -2,7 +2,7 @@
   "id": "slash-commands",
   "name": "Slash Commands",
   "description": "Save your go-to prompts as /commands and run them in any agent, on any provider.",
-  "icon": "docs/images/icon.png",
+  "icon": "assets/icon.png",
   "requirements": {
     "paseo": ">=0.20.1"
   }
