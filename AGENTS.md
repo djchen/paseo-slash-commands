@@ -36,8 +36,9 @@ keep RPC schemas in `shared/commands.ts`.
 
 - `npm run test:e2e -- e2e/composer.e2e.ts` runs one file; omit the path for the full suite. The
   wrapper starts the daemon that bare `playwright test` expects; add `--list` to skip startup.
-  Use `*.e2e.ts` so Vitest won't collect it. Restart `npm run test:e2e:ui` after edits; it packs
-  the plugin only at startup.
+  Use `*.e2e.ts` so Vitest won't collect it. Title tests by the behavior they check, not numbered
+  IDs, and refer to them by title (`describe › test`). Restart `npm run test:e2e:ui` after edits;
+  it packs the plugin only at startup.
 - Use Node 24+ on Linux/macOS, `npx playwright install chromium`, and the Paseo version from
   `requirements.paseo` on PATH or via `PASEO_BIN`. PR CI uses the minimum; weekly E2E uses latest.
 - `e2e/fixtures.ts` shares one throwaway daemon. Keep one worker and the daemon's sandboxed env
@@ -55,6 +56,8 @@ keep RPC schemas in `shared/commands.ts`.
   via `commands.get` and serialize sends per agent. Keep last-good names registered during
   reconnect/read failure so a known `/cmd` still reaches the handler and fails visibly. Paseo
   silently drops built-in name collisions; keep `shared/reserved.ts` aligned with the host.
+  The E2E test `reserved names › match Paseo's built-in commands` checks it against the daemon's
+  web bundle; if it fails, re-read the host's client commands and update `shared/reserved.ts`.
 - `client/command-store.ts`: a failure from `ready` enters `reconnecting` (last-good list, not
   ready) and escalates to `error` after 5 s with no snapshot, even with a retry in flight (it may
   never settle). Reloads and daemon restarts close subscriptions; Paseo holds retries while

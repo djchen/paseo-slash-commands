@@ -10,10 +10,12 @@ import {
   REVIEW_CHANGE_MD,
   buildConfig,
   copyClaudeCredentials,
+  extractBuiltinClientCommands,
   isAlive,
   isGroupAlive,
   killGroup,
   paseoEnv,
+  readBuiltinClientCommands,
   reviewChangeExpanded,
   startThrowawayDaemon,
   waitFor,
@@ -31,6 +33,7 @@ async function makeTempDir(prefix = "paseo-harness-test-"): Promise<string> {
 
 afterEach(async () => {
   vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop()!;
     await fsp.rm(dir, { recursive: true, force: true }).catch(() => {});
@@ -40,6 +43,55 @@ afterEach(async () => {
 it("keeps reviewChangeExpanded in sync with REVIEW_CHANGE_MD", () => {
   // A hand-written copy, not derived, so E2E checks don't expand with the code under test.
   expect(REVIEW_CHANGE_MD).toContain(`\n${reviewChangeExpanded("$ARGUMENTS")}\n`);
+});
+
+// Copied verbatim from Paseo 0.20.1's web UI index bundle (unchanged in 0.20.3).
+const PASEO_CLIENT_COMMANDS_JS =
+  'const t=[{name:"exit",aliases:["quit","q"],description:"Archive the current agent",descriptionKey:"composer.clientCommands.archiveAgent",argumentHint:"",kind:"archive-agent",execution:"immediate"},{name:"clear",aliases:["new"],description:"Archive this agent and start a fresh draft",descriptionKey:"composer.clientCommands.freshDraft",argumentHint:"",kind:"replace-agent-with-draft",execution:"immediate"}],n=new Map';
+
+describe("extractBuiltinClientCommands", () => {
+  it("reads Paseo's client commands and aliases in source order", () => {
+    expect(extractBuiltinClientCommands(PASEO_CLIENT_COMMANDS_JS)).toEqual([
+      "exit",
+      "quit",
+      "q",
+      "clear",
+      "new",
+    ]);
+  });
+
+  it("throws when a command object has nested braces", () => {
+    const js = PASEO_CLIENT_COMMANDS_JS.replace(
+      "],n=new Map",
+      ',{name:"model",run(){return 1},descriptionKey:"composer.clientCommands.model"}],n=new Map',
+    );
+    expect(() => extractBuiltinClientCommands(js)).toThrow(
+      /Found 3 composer\.clientCommands strings but parsed 2/,
+    );
+  });
+
+  it("throws when aliases aren't a literal string list", () => {
+    const js =
+      '[{name:"exit",aliases:["quit","q",...extra],descriptionKey:"composer.clientCommands.x"}]';
+    expect(() => extractBuiltinClientCommands(js)).toThrow(/literal string list/);
+  });
+
+  it("returns nothing for a script without client commands", () => {
+    expect(extractBuiltinClientCommands('const a={name:"exit",aliases:["q"]};')).toEqual([]);
+  });
+});
+
+describe("readBuiltinClientCommands", () => {
+  it("refuses an off-origin script before fetching it", async () => {
+    const fetchMock = vi.fn(
+      async () => new Response('<script src="https://cdn.example.com/a.js"></script>'),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(readBuiltinClientCommands("http://127.0.0.1:4000")).rejects.toThrow(
+      /Refusing to fetch https:\/\/cdn\.example\.com\/a\.js/,
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("paseoEnv", () => {

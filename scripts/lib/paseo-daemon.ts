@@ -235,6 +235,64 @@ async function fetchWithTimeout(
   }
 }
 
+// shortcut: parsed from Paseo's minified web bundle; replace if Paseo exposes its built-in commands.
+// Relies on each built-in having a `composer.clientCommands.*` descriptionKey and being in a script
+// that index.html loads.
+const CLIENT_COMMAND_KEY = /composer\.clientCommands\./g;
+const CLIENT_COMMAND =
+  /\{name:"([^"]+)"([^{}]*descriptionKey:"composer\.clientCommands\.[^{}]*)\}/g;
+const COMMAND_ALIASES = /,aliases:\[((?:"[^"]*",?)*)\][,}]/;
+
+/**
+ * Paseo's built-in client command names and aliases, in source order, from one web UI script.
+ * Throws when the bundle shape changed or aliases aren't a literal string list.
+ */
+export function extractBuiltinClientCommands(js: string): string[] {
+  const commands = [...js.matchAll(CLIENT_COMMAND)];
+  const keyCount = [...js.matchAll(CLIENT_COMMAND_KEY)].length;
+  if (keyCount !== commands.length) {
+    throw new Error(
+      `Found ${keyCount} composer.clientCommands strings but parsed ${commands.length} commands; the bundle shape changed`,
+    );
+  }
+  const names: string[] = [];
+  for (const [object, name, body] of commands) {
+    names.push(name!);
+    if (!body!.includes("aliases")) continue;
+    const aliases = COMMAND_ALIASES.exec(object);
+    if (!aliases) {
+      throw new Error(`Paseo client command aliases aren't a literal string list: ${object}`);
+    }
+    for (const alias of aliases[1]!.matchAll(/"([^"]*)"/g)) names.push(alias[1]!);
+  }
+  return names;
+}
+
+/** Paseo's built-in client command names and aliases, sorted, from the daemon's served web UI. */
+export async function readBuiltinClientCommands(baseUrl: string): Promise<string[]> {
+  const get = async (url: string): Promise<string> => {
+    const response = await fetch(url, {
+      redirect: "error",
+      signal: NodeAbortSignal.timeout(10_000),
+    });
+    if (!response.ok) throw new Error(`GET ${url}: HTTP ${response.status}`);
+    return response.text();
+  };
+  const base = new URL(baseUrl);
+  const index = await get(new URL("/", base).href);
+  const scriptUrls = [
+    ...index.matchAll(/<script\b[^>]*\ssrc=(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/gi),
+  ].map((match) => new URL(match[1] ?? match[2] ?? match[3]!, base));
+  const names = new Set<string>();
+  for (const url of scriptUrls) {
+    if (url.origin !== base.origin) {
+      throw new Error(`Refusing to fetch ${url.href}: not on the daemon at ${base.origin}`);
+    }
+    for (const name of extractBuiltinClientCommands(await get(url.href))) names.add(name);
+  }
+  return [...names].sort();
+}
+
 function raceTimeout(promise: Promise<unknown>, ms: number): Promise<boolean> {
   let timer: NodeJS.Timeout | undefined;
   return Promise.race([
