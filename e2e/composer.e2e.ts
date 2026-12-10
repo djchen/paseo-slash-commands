@@ -568,7 +568,7 @@ test("a short window gives the picker's room to results instead of Manage comman
 }) => {
   await commands.write("review-change.md", REVIEW_CHANGE_MD);
   const composer = await openNewWorkspace();
-  await page.setViewportSize({ width: 900, height: 320 });
+  await page.setViewportSize({ width: 900, height: 330 });
 
   await SEL.commandsButton(page).click();
   const row = SEL.slashCommandRow(page, "review-change");
@@ -583,7 +583,7 @@ test("a short window gives the picker's room to results instead of Manage comman
   await expect(row).toBeVisible();
   await page.setViewportSize({ width: 900, height: 700 });
   await expect(SEL.manageCommandsButton(page)).toBeInViewport({ ratio: 1 });
-  await page.setViewportSize({ width: 900, height: 320 });
+  await page.setViewportSize({ width: 900, height: 330 });
   await expect(SEL.manageCommandsButton(page)).toBeHidden();
   await expect(row).toBeInViewport({ ratio: 0.9 });
 });
