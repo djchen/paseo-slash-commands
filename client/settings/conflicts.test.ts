@@ -401,12 +401,15 @@ describe("conflict report", () => {
         status: { icon: "Info", tone: "muted" },
       },
       {
-        detail: "B: checked 0 commands and skills. You have no slash commands to compare.",
+        detail: "B: found no commands or skills. You have no slash commands to compare.",
         status: { icon: "Info", tone: "muted" },
       },
     ]);
     expect(analyzeChecks([checked("B", [])], ["review"]).providers[0]!.detail).toBe(
-      "B: no conflicts. Checked 0 commands and skills.",
+      "B: no conflicts. Found no commands or skills.",
+    );
+    expect(analyzeChecks([checked("B", [], "demo-app")], ["review"]).providers[0]!.detail).toBe(
+      "B: no conflicts. Found no commands or skills in demo-app.",
     );
   });
 

@@ -363,6 +363,7 @@ function CommandList({
   const newCommand = () => onEdit({ draft: { name: "", description: "", template: "" } });
   const duplicate = (command: Command) =>
     onEdit({
+      source: command.name,
       draft: {
         name: copyName(command.name, snapshot),
         description: command.description,
@@ -412,7 +413,7 @@ function CommandList({
           <Notes
             theme={theme}
             errors={exampleFailures.map(
-              (item) => `Couldn't add /${item.name}: ${item.error?.trim() || "unknown error"}`,
+              (item) => `Couldn't add /${item.name}: ${inlineReason(item.error)}`,
             )}
           />
         ) : null}
@@ -465,7 +466,7 @@ function CommandList({
         <Modal.Content>
           <Text style={styles.text}>
             This deletes {deleteTarget?.fileName} from the commands folder. If it&apos;s a symlink,
-            only the link is removed, not what it points to.
+            only the link is removed, not what it points to. This can&apos;t be undone.
           </Text>
           <Row>
             <Button

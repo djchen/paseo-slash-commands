@@ -415,10 +415,14 @@ test("an empty picker opens Settings with Manage commands", async ({
   const manage = SEL.manageCommandsButton(page);
 
   await composer.press("ControlOrMeta+Alt+Slash");
-  await expect(page.getByText("No commands yet.", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText("No commands yet. Create one in Manage commands.", { exact: true }),
+  ).toBeVisible();
   await expect(manage).toBeVisible();
   await expect(manage).toBeFocused();
-  await expect(manage).toHaveAccessibleDescription("No commands yet.");
+  await expect(manage).toHaveAccessibleDescription(
+    "No commands yet. Create one in Manage commands.",
+  );
   await expect(SEL.slashCommandSearch(page)).toBeHidden();
 
   // Dismissing the empty picker returns focus to the composer.
@@ -459,7 +463,9 @@ test("the picker focuses the empty message when the last command disappears whil
   const composer = await openNewWorkspace();
   const manage = SEL.manageCommandsButton(page);
   const search = SEL.slashCommandSearch(page);
-  const message = page.getByText("No commands yet.", { exact: true });
+  const message = page.getByText("No commands yet. Create one in Manage commands.", {
+    exact: true,
+  });
 
   await composer.fill("the last commit");
   await composer.press("ControlOrMeta+Alt+Slash");
@@ -498,7 +504,9 @@ test("a compact-layout picker focuses the empty message when the last command di
 
   // The sheet commits its new content after the picker's effects run.
   await commands.remove("review-change.md");
-  await expect(sheet.getByText("No commands yet.", { exact: true })).toBeFocused();
+  await expect(
+    sheet.getByText("No commands yet. Create one in Manage commands.", { exact: true }),
+  ).toBeFocused();
 });
 
 test("Manage commands in a populated picker opens Settings without sending", async ({

@@ -150,10 +150,12 @@ export function analyzeChecks(
       }
       const matches = runnableNames.filter((name) => found.has(name));
       const checked = `${checkedCount(check.commands)}${where}`;
+      // An empty inventory reads "found no …" rather than "checked 0 commands and skills".
+      const none = check.commands.length > 0 ? null : `no commands or skills${where}`;
       if (!hasCommands) {
         state = {
           name: "checked",
-          detail: `checked ${checked}. ${NO_COMMANDS}`,
+          detail: `${none ? `found ${none}` : `checked ${checked}`}. ${NO_COMMANDS}`,
           status: { icon: "Info", tone: "muted" },
         };
       } else if (matches.length > 0) {
@@ -165,7 +167,7 @@ export function analyzeChecks(
       } else {
         state = {
           name: "no conflicts",
-          detail: `no conflicts. Checked ${checked}.`,
+          detail: `no conflicts. ${none ? `Found ${none}` : `Checked ${checked}`}.`,
           status: stale ? { icon: "History", tone: "muted" } : { icon: "Check", tone: "success" },
         };
       }

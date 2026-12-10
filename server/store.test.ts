@@ -621,7 +621,7 @@ describe("save", () => {
       const template = "é".repeat(Math.floor(bodyBytes / 2)) + "x".repeat(bodyBytes % 2);
       const input = { ...previous, name, description: 'a"b', template };
       await expect(store.save({ ...input, template: template + "x" })).rejects.toThrow(
-        "File is over 256 KB",
+        "Too large to save: over 256 KB",
       );
       expect(await fs.readdir(dir)).toEqual(previous.previousName ? ["old.md"] : []);
       if (previous.previousName) expect(await read("old.md")).toBe("Old");
@@ -785,7 +785,7 @@ describe("save", () => {
     });
     expect(await read("fix.md")).toBe("\uFEFF" + header + "New body\r\n");
     expect((await command("fix")).warnings).toEqual([
-      "Duplicate description; the last one is used",
+      "More than one description in the header; the last one is used",
     ]);
   });
 

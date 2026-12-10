@@ -131,7 +131,9 @@ function decodeSavePath(bytes: Buffer, label: string): string {
   const text = bytes.toString("utf8");
   // shortcut: saves need UTF-8 paths, use byte-safe path construction to support other filenames.
   if (!bytes.equals(Buffer.from(text)))
-    throw new Error(`${label} can't be saved: symlink path is not valid UTF-8`);
+    throw new Error(
+      `${label} can't be saved: symlink path is not valid UTF-8. Edit the file in a text editor.`,
+    );
   return text;
 }
 
@@ -378,7 +380,8 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
   }
 
   function requireFits(content: string): void {
-    if (Buffer.byteLength(content, "utf8") > MAX_FILE_BYTES) throw new Error("File is over 256 KB");
+    if (Buffer.byteLength(content, "utf8") > MAX_FILE_BYTES)
+      throw new Error("Too large to save: over 256 KB");
   }
 
   async function pathExists(filePath: string): Promise<boolean> {
@@ -598,7 +601,9 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
       : writeCommandFile(entry.raw, input.description, input.template);
     const unchangedLinkRename = renamed && symlink && content === entry.raw;
     if (!unchangedLinkRename && !entry.validUtf8)
-      throw new Error(`${label} can't be saved: file contents are not valid UTF-8`);
+      throw new Error(
+        `${label} can't be saved: file contents are not valid UTF-8. Edit the file in a text editor.`,
+      );
     if (!keepContents) requireFits(content);
     const revision = unchangedLinkRename ? entry.command.revision : hash(content, symlinkTarget);
 

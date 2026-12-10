@@ -29,6 +29,8 @@ export interface EditorTarget {
   draft: Draft;
   /** Set when editing an existing command; absent for New and Duplicate. */
   original?: Command;
+  /** The duplicated command's name, for Duplicate. */
+  source?: string;
 }
 
 const HINTS = [
@@ -124,7 +126,9 @@ export function CommandEditor({
     toast.show(`Saved /${draft.name}`, { variant: "success" });
   }, [canSave, draft, original, save, toast, onClose]);
 
-  const title = original ? `Edit /${original.name}` : "New command";
+  let title = "New command";
+  if (original) title = `Edit /${original.name}`;
+  else if (target.source) title = `Duplicate /${target.source}`;
   const templateWarnings = usesShellBlocks(draft.template) ? [SHELL_BLOCK_WARNING] : [];
 
   return (
@@ -147,8 +151,8 @@ export function CommandEditor({
           label="Description"
           hint={
             descriptionEditable
-              ? "Shown in autocomplete. Empty uses the name."
-              : "Edit the description in the Markdown file."
+              ? "Shown in autocomplete and the picker. Leave empty to use the name."
+              : "This description is multiline or uses advanced YAML. Edit it in the Markdown file."
           }
         >
           {descriptionEditable ? (
@@ -191,7 +195,7 @@ export function CommandEditor({
         />
         <Notes
           theme={theme}
-          errors={templateProblem ? [templateProblem] : []}
+          errors={draft.template && templateProblem ? [templateProblem] : []}
           warnings={templateWarnings}
         />
         {HINTS.map((hint) => (

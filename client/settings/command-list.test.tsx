@@ -558,7 +558,7 @@ describe("conflict report", () => {
     mockPaseo(async () => ({ entries }), inventories);
     const render = () => readySettings([cmd("review")], colors);
     const alpha = "Alpha: conflicts with /review. Checked 1 command.";
-    const beta = "Beta: no conflicts. Checked 0 commands and skills.";
+    const beta = "Beta: no conflicts. Found no commands or skills.";
     const expanded = (nodes: ReturnType<typeof render>, title: string) => {
       const chip = chipIn(nodes, title);
       return chip && chipParts(chip).expanded;
@@ -708,7 +708,7 @@ describe("conflict report", () => {
     staleDismiss.onPress!();
     expect(textOf(render())).toContain("No conflicts.");
 
-    const detail = "A: no conflicts. Checked 0 commands and skills.";
+    const detail = "A: no conflicts. Found no commands or skills.";
     chipIn(busy, detail)!.props.onPress!();
     expect(chipParts(chipIn(render(), detail)!).expanded).toBe(true);
 
@@ -1292,6 +1292,7 @@ describe("command rows", () => {
     controlIn(listView, "Duplicate /review").onPress!();
     const duplicateEditor = render().find(({ type }) => type === "CommandEditor")!;
     expect(duplicateEditor.props.target).toEqual({
+      source: "review",
       draft: {
         name: "review-copy-2",
         description: review.description,

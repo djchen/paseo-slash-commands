@@ -234,7 +234,11 @@ it("keeps a complex description read-only and saves template edits with the orig
 
   const nodes = render();
   expect(
-    nodes.some(({ props }) => props.hint === "Edit the description in the Markdown file."),
+    nodes.some(
+      ({ props }) =>
+        props.hint ===
+        "This description is multiline or uses advanced YAML. Edit it in the Markdown file.",
+    ),
   ).toBe(true);
   expect(descriptionIn(nodes)).toEqual({
     editable: false,
@@ -363,4 +367,33 @@ it("reports an unreadable file on disk instead of deleted, then falls back if re
   expect(
     deleted.some(({ props }) => props.accessibilityLabel === "Discard changes and reload"),
   ).toBe(false);
+});
+
+it("hides Template required on a pristine New form, but shows it for a whitespace-only template", () => {
+  const blank = { name: "", description: "", template: "" };
+  const templateErrors = (template: string) => {
+    hookStates.length = 0;
+    const nodes = renderEditor(null, { draft: { ...blank, name: "fresh", template } });
+    return {
+      required: textIn(nodes).includes("Template required"),
+      save: controlIn(nodes, "Save").disabled,
+    };
+  };
+  expect(templateErrors("")).toEqual({ required: false, save: true });
+  expect(templateErrors(" \n ")).toEqual({ required: true, save: true });
+  expect(templateErrors("Review")).toEqual({ required: false, save: false });
+});
+
+it("titles the editor for New, Edit, and Duplicate", () => {
+  const titleOf = (target: EditorTarget) => {
+    hookStates.length = 0;
+    const nodes = renderEditor(null, target);
+    return (nodes.find(({ type }) => type === "SettingsSection")!.props as { title?: string })
+      .title;
+  };
+  expect(titleOf({ draft: { name: "", description: "", template: "" } })).toBe("New command");
+  expect(titleOf({ draft: original, original })).toBe("Edit /review");
+  expect(titleOf({ draft: { ...original, name: "review-copy" }, source: "review" })).toBe(
+    "Duplicate /review",
+  );
 });

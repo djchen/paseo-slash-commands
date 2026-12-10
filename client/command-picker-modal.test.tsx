@@ -670,8 +670,8 @@ describe("command picker modal", () => {
     it.each([
       ["web", "", "", "Press Tab to add arguments."],
       ["web", "   ", "", "Press Tab to add arguments."],
-      ["ios", "", "", "Tap → to add arguments."],
-      ["android", " ", "", "Tap → to add arguments."],
+      ["ios", "", "", "Tap the arrow next to a command to add arguments."],
+      ["android", " ", "", "Tap the arrow next to a command to add arguments."],
       ["web", "fix it", "", "Picking a command uses your message as its arguments."],
       ["ios", "fix it", "", "Picking a command uses your message as its arguments."],
       ["web", "", "/review x", "Arguments are optional."],
@@ -922,8 +922,8 @@ describe("command picker modal", () => {
     });
 
     it.each([
-      [true, "No commands yet."],
-      [false, "No usable commands. Manage commands to see why."],
+      [true, "No commands yet. Create one in Manage commands."],
+      [false, "None of your commands can run. Open Manage commands to see why."],
     ])("with catalogEmpty=%s, shows only %j and a Manage commands button", (catalogEmpty, text) => {
       const empty = renderEmpty(catalogEmpty);
       const types = empty.content.map((element) => element.type);
@@ -1069,8 +1069,8 @@ describe("command picker modal", () => {
     );
 
     it.each([
-      ["ios", true, "No commands yet."],
-      ["android", false, "No usable commands. Manage commands to see why."],
+      ["ios", true, "No commands yet. Create one in Manage commands."],
+      ["android", false, "None of your commands can run. Open Manage commands to see why."],
     ])(
       "on %s, announces the empty state when the last command disappears (catalogEmpty=%s)",
       (os, catalogEmpty, text) => {
@@ -1094,11 +1094,13 @@ describe("command picker modal", () => {
 
         for (const effect of renderEmpty(false).effects) effect.run();
         expect(announce).toHaveBeenCalledExactlyOnceWith(
-          "No usable commands. Manage commands to see why.",
+          "None of your commands can run. Open Manage commands to see why.",
         );
         announce.mockReset();
         for (const effect of renderEmpty(true).effects) effect.run();
-        expect(announce).toHaveBeenCalledExactlyOnceWith("No commands yet.");
+        expect(announce).toHaveBeenCalledExactlyOnceWith(
+          "No commands yet. Create one in Manage commands.",
+        );
       },
     );
 
