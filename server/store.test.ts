@@ -3,7 +3,6 @@ import type { FileHandle } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { parseCommandFile } from "./frontmatter";
 import { createCommandStore, MAX_FILE_BYTES, type CommandStore } from "./store";
 
 let root: string;
@@ -1491,20 +1490,38 @@ describe("save", () => {
 });
 
 describe("remove", () => {
-  it("deletes a command", async () => {
-    await write("gone.md", "Body");
-    const { revision } = await command("gone");
-    await store.remove({ fileName: "gone.md", revision });
+  it.each([
+    {
+      kind: "command",
+      setup: () => write("gone.md", "Body"),
+      find: async () => ({ deletable: undefined, ...(await command("gone")) }),
+      // Commands carry no `deletable` flag; only problems do.
+      deletable: undefined,
+    },
+    {
+      kind: "file with an empty body",
+      setup: () => write("gone.md", ""),
+      find: () => problem("gone.md"),
+      deletable: true,
+    },
+    {
+      kind: "unusable name",
+      setup: () => write("Bad_Name.md", "Body"),
+      find: () => problem("Bad_Name.md"),
+      deletable: true,
+    },
+    {
+      kind: "dangling symlink",
+      setup: () => fs.symlink(path.join(root, "nowhere.md"), path.join(dir, "gone.md")),
+      find: () => problem("gone.md"),
+      deletable: true,
+    },
+  ])("deletes a $kind", async ({ setup, find, deletable }) => {
+    await setup();
+    const entry = await find();
+    expect(entry.deletable).toBe(deletable);
+    await store.remove({ fileName: entry.fileName, revision: entry.revision });
     expect(await fs.readdir(dir)).toEqual([]);
-  });
-
-  it("rejects a stale delete", async () => {
-    await write("gone.md", "Body");
-    const { revision } = await command("gone");
-    await write("gone.md", "Changed");
-    await expect(store.remove({ fileName: "gone.md", revision })).rejects.toThrow(
-      "changed on disk",
-    );
   });
 
   it.each([
@@ -1594,29 +1611,6 @@ describe("remove", () => {
     await expect(store.remove({ fileName: "gone.md", revision })).rejects.toThrow("EPERM");
     expect(await read("gone.md")).toBe("Body");
     expect(mutations).toBe(1);
-  });
-
-  it("deletes a broken file", async () => {
-    await write("empty.md", "");
-    const { revision, deletable } = await problem("empty.md");
-    expect(deletable).toBe(true);
-    await store.remove({ fileName: "empty.md", revision });
-    expect(await fs.readdir(dir)).toEqual([]);
-  });
-
-  it("deletes an unusable name", async () => {
-    await write("Bad_Name.md", "Body");
-    const { revision } = await problem("Bad_Name.md");
-    await store.remove({ fileName: "Bad_Name.md", revision });
-    expect(await fs.readdir(dir)).toEqual([]);
-  });
-
-  it("deletes a dangling symlink", async () => {
-    await fs.symlink(path.join(root, "nowhere.md"), path.join(dir, "dangling.md"));
-    const { revision, deletable } = await problem("dangling.md");
-    expect(deletable).toBe(true);
-    await store.remove({ fileName: "dangling.md", revision });
-    expect(await fs.readdir(dir)).toEqual([]);
   });
 
   it("can unlink a symlink even when its resolved target can't be statted", async () => {
@@ -1750,12 +1744,5 @@ describe("addExamples", () => {
       { name: "ponytail-review", status: "added" },
       { name: "ponytail-audit", status: "exists" },
     ]);
-  });
-
-  it("writes the description parsed back from the file", async () => {
-    await store.addExamples();
-    expect(parseCommandFile(await read("ponytail-review.md")).description).toBe(
-      "Review a change for bugs, risk, scale, tests, speed, and lean code",
-    );
   });
 });

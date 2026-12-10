@@ -8,7 +8,7 @@ import {
 } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { SnapshotSchema, type Command, type Snapshot } from "../../shared/commands";
-import type { CommandStoreState } from "../command-store";
+import { loadNotice, type CommandStoreState } from "../command-store";
 import { CommandEditor } from "./command-editor";
 import { SlashCommandsSettings } from "./command-list";
 import type { Theme } from "./ui";
@@ -118,52 +118,41 @@ const original: Command = {
 const theme = { colors: {} } as Theme;
 
 const staleList = { commands: [{ ...original, revision: "new" }], problems: [] };
-it.each([
-  {
-    state: { status: "reconnecting", lastGood: staleList },
-    message: "Reconnecting… Showing the last list until it's back.",
-  },
-  {
-    state: { status: "error", error: "unavailable", lastGood: staleList },
-    message:
-      "Reconnecting… Showing the last list; slash commands are unavailable until it's back.\nLast error: unavailable",
-  },
-  {
-    state: { status: "unreadable", error: "unavailable", lastGood: staleList },
-    message: "Couldn't read the commands folder: unavailable",
-  },
-] as const)(
-  "waits for a successful scan before comparing revisions in the editor when $state.status",
-  ({ state, message }) => {
-    const empty = { commands: [], problems: [] };
-    function renderEditor(state: CommandStoreState) {
-      stateIndex = 0;
-      vi.mocked(useState).mockReturnValueOnce([{ draft: original, original }, vi.fn()]);
-      return textIn(
-        elements(
-          SlashCommandsSettings({
-            theme,
-            host: { id: "host", label: "Host" },
-            layout: { compact: false, platform: "web" },
-            store: {
-              getState: () => state,
-              listen: () => () => {},
-              dispose: () => {},
-            },
-          }),
-        ),
-      );
-    }
+it.each<CommandStoreState>([
+  { status: "reconnecting", lastGood: staleList },
+  { status: "error", error: "unavailable", lastGood: staleList },
+  { status: "unreadable", error: "unavailable", lastGood: staleList },
+])("waits for a successful scan before comparing revisions in the editor when $status", (state) => {
+  const empty = { commands: [], problems: [] };
+  const notice = loadNotice(state)!;
+  const lines = notice.detail ? [notice.text, notice.detail] : [notice.text];
+  function renderSettingsWith(state: CommandStoreState) {
+    stateIndex = 0;
+    vi.mocked(useState).mockReturnValueOnce([{ draft: original, original }, vi.fn()]);
+    return textIn(
+      elements(
+        SlashCommandsSettings({
+          theme,
+          host: { id: "host", label: "Host" },
+          layout: { compact: false, platform: "web" },
+          store: {
+            getState: () => state,
+            listen: () => () => {},
+            dispose: () => {},
+          },
+        }),
+      ),
+    );
+  }
 
-    const failed = renderEditor(state);
-    expect(failed).toContain(message);
-    expect(failed).not.toContain("on disk");
+  const failed = renderSettingsWith(state);
+  expect(failed).toContain(lines.join("\n"));
+  expect(failed).not.toContain("on disk");
 
-    const recovered = renderEditor({ status: "ready", snapshot: empty });
-    expect(recovered).not.toContain(message);
-    expect(recovered).toContain("This command was deleted on disk.");
-  },
-);
+  const recovered = renderSettingsWith({ status: "ready", snapshot: empty });
+  expect(recovered).not.toContain(notice.text);
+  expect(recovered).toContain("This command was deleted on disk.");
+});
 
 it("locks a pending save, keeps the draft on failure, and closes once on success", async () => {
   const target = { draft: original, original };

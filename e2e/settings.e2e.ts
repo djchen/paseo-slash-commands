@@ -109,6 +109,9 @@ test("T4: reserved names", async ({ settingsPage: page, commands, daemon }) => {
 });
 
 test("T6: example commands", async ({ settingsPage: page, commands }) => {
+  // Commands reset before each test, so the folder starts empty.
+  await expect(page.getByText("No commands yet.", { exact: true })).toBeVisible();
+  await expect(button(page, "Add example commands")).toBeVisible();
   await button(page, "Add example commands").click();
   await expect(page.getByText(/Added \/ponytail-review/)).toBeVisible();
   await expect

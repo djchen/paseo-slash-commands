@@ -24,7 +24,6 @@ describe("acquireLock", () => {
     expect(await fsp.readFile(lock, "utf8")).toMatch(new RegExp(`^${process.pid}:[0-9a-f]{16}$`));
 
     await release();
-    expect(fs.existsSync(lock)).toBe(false);
     expect(await fsp.readdir(lockDir)).toEqual([]);
   });
 

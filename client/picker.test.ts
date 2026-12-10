@@ -2,7 +2,6 @@ import { expect, test } from "vitest";
 import type { Command } from "../shared/commands";
 import {
   disarmHighlight,
-  emptyCommandsMessage,
   filterCommands,
   firstHighlight,
   moveHighlight,
@@ -226,11 +225,4 @@ test("parses `/name arguments`, and a bare name only when no other name contains
     expect(args(query), JSON.stringify(query)).toEqual(expected);
   expect(parsedMatches(args("/review x"))).toEqual([review]);
   expect(parsedMatches(args("revi"))).toEqual([review, ponytail]);
-});
-
-test("explains an empty list, suggesting /name when the query has a space", () => {
-  expect(emptyCommandsMessage(false)).toBe("No matching commands");
-  expect(emptyCommandsMessage(true)).toBe(
-    "No matching commands. To add arguments, type /name first.",
-  );
 });

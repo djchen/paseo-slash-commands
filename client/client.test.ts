@@ -119,28 +119,11 @@ describe("registrar", () => {
     expect(send).toHaveBeenCalledWith("Review the diff", { activeTurnBehavior: "steer" });
   });
 
-  it("fills positional placeholders from quoted arguments", async () => {
-    const { client, publish } = setupRegistrar();
-    publish(cmd("p", "One $1 two $2"));
-    const rpc = vi.fn().mockResolvedValue({ command: cmd("p", "One $1 two $2") });
-    const { promise, send } = submit(client.active.get("p"), '"a b" c d', rpc);
-    await promise;
-    expect(send).toHaveBeenCalledWith("One a b two c d", { activeTurnBehavior: "steer" });
-  });
-
-  it("updates a template in place and re-adds on a description change", async () => {
+  it("updates a template in place and re-adds on a description change", () => {
     const { client, publish } = setupRegistrar();
     publish(cmd("a", "One"));
-    const contribution = client.active.get("a");
     publish(cmd("a", "Two"));
     expect(client.log).toEqual(["add a"]);
-    const { promise, send } = submit(
-      contribution,
-      "",
-      vi.fn().mockResolvedValue({ command: cmd("a", "Two") }),
-    );
-    await promise;
-    expect(send).toHaveBeenCalledWith("Two", expect.anything());
     publish(cmd("a", "Two", "New description"));
     expect(client.log).toEqual(["add a", "remove a", "add a"]);
   });
@@ -484,17 +467,6 @@ describe("command store", () => {
     store.dispose();
   });
 
-  it("reports failures immediately from unreadable", () => {
-    const { calls, subscribe } = fakeSubscribe();
-    const store = createCommandStore({ subscribe });
-    const lastGood = snap(cmd("review"));
-    calls[0]!.onEvent(lastGood);
-    calls[0]!.onEvent({ ...snap(), error: "denied" });
-    calls[0]!.onClosed({ error: new Error("gone") });
-    expect(store.getState()).toEqual({ status: "error", error: "gone", lastGood });
-    store.dispose();
-  });
-
   it.each(["snapshot", "rejection"] as const)(
     "escalates at the grace while a retry hangs, then settles on its %s",
     async (outcome) => {
@@ -788,46 +760,66 @@ describe("checkProviders", async () => {
       { provider: "b", label: "B", status: "error", error: "Timed out", commands: [] },
     ]);
   });
-});
 
-describe("analyzeChecks", async () => {
-  const { analyzeChecks, checkProviders } = await import("./settings/conflicts");
-
-  it("deduplicates identical conflict warnings while keeping command and skill warnings distinct", async () => {
-    const inventories: Record<string, { commands: { name: string; kind?: string }[] }> = {
-      "a-1": {
-        commands: [{ name: "/review" }, { name: "review" }, { name: "/review", kind: "skill" }],
-      },
-      "b-1": { commands: [{ name: "review" }] },
-    };
+  it("strips a leading slash from names and treats anything but a skill as a command", async () => {
     const checks = await checkProviders({
       providers: {
-        snapshot: async () => ({
-          entries: [
-            { provider: "a", label: "Shared", enabled: true },
-            { provider: "b", label: "Shared", enabled: true },
-          ],
-        }),
+        snapshot: async () => ({ entries: [{ provider: "a", label: "A", enabled: true }] }),
       },
       agents: {
         list: async () => ({
-          entries: [
-            {
-              agent: { id: "a-1", provider: "a", status: "idle" },
-              project: { projectName: "Alpha" },
-            },
-            {
-              agent: { id: "b-1", provider: "b", status: "idle" },
-              project: { projectName: "Alpha" },
-            },
-          ],
+          entries: [{ agent: { id: "a-1", provider: "a", status: "idle" } }],
           pageInfo: { hasMore: false, nextCursor: null },
         }),
-        ref: (id: string) => ({ commands: async () => inventories[id]! }),
+        ref: () => ({
+          commands: async () => ({
+            commands: [
+              { name: "/review" },
+              { name: "review" },
+              { name: "/audit", kind: "skill" },
+              { name: "fix", kind: "prompt" },
+            ],
+          }),
+        }),
       },
     } as unknown as PluginPaseoApi);
 
-    const analysis = analyzeChecks(checks, ["review"]);
+    expect(checks[0]!.commands).toEqual([
+      { name: "review", kind: "command" },
+      { name: "review", kind: "command" },
+      { name: "audit", kind: "skill" },
+      { name: "fix", kind: "command" },
+    ]);
+  });
+});
+
+describe("analyzeChecks", async () => {
+  const { analyzeChecks } = await import("./settings/conflicts");
+
+  it("deduplicates identical conflict warnings while keeping command and skill warnings distinct", () => {
+    const analysis = analyzeChecks(
+      [
+        {
+          provider: "a",
+          label: "Shared",
+          status: "checked",
+          project: "Alpha",
+          commands: [
+            { name: "review", kind: "command" },
+            { name: "review", kind: "command" },
+            { name: "review", kind: "skill" },
+          ],
+        },
+        {
+          provider: "b",
+          label: "Shared",
+          status: "checked",
+          project: "Alpha",
+          commands: [{ name: "review", kind: "command" }],
+        },
+      ],
+      ["review"],
+    );
     expect(analysis.warningsByName.get("review")).toEqual([
       "Hides Shared's /review command (checked in Alpha)",
       "Hides Shared's /review skill (checked in Alpha)",

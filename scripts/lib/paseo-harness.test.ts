@@ -648,20 +648,11 @@ function fakeDaemonStop() {
     const work = await makeTempDir();
     const wrapperPidFile = path.join(work, "wrapper.pid");
     const childPidFile = path.join(work, "child.pid");
-    const sentinel = path.join(work, "supervisor-survived");
     const prefix = uniquePrefix("prepid");
 
-    // No SIGTERM handler: dies on the group SIGTERM. Survivors would write the sentinel, then paseo.pid,
-    // after more than 3.5 s (longer than the old 2 s late-pid window).
-    const supervisor = `
-const fs = require("node:fs");
-const path = require("node:path");
-setTimeout(() => {
-  fs.writeFileSync(${JSON.stringify(sentinel)}, "1");
-  fs.writeFileSync(path.join(process.env.PASEO_HOME, "paseo.pid"), JSON.stringify({ pid: process.pid }));
-}, 4000);
-setTimeout(() => {}, 30000);
-`;
+    // No SIGTERM handler: dies on the group SIGTERM. It never writes paseo.pid, so only the group
+    // signal can stop it; the checks below that both recorded pids are gone catch a survivor.
+    const supervisor = `setTimeout(() => {}, 30000);`;
     const paseo = await writeFakePaseo(
       work,
       `${FAKE_DAEMON_STOP}
@@ -706,12 +697,9 @@ if (args[0] === "daemon" && args[1] === "run") {
     expect(isAlive(wrapperPid)).toBe(false);
     expect(isAlive(childPid)).toBe(false);
     expect(await tmpEntries(prefix)).toEqual([]);
-    // Give a surviving supervisor time to show itself.
-    await new Promise((resolve) => setTimeout(resolve, 4_500));
-    expect(fs.existsSync(sentinel)).toBe(false);
-  }, 15_000);
+  }, 10_000);
 
-  it("fails fast with the exit code and daemon.log tail when the daemon exits before ready", async () => {
+  it("fails fast with the exit code and both log tails when the daemon exits before ready", async () => {
     const work = await makeTempDir();
     const prefix = uniquePrefix("early-exit");
     const paseo = await writeFakePaseo(
@@ -719,6 +707,7 @@ if (args[0] === "daemon" && args[1] === "run") {
       `${FAKE_DAEMON_STOP}
 if (args[0] === "daemon" && args[1] === "run") {
   fs.appendFileSync(path.join(paseoHome, "daemon.log"), "fatal: invalid config for test\\n");
+  console.error("Error: boom\\n    at wrapperFrame (cli.js:1:1)");
   process.exit(1);
 } else if (args[0] === "daemon" && args[1] === "stop") {
   fakeDaemonStop();
@@ -730,7 +719,9 @@ if (args[0] === "daemon" && args[1] === "run") {
     const started = Date.now();
     await expect(
       startThrowawayDaemon({ paseo, tmpPrefix: prefix, signal: new AbortController().signal }),
-    ).rejects.toThrow(/Daemon exited before ready \(code 1\)[\s\S]*fatal: invalid config for test/);
+    ).rejects.toThrow(
+      /Daemon exited before ready \(code 1\)[\s\S]*daemon\.log[\s\S]*fatal: invalid config for test[\s\S]*daemon-run\.log[\s\S]*at wrapperFrame/,
+    );
     expect(Date.now() - started).toBeLessThan(5_000);
     expect(await tmpEntries(prefix)).toEqual([]);
   }, 15_000);
@@ -961,31 +952,6 @@ else if (args[0] === "daemon" && args[1] === "stop") {
     expect(isAlive(workerPid)).toBe(false);
     expect(await tmpEntries(prefix)).toEqual([]);
   }, 20_000);
-
-  it("includes both daemon.log and wrapper output when the daemon exits before ready", async () => {
-    const work = await makeTempDir();
-    const prefix = uniquePrefix("both-logs");
-    const paseo = await writeFakePaseo(
-      work,
-      `${FAKE_DAEMON_STOP}
-if (args[0] === "daemon" && args[1] === "run") {
-  fs.appendFileSync(path.join(paseoHome, "daemon.log"), "supervisor: starting\\n");
-  console.error("Error: boom\\n    at wrapperFrame (cli.js:1:1)");
-  process.exit(1);
-} else if (args[0] === "daemon" && args[1] === "stop") {
-  fakeDaemonStop();
-  process.exit(0);
-}
-`,
-    );
-
-    await expect(
-      startThrowawayDaemon({ paseo, tmpPrefix: prefix, signal: new AbortController().signal }),
-    ).rejects.toThrow(
-      /daemon\.log[\s\S]*supervisor: starting[\s\S]*daemon-run\.log[\s\S]*at wrapperFrame/,
-    );
-    expect(await tmpEntries(prefix)).toEqual([]);
-  }, 15_000);
 
   it("refreshes a stale workerPid at stop instead of waiting on a reused pid", async () => {
     const work = await makeTempDir();

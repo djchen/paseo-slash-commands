@@ -107,12 +107,6 @@ describe("parseCommandFile: description values", () => {
     expect(desc("---\ndescription:    lots   of\tspace   \n---\nB")).toBe("lots of space");
   });
 
-  it("reads plain continuation lines", () => {
-    expect(desc("---\ndescription:\n  on the next line\nmodel: x\n---\nB")).toBe(
-      "on the next line",
-    );
-  });
-
   it("reads a next-line value without offering to rewrite it", () => {
     const original = "---\ndescription: # key note\n  # keep me\n\n  Old value\nmodel: x\n---\nB\n";
     expect(parse(original)).toMatchObject({ description: "Old value", descriptionEditable: false });
@@ -123,6 +117,7 @@ describe("parseCommandFile: description values", () => {
   });
 
   it.each([
+    ["  on the next line", "on the next line"],
     ['  "a # \\"b\\""', 'a # "b"'],
     ["  # note\n  'it''s # fine'", "it's # fine"],
     ["  >\n    folded text", "folded text"],
@@ -201,16 +196,19 @@ describe("writeCommandFile", () => {
   it.each([
     ["'It''s\n  # part of the\n  value' # inline", "It's # part of the value"],
     ['"Say \\"hi\\"\n  # part of the\n  value" # inline', 'Say "hi" # part of the value'],
-  ])("keeps multiline %s until the description changes", (scalar, description) => {
-    const suffix = "\n\n  # independent comment\nmodel: x\n---\n";
-    const header = `---\ndescription :  ${scalar}${suffix}`;
-    const original = header + "Old body\n";
-    expect(parse(original)).toMatchObject({ description, descriptionEditable: false });
-    expect(writeCommandFile(original, description, "New body")).toBe(header + "New body\n");
-    expect(() => writeCommandFile(original, "New", "New body")).toThrow(
-      "Edit the description in the Markdown file",
-    );
-  });
+  ])(
+    "keeps multiline %s on a body edit and refuses a description rewrite",
+    (scalar, description) => {
+      const suffix = "\n\n  # independent comment\nmodel: x\n---\n";
+      const header = `---\ndescription :  ${scalar}${suffix}`;
+      const original = header + "Old body\n";
+      expect(parse(original)).toMatchObject({ description, descriptionEditable: false });
+      expect(writeCommandFile(original, description, "New body")).toBe(header + "New body\n");
+      expect(() => writeCommandFile(original, "New", "New body")).toThrow(
+        "Edit the description in the Markdown file",
+      );
+    },
+  );
 
   it("keeps an empty header on a body-only edit", () => {
     expect(writeCommandFile("---\n---\nOld\n", "", "New")).toBe("---\n---\nNew\n");

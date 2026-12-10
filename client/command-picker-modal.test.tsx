@@ -121,6 +121,15 @@ type KeyOptions = {
   isComposing?: boolean;
 };
 
+/** Modifiers and IME composition, which leave navigation keys to the platform. */
+const MODIFIERS: [string, KeyOptions][] = [
+  ["Shift", { shiftKey: true }],
+  ["Alt", { altKey: true }],
+  ["Ctrl", { ctrlKey: true }],
+  ["Meta", { metaKey: true }],
+  ["composition", { isComposing: true }],
+];
+
 /** Renders the modal (as Paseo would after any state change) and returns its controls. */
 function render(commands: readonly Command[], message = "") {
   const { tree, content } = renderTree(commands, message, false);
@@ -226,6 +235,23 @@ function renderEmpty(catalogEmpty = true) {
   };
 }
 
+const committed: { deps: readonly unknown[] | undefined; cleanup: void | (() => void) }[] = [];
+const sameDeps = (a: readonly unknown[] | undefined, b: readonly unknown[] | undefined) =>
+  a !== undefined &&
+  b !== undefined &&
+  a.length === b.length &&
+  a.every((dep, i) => Object.is(dep, b[i]));
+
+/** Commits a render: runs its effects whose deps changed, after their old cleanups, like React. */
+function commitEffects(rendered: { effects: typeof effects }) {
+  rendered.effects.forEach((effect, index) => {
+    const previous = committed[index];
+    if (previous && sameDeps(previous.deps, effect.deps)) return;
+    if (typeof previous?.cleanup === "function") previous.cleanup();
+    committed[index] = { deps: effect.deps, cleanup: effect.run() };
+  });
+}
+
 /** Opens the picker: first render, then its mount effects and the live region's delay. */
 function open(commands: readonly Command[], message = "") {
   for (const effect of render(commands, message).effects) effect.run();
@@ -237,6 +263,7 @@ beforeEach(() => {
   state.length = 0;
   refs.length = 0;
   memos.length = 0;
+  committed.length = 0;
   onPick.mockReset();
   onOpenChange.mockReset();
   onManageCommands.mockReset();
@@ -333,13 +360,7 @@ describe("command picker modal", () => {
     expect(onPick).toHaveBeenCalledExactlyOnceWith("deploy", undefined);
   });
 
-  it.each<[string, KeyOptions]>([
-    ["Shift", { shiftKey: true }],
-    ["Alt", { altKey: true }],
-    ["Ctrl", { ctrlKey: true }],
-    ["Meta", { metaKey: true }],
-    ["composition", { isComposing: true }],
-  ])("leaves ArrowUp and ArrowDown alone with %s", (_, options) => {
+  it.each(MODIFIERS)("leaves ArrowUp and ArrowDown alone with %s", (_, options) => {
     const commands = [pickerCmd("audit"), pickerCmd("review")];
     const opened = open(commands);
     expect(opened.key("ArrowDown", options)).toBe(false);
@@ -364,11 +385,18 @@ describe("command picker modal", () => {
     filtered.type("nothing");
     const empty = render(commands);
     expect(empty.rows).toEqual([]);
+    expect(empty.empty).toBe("No matching commands");
     expect(empty.status).toBe("No matching commands");
     empty.enter();
     expect(onPick).not.toHaveBeenCalled();
 
-    empty.type("");
+    // With a space, the query might be meant as `/name arguments`.
+    empty.type("no such command");
+    const spaced = render(commands);
+    expect(spaced.empty).toBe("No matching commands. To add arguments, type /name first.");
+    expect(spaced.status).toBe("No matching commands. To add arguments, type /name first.");
+
+    spaced.type("");
     const cleared = render(commands);
     expect(cleared.highlighted).toEqual(["/audit"]);
     expect(cleared.status).toBe("/audit, 1 of 3");
@@ -516,17 +544,6 @@ describe("command picker modal", () => {
       expect(render(withReview).highlighted).toEqual(["/review"]);
     });
 
-    it("explains an empty list, suggesting /name when the query has a space", () => {
-      open(commands).type("nothing");
-      const word = render(commands);
-      expect(word.empty).toBe("No matching commands");
-      expect(word.status).toBe("No matching commands");
-      word.type("no such command");
-      const words = render(commands);
-      expect(words.empty).toBe("No matching commands. To add arguments, type /name first.");
-      expect(words.status).toBe("No matching commands. To add arguments, type /name first.");
-    });
-
     it("completes the highlighted name with Tab on web", () => {
       const opened = open(commands);
       opened.key("ArrowDown");
@@ -540,13 +557,7 @@ describe("command picker modal", () => {
       expect(render(commands).query).toBe("/review ");
     });
 
-    it.each<[string, KeyOptions]>([
-      ["Shift", { shiftKey: true }],
-      ["Alt", { altKey: true }],
-      ["Ctrl", { ctrlKey: true }],
-      ["Meta", { metaKey: true }],
-      ["composition", { isComposing: true }],
-    ])("leaves Tab alone with %s", (_, options) => {
+    it.each(MODIFIERS)("leaves Tab alone with %s", (_, options) => {
       expect(open(commands).key("Tab", options)).toBe(false);
       expect(render(commands).query).toBe("");
     });
@@ -690,19 +701,9 @@ describe("command picker modal", () => {
       before.type("/scan ab");
       const after = render(commands, "unrelated");
       expect(after.data).toBe(before.data);
-      expect(after.rows[0]!.detail).toBe("Arguments: ab");
-    });
-
-    it("re-renders rows as the arguments change", () => {
-      open(commands).type("/scan a");
-      const before = render(commands);
-      before.type("/scan ab");
-      const after = render(commands);
+      // New extra data re-renders the rows with the new arguments.
       expect(after.extraData).not.toBe(before.extraData);
-      expect(after.extraData).toEqual({
-        highlighted: 0,
-        parsed: { mode: "args", command: commands[2], args: "ab" },
-      });
+      expect(after.rows[0]!.detail).toBe("Arguments: ab");
     });
   });
   describe("manage commands", () => {
@@ -877,49 +878,47 @@ describe("command picker modal", () => {
     });
 
     it("focuses the search as commands arrive, then immediately focuses the message if they disappear", () => {
-      const focusEffect = () => effects[0]!;
-      renderEmpty();
-      const emptyDeps = focusEffect().deps;
-      const { input } = render(commands);
-      expect(focusEffect().deps).not.toEqual(emptyDeps);
+      commitEffects(renderEmpty());
+      const filled = render(commands);
       const inputFocus = vi.fn();
-      input.ref.current = { focus: inputFocus };
-      focusEffect().run();
+      filled.input.ref.current = { focus: inputFocus };
+      commitEffects(filled);
       vi.mocked(requestAnimationFrame).mock.calls.at(-1)![0](0);
       expect(inputFocus).toHaveBeenCalledOnce();
 
       const empty = renderEmpty();
-      expect(focusEffect().deps).toEqual(emptyDeps);
       const manageFocus = vi.fn();
       const messageFocus = vi.fn();
-      input.ref.current = null;
+      filled.input.ref.current = null;
       empty.button.ref({ focus: manageFocus });
       empty.message.ref({ focus: messageFocus });
       expect(empty.message.tabIndex).toBe(-1);
       vi.mocked(requestAnimationFrame).mockClear();
-      focusEffect().run();
+      commitEffects(empty);
       expect(messageFocus).toHaveBeenCalledOnce();
       expect(requestAnimationFrame).not.toHaveBeenCalled();
       expect(manageFocus).not.toHaveBeenCalled();
     });
 
     it("focuses the message when a sheet commits it after the last command disappears", () => {
-      open(commands);
+      commitEffects(render(commands));
       const empty = renderEmpty();
       empty.message.ref(null);
-      const cleanup = effects[0]!.run() as () => void;
+      commitEffects(empty);
       const focus = vi.fn();
       empty.message.ref({ focus });
       expect(focus).toHaveBeenCalledOnce();
       empty.message.ref(null);
       empty.message.ref({ focus });
       expect(focus).toHaveBeenCalledOnce();
+
       // A commit that never arrives doesn't leave focus armed for a later mount.
       empty.message.ref(null);
-      effects[0]!.run();
-      cleanup();
-      (effects[0]!.run() as () => void)();
-      empty.message.ref({ focus });
+      commitEffects(render(commands));
+      const again = renderEmpty();
+      commitEffects(again);
+      commitEffects(render(commands));
+      again.message.ref({ focus });
       expect(focus).toHaveBeenCalledOnce();
     });
 
@@ -1040,13 +1039,10 @@ describe("command picker modal", () => {
 
     it("doesn't announce an empty picker on iOS, then announces commands when they arrive", () => {
       platform.OS = "ios";
-      for (const effect of renderEmpty().effects) effect.run();
+      commitEffects(renderEmpty());
       expect(announce).not.toHaveBeenCalled();
 
-      const emptyDeps = effects[2]!.deps;
-      const filled = render(commands);
-      expect(filled.effects[2]!.deps).not.toEqual(emptyDeps);
-      filled.effects[2]!.run();
+      commitEffects(render(commands));
       expect(announce).toHaveBeenCalledExactlyOnceWith("/audit, 1 of 2");
     });
 

@@ -118,33 +118,6 @@ test.describe("T8: unreadable commands folder", () => {
   });
 });
 
-test("T9: picker in existing agents expands without Expand or sending", async ({
-  page,
-  daemon,
-  commands,
-  agent,
-  openAgent,
-}) => {
-  await commands.write("review-change.md", REVIEW_CHANGE_MD);
-  const demo = await agent("Picker");
-  const composer = await openAgent(demo);
-  await expect(SEL.commandsButton(page)).toBeVisible();
-  const before = await userMessages(daemon, demo.agentId);
-
-  // The new-workspace composer would offer Expand for this draft; agents don't.
-  await composer.fill("/review-change abc");
-  await expect(SEL.commandsButton(page)).toBeVisible();
-  await expect(
-    page.getByRole("button", { name: "Expand /review-change", exact: true }),
-  ).toHaveCount(0);
-
-  await composer.fill("abc");
-  await SEL.commandsButton(page).click();
-  await SEL.slashCommandRow(page, "review-change").click();
-  await expect(composer).toHaveValue(expanded("abc"));
-  expect(await userMessages(daemon, demo.agentId)).toEqual(before);
-});
-
 test("Manage commands opens Settings from an existing agent without returning to it", async ({
   page,
   daemon,
@@ -173,7 +146,7 @@ test("Manage commands opens Settings from an existing agent without returning to
 });
 
 test.describe("keyboard picker in existing agents", () => {
-  test("the shortcut and Command Center insert without sending", async ({
+  test("the shortcut, Command Center, and Commands button insert without Expand or sending", async ({
     page,
     daemon,
     commands,
@@ -189,6 +162,13 @@ test.describe("keyboard picker in existing agents", () => {
     const review = SEL.slashCommandRow(page, "review-change");
     const summarize = SEL.slashCommandRow(page, "summarize");
     await expect(SEL.commandsButton(page)).toBeVisible();
+
+    // The new-workspace composer would offer Expand for this draft; agents don't.
+    await composer.fill("/review-change abc");
+    await expect(SEL.commandsButton(page)).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Expand /review-change", exact: true }),
+    ).toHaveCount(0);
 
     // Escape dismisses without touching the prompt; observe where focus lands.
     await composer.fill("kept as typed");
@@ -226,7 +206,14 @@ test.describe("keyboard picker in existing agents", () => {
     await expect(composer).toHaveValue(expanded("from Command Center"));
     await expect(composer).toBeFocused();
 
-    // The Commands button opens the same picker; arguments replace the message.
+    // The Commands button opens the same picker; a clicked row expands the message.
+    await composer.fill("abc");
+    await SEL.commandsButton(page).click();
+    await review.click();
+    await expect(search).toBeHidden();
+    await expect(composer).toHaveValue(expanded("abc"));
+
+    // Arguments replace the message.
     await composer.fill("replaced");
     await SEL.commandsButton(page).click();
     await expect(search).toBeFocused();
