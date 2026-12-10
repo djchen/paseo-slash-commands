@@ -242,7 +242,7 @@ describe("conflict report", () => {
       name: "no runnable commands",
       checks: [checked("A", ["review"]), skipped("B")],
       names: [],
-      fresh: { tone: "muted", text: "No commands to check." },
+      fresh: { tone: "muted", text: "You have no slash commands to compare." },
     },
     {
       name: "one conflict",
@@ -251,7 +251,7 @@ describe("conflict report", () => {
       fresh: {
         tone: "warning",
         indicator: "\u26a0\ufe0e",
-        text: "1 command hides a provider command or skill: /review (1 of 2 providers checked)",
+        text: "1 of your commands hides a provider command or skill: /review (1 of 2 providers checked).",
       },
     },
     {
@@ -261,7 +261,7 @@ describe("conflict report", () => {
       fresh: {
         tone: "warning",
         indicator: "\u26a0\ufe0e",
-        text: "1 command hides a provider command or skill: /review",
+        text: "1 of your commands hides a provider command or skill: /review.",
       },
     },
     {
@@ -271,7 +271,7 @@ describe("conflict report", () => {
       fresh: {
         tone: "warning",
         indicator: "\u26a0\ufe0e",
-        text: "2 commands hide provider commands or skills: /review, /audit",
+        text: "2 of your commands hide provider commands or skills: /review, /audit.",
       },
     },
     {
@@ -280,7 +280,7 @@ describe("conflict report", () => {
       names: ["review"],
       fresh: {
         tone: "warning",
-        text: "No conflicts in checked providers; couldn't check 1 provider",
+        text: "No conflicts in checked providers; couldn't check 1 provider.",
       },
     },
     {
@@ -289,21 +289,21 @@ describe("conflict report", () => {
       names: ["review"],
       fresh: {
         tone: "warning",
-        text: "No conflicts in checked providers; couldn't check 2 providers",
+        text: "No conflicts in checked providers; couldn't check 2 providers.",
       },
     },
     {
       name: "clear with skipped only",
       checks: [checked("A", []), skipped("B")],
       names: ["review"],
-      fresh: { tone: "muted", text: "No conflicts in checked providers" },
+      fresh: { tone: "muted", text: "No conflicts in checked providers." },
     },
     {
       name: "all clear",
       checks: [checked("A", ["deploy"]), checked("B", [])],
       names: ["review"],
-      fresh: { tone: "success", indicator: "✓", text: "No conflicts" },
-      stale: { tone: "muted", text: "No conflicts" },
+      fresh: { tone: "success", indicator: "✓", text: "No conflicts." },
+      stale: { tone: "muted", text: "No conflicts." },
     },
   ] as { name: string; checks: Check[]; names: string[]; fresh: object; stale?: object }[])(
     "headline: $name",
@@ -397,11 +397,11 @@ describe("conflict report", () => {
     const report = analyzeChecks([checked("Claude", ["review"], "demo-app"), checked("B", [])], []);
     expect(report.providers.map(({ detail, status }) => ({ detail, status }))).toEqual([
       {
-        detail: "Claude: checked 1 command in demo-app. No plugin commands to compare.",
+        detail: "Claude: checked 1 command in demo-app. You have no slash commands to compare.",
         status: { icon: "Info", tone: "muted" },
       },
       {
-        detail: "B: checked 0 commands and skills. No plugin commands to compare.",
+        detail: "B: checked 0 commands and skills. You have no slash commands to compare.",
         status: { icon: "Info", tone: "muted" },
       },
     ]);

@@ -9,7 +9,7 @@ See [Coming from OpenCode?](#coming-from-opencode) for details.
 <table>
   <tr>
     <td width="50%" valign="top">
-      <img src="docs/images/new-agent.png" alt="Slash commands picker on a new agent, searching &quot;review&quot;, listing /review-panel and /ponytail-review with their descriptions">
+      <img src="docs/images/new-agent.png" alt="Slash Commands picker on a new agent, searching &quot;review&quot;, listing /review-panel and /ponytail-review with their descriptions">
       <br><b>New agent:</b> pick a command from <b>Commands</b> to expand it into the composer.
     </td>
     <td width="50%" valign="top">

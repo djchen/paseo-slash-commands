@@ -8,17 +8,17 @@ export function isUsableName(name: string): boolean {
   return COMMAND_NAME.test(name);
 }
 
-const NameSchema = z.string().regex(COMMAND_NAME, "name not allowed");
+const NameSchema = z.string().regex(COMMAND_NAME, "Name not allowed");
 
 /** A bare `*.md` file name inside the commands folder. */
 export const FileNameSchema = z
   .string()
-  .refine((value) => value.endsWith(".md"), "must end in .md")
+  .refine((value) => value.endsWith(".md"), "Must end in .md")
   .refine(
     (value) => !value.includes("/") && !value.includes("\\") && !value.includes("\0"),
-    "must be a bare file name",
+    "Must be a bare file name",
   )
-  .refine((value) => !value.startsWith("."), "must be a bare file name");
+  .refine((value) => !value.startsWith("."), "Must not start with a dot");
 
 export const CommandSchema = z.object({
   name: z.string(),

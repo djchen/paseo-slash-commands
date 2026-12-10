@@ -15,7 +15,7 @@ import {
   type Problem,
   type Snapshot,
 } from "../../shared/commands";
-import { usesShellBlocks } from "../../shared/template";
+import { SHELL_BLOCK_WARNING, usesShellBlocks } from "../../shared/template";
 import { errorText, inlineReason, nameError, normalizeNameInput } from "./names";
 import { Button, Notes, Row, useStyles, type Theme } from "./ui";
 
@@ -35,7 +35,7 @@ const HINTS = [
   "$ARGUMENTS is replaced with what you type after the command.",
   "$1, $2, … are replaced with single words or quoted phrases; the highest one takes the rest.",
   "Without $ARGUMENTS or $1, $2, …, what you type is appended after a blank line.",
-  "Shell blocks (!`cmd`) aren't run, and a command that has one refuses to run.",
+  "Shell blocks (!`cmd`) aren't run; a command that has one won't run.",
   "@file is sent as plain text.",
 ];
 
@@ -125,9 +125,7 @@ export function CommandEditor({
   }, [canSave, draft, original, save, toast, onClose]);
 
   const title = original ? `Edit /${original.name}` : "New command";
-  const templateWarnings = usesShellBlocks(draft.template)
-    ? ["Contains a shell block (!`cmd`): this command will refuse to run."]
-    : [];
+  const templateWarnings = usesShellBlocks(draft.template) ? [SHELL_BLOCK_WARNING] : [];
 
   return (
     <SettingsSection title={title}>

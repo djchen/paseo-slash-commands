@@ -14,7 +14,8 @@ import {
   type Snapshot,
 } from "../shared/commands";
 import { errorMessage } from "../shared/errors";
-import { usesShellBlocks } from "../shared/template";
+import { isReserved } from "../shared/reserved";
+import { SHELL_BLOCK_WARNING, usesShellBlocks } from "../shared/template";
 import { EXAMPLES } from "./examples";
 import { describeFsError, errorCode, FsFailure, fsFailureReason } from "./fs-errors";
 import { normalizeTemplate, parseCommandFile, writeCommandFile } from "./frontmatter";
@@ -277,9 +278,7 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
     }
     const warnings = [...parsed.warnings];
     if (usesShellBlocks(parsed.body)) {
-      warnings.push(
-        "Uses shell blocks (!`cmd`), which Paseo doesn't run; the command refuses to run",
-      );
+      warnings.push(SHELL_BLOCK_WARNING);
     }
     return {
       kind: "command",
@@ -564,6 +563,10 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
   // oxlint-disable-next-line complexity -- revision checks and writes stay in one serialized transaction
   async function saveFile(input: SaveInput, label: string): Promise<{ revision: string }> {
     if (!input.template.trim()) throw new Error("Template required");
+    // Paseo drops a plugin command with a built-in name; renaming away from one still works.
+    if (isReserved(input.name)) {
+      throw new Error(`/${input.name} is reserved by Paseo. Choose another name.`);
+    }
     const filePath = filePathFor(input.name);
 
     if (input.previousName === undefined) {
@@ -571,7 +574,7 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
       requireFits(content);
       await ensureDir();
       if ((await createExclusive(filePath, content)) === "exists")
-        throw new Error(`/${input.name} name exists`);
+        throw new Error(`/${input.name} already exists. Choose another name.`);
       return { revision: hash(content) };
     }
 
@@ -644,7 +647,8 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
         await fs.symlink(link, filePath);
       } catch (error) {
         const code = errorCode(error);
-        if (code === "EEXIST") throw new Error(`/${input.name} name exists`, { cause: error });
+        if (code === "EEXIST")
+          throw new Error(`/${input.name} already exists. Choose another name.`, { cause: error });
         if (code === "EPERM" && os.platform() === "win32") {
           throw new Error(
             `Can't rename ${label} to /${input.name}: Windows refused to create the new symlink (EPERM). ` +
@@ -666,7 +670,7 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
           (await createExclusive(filePath, content, mode, () => checkSourceBeforeWrite(mode))) ===
           "exists"
         ) {
-          throw new Error(`/${input.name} name exists`);
+          throw new Error(`/${input.name} already exists. Choose another name.`);
         }
         published = true;
       } else {

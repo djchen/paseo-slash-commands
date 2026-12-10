@@ -106,6 +106,7 @@ export interface CheckReport {
 /** ⚠ with the text-presentation selector, so it takes the warning color instead of an emoji. */
 const WARNING_SIGN = "\u26a0\ufe0e";
 const OPEN_AGENT_HINT = " Open an agent, then check again.";
+const NO_COMMANDS = "You have no slash commands to compare.";
 
 /**
  * Matches checked inventories against the full runnable catalog in catalog order and builds the
@@ -152,7 +153,7 @@ export function analyzeChecks(
       if (!hasCommands) {
         state = {
           name: "checked",
-          detail: `checked ${checked}. No plugin commands to compare.`,
+          detail: `checked ${checked}. ${NO_COMMANDS}`,
           status: { icon: "Info", tone: "muted" },
         };
       } else if (matches.length > 0) {
@@ -215,31 +216,31 @@ function summarizeChecks(
     }
     return { tone: "warning", text: `No open agents to check.${hint}` };
   }
-  if (!hasCommands) return { tone: "muted", text: "No commands to check." };
+  if (!hasCommands) return { tone: "muted", text: NO_COMMANDS };
   if (conflicting.length > 0) {
     const count =
       conflicting.length === 1
-        ? "1 command hides a provider command or skill"
-        : `${conflicting.length} commands hide provider commands or skills`;
+        ? "1 of your commands hides a provider command or skill"
+        : `${conflicting.length} of your commands hide provider commands or skills`;
     // Chips show coverage too, but screen readers hear only the headline.
     const coverage =
       checked < checks.length ? ` (${checked} of ${checks.length} providers checked)` : "";
     return {
       tone: "warning",
       indicator: WARNING_SIGN,
-      text: `${count}: ${formatCommandNames(conflicting)}${coverage}`,
+      text: `${count}: ${formatCommandNames(conflicting)}${coverage}.`,
     };
   }
   if (errored > 0) {
     const providers = errored === 1 ? "1 provider" : `${errored} providers`;
     return {
       tone: "warning",
-      text: `No conflicts in checked providers; couldn't check ${providers}`,
+      text: `No conflicts in checked providers; couldn't check ${providers}.`,
     };
   }
-  if (skipped) return { tone: "muted", text: "No conflicts in checked providers" };
-  if (stale) return { tone: "muted", text: "No conflicts" };
-  return { tone: "success", indicator: "✓", text: "No conflicts" };
+  if (skipped) return { tone: "muted", text: "No conflicts in checked providers." };
+  if (stale) return { tone: "muted", text: "No conflicts." };
+  return { tone: "success", indicator: "✓", text: "No conflicts." };
 }
 
 const PROJECT_CAVEAT = "Command lists vary by project, so other projects may differ.";

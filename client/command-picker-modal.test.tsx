@@ -439,16 +439,20 @@ describe("command picker modal", () => {
     filtered.type("nothing");
     const empty = render(commands);
     expect(empty.rows).toEqual([]);
-    expect(empty.empty).toBe("No matching commands");
-    expect(empty.status).toBe("No matching commands");
+    expect(empty.empty).toBe("No matching commands.");
+    expect(empty.status).toBe("No matching commands.");
     empty.enter();
     expect(onPick).not.toHaveBeenCalled();
 
     // With a space, the query might be meant as `/name arguments`.
     empty.type("no such command");
     const spaced = render(commands);
-    expect(spaced.empty).toBe("No matching commands. To add arguments, type /name first.");
-    expect(spaced.status).toBe("No matching commands. To add arguments, type /name first.");
+    expect(spaced.empty).toBe(
+      "No matching commands. To add arguments, type the full name first, like /review src.",
+    );
+    expect(spaced.status).toBe(
+      "No matching commands. To add arguments, type the full name first, like /review src.",
+    );
 
     spaced.type("");
     const cleared = render(commands);
@@ -586,7 +590,7 @@ describe("command picker modal", () => {
       // A command removed and re-added while in arguments mode stays unhighlighted until navigation.
       const removed = render([pickerCmd("audit")]);
       expect(removed.rows).toEqual([]);
-      expect(removed.status).toBe("/review is no longer available. No matching commands");
+      expect(removed.status).toBe("/review is no longer available. No matching commands.");
       const restored = render(withReview);
       expect(restored.highlighted).toEqual([]);
       expect(restored.status).toBe("1 command. Use the arrow keys to choose one.");
@@ -812,7 +816,7 @@ describe("command picker modal", () => {
       ]);
       render(commands).type("zzz");
       const none = render(commands);
-      expect(none.empty).toBe("No matching commands");
+      expect(none.empty).toBe("No matching commands.");
       expect(none.emptyStyle!.paddingHorizontal).toBe(12);
     });
 

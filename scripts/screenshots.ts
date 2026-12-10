@@ -550,8 +550,8 @@ const captures: Record<ShotName, (page: Page) => Promise<void>> = {
     await firstVisible(SEL.slashCommandRow(page, "ponytail-review"), "/ponytail-review in picker");
     const rows = SEL.slashCommandPicker(page).getByRole("button", { name: /^\// });
     const title = await firstVisible(
-      SEL.slashCommandPicker(page).getByText("Slash commands", { exact: true }),
-      '"Slash commands" title',
+      SEL.slashCommandPicker(page).getByText("Slash Commands", { exact: true }),
+      '"Slash Commands" title',
     );
     await shot(page, "new-agent", [title, search, rows.last()], {
       top: 28,

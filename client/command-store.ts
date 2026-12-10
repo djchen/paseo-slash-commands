@@ -71,12 +71,12 @@ export function requireCommand(store: CommandStore, name: string): Command {
   const state = store.getState();
   if (state.status === "unreadable") {
     throw new Error(
-      "Slash commands are unavailable because the commands folder couldn't be read. See Slash Commands in Settings.",
+      `Slash commands won't run because the commands folder couldn't be read. See ${SETTINGS_PATH}.`,
     );
   }
   if (state.status !== "ready") {
     throw new Error(
-      "Slash commands are unavailable. Wait for the command list to refresh and try again.",
+      "Slash commands won't run until the command list is back. Try again in a moment.",
     );
   }
   const command = runnableCommands(state.snapshot).find((candidate) => candidate.name === name);

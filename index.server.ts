@@ -6,6 +6,7 @@ import {
   saveCommand,
   watchCommands,
 } from "./shared/commands";
+import { errorMessage } from "./shared/errors";
 import { createCommandStore, defaultCommandsDir } from "./server/store";
 import { createCommandsWatcher } from "./server/watch";
 
@@ -16,13 +17,13 @@ export default function contribute(server: PluginServerContext) {
     log,
     onMutated: () => {
       // shortcut: fire-and-forget keeps saves responsive when a slow scan is running; new/renamed commands register once it finishes.
-      void watcher.refresh().catch((error) => log(`refresh failed: ${error}`));
+      void watcher.refresh().catch((error) => log(`refresh failed: ${errorMessage(error)}`));
     },
   });
   const watcher = createCommandsWatcher({ dir, scan: () => store.scan(), log });
 
   // Created empty if missing. Nothing is written automatically; the watcher polls until it exists.
-  store.ensureDir().catch((error) => log(`couldn't create ${dir}: ${error}`));
+  store.ensureDir().catch((error) => log(`couldn't create ${dir}: ${errorMessage(error)}`));
 
   server.handle(watchCommands, (_input, { push, signal }) => {
     if (signal.aborted) return;

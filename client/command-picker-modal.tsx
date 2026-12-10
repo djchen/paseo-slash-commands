@@ -237,7 +237,7 @@ export function CommandPickerModal({
 
   return (
     <Modal
-      title="Slash commands"
+      title="Slash Commands"
       open
       onOpenChange={(next) =>
         // On web, Paseo also closes the modal when its panel is hidden (switching tabs, navigating),

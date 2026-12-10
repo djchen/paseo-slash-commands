@@ -8,6 +8,10 @@ const QUOTE_TRIM = /^["']|["']$/g;
 const ARGUMENT = /\$(?:ARGUMENTS|([1-9]\d*))/g;
 const PLACEHOLDER = /\$([1-9]\d*)/g;
 
+/** The row and editor warning for a template with a shell block. */
+export const SHELL_BLOCK_WARNING =
+  "Has a shell block (!`cmd`), which Paseo doesn't run, so this command won't run";
+
 export function usesShellBlocks(template: string): boolean {
   return SHELL_BLOCK.test(template);
 }
@@ -23,7 +27,9 @@ export function parseArguments(input: string): string[] {
  */
 export function expand(name: string, template: string, args: string): string {
   if (usesShellBlocks(template)) {
-    throw new Error(`/${name} uses shell blocks, which Paseo doesn't run yet.`);
+    throw new Error(
+      `/${name} has a shell block (!\`cmd\`), which Paseo doesn't run. Remove it in Settings → Plugins → Slash Commands.`,
+    );
   }
   // A loop, not Math.max(...spread): a 256 KB template can hold 131,072 `$1` placeholders, which
   // overflows the call stack.

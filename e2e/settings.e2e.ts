@@ -95,7 +95,7 @@ test.describe("reserved names", () => {
     await commands.write("clear.md", clearMd);
     await commands.write("ok-cmd.md", commandMd("Fine", "Okay $ARGUMENTS"));
     await expect(
-      page.getByText("/clear is reserved by Paseo, so this command never runs. Rename it.", {
+      page.getByText("/clear is reserved by Paseo, so this command won't run. Rename it.", {
         exact: true,
       }),
     ).toBeVisible();
@@ -135,7 +135,7 @@ test("Add example commands writes the examples once", async ({ settingsPage: pag
     .toEqual(expect.arrayContaining(["ponytail-audit.md", "ponytail-review.md"]));
 
   await button(page, "Add example commands").click();
-  await expect(page.getByText("Examples already present", { exact: true })).toBeVisible();
+  await expect(page.getByText("Example commands already added", { exact: true })).toBeVisible();
 });
 
 test("Check conflicts reports the mock provider's /mock", async ({
@@ -148,11 +148,11 @@ test("Check conflicts reports the mock provider's /mock", async ({
   await agent("Conflicts");
 
   await button(page, "Check conflicts").click();
-  const text = "1 command hides a provider command or skill: /mock";
+  const text = "1 of your commands hides a provider command or skill: /mock";
   // The ⚠︎ indicator is part of the visible headline, not the status region's announcement. With
   // other providers enabled, the headline also counts the providers checked.
   const headline = page.getByText(
-    /^\u26a0\ufe0e 1 command hides a provider command or skill: \/mock(?: \(1 of \d+ providers checked\))?$/,
+    /^\u26a0\ufe0e 1 of your commands hides a provider command or skill: \/mock(?: \(1 of \d+ providers checked\))?\.$/,
   );
   await expect(headline).toBeVisible();
   await expect(page.getByRole("status").filter({ hasText: text })).toHaveCount(1);

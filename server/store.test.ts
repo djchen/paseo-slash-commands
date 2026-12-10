@@ -360,7 +360,9 @@ describe("scan", () => {
   it("warns about shell blocks", async () => {
     await write("sh.md", "Status: !`git status`");
     const found = await command("sh");
-    expect(found.warnings).toEqual([expect.stringMatching(/shell blocks/)]);
+    expect(found.warnings).toEqual([
+      "Has a shell block (!`cmd`), which Paseo doesn't run, so this command won't run",
+    ]);
   });
 });
 
@@ -383,14 +385,14 @@ describe("get", () => {
     async (change) => {
       const link = path.join(dir, "review.md");
       await fs.writeFile(path.join(root, "old.md"), "Old");
-      await fs.writeFile(path.join(root, "new.md"), "New");
+      await fs.writeFile(path.join(root, "renamed.md"), "New");
       await fs.symlink("../old.md", link);
       let mutated = false;
       spyOnRead(async (_file, openHandle) => {
         if (!mutated) {
           mutated = true;
           await fs.unlink(link);
-          if (change === "retargeted") await fs.symlink("../new.md", link);
+          if (change === "retargeted") await fs.symlink("../renamed.md", link);
         }
         return openHandle();
       });
@@ -439,6 +441,27 @@ describe("get", () => {
 });
 
 describe("save", () => {
+  it("rejects a reserved destination before writing, but renames away from one", async () => {
+    await expect(store.save({ name: "new", description: "", template: "Body" })).rejects.toThrow(
+      "/new is reserved by Paseo. Choose another name.",
+    );
+    await write("clear.md", "Clear");
+    const { revision } = await command("clear");
+    await expect(edit("clear", revision, "Edited")).rejects.toThrow(
+      "/clear is reserved by Paseo. Choose another name.",
+    );
+    await write("tidy-old.md", "Old");
+    const old = await command("tidy-old");
+    await expect(edit("tidy-old", old.revision, "Old", "exit")).rejects.toThrow(
+      "/exit is reserved by Paseo. Choose another name.",
+    );
+    expect((await fs.readdir(dir)).sort()).toEqual(["clear.md", "tidy-old.md"]);
+
+    await edit("clear", revision, "Clear", "tidy");
+    expect((await fs.readdir(dir)).sort()).toEqual(["tidy-old.md", "tidy.md"]);
+    expect(await read("tidy.md")).toBe("Clear");
+  });
+
   it("creates a new command", async () => {
     await fs.rmdir(dir);
     const { revision } = await store.save({
@@ -459,7 +482,7 @@ describe("save", () => {
       else await fs.symlink("../missing.md", file);
       const open = vi.spyOn(fs, "open");
       await expect(store.save({ name: "fix", description: "", template: "New" })).rejects.toThrow(
-        "name exists",
+        "/fix already exists. Choose another name.",
       );
       expect(open).not.toHaveBeenCalled();
       if (kind === "file") expect(await read("fix.md")).toBe("Old");
@@ -474,7 +497,7 @@ describe("save", () => {
     });
 
     await expect(store.save({ name: "fix", description: "", template: "New" })).rejects.toThrow(
-      "name exists",
+      "/fix already exists. Choose another name.",
     );
     expect(await read("fix.md")).toBe("External");
     expect(await fs.readdir(dir)).toEqual(["fix.md"]);
@@ -592,7 +615,7 @@ describe("save", () => {
         await write("old.md", "Old");
         previous.revision = (await command("old")).revision;
       }
-      const name = operation === "edit" ? "old" : "new";
+      const name = operation === "edit" ? "old" : "renamed";
       const header = '---\ndescription: "a\\"b"\n---\n';
       const bodyBytes = MAX_FILE_BYTES - Buffer.byteLength(header) - 1;
       const template = "é".repeat(Math.floor(bodyBytes / 2)) + "x".repeat(bodyBytes % 2);
@@ -611,7 +634,7 @@ describe("save", () => {
 
   it("preserves the bytes and revision on a name-only rename at the size limit", async () => {
     const source = path.join(dir, "old.md");
-    const destination = path.join(dir, "new.md");
+    const destination = path.join(dir, "renamed.md");
     const original = Buffer.from("é".repeat(MAX_FILE_BYTES / 2));
     await fs.writeFile(source, original);
     await fs.chmod(source, 0o640);
@@ -619,17 +642,17 @@ describe("save", () => {
     const { revision, description, template } = await command("old");
 
     const saved = await store.save({
-      name: "new",
+      name: "renamed",
       previousName: "old",
       revision,
       description,
       template,
     });
 
-    expect(await fs.readdir(dir)).toEqual(["new.md"]);
+    expect(await fs.readdir(dir)).toEqual(["renamed.md"]);
     expect((await fs.readFile(destination)).equals(original)).toBe(true);
     expect(saved.revision).toBe(revision);
-    expect((await command("new")).revision).toBe(revision);
+    expect((await command("renamed")).revision).toBe(revision);
     expect((await fs.stat(destination)).mode).toBe(mode);
   });
 
@@ -664,9 +687,9 @@ describe("save", () => {
 
   it.each([
     { operation: "in-place edit", name: "old", linked: false, template: "Edited" },
-    { operation: "regular rename", name: "new", linked: false, template: "Body" },
+    { operation: "regular rename", name: "renamed", linked: false, template: "Body" },
     { operation: "symlink in-place edit", name: "old", linked: true, template: "Edited" },
-    { operation: "symlink rename and edit", name: "new", linked: true, template: "Edited" },
+    { operation: "symlink rename and edit", name: "renamed", linked: true, template: "Edited" },
   ])("rejects invalid UTF-8 before writing on $operation", async ({ name, linked, template }) => {
     const source = path.join(dir, "old.md");
     const target = linked ? path.join(root, "target.md") : source;
@@ -697,7 +720,7 @@ describe("save", () => {
     const open = vi.spyOn(fs, "open");
 
     const saved = await store.save({
-      name: "new",
+      name: "renamed",
       previousName: "old",
       revision,
       description,
@@ -705,11 +728,11 @@ describe("save", () => {
     });
 
     expect(stageCalls(open)).toHaveLength(0);
-    expect(await fs.readdir(dir)).toEqual(["new.md"]);
-    expect(await readLink(path.join(dir, "new.md"))).toBe("../target.md");
+    expect(await fs.readdir(dir)).toEqual(["renamed.md"]);
+    expect(await readLink(path.join(dir, "renamed.md"))).toBe("../target.md");
     expect(await fs.readFile(target)).toEqual(original);
     expect(saved.revision).toBe(revision);
-    expect((await command("new")).revision).toBe(revision);
+    expect((await command("renamed")).revision).toBe(revision);
   });
 
   it("saves valid UTF-8 containing a literal replacement character", async () => {
@@ -717,11 +740,13 @@ describe("save", () => {
     await write("old.md", header + "Body\n");
     const { revision } = await command("old");
 
-    const saved = await edit("old", revision, "Edited", "new");
+    const saved = await edit("old", revision, "Edited", "renamed");
 
-    expect(await fs.readdir(dir)).toEqual(["new.md"]);
-    expect(await fs.readFile(path.join(dir, "new.md"))).toEqual(Buffer.from(header + "Edited\n"));
-    expect((await command("new")).revision).toBe(saved.revision);
+    expect(await fs.readdir(dir)).toEqual(["renamed.md"]);
+    expect(await fs.readFile(path.join(dir, "renamed.md"))).toEqual(
+      Buffer.from(header + "Edited\n"),
+    );
+    expect((await command("renamed")).revision).toBe(saved.revision);
   });
 
   it("keeps the original header on a body-only edit", async () => {
@@ -925,15 +950,15 @@ describe("save", () => {
     const { mode } = await fs.stat(path.join(dir, "old.md"));
     const { revision } = await command("old");
     await store.save({
-      name: "new",
+      name: "renamed",
       previousName: "old",
       revision,
       description: "d",
       template: "Body",
     });
-    expect(await fs.readdir(dir)).toEqual(["new.md"]);
-    expect(await read("new.md")).toBe('---\ndescription: "d"\nmodel: x\n---\nBody\n');
-    expect((await fs.stat(path.join(dir, "new.md"))).mode).toBe(mode);
+    expect(await fs.readdir(dir)).toEqual(["renamed.md"]);
+    expect(await read("renamed.md")).toBe('---\ndescription: "d"\nmodel: x\n---\nBody\n');
+    expect((await fs.stat(path.join(dir, "renamed.md"))).mode).toBe(mode);
   });
 
   it("keeps a read-only Windows command intact and asks for a manual rename", async () => {
@@ -946,7 +971,7 @@ describe("save", () => {
     const link = vi.spyOn(fs, "link");
     const open = vi.spyOn(fs, "open");
 
-    await expect(edit("old", revision, "Mine", "new")).rejects.toThrow(
+    await expect(edit("old", revision, "Mine", "renamed")).rejects.toThrow(
       "Rename the Markdown file directly",
     );
 
@@ -959,10 +984,12 @@ describe("save", () => {
 
   it("rejects a rename onto an existing name", async () => {
     await write("old.md", "Old");
-    await write("new.md", "Taken");
+    await write("renamed.md", "Taken");
     const { revision } = await command("old");
-    await expect(edit("old", revision, "Old", "new")).rejects.toThrow("name exists");
-    expect(await read("new.md")).toBe("Taken");
+    await expect(edit("old", revision, "Old", "renamed")).rejects.toThrow(
+      "already exists. Choose another name.",
+    );
+    expect(await read("renamed.md")).toBe("Taken");
     expect(await read("old.md")).toBe("Old");
   });
 
@@ -970,28 +997,28 @@ describe("save", () => {
     const target = path.join(root, "target.md");
     await fs.writeFile(target, "Old");
     await fs.symlink("../target.md", path.join(dir, "old.md"));
-    await fs.symlink("../missing.md", path.join(dir, "new.md"));
+    await fs.symlink("../missing.md", path.join(dir, "renamed.md"));
     const { revision } = await command("old");
     const input = {
-      name: "new",
+      name: "renamed",
       previousName: "old",
       revision,
       description: "",
       template: "Edited",
     };
 
-    await expect(store.save(input)).rejects.toThrow("name exists");
+    await expect(store.save(input)).rejects.toThrow("already exists. Choose another name.");
     expect(await readLink(path.join(dir, "old.md"))).toBe("../target.md");
-    expect(await readLink(path.join(dir, "new.md"))).toBe("../missing.md");
+    expect(await readLink(path.join(dir, "renamed.md"))).toBe("../missing.md");
     expect(await fs.readFile(target, "utf8")).toBe("Old");
     expect((await fs.readdir(root)).sort()).toEqual(["commands", "target.md"]);
 
-    await fs.unlink(path.join(dir, "new.md"));
+    await fs.unlink(path.join(dir, "renamed.md"));
     const saved = await store.save(input);
-    expect(await fs.readdir(dir)).toEqual(["new.md"]);
-    expect(await readLink(path.join(dir, "new.md"))).toBe("../target.md");
+    expect(await fs.readdir(dir)).toEqual(["renamed.md"]);
+    expect(await readLink(path.join(dir, "renamed.md"))).toBe("../target.md");
     expect(await fs.readFile(target, "utf8")).toBe("Edited\n");
-    expect((await command("new")).revision).toBe(saved.revision);
+    expect((await command("renamed")).revision).toBe(saved.revision);
   });
 
   it.each([
@@ -1012,11 +1039,11 @@ describe("save", () => {
         .spyOn(fs, "symlink")
         .mockRejectedValueOnce(errno("EPERM", "operation not permitted"));
 
-      await expect(edit("old", revision, template, "new")).rejects.toThrow(
+      await expect(edit("old", revision, template, "renamed")).rejects.toThrow(
         /Windows refused.*EPERM.*Developer Mode.*permission to create symlinks.*renaming the symlink manually/,
       );
 
-      expect(symlink).toHaveBeenCalledWith(link, path.join(dir, "new.md"));
+      expect(symlink).toHaveBeenCalledWith(link, path.join(dir, "renamed.md"));
       expect(stageCalls(open)).toHaveLength(staged);
       expect(await fs.readlink(source)).toBe(link);
       expect(await fs.readFile(target, "utf8")).toBe("Old");
@@ -1038,7 +1065,7 @@ describe("save", () => {
       const error = errno(code);
       vi.spyOn(fs, "symlink").mockRejectedValueOnce(error);
 
-      await expect(edit("old", revision, "Old", "new")).rejects.toMatchObject({
+      await expect(edit("old", revision, "Old", "renamed")).rejects.toMatchObject({
         message: `Couldn't save /old: ${code === "EPERM" ? "permission denied" : "disk full"}`,
         cause: error,
       });
@@ -1058,18 +1085,18 @@ describe("save", () => {
       const { revision } = await command("old");
       const open = vi.spyOn(fs, "open");
       const saved = await store.save({
-        name: "new",
+        name: "renamed",
         previousName: "old",
         revision,
         description,
         template,
       });
       expect(stageCalls(open)).toHaveLength(0);
-      expect(await fs.readdir(dir)).toEqual(["new.md"]);
-      expect(await readLink(path.join(dir, "new.md"))).toBe("../target.md");
+      expect(await fs.readdir(dir)).toEqual(["renamed.md"]);
+      expect(await readLink(path.join(dir, "renamed.md"))).toBe("../target.md");
       expect(await fs.readFile(target, "utf8")).toBe(original);
       expect(saved.revision).toBe(revision);
-      expect((await command("new")).revision).toBe(revision);
+      expect((await command("renamed")).revision).toBe(revision);
     },
   );
 
@@ -1118,7 +1145,7 @@ describe("save", () => {
 
   it.skipIf(process.platform === "win32").each([
     { operation: "in-place edit", name: "old" },
-    { operation: "rename and edit", name: "new" },
+    { operation: "rename and edit", name: "renamed" },
   ])("rejects a symlink target chmod during staging on $operation", async ({ name }) => {
     const target = path.join(root, "target.md");
     const source = path.join(dir, "old.md");
@@ -1148,7 +1175,7 @@ describe("save", () => {
       afterClose(await openStage(), () => write("old.md", "Changed elsewhere")),
     );
     const link = vi.spyOn(fs, "link");
-    await expect(edit("old", revision, "Mine", "new")).rejects.toThrow(
+    await expect(edit("old", revision, "Mine", "renamed")).rejects.toThrow(
       "changed since you opened it",
     );
     expect(link).not.toHaveBeenCalled();
@@ -1168,7 +1195,7 @@ describe("save", () => {
     );
     const link = vi.spyOn(fs, "link");
 
-    await expect(edit("old", revision, "Mine", "new")).rejects.toMatchObject({
+    await expect(edit("old", revision, "Mine", "renamed")).rejects.toMatchObject({
       message: "Couldn't save /old: permission denied",
       cause: failure,
     });
@@ -1182,8 +1209,8 @@ describe("save", () => {
     const { revision } = await command("old");
     vi.spyOn(fs, "link").mockRejectedValueOnce(errno("ENOTSUP"));
 
-    await expect(edit("old", revision, "Mine", "new")).rejects.toThrow(
-      "Couldn't save new.md: this file system doesn't support the hard links",
+    await expect(edit("old", revision, "Mine", "renamed")).rejects.toThrow(
+      "Couldn't save renamed.md: this file system doesn't support the hard links",
     );
     expect(await read("old.md")).toBe("Old");
     expect(await fs.readdir(dir)).toEqual(["old.md"]);
@@ -1197,11 +1224,11 @@ describe("save", () => {
       await link(...args);
       await write("old.md", "Changed elsewhere");
     });
-    await expect(edit("old", revision, "Mine", "new")).rejects.toThrow(
-      /Created \/new.*changed (since you opened it|while renaming)\). Check both names/,
+    await expect(edit("old", revision, "Mine", "renamed")).rejects.toThrow(
+      /Created \/renamed.*changed (since you opened it|while renaming)\). Check both names/,
     );
     expect(await read("old.md")).toBe("Changed elsewhere");
-    expect(await read("new.md")).toBe("Mine\n");
+    expect(await read("renamed.md")).toBe("Mine\n");
   });
 
   it.each([
@@ -1209,10 +1236,10 @@ describe("save", () => {
     { operation: "symlink rename", linked: true, template: "Old", removed: false },
     { operation: "symlink rename and edit", linked: true, template: "Mine", removed: true },
   ])(
-    "keeps /old when /new changes before unlink on $operation",
+    "keeps /old when /renamed changes before unlink on $operation",
     async ({ linked, template, removed }) => {
       const source = path.join(dir, "old.md");
-      const destination = path.join(dir, "new.md");
+      const destination = path.join(dir, "renamed.md");
       const target = path.join(root, "target.md");
       await fs.writeFile(linked ? target : source, "Old");
       if (linked) await fs.symlink("../target.md", source);
@@ -1232,25 +1259,25 @@ describe("save", () => {
         ) {
           changed = true;
           await fs.unlink(destination);
-          if (!removed) await write("new.md", "External destination");
+          if (!removed) await write("renamed.md", "External destination");
         }
         return lstat(file, ...args);
       });
 
-      await expect(edit("old", revision, template, "new")).rejects.toThrow(
-        `Created /new, but couldn't finish renaming /old (/new changed while renaming)`,
+      await expect(edit("old", revision, template, "renamed")).rejects.toThrow(
+        `Created /renamed, but couldn't finish renaming /old (/renamed changed while renaming)`,
       );
       expect(await read("old.md")).toBe(editedLink ? "Mine\n" : "Old");
       if (linked) expect(await readLink(source)).toBe("../target.md");
-      if (removed) await expect(read("new.md")).rejects.toMatchObject({ code: "ENOENT" });
-      else expect(await read("new.md")).toBe("External destination");
+      if (removed) await expect(read("renamed.md")).rejects.toMatchObject({ code: "ENOENT" });
+      else expect(await read("renamed.md")).toBe("External destination");
     },
   );
 
-  it("keeps both commands when /old is rewritten during the final /new metadata check", async () => {
+  it("keeps both commands when /old is rewritten during the final /renamed metadata check", async () => {
     await write("old.md", "Old");
     const { revision } = await command("old");
-    const destination = path.join(dir, "new.md");
+    const destination = path.join(dir, "renamed.md");
     const lstat = fs.lstat.bind(fs);
     let destinationRead = false;
     spyOnRead(async (file, openHandle) => {
@@ -1263,17 +1290,17 @@ describe("save", () => {
       return lstat(file, ...args);
     });
 
-    await expect(edit("old", revision, "Mine", "new")).rejects.toThrow(
-      "Created /new, but couldn't finish renaming /old (/old changed since you opened it)",
+    await expect(edit("old", revision, "Mine", "renamed")).rejects.toThrow(
+      "Created /renamed, but couldn't finish renaming /old (/old changed since you opened it)",
     );
     expect(await read("old.md")).toBe("External rewrite");
-    expect(await read("new.md")).toBe("Mine\n");
+    expect(await read("renamed.md")).toBe("Mine\n");
     expect(mutations).toBe(1);
   });
 
-  it("leaves both symlink targets untouched if /new is retargeted before the shared edit", async () => {
+  it("leaves both symlink targets untouched if /renamed is retargeted before the shared edit", async () => {
     const source = path.join(dir, "old.md");
-    const destination = path.join(dir, "new.md");
+    const destination = path.join(dir, "renamed.md");
     const target = path.join(root, "target.md");
     const other = path.join(root, "other.md");
     await fs.writeFile(target, "Old");
@@ -1287,8 +1314,8 @@ describe("save", () => {
       await symlink("../other.md", destination);
     });
 
-    await expect(edit("old", revision, "Mine", "new")).rejects.toThrow(
-      "Created /new, but couldn't finish renaming /old (/new changed while renaming)",
+    await expect(edit("old", revision, "Mine", "renamed")).rejects.toThrow(
+      "Created /renamed, but couldn't finish renaming /old (/renamed changed while renaming)",
     );
     expect(await readLink(source)).toBe("../target.md");
     expect(await readLink(destination)).toBe("../other.md");
@@ -1302,10 +1329,10 @@ describe("save", () => {
     { change: "the symlink /old entry", linked: true, rewriteTarget: false },
     { change: "the shared target in place", linked: true, rewriteTarget: true },
   ])(
-    "preserves an external change to $change during the /new read",
+    "preserves an external change to $change during the /renamed read",
     async ({ linked, rewriteTarget }) => {
       const source = path.join(dir, "old.md");
-      const destination = path.join(dir, "new.md");
+      const destination = path.join(dir, "renamed.md");
       const target = path.join(root, "target.md");
       const moved = path.join(dir, "moved.md");
       await fs.writeFile(linked ? target : source, "Old");
@@ -1339,13 +1366,13 @@ describe("save", () => {
         return handle;
       });
 
-      await expect(edit("old", revision, "Mine", "new")).rejects.toThrow(
-        /Created \/new.*changed (since you opened it|while renaming)\). Check both names/,
+      await expect(edit("old", revision, "Mine", "renamed")).rejects.toThrow(
+        /Created \/renamed.*changed (since you opened it|while renaming)\). Check both names/,
       );
       expect(changed).toBe(true);
       const retained = rewriteTarget ? "New" : "Old";
       expect(await read("old.md")).toBe(retained);
-      expect(await read("new.md")).toBe(linked ? retained : "Mine\n");
+      expect(await read("renamed.md")).toBe(linked ? retained : "Mine\n");
       if (!rewriteTarget)
         expect((await fs.lstat(source)).ino).not.toBe((await fs.lstat(moved)).ino);
       if (linked) expect((await fs.readdir(root)).sort()).toEqual(["commands", "target.md"]);
@@ -1363,12 +1390,12 @@ describe("save", () => {
       await fs.writeFile(target, "Changed elsewhere");
     });
 
-    await expect(edit("old", revision, "Mine", "new")).rejects.toThrow(
-      /Created \/new.*changed (since you opened it|while renaming)\). Check both names/,
+    await expect(edit("old", revision, "Mine", "renamed")).rejects.toThrow(
+      /Created \/renamed.*changed (since you opened it|while renaming)\). Check both names/,
     );
-    expect((await fs.readdir(dir)).sort()).toEqual(["new.md", "old.md"]);
+    expect((await fs.readdir(dir)).sort()).toEqual(["old.md", "renamed.md"]);
     expect(await read("old.md")).toBe("Changed elsewhere");
-    expect(await read("new.md")).toBe("Changed elsewhere");
+    expect(await read("renamed.md")).toBe("Changed elsewhere");
     expect((await fs.readdir(root)).sort()).toEqual(["commands", "target.md"]);
   });
 
@@ -1386,14 +1413,14 @@ describe("save", () => {
         await fs.chmod(target, 0o600);
       });
 
-      await expect(edit("old", revision, "Mine", "new")).rejects.toThrow(
-        /Created \/new.*changed (since you opened it|while renaming)\). Check both names/,
+      await expect(edit("old", revision, "Mine", "renamed")).rejects.toThrow(
+        /Created \/renamed.*changed (since you opened it|while renaming)\). Check both names/,
       );
       expect((await fs.stat(target)).mode & 0o777).toBe(0o600);
       expect(await fs.readFile(target, "utf8")).toBe("Old");
       expect(await readLink(path.join(dir, "old.md"))).toBe("../target.md");
-      expect(await readLink(path.join(dir, "new.md"))).toBe("../target.md");
-      expect((await fs.readdir(dir)).sort()).toEqual(["new.md", "old.md"]);
+      expect(await readLink(path.join(dir, "renamed.md"))).toBe("../target.md");
+      expect((await fs.readdir(dir)).sort()).toEqual(["old.md", "renamed.md"]);
       expect((await fs.readdir(root)).sort()).toEqual(["commands", "target.md"]);
       expect(mutations).toBe(1);
     },
@@ -1415,12 +1442,12 @@ describe("save", () => {
       });
 
       await expect(
-        store.save({ name: "new", previousName: "old", revision, description, template }),
+        store.save({ name: "renamed", previousName: "old", revision, description, template }),
       ).resolves.toEqual({ revision });
       expect((await fs.stat(target)).mode & 0o777).toBe(0o600);
       expect(await fs.readFile(target, "utf8")).toBe("Old");
-      expect(await fs.readdir(dir)).toEqual(["new.md"]);
-      expect(await readLink(path.join(dir, "new.md"))).toBe("../target.md");
+      expect(await fs.readdir(dir)).toEqual(["renamed.md"]);
+      expect(await readLink(path.join(dir, "renamed.md"))).toBe("../target.md");
     },
   );
 
@@ -1432,10 +1459,10 @@ describe("save", () => {
       if (file === path.join(dir, "old.md")) throw errno("EPERM");
       return unlink(file);
     });
-    await expect(edit("old", revision, "Old", "new")).rejects.toThrow(
-      "Created /new, but couldn't finish renaming /old (permission denied). Check both names before retrying.",
+    await expect(edit("old", revision, "Old", "renamed")).rejects.toThrow(
+      "Created /renamed, but couldn't finish renaming /old (permission denied). Check both names before retrying.",
     );
-    expect((await fs.readdir(dir)).sort()).toEqual(["new.md", "old.md"]);
+    expect((await fs.readdir(dir)).sort()).toEqual(["old.md", "renamed.md"]);
     expect(mutations).toBe(1);
   });
 
@@ -1465,7 +1492,7 @@ describe("save", () => {
     expect(created.status).toBe("fulfilled");
     expect(rejected).toMatchObject({
       status: "rejected",
-      reason: expect.objectContaining({ message: "/race name exists" }),
+      reason: expect.objectContaining({ message: "/race already exists. Choose another name." }),
     });
     expect(stageCalls(spy)).toHaveLength(1);
     expect(await read("race.md")).toBe("A\n");
@@ -1482,16 +1509,16 @@ describe("write failures", () => {
       const { revision } = await command("fix");
       await fs.chmod(dir, 0o555);
       try {
-        await expect(store.save({ name: "new", description: "", template: "New" })).rejects.toThrow(
-          /^Couldn't save \/new: permission denied$/,
-        );
+        await expect(
+          store.save({ name: "renamed", description: "", template: "New" }),
+        ).rejects.toThrow(/^Couldn't save \/renamed: permission denied$/);
         await expect(edit("fix", revision, "Mine")).rejects.toThrow(
           /^Couldn't save \/fix: permission denied$/,
         );
         expect(log).toHaveBeenCalledTimes(2);
         expect(log).toHaveBeenNthCalledWith(
           1,
-          expect.stringMatching(/^couldn't save \/new: EACCES.*\.paseo-/),
+          expect.stringMatching(/^couldn't save \/renamed: EACCES.*\.paseo-/),
         );
       } finally {
         await fs.chmod(dir, 0o755);

@@ -40,6 +40,7 @@ import {
   runnableCommands,
   type CommandStore,
 } from "../command-store";
+import { NO_MATCHES } from "../picker";
 import { CommandEditor, type EditorTarget } from "./command-editor";
 import {
   analyzeChecks,
@@ -421,7 +422,7 @@ function CommandList({
             <Text style={styles.muted}>
               {snapshot.commands.length + snapshot.problems.length === 0
                 ? "No commands yet."
-                : "No commands match."}
+                : NO_MATCHES}
             </Text>
           )
         ) : (
@@ -503,7 +504,7 @@ function CommandRow({
   const description = displayDescription(command.name, command.description);
   const hasDescription = command.description.trim().length > 0;
   const errors = isReserved(command.name)
-    ? [`/${command.name} is reserved by Paseo, so this command never runs. Rename it.`]
+    ? [`/${command.name} is reserved by Paseo, so this command won't run. Rename it.`]
     : [];
   const warnings = [...command.warnings, ...conflicts];
   const hasNotes = errors.length > 0 || warnings.length > 0;
@@ -617,7 +618,7 @@ function notifyExampleResults(toast: ToastApi, results: readonly ExampleResult[]
   if (added) {
     toast.show(`Added ${added}`, { variant: "success" });
   } else if (results.length > 0 && results.every((result) => result.status === "exists")) {
-    toast.show("Examples already present", { variant: "info" });
+    toast.show("Example commands already added", { variant: "info" });
   }
   // Failures without additions are reported inline only.
 }

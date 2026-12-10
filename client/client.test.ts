@@ -180,8 +180,8 @@ describe("registrar", () => {
       const blocked = submit(contribution, "the diff");
       await expect(blocked.promise).rejects.toThrow(
         failure === "close"
-          ? "Slash commands are unavailable. Wait for the command list to refresh and try again."
-          : "Slash commands are unavailable because the commands folder couldn't be read.",
+          ? "Slash commands won't run until the command list is back. Try again in a moment."
+          : "Slash commands won't run because the commands folder couldn't be read. See Settings → Plugins → Slash Commands.",
       );
       expect(blocked.rpc).not.toHaveBeenCalled();
       expect(blocked.ref).not.toHaveBeenCalled();
@@ -205,7 +205,9 @@ describe("registrar", () => {
     publish(cmd("sh"));
     const rpc = vi.fn().mockResolvedValue({ command: cmd("sh", "!`ls`") });
     const { promise, send } = submit(client.active.get("sh"), "", rpc);
-    await expect(promise).rejects.toThrow("shell blocks");
+    await expect(promise).rejects.toThrow(
+      "/sh has a shell block (!`cmd`), which Paseo doesn't run.",
+    );
     expect(send).not.toHaveBeenCalled();
   });
 
@@ -257,7 +259,11 @@ describe("registrar", () => {
   });
 
   it.each([
-    { change: "scan error", message: "Slash commands are unavailable" },
+    {
+      change: "scan error",
+      message:
+        "Slash commands won't run because the commands folder couldn't be read. See Settings → Plugins → Slash Commands.",
+    },
     {
       change: "removal",
       message: "/review was removed or can't be read. See Settings → Plugins → Slash Commands.",
