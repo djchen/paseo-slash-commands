@@ -26,7 +26,8 @@ keep RPC schemas in `shared/commands.ts`.
   declarations and update the manifest minimum and README install version (`paseo-sdk.test.ts`).
   Match upstream Paseo's `oxfmt`; keep the `tinypool` override until it uses 2.1.2+. Keep the
   `i18next` → `typescript: "$typescript"` override for `npm ci` on Node 22's npm 10.
-- Commits follow Conventional Commits.
+- Commits follow Conventional Commits. PR bodies fill in `.github/PULL_REQUEST_TEMPLATE.md`;
+  `gh pr create --body` replaces the template rather than filling it.
 
 ## Browser tests and screenshots
 
