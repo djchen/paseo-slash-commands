@@ -1597,13 +1597,12 @@ describe("addExamples", () => {
     ]);
     const snapshot = await store.scan();
     expect(snapshot.problems).toEqual([]);
-    expect(snapshot.commands.map(({ name }) => name)).toEqual([
-      "ponytail-audit",
-      "ponytail-review",
+    expect(snapshot.commands.map(({ name, description }) => [name, description])).toEqual([
+      ["ponytail-audit", "Audit a whole repo for bugs, risk, scale, tests, speed, and lean code"],
+      ["ponytail-review", "Review a change for bugs, risk, scale, tests, speed, and lean code"],
     ]);
     for (const entry of snapshot.commands) {
       expect(entry.warnings).toEqual([]);
-      expect(entry.description).not.toBe("");
       expect(entry.template).not.toContain("$ARGUMENTS");
       expect(entry.template).not.toMatch(/\$[1-9]\d*/);
     }

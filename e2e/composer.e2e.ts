@@ -143,9 +143,23 @@ test("keyboard picker expands in a workspace draft without sending", async ({
   const agentsBefore = await agentCount(daemon);
   const composer = await openSurface(page, "workspace draft", daemon.state.baseUrl);
   const search = SEL.slashCommandSearch(page);
+  const status = SEL.slashCommandStatus(page);
   await expect(SEL.commandsButton(page)).toBeVisible();
   await composer.fill("the last commit");
   await composer.press("ControlOrMeta+Alt+Slash");
+  await expect(search).toBeFocused();
+  // The draft composer handles the empty list, Escape, and refocus on its own path.
+  await search.fill("no such command");
+  const hint = "No matching commands. To add arguments, type /name first.";
+  await expect(status).toHaveText(hint);
+  await page.keyboard.press("Enter");
+  await expect(status).toHaveText(hint);
+  await page.keyboard.press("Escape");
+  await expect(search).toBeHidden();
+  await expect(composer).toHaveValue("the last commit");
+  await expect(composer).toBeFocused();
+
+  await page.keyboard.press("ControlOrMeta+Alt+Slash");
   await expect(search).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(search).toBeHidden();

@@ -1,5 +1,6 @@
-// Test-only helpers shared by the client suites. Kept outside the packed client/ folder; imports
-// are type-only so each suite's own vi.mock blocks stay in charge of react and the Paseo SDK.
+// Test-only helpers shared by the client and server suites. Kept outside the packed client/ folder;
+// imports must stay type-only so server suites load no React or Paseo SDK code and each client
+// suite's own vi.mock blocks stay in charge of them.
 import type { ReactElement, ReactNode } from "react";
 import type { Command } from "../shared/commands";
 
