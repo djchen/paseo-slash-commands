@@ -351,7 +351,7 @@ describe("scan", () => {
       expect(snapshot.problems).toEqual([
         expect.objectContaining({
           fileName: "linked.md",
-          error: expect.stringMatching(/^Unreadable:/),
+          error: "Can't read the file: too many symlinks",
         }),
       ]);
     },
@@ -410,7 +410,9 @@ describe("get", () => {
       });
     });
 
-    await expect(store.get("fix")).rejects.toThrow("Couldn't verify /fix on disk after retrying");
+    await expect(store.get("fix")).rejects.toThrow(
+      "/fix kept changing while it was being read. Try again.",
+    );
     expect(reads).toHaveLength(2);
   });
 
@@ -488,7 +490,9 @@ describe("save", () => {
     expect(path.basename(stage)).toMatch(/^\.paseo-.*\.tmp$/);
     expect(await fs.readFile(stage, "utf8")).toBe("New\n");
     expect(await command("fix")).toMatchObject({ revision, template: "New" });
-    expect(log).toHaveBeenCalledWith(expect.stringContaining(`Couldn't clean up ${stage}: EPERM`));
+    expect(log).toHaveBeenCalledExactlyOnceWith(
+      "couldn't remove temporary file after saving: EPERM",
+    );
   });
 
   it("leaves a staging file it could not open exclusively alone", async () => {
@@ -500,7 +504,9 @@ describe("save", () => {
       await fs.writeFile(temp, "Someone else's temp");
       return openStage();
     });
-    await expect(edit("fix", revision, "New")).rejects.toThrow("Temporary file already exists");
+    await expect(edit("fix", revision, "New")).rejects.toThrow(
+      "Couldn't save: a leftover temporary file is in the way. Try again.",
+    );
     expect(await read("fix.md")).toBe("Old");
     expect(await fs.readFile(temp, "utf8")).toBe("Someone else's temp");
     expect((await fs.readdir(dir)).sort()).toEqual([path.basename(temp), "fix.md"]);
@@ -520,7 +526,8 @@ describe("save", () => {
       const open = vi.spyOn(fs, "open");
 
       await expect(store.save({ name: "fix", description: "", template: "New" })).rejects.toThrow(
-        `hard link failed (${code}). Create or rename the Markdown file directly.`,
+        "Couldn't save fix.md: this file system doesn't support the hard links used to avoid " +
+          `overwriting files. Create or rename the file in ${displayDir(dir)} instead.`,
       );
       expect(open).toHaveBeenCalledExactlyOnceWith(
         expect.stringMatching(/\.paseo-.*\.tmp$/),
@@ -532,21 +539,26 @@ describe("save", () => {
     },
   );
 
-  it.each(["EACCES", "EIO", "ENOSPC", "EISDIR"])(
-    "preserves the original link error %s on POSIX",
-    async (code) => {
-      vi.spyOn(os, "platform").mockReturnValue("linux");
-      const failure = errno(code);
-      vi.spyOn(fs, "link").mockRejectedValueOnce(failure);
-      const open = vi.spyOn(fs, "open");
+  it.each([
+    ["EACCES", "permission denied"],
+    ["EIO", "I/O error"],
+    ["ENOSPC", "disk full"],
+    ["EISDIR", "is a folder"],
+  ])("describes the original link error %s on POSIX and logs it", async (code, reason) => {
+    const log = vi.fn();
+    store = createCommandStore(dir, { log });
+    vi.spyOn(os, "platform").mockReturnValue("linux");
+    const failure = errno(code, `${code}: raw, link '${dir}/.paseo-x.tmp'`);
+    vi.spyOn(fs, "link").mockRejectedValueOnce(failure);
+    const open = vi.spyOn(fs, "open");
 
-      await expect(store.save({ name: "fix", description: "", template: "New" })).rejects.toBe(
-        failure,
-      );
-      expect(open).toHaveBeenCalledTimes(1);
-      expect(await fs.readdir(dir)).toEqual([]);
-    },
-  );
+    await expect(
+      store.save({ name: "fix", description: "", template: "New" }),
+    ).rejects.toMatchObject({ message: `Couldn't save /fix: ${reason}`, cause: failure });
+    expect(log).toHaveBeenCalledExactlyOnceWith(`couldn't save /fix: ${failure.message}`);
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(await fs.readdir(dir)).toEqual([]);
+  });
 
   it("reports stage cleanup failure without publishing the destination", async () => {
     vi.spyOn(fs, "link").mockRejectedValueOnce(errno("ENOTSUP"));
@@ -554,7 +566,7 @@ describe("save", () => {
     const open = vi.spyOn(fs, "open");
 
     await expect(store.save({ name: "fix", description: "", template: "New" })).rejects.toThrow(
-      /ENOTSUP; Couldn't clean up .*\.paseo-.*\.tmp: EPERM/,
+      "Couldn't save /fix: not supported; also couldn't clean up a temporary file: permission denied",
     );
     expect(open).toHaveBeenCalledTimes(1);
     await expect(read("fix.md")).rejects.toMatchObject({ code: "ENOENT" });
@@ -756,7 +768,7 @@ describe("save", () => {
     await write("fix.md", "Old");
     const { revision } = await command("fix");
     await write("fix.md", "Changed elsewhere");
-    await expect(edit("fix", revision, "Mine")).rejects.toThrow("changed on disk");
+    await expect(edit("fix", revision, "Mine")).rejects.toThrow("changed since you opened it");
     expect(await read("fix.md")).toBe("Changed elsewhere");
   });
 
@@ -766,8 +778,10 @@ describe("save", () => {
     await fs.unlink(path.join(dir, "fix.md"));
     await fs.rmdir(dir);
 
-    await expect(edit("fix", revision, "Mine")).rejects.toThrow("deleted on disk");
-    await expect(store.remove({ fileName: "fix.md", revision })).rejects.toThrow("deleted on disk");
+    await expect(edit("fix", revision, "Mine")).rejects.toThrow("deleted since you opened it");
+    await expect(store.remove({ fileName: "fix.md", revision })).rejects.toThrow(
+      "deleted since you opened it",
+    );
     await expect(fs.stat(dir)).rejects.toMatchObject({ code: "ENOENT" });
     expect(mutations).toBe(2);
   });
@@ -800,7 +814,7 @@ describe("save", () => {
       const unlink = vi.spyOn(fs, "unlink");
 
       await expect(edit("review", revision, "New", name)).rejects.toThrow(
-        "/review was deleted on disk",
+        "/review was deleted since you opened it.",
       );
 
       expect(readdir).toHaveBeenCalledTimes(1);
@@ -827,9 +841,9 @@ describe("save", () => {
     await fs.symlink(second, alias);
 
     await expect(store.remove({ fileName: "linked.md", revision })).rejects.toThrow(
-      "changed on disk",
+      "changed since you opened it",
     );
-    await expect(edit("linked", revision, "New")).rejects.toThrow("changed on disk");
+    await expect(edit("linked", revision, "New")).rejects.toThrow("changed since you opened it");
     expect(await fs.realpath(link)).toBe(await fs.realpath(second));
     expect(await fs.readFile(first, "utf8")).toBe("Same");
     expect(await fs.readFile(second, "utf8")).toBe("Same");
@@ -1024,7 +1038,10 @@ describe("save", () => {
       const error = errno(code);
       vi.spyOn(fs, "symlink").mockRejectedValueOnce(error);
 
-      await expect(edit("old", revision, "Old", "new")).rejects.toBe(error);
+      await expect(edit("old", revision, "Old", "new")).rejects.toMatchObject({
+        message: `Couldn't save /old: ${code === "EPERM" ? "permission denied" : "disk full"}`,
+        cause: error,
+      });
     },
   );
 
@@ -1070,7 +1087,7 @@ describe("save", () => {
       afterClose(await openStage(), () => fs.writeFile(path.join(dir, "old.md"), replacement)),
     );
 
-    await expect(edit("old", revision, "Mine")).rejects.toThrow("changed on disk");
+    await expect(edit("old", revision, "Mine")).rejects.toThrow("changed since you opened it");
     expect(await fs.readdir(dir)).toEqual(["old.md"]);
     expect(await fs.readFile(path.join(dir, "old.md"))).toEqual(replacement);
   });
@@ -1093,7 +1110,7 @@ describe("save", () => {
         return handle;
       });
 
-      await expect(edit("old", revision, "Mine")).rejects.toThrow("changed on disk");
+      await expect(edit("old", revision, "Mine")).rejects.toThrow("changed since you opened it");
       expect(await fs.readFile(file, "utf8")).toBe("Edited elsewhere");
       expect(await fs.readdir(dir)).toEqual(["old.md"]);
     },
@@ -1113,7 +1130,9 @@ describe("save", () => {
       afterClose(await openStage(), () => fs.chmod(target, 0o600)),
     );
 
-    await expect(edit("old", revision, "Mine", name)).rejects.toThrow("changed on disk");
+    await expect(edit("old", revision, "Mine", name)).rejects.toThrow(
+      "changed since you opened it",
+    );
     expect((await fs.stat(target)).mode & 0o777).toBe(0o600);
     expect(await fs.readFile(target, "utf8")).toBe("Old");
     expect(await readLink(source)).toBe("../target.md");
@@ -1129,7 +1148,9 @@ describe("save", () => {
       afterClose(await openStage(), () => write("old.md", "Changed elsewhere")),
     );
     const link = vi.spyOn(fs, "link");
-    await expect(edit("old", revision, "Mine", "new")).rejects.toThrow("changed on disk");
+    await expect(edit("old", revision, "Mine", "new")).rejects.toThrow(
+      "changed since you opened it",
+    );
     expect(link).not.toHaveBeenCalled();
     expect(await read("old.md")).toBe("Changed elsewhere");
     expect(await fs.readdir(dir)).toEqual(["old.md"]);
@@ -1147,7 +1168,10 @@ describe("save", () => {
     );
     const link = vi.spyOn(fs, "link");
 
-    await expect(edit("old", revision, "Mine", "new")).rejects.toBe(failure);
+    await expect(edit("old", revision, "Mine", "new")).rejects.toMatchObject({
+      message: "Couldn't save /old: permission denied",
+      cause: failure,
+    });
     expect(link).not.toHaveBeenCalled();
     expect(await read("old.md")).toBe("Old");
     expect(await fs.readdir(dir)).toEqual(["old.md"]);
@@ -1158,7 +1182,9 @@ describe("save", () => {
     const { revision } = await command("old");
     vi.spyOn(fs, "link").mockRejectedValueOnce(errno("ENOTSUP"));
 
-    await expect(edit("old", revision, "Mine", "new")).rejects.toThrow("hard link failed");
+    await expect(edit("old", revision, "Mine", "new")).rejects.toThrow(
+      "Couldn't save new.md: this file system doesn't support the hard links",
+    );
     expect(await read("old.md")).toBe("Old");
     expect(await fs.readdir(dir)).toEqual(["old.md"]);
   });
@@ -1172,7 +1198,7 @@ describe("save", () => {
       await write("old.md", "Changed elsewhere");
     });
     await expect(edit("old", revision, "Mine", "new")).rejects.toThrow(
-      /Created \/new.*changed on disk.*Check both names/,
+      /Created \/new.*changed (since you opened it|while renaming)\). Check both names/,
     );
     expect(await read("old.md")).toBe("Changed elsewhere");
     expect(await read("new.md")).toBe("Mine\n");
@@ -1211,9 +1237,8 @@ describe("save", () => {
         return lstat(file, ...args);
       });
 
-      const issue = removed ? "was deleted" : "changed";
       await expect(edit("old", revision, template, "new")).rejects.toThrow(
-        `Created /new, but couldn't finish renaming /old (/new ${issue} on disk)`,
+        `Created /new, but couldn't finish renaming /old (/new changed while renaming)`,
       );
       expect(await read("old.md")).toBe(editedLink ? "Mine\n" : "Old");
       if (linked) expect(await readLink(source)).toBe("../target.md");
@@ -1239,7 +1264,7 @@ describe("save", () => {
     });
 
     await expect(edit("old", revision, "Mine", "new")).rejects.toThrow(
-      "Created /new, but couldn't finish renaming /old (/old changed on disk)",
+      "Created /new, but couldn't finish renaming /old (/old changed since you opened it)",
     );
     expect(await read("old.md")).toBe("External rewrite");
     expect(await read("new.md")).toBe("Mine\n");
@@ -1263,7 +1288,7 @@ describe("save", () => {
     });
 
     await expect(edit("old", revision, "Mine", "new")).rejects.toThrow(
-      "Created /new, but couldn't finish renaming /old (/new changed on disk)",
+      "Created /new, but couldn't finish renaming /old (/new changed while renaming)",
     );
     expect(await readLink(source)).toBe("../target.md");
     expect(await readLink(destination)).toBe("../other.md");
@@ -1315,7 +1340,7 @@ describe("save", () => {
       });
 
       await expect(edit("old", revision, "Mine", "new")).rejects.toThrow(
-        /Created \/new.*changed on disk.*Check both names/,
+        /Created \/new.*changed (since you opened it|while renaming)\). Check both names/,
       );
       expect(changed).toBe(true);
       const retained = rewriteTarget ? "New" : "Old";
@@ -1339,7 +1364,7 @@ describe("save", () => {
     });
 
     await expect(edit("old", revision, "Mine", "new")).rejects.toThrow(
-      /Created \/new.*changed on disk.*Check both names/,
+      /Created \/new.*changed (since you opened it|while renaming)\). Check both names/,
     );
     expect((await fs.readdir(dir)).sort()).toEqual(["new.md", "old.md"]);
     expect(await read("old.md")).toBe("Changed elsewhere");
@@ -1362,7 +1387,7 @@ describe("save", () => {
       });
 
       await expect(edit("old", revision, "Mine", "new")).rejects.toThrow(
-        /Created \/new.*changed on disk.*Check both names/,
+        /Created \/new.*changed (since you opened it|while renaming)\). Check both names/,
       );
       expect((await fs.stat(target)).mode & 0o777).toBe(0o600);
       expect(await fs.readFile(target, "utf8")).toBe("Old");
@@ -1408,7 +1433,7 @@ describe("save", () => {
       return unlink(file);
     });
     await expect(edit("old", revision, "Old", "new")).rejects.toThrow(
-      /Created \/new.*EPERM.*Check both names/,
+      "Created /new, but couldn't finish renaming /old (permission denied). Check both names before retrying.",
     );
     expect((await fs.readdir(dir)).sort()).toEqual(["new.md", "old.md"]);
     expect(mutations).toBe(1);
@@ -1444,6 +1469,39 @@ describe("save", () => {
     });
     expect(stageCalls(spy)).toHaveLength(1);
     expect(await read("race.md")).toBe("A\n");
+  });
+});
+
+describe("write failures", () => {
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "describe a read-only folder without temporary file names and log the raw error",
+    async () => {
+      const log = vi.fn();
+      store = createCommandStore(dir, { log });
+      await write("fix.md", "Old");
+      const { revision } = await command("fix");
+      await fs.chmod(dir, 0o555);
+      try {
+        await expect(store.save({ name: "new", description: "", template: "New" })).rejects.toThrow(
+          /^Couldn't save \/new: permission denied$/,
+        );
+        await expect(edit("fix", revision, "Mine")).rejects.toThrow(
+          /^Couldn't save \/fix: permission denied$/,
+        );
+        expect(log).toHaveBeenCalledTimes(2);
+        expect(log).toHaveBeenNthCalledWith(
+          1,
+          expect.stringMatching(/^couldn't save \/new: EACCES.*\.paseo-/),
+        );
+      } finally {
+        await fs.chmod(dir, 0o755);
+      }
+    },
+  );
+
+  it("reads with a described reason", async () => {
+    vi.spyOn(fs, "readdir").mockRejectedValueOnce(errno("EACCES", "EACCES: raw, scandir"));
+    await expect(store.get("fix")).rejects.toThrow("Couldn't read /fix: permission denied");
   });
 });
 
@@ -1502,7 +1560,9 @@ describe("remove", () => {
       return afterClose(handle, () => fs.writeFile(file, "Repaired elsewhere"));
     });
 
-    await expect(store.remove({ fileName, revision })).rejects.toThrow("changed on disk");
+    await expect(store.remove({ fileName, revision })).rejects.toThrow(
+      "changed since you opened it",
+    );
     expect(await read(fileName)).toBe("Repaired elsewhere");
     expect((await fs.lstat(source)).isSymbolicLink()).toBe(linked);
   });
@@ -1515,7 +1575,9 @@ describe("remove", () => {
     const replacement = Buffer.from("Body \xff", "latin1");
     await fs.writeFile(file, replacement);
 
-    await expect(store.remove({ fileName, revision })).rejects.toThrow("changed on disk");
+    await expect(store.remove({ fileName, revision })).rejects.toThrow(
+      "/gone changed since you opened it. Reload and try again.",
+    );
     expect(await fs.readFile(file)).toEqual(replacement);
 
     const fresh = await command("gone");
@@ -1529,7 +1591,7 @@ describe("remove", () => {
     const { revision } = await command("gone");
     const edited = edit("gone", revision, "Edited");
     const remove = store.remove({ fileName: "gone.md", revision });
-    await Promise.all([edited, expect(remove).rejects.toThrow("changed on disk")]);
+    await Promise.all([edited, expect(remove).rejects.toThrow("changed since you opened it")]);
     expect(await read("gone.md")).toBe("Edited\n");
   });
 
@@ -1559,8 +1621,13 @@ describe("remove", () => {
   it("refreshes after unlink fails", async () => {
     await write("gone.md", "Body");
     const { revision } = await command("gone");
-    vi.spyOn(fs, "unlink").mockRejectedValueOnce(new Error("EPERM"));
-    await expect(store.remove({ fileName: "gone.md", revision })).rejects.toThrow("EPERM");
+    const log = vi.fn();
+    store = createCommandStore(dir, { log, onMutated: () => void mutations++ });
+    vi.spyOn(fs, "unlink").mockRejectedValueOnce(errno("EPERM", "EPERM: raw"));
+    await expect(store.remove({ fileName: "gone.md", revision })).rejects.toThrow(
+      "Couldn't delete /gone: permission denied",
+    );
+    expect(log).toHaveBeenCalledExactlyOnceWith("couldn't delete /gone: EPERM: raw");
     expect(await read("gone.md")).toBe("Body");
     expect(mutations).toBe(1);
   });
@@ -1597,7 +1664,9 @@ describe("remove", () => {
     expect(folder.error).toBe(link.error);
     expect(folder.deletable).toBe(false);
     expect(link.deletable).toBe(true);
-    await expect(store.remove(folder)).rejects.toThrow("can't be deleted");
+    await expect(store.remove(folder)).rejects.toThrow(
+      "team.md can't be deleted: Is a folder, not a file",
+    );
     await store.remove(link);
     expect(await fs.readdir(dir)).toEqual(["team.md"]);
     expect((await fs.stat(target)).isDirectory()).toBe(true);
@@ -1619,9 +1688,18 @@ describe("remove", () => {
     await expect(store.remove({ fileName: "../outside.md", revision: "x" })).rejects.toThrow();
     await expect(store.remove({ fileName: ".md", revision })).rejects.toThrow("Invalid file name");
     await expect(store.remove({ fileName: "gone.md", revision })).rejects.toThrow(
-      "deleted on disk",
+      "gone.md was deleted since you opened it.",
     );
     expect((await fs.readdir(dir)).sort()).toEqual([".md", "Gone.md"]);
+  });
+
+  it("names an invalid file by its file name when it changed", async () => {
+    await write("Bad_Name.md", "Body");
+    const { revision } = await problem("Bad_Name.md");
+    await write("Bad_Name.md", "Changed");
+    await expect(store.remove({ fileName: "Bad_Name.md", revision })).rejects.toThrow(
+      "Bad_Name.md changed since you opened it. Reload and try again.",
+    );
   });
 });
 
@@ -1663,7 +1741,7 @@ describe("addExamples", () => {
       try {
         expect(await store.addExamples()).toEqual([
           { name: "ponytail-review", status: "exists" },
-          { name: "ponytail-audit", status: "failed", error: expect.stringContaining("EACCES") },
+          { name: "ponytail-audit", status: "failed", error: "permission denied" },
         ]);
       } finally {
         await fs.chmod(dir, 0o755);

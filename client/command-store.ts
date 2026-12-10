@@ -43,11 +43,11 @@ export function loadNotice(state: CommandStoreState): LoadNotice | null {
     }
     case "unreadable": {
       const stale = state.lastGood
-        ? " Showing the last successful scan. Slash commands are unavailable."
+        ? " Showing the last list; slash commands won't run until the folder can be read."
         : "";
       return {
         tone: "danger",
-        text: `Couldn't read the commands folder: ${inlineReason(state.error)}.${stale}`,
+        text: `Couldn't read the commands folder (~/.config/paseo-commands): ${inlineReason(state.error)}.${stale}`,
       };
     }
   }
@@ -182,7 +182,8 @@ export function createCommandStore(client: Pick<PluginClientContext, "subscribe"
           }
         },
         {
-          onClosed: ({ error }) => fail(current, error ?? new Error("Command list closed")),
+          onClosed: ({ error }) =>
+            fail(current, error ?? new Error("Lost connection to the command list")),
         },
       );
     } catch (error) {

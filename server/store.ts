@@ -16,6 +16,7 @@ import {
 import { errorMessage } from "../shared/errors";
 import { usesShellBlocks } from "../shared/template";
 import { EXAMPLES } from "./examples";
+import { describeFsError, errorCode, FsFailure, fsFailureReason } from "./fs-errors";
 import { normalizeTemplate, parseCommandFile, writeCommandFile } from "./frontmatter";
 
 export const MAX_FILE_BYTES = 256 * 1024;
@@ -55,7 +56,39 @@ function sameMetadata(before: Stats, after: Stats): boolean {
   );
 }
 
-async function checkMetadata(file: string, checked: Entry, label: string): Promise<void> {
+/** A file changed under a mutation. `reason` is a fragment for use inside other messages. */
+class ConflictError extends Error {
+  readonly reason: string;
+  constructor(reason: string, advice?: string) {
+    super(advice ? `${reason}. ${advice}` : `${reason}.`);
+    this.reason = reason;
+  }
+}
+
+/** A fragment for use inside another message: no advice and no final period. */
+function shortReason(error: unknown): string {
+  if (error instanceof ConflictError) return error.reason;
+  return (fsFailureReason(error) ?? errorMessage(error)).trim().replace(/(?<!\.)\.$/, "");
+}
+
+function changedError(label: string): ConflictError {
+  return new ConflictError(`${label} changed since you opened it`, "Reload and try again.");
+}
+
+function deletedError(label: string): ConflictError {
+  return new ConflictError(`${label} was deleted since you opened it`);
+}
+
+/** The destination of a rename, which the user never opened. */
+function renameTargetError(label: string): ConflictError {
+  return new ConflictError(`${label} changed while renaming`, "Check both names before retrying.");
+}
+
+async function checkMetadata(
+  file: string,
+  checked: Entry,
+  conflict: () => ConflictError,
+): Promise<void> {
   const { source, symlinkTarget, stat } = checked;
   if (
     !source ||
@@ -65,7 +98,7 @@ async function checkMetadata(file: string, checked: Entry, label: string): Promi
       (!(await fs.realpath(file, { encoding: "buffer" })).equals(symlinkTarget) ||
         !sameMetadata(stat, await fs.stat(symlinkTarget))))
   ) {
-    throw new Error(`${label} changed on disk`);
+    throw conflict();
   }
 }
 
@@ -91,10 +124,6 @@ async function readBounded(handle: FileHandle, initialSize: number): Promise<Buf
   }
   if (total > MAX_FILE_BYTES) return null;
   return chunks.length === 1 ? chunks[0]! : Buffer.concat(chunks, total);
-}
-
-function errorCode(error: unknown): string | undefined {
-  return (error as NodeJS.ErrnoException | undefined)?.code;
 }
 
 function decodeSavePath(bytes: Buffer, label: string): string {
@@ -199,7 +228,7 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
       if (errorCode(error) === "ENOENT") {
         return entryStat ? problem("Symlink target is missing") : null;
       }
-      return problem(`Unreadable: ${errorMessage(error)}`);
+      return problem(`Can't read the file: ${describeFsError(error)}`);
     }
     if (!stat.isFile()) {
       return problem(stat.isDirectory() ? "Is a folder, not a file" : "Not a regular file");
@@ -231,7 +260,7 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
         stat = undefined;
         return problem("Symlink target is missing");
       }
-      return problem(`Unreadable: ${errorMessage(error)}`);
+      return problem(`Can't read the file: ${describeFsError(error)}`);
     }
     if (content === null) return problem("File is over 256 KB");
     const raw = content.toString("utf8");
@@ -318,7 +347,15 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
     }
   }
 
-  async function get(name: string): Promise<Command | null> {
+  function get(name: string): Promise<Command | null> {
+    return explainFsErrors(
+      "read",
+      () => `/${name}`,
+      () => readCommand(name),
+    );
+  }
+
+  async function readCommand(name: string): Promise<Command | null> {
     return readAfterMutations(async () => {
       const fileName = name + ".md";
       for (let attempt = 0; attempt < 2; attempt++) {
@@ -326,13 +363,13 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
         const entry = await inspect(fileName);
         if (entry?.kind !== "command") return null;
         try {
-          await checkMetadata(path.join(dir, fileName), entry, `/${name}`);
+          await checkMetadata(path.join(dir, fileName), entry, () => changedError(`/${name}`));
           return entry.command;
         } catch {
           // Retry once if an external edit raced with the read.
         }
       }
-      throw new Error(`Couldn't verify /${name} on disk after retrying. Try again.`);
+      throw new Error(`/${name} kept changing while it was being read. Try again.`);
     });
   }
 
@@ -366,12 +403,14 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
       if (current.dev === created.dev && current.ino === created.ino) await fs.unlink(file);
     } catch (error) {
       if (errorCode(error) === "ENOENT") return;
-      const message = `Couldn't clean up ${file}: ${errorMessage(error)}`;
-      // The original failure stays the cause; the cleanup failure is in the message.
-      // oxlint-disable-next-line preserve-caught-error -- cause is set, to `cause ?? error`
-      throw new Error(cause === undefined ? message : `${errorMessage(cause)}; ${message}`, {
-        cause: cause ?? error,
-      });
+      if (cause === undefined) throw error;
+      options.log?.(`couldn't remove temporary file ${file}: ${errorMessage(error)}`);
+      // The original failure stays the cause; the cleanup failure is in the message, without the path.
+      const message = `${shortReason(cause)}; also couldn't clean up a temporary file: ${describeFsError(error)}`;
+      // oxlint-disable-next-line preserve-caught-error -- the original failure is the cause
+      throw fsFailureReason(cause) === undefined
+        ? new Error(message, { cause })
+        : new FsFailure(message, { cause });
     }
   }
 
@@ -379,7 +418,9 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
     const file = path.join(path.dirname(target), `.paseo-${randomBytes(12).toString("hex")}.tmp`);
     const handle = await fs.open(file, "wx", mode).catch((error) => {
       if (errorCode(error) === "EEXIST")
-        throw new Error(`Temporary file already exists: ${file}`, { cause: error });
+        throw new Error("Couldn't save: a leftover temporary file is in the way. Try again.", {
+          cause: error,
+        });
       throw error;
     });
     let created: Stats | undefined;
@@ -433,9 +474,10 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
         code === "ENOSYS" ||
         (windows && code === "EISDIR")
       ) {
+        options.log?.(`hard link failed for ${filePath}: ${errorMessage(error)}`);
         throw new Error(
-          `Can't safely publish ${path.basename(filePath)}: hard link failed (${errorMessage(error)}). ` +
-            "Create or rename the Markdown file directly.",
+          `Couldn't save ${path.basename(filePath)}: this file system doesn't support the hard links used to avoid overwriting files. ` +
+            `Create or rename the file in ${displayDir(dir)} instead.`,
           { cause: error },
         );
       }
@@ -445,7 +487,7 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
       await discardStage(file, created);
     } catch (error) {
       // A successful publication remains successful even if the hidden stage can't be removed.
-      options.log?.(errorMessage(error));
+      options.log?.(`couldn't remove temporary file after saving: ${errorMessage(error)}`);
     }
     return "added";
   }
@@ -466,26 +508,63 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
     }
   }
 
-  async function requireCurrent(fileName: string, revision: string | undefined, label: string) {
+  /** `label` names an entry that still exists; a missing one is named by `fileName`'s label. */
+  async function requireCurrent(
+    fileName: string,
+    revision: string | undefined,
+    label: string | ((entry: Entry) => string),
+    conflict: {
+      changed: (label: string) => ConflictError;
+      deleted: (label: string) => ConflictError;
+    } = {
+      changed: changedError,
+      deleted: deletedError,
+    },
+  ) {
     if (revision === undefined) throw new Error("revision is required");
-    if (!(await listNames()).includes(fileName)) throw new Error(`${label} was deleted on disk`);
+    const missingLabel = typeof label === "string" ? label : fileName;
+    if (!(await listNames()).includes(fileName)) throw conflict.deleted(missingLabel);
     const entry = await inspect(fileName);
-    if (!entry) throw new Error(`${label} was deleted on disk`);
+    if (!entry) throw conflict.deleted(missingLabel);
     if (
       entry.kind === "command"
         ? entry.command.revision !== revision
         : entry.problem.revision !== revision
     ) {
-      throw new Error(`${label} changed on disk`);
+      throw conflict.changed(typeof label === "string" ? label : label(entry));
     }
     return entry;
   }
 
+  /** Reports file-system failures as `Couldn't <verb> <label>: <reason>`, logging the raw error. */
+  async function explainFsErrors<T>(
+    verb: string,
+    label: () => string,
+    run: () => Promise<T>,
+  ): Promise<T> {
+    try {
+      return await run();
+    } catch (error) {
+      const reason = fsFailureReason(error);
+      if (reason === undefined) throw error;
+      options.log?.(`couldn't ${verb} ${label()}: ${errorMessage(error)}`);
+      throw new Error(`Couldn't ${verb} ${label()}: ${reason}`, { cause: error });
+    }
+  }
+
+  function save(input: SaveInput): Promise<{ revision: string }> {
+    const label = `/${input.previousName ?? input.name}`;
+    return explainFsErrors(
+      "save",
+      () => label,
+      () => saveFile(input, label),
+    );
+  }
+
   // oxlint-disable-next-line complexity -- revision checks and writes stay in one serialized transaction
-  async function save(input: SaveInput): Promise<{ revision: string }> {
+  async function saveFile(input: SaveInput, label: string): Promise<{ revision: string }> {
     if (!input.template.trim()) throw new Error("Template required");
     const filePath = filePathFor(input.name);
-    const label = `/${input.previousName ?? input.name}`;
 
     if (input.previousName === undefined) {
       const content = writeCommandFile(null, input.description, input.template);
@@ -530,14 +609,14 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
         (expectedMode !== undefined && (checked.stat.mode & 0o7777) !== expectedMode) ||
         (symlink && !checked.symlinkTarget?.equals(symlinkTarget))
       ) {
-        throw new Error(`${label} changed on disk`);
+        throw changedError(label);
       }
       return checked;
     }
 
     async function checkSourceBeforeWrite(expectedMode?: number) {
       const checked = await checkSource(input.revision, expectedMode);
-      await checkMetadata(previousPath, checked, label);
+      await checkMetadata(previousPath, checked, () => changedError(label));
     }
 
     async function checkRename(
@@ -547,11 +626,14 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
     ) {
       const old = await checkSource(sourceRevision, expectedMode);
       const name = `/${input.name}`;
-      const destination = await requireCurrent(input.name + ".md", destinationRevision, name);
-      if (destination.kind !== "command") throw new Error(`${name} changed on disk`);
+      const destination = await requireCurrent(input.name + ".md", destinationRevision, name, {
+        changed: renameTargetError,
+        deleted: renameTargetError,
+      });
+      if (destination.kind !== "command") throw renameTargetError(name);
       // The destination read can race with changes to either name or their shared target.
-      await checkMetadata(previousPath, old, label);
-      await checkMetadata(filePath, destination, name);
+      await checkMetadata(previousPath, old, () => changedError(label));
+      await checkMetadata(filePath, destination, () => renameTargetError(name));
       return old;
     }
 
@@ -603,32 +685,43 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
       if (renamed) {
         const old = await checkRename(symlink ? revision : input.revision, revision);
         // shortcut: lstat and unlink aren't atomic, revisit if conditional unlink becomes available.
-        if (!sameMetadata(old.source, await fs.lstat(previousPath)))
-          throw new Error(`${label} changed on disk`);
+        if (!sameMetadata(old.source, await fs.lstat(previousPath))) throw changedError(label);
         await fs.unlink(previousPath);
       }
     } catch (error) {
       if (!published) throw error;
+      options.log?.(`couldn't finish renaming ${previousPath}: ${errorMessage(error)}`);
       throw new Error(
-        `Created /${input.name}, but couldn't finish renaming /${input.previousName} (${errorMessage(error)}). Check both names before retrying.`,
+        `Created /${input.name}, but couldn't finish renaming /${input.previousName} (${shortReason(error)}). Check both names before retrying.`,
         { cause: error },
       );
     }
     return { revision };
   }
 
-  async function remove(input: { fileName: string; revision: string }): Promise<void> {
+  function remove(input: { fileName: string; revision: string }): Promise<void> {
     const { fileName } = input;
-    if (path.basename(fileName) !== fileName || !FileNameSchema.safeParse(fileName).success) {
-      throw new Error("Invalid file name");
-    }
-    const entry = await requireCurrent(fileName, input.revision, fileName);
-    if (entry.kind === "problem" && !entry.problem.deletable)
-      throw new Error(`${fileName} can't be deleted`);
-    const filePath = path.join(dir, fileName);
-    await checkMetadata(filePath, entry, fileName);
-    // Removes a symlink itself, not its target.
-    await fs.unlink(filePath);
+    // Commands are `/name`, invalid files `name.md`; known once the entry is read.
+    let label = fileName;
+    const labelFor = (entry: Entry) =>
+      (label = entry.kind === "command" ? `/${entry.command.name}` : fileName);
+    return explainFsErrors(
+      "delete",
+      () => label,
+      async () => {
+        if (path.basename(fileName) !== fileName || !FileNameSchema.safeParse(fileName).success) {
+          throw new Error("Invalid file name");
+        }
+        const entry = await requireCurrent(fileName, input.revision, labelFor);
+        labelFor(entry);
+        if (entry.kind === "problem" && !entry.problem.deletable)
+          throw new Error(`${fileName} can't be deleted: ${entry.problem.error}`);
+        const filePath = path.join(dir, fileName);
+        await checkMetadata(filePath, entry, () => changedError(label));
+        // Removes a symlink itself, not its target.
+        await fs.unlink(filePath);
+      },
+    );
   }
 
   async function addExamples(): Promise<ExampleResult[]> {
@@ -640,7 +733,15 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
         const status = await createExclusive(filePath, example.content);
         results.push({ name: example.name, status });
       } catch (error) {
-        results.push({ name: example.name, status: "failed", error: errorMessage(error) });
+        const reason = fsFailureReason(error);
+        if (reason !== undefined) {
+          options.log?.(`couldn't add /${example.name}: ${errorMessage(error)}`);
+        }
+        results.push({
+          name: example.name,
+          status: "failed",
+          error: reason ?? errorMessage(error),
+        });
       }
     }
     return results;

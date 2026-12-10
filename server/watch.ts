@@ -1,6 +1,7 @@
 import { promises as fs, watch, type FSWatcher } from "node:fs";
 import type { Snapshot } from "../shared/commands";
 import { errorMessage } from "../shared/errors";
+import { describeFsError, errorCode } from "./fs-errors";
 
 export type SnapshotListener = (snapshot: Snapshot) => void | Promise<void>;
 
@@ -91,9 +92,14 @@ export function createCommandsWatcher(options: WatcherOptions): CommandsWatcher 
       snapshot = await options.scan();
     } catch (error) {
       if (active !== activation) return;
-      const message = errorMessage(error);
-      logOnce(loggedScanFailures, `scan failed: ${message}`);
-      snapshot = { ...EMPTY, error: message };
+      logOnce(loggedScanFailures, `scan failed: ${errorMessage(error)}`);
+      // Clients show the reason without the errno prefix or path; the log keeps both. Listing
+      // `<dir>/.` gives ENOTDIR when the folder itself is a file, not only a parent.
+      const reason =
+        errorCode(error) === "ENOTDIR"
+          ? "the folder or one of its parents is a file"
+          : describeFsError(error);
+      snapshot = { ...EMPTY, error: reason };
     }
     if (active !== activation) return;
     if (snapshot.error === undefined) loggedScanFailures.clear();

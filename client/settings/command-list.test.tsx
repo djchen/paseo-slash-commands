@@ -1193,7 +1193,7 @@ describe("load state and problems", () => {
       state: { status: "reconnecting", lastGood: staleCatalog },
       message: "Reconnecting… Showing the last list; slash commands won't run until it's back.",
       color: "muted",
-      absent: ["Couldn't load", "Last error:", "Showing the last successful scan."],
+      absent: ["Couldn't load", "Last error:", "until the folder can be read"],
     },
     {
       case: "error",
@@ -1201,22 +1201,27 @@ describe("load state and problems", () => {
       message: "Reconnecting… Showing the last list; slash commands won't run until it's back.",
       detail: "Last error: unavailable",
       color: "warn",
-      absent: ["Couldn't load", "Showing the last successful scan."],
+      absent: ["Couldn't load", "until the folder can be read"],
     },
     {
       case: "unreadable",
-      state: { status: "unreadable", error: "unavailable", lastGood: staleCatalog },
+      state: { status: "unreadable", error: "permission denied", lastGood: staleCatalog },
       message:
-        "Couldn't read the commands folder: unavailable. Showing the last successful scan. Slash commands are unavailable.",
+        "Couldn't read the commands folder (~/.config/paseo-commands): permission denied. Showing the last list; slash commands won't run until the folder can be read.",
       color: "danger",
       absent: ["Last error:"],
     },
     {
       case: "unreadable without a last scan",
-      state: { status: "unreadable", error: "ENOTDIR: not a directory", lastGood: null },
-      message: "Couldn't read the commands folder: ENOTDIR: not a directory.",
+      state: {
+        status: "unreadable",
+        error: "the folder or one of its parents is a file",
+        lastGood: null,
+      },
+      message:
+        "Couldn't read the commands folder (~/.config/paseo-commands): the folder or one of its parents is a file.",
       color: "danger",
-      absent: ["Last error:", "No commands yet.", "Showing the last successful scan."],
+      absent: ["Last error:", "No commands yet.", "Showing the last list"],
     },
   ] as const)(
     "shows the load notice and the last successful list, with row actions disabled, when $case",
