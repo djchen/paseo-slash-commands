@@ -104,8 +104,12 @@ For example, with `Check $1. Focus on $2.`, `/check src/auth.ts "error handling"
 
 - **Existing agents:** type `/name …` and send. A busy agent is steered on its current turn; a
   closed one resumes. Commands don't run when the composer has attachments.
-- **New agents and workspaces:** Enter sends `/name …` as plain text. Use **Expand /name** or the
-  picker to expand it into the composer, then send.
+- **New agents and workspaces:** these composers don't run commands, so Enter sends
+  `/review-panel uncommitted` as plain text. To fill in the template instead, type that command,
+  click the wand icon (**Expand /review-panel**) in the composer toolbar (or pick the command in
+  **Commands**), then send.
+
+![New workspace composer with "/review-panel uncommitted" typed and an Expand /review-panel action with a wand icon](docs/images/expand.png)
 
 The picker expands a command into any composer so you can edit it (or keep attachments) before
 sending. Open it with **Commands** in the composer toolbar, **Mod+Alt+/** (⌘⌥/ on macOS, Ctrl+Alt+/

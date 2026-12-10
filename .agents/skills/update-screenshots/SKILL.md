@@ -1,6 +1,6 @@
 ---
 name: update-screenshots
-description: Update or regenerate the README screenshots in docs/images/ (autocomplete, editor, new-agent-picker, settings) with npm run screenshots, review them, and repair the capture script when Paseo's UI changes. Use when asked to update, refresh, retake, or regenerate README screenshots.
+description: Update or regenerate the README screenshots in docs/images/ (autocomplete, editor, expand, new-agent-picker, settings) with npm run screenshots, review them, and repair the capture script when Paseo's UI changes. Use when asked to update, refresh, retake, or regenerate README screenshots.
 ---
 
 # Update README screenshots

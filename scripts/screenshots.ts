@@ -1,7 +1,7 @@
 // Regenerates the README screenshots in docs/images/ against a throwaway Paseo daemon.
 // Dev-only (Node 24+): see the "update-screenshots" project skill and README → Development.
 //
-//   npm run screenshots                         # all four, needs Claude credentials for autocomplete
+//   npm run screenshots                         # all five, needs Claude credentials for autocomplete
 //   npm run screenshots -- --skip-agent         # skip the Haiku turn and autocomplete.png
 //   npm run screenshots -- --only settings      # one image (repeatable)
 //   npm run screenshots -- --keep               # leave the daemon running for debugging
@@ -45,7 +45,7 @@ const NEUTRAL_MOUSE = { x: VIEWPORT.width - 2, y: VIEWPORT.height - 2 };
 const REDACTED_HOST = "localhost";
 
 /** Capture manifest, in capture order. */
-const SHOTS = ["settings", "editor", "new-agent-picker", "autocomplete"] as const;
+const SHOTS = ["settings", "editor", "new-agent-picker", "expand", "autocomplete"] as const;
 type ShotName = (typeof SHOTS)[number];
 
 /** Seeded labels that may be visible in shots: the repo folder, its branch/workspace title, and the git author. */
@@ -542,6 +542,19 @@ const captures: Record<ShotName, (page: Page) => Promise<void>> = {
       left: 16,
     });
     await page.keyboard.press("Escape");
+  },
+
+  async expand(page) {
+    const composer = await openNewWorkspaceComposer(page, {
+      baseUrl: daemonState().baseUrl,
+      project: "demo-app",
+    });
+    await composer.fill("/review-panel uncommitted");
+    await firstVisible(
+      page.getByRole("button", { name: "Expand /review-panel", exact: true }),
+      "Expand /review-panel button",
+    );
+    await shot(page, "expand", [SEL.composerBox(page)]);
   },
 
   async autocomplete(page) {
