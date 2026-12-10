@@ -206,6 +206,7 @@ function editableDescriptionComment(header: string[], entries: Entry[]): string 
 }
 
 /** Replaces the template and copies the original header except for a safely editable description. */
+// oxlint-disable-next-line complexity -- one pass preserves BOM, CRLF, comments, and unknown keys
 export function writeCommandFile(
   original: string | null,
   description: string,

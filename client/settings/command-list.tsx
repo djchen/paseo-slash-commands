@@ -73,6 +73,7 @@ const closeDialog = (prev: DeleteDialog | null) => prev && { ...prev, open: fals
 /** `failure`: why the latest refresh failed, while `checks` are the previous check's. */
 type CheckResult = { checks: ProviderCheck[]; failure: string | null };
 
+// oxlint-disable-next-line complexity -- the settings screen wires store state, checks, the editor, and dialogs
 export function SlashCommandsSettings({
   theme,
   store,
@@ -222,6 +223,30 @@ export function SlashCommandsSettings({
     ) : null;
 
   const notice = loadNotice(state);
+  let content: ReactNode;
+  if (editor) {
+    content = (
+      <CommandEditor theme={theme} snapshot={current} target={editor} onClose={closeEditor} />
+    );
+  } else if (state.status === "loading") {
+    content = <Loading />;
+  } else {
+    content = (
+      <CommandList
+        theme={theme}
+        snapshot={listed ?? EMPTY}
+        ready={current !== null}
+        checking={checking}
+        onCheck={runCheck}
+        checkButtonRef={checkButtonRef}
+        warningsByName={report?.warningsByName}
+        checkResults={checkResults}
+        deleteDialog={deleteDialog}
+        onDeleteDialogChange={setDeleteDialog}
+        onEdit={openEditor}
+      />
+    );
+  }
   return (
     <View style={{ gap: 24 }}>
       {Platform.OS === "web" ? (
@@ -235,25 +260,7 @@ export function SlashCommandsSettings({
           {notice.detail ? <Text style={styles.muted}>{notice.detail}</Text> : null}
         </View>
       ) : null}
-      {editor ? (
-        <CommandEditor theme={theme} snapshot={current} target={editor} onClose={closeEditor} />
-      ) : state.status === "loading" ? (
-        <Loading />
-      ) : (
-        <CommandList
-          theme={theme}
-          snapshot={listed ?? EMPTY}
-          ready={current !== null}
-          checking={checking}
-          onCheck={runCheck}
-          checkButtonRef={checkButtonRef}
-          warningsByName={report?.warningsByName}
-          checkResults={checkResults}
-          deleteDialog={deleteDialog}
-          onDeleteDialogChange={setDeleteDialog}
-          onEdit={openEditor}
-        />
-      )}
+      {content}
     </View>
   );
 }
@@ -369,7 +376,7 @@ function CommandList({
         info={
           <Text style={styles.muted}>
             Markdown files in ~/.config/paseo-commands/ on this host, in an OpenCode-based format.
-            Type /name in an agent's composer to send the template.
+            Type /name in an agent&apos;s composer to send the template.
           </Text>
         }
       >
@@ -455,8 +462,8 @@ function CommandList({
       >
         <Modal.Content>
           <Text style={styles.text}>
-            This deletes {deleteTarget?.fileName} from the commands folder. If it's a symlink, only
-            the link is removed, not what it points to.
+            This deletes {deleteTarget?.fileName} from the commands folder. If it&apos;s a symlink,
+            only the link is removed, not what it points to.
           </Text>
           <Row>
             <Button
@@ -680,7 +687,7 @@ function ProviderChecks({
       </View>
       {failure !== null ? (
         <Text style={styles.warning}>
-          Couldn't refresh: {failure} — showing results from the previous check.
+          Couldn&apos;t refresh: {failure} — showing results from the previous check.
         </Text>
       ) : null}
       {projectNote ? <Text style={styles.muted}>{projectNote}</Text> : null}

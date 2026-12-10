@@ -82,7 +82,46 @@ vi.mock("./settings/ui", () => ({
   visuallyHidden: {},
 }));
 
-type Props = Record<string, any>;
+type Layout = { nativeEvent: { layout: { height: number } } };
+type Style = { [key: string]: unknown; flex?: number; gap?: number };
+
+/**
+ * The host props these tests read, across every element type in the tree. Each test looks them up
+ * on the element type that has them, so they are declared as present.
+ */
+interface Props {
+  children: ReactNode;
+  style: Style;
+  role: string;
+  nativeID: string;
+  name: string;
+  label: string;
+  title: string;
+  "aria-live": string;
+  "aria-describedby": string;
+  accessibilityRole: string;
+  accessibilityLabel: string;
+  accessibilityHint: string;
+  focusable: boolean;
+  minHeight: number;
+  tabIndex: number;
+  numberOfLines: number;
+  scrollable: boolean;
+  value: string;
+  data: readonly Command[];
+  extraData: unknown;
+  ListEmptyComponent: ReactElement<Props> | null;
+  /** A ref object on lists and inputs, a callback ref on buttons. */
+  ref: { current: unknown } & ((node: unknown) => void);
+  renderItem(info: { item: Command; index: number }): ReactNode;
+  getItemLayout(data: readonly Command[], index: number): unknown;
+  onLayout(event: Layout): void;
+  onChangeText(text: string): void;
+  onKeyPress(event: { nativeEvent: { key: string } & KeyOptions; preventDefault(): void }): void;
+  onSubmitEditing(event: { nativeEvent: object }): void;
+  onPress(): void;
+  onOpenChange(open: boolean): void;
+}
 
 function elements(node: ReactNode): ReactElement<Props>[] {
   return Children.toArray(node).flatMap((child) =>
@@ -91,10 +130,10 @@ function elements(node: ReactNode): ReactElement<Props>[] {
 }
 
 /** Merges a style or a (nested) style array, as React Native does. Mocked theme styles are `{}`. */
-function flatStyle(style: unknown): Props {
+function flatStyle(style: unknown): Style {
   return Array.isArray(style)
     ? Object.assign({}, ...style.map(flatStyle))
-    : ((style ?? {}) as Props);
+    : ((style ?? {}) as Style);
 }
 
 const onPick = vi.fn();

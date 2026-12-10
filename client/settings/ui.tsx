@@ -100,6 +100,15 @@ export function useStyles(theme: Theme) {
   }, [theme]);
 }
 
+function buttonColors(colors: Theme["colors"], primary?: boolean, danger?: boolean) {
+  if (primary) return { background: colors.accent, foreground: colors.accentForeground };
+  if (danger) return { background: colors.statusDanger, foreground: colors.surface0 };
+  return { background: "transparent", foreground: colors.foreground };
+}
+
+/** Pressed controls dim slightly. */
+const pressedOpacity = (pressed: boolean) => (pressed ? 0.75 : 1);
+
 export function Button({
   theme,
   label,
@@ -124,12 +133,7 @@ export function Button({
   minHeight?: number;
 }) {
   const { colors } = theme;
-  const background = primary ? colors.accent : danger ? colors.statusDanger : "transparent";
-  const foreground = primary
-    ? colors.accentForeground
-    : danger
-      ? colors.surface0
-      : colors.foreground;
+  const { background, foreground } = buttonColors(colors, primary, danger);
   return (
     <Pressable
       ref={ref}
@@ -226,7 +230,7 @@ export function HoverPressable({
           style,
           {
             backgroundColor: activePress || hovered || expanded ? colors.surface2 : "transparent",
-            opacity: disabled ? 0.5 : activePress ? 0.75 : 1,
+            opacity: disabled ? 0.5 : pressedOpacity(activePress),
           },
         ];
       }}
@@ -254,6 +258,7 @@ export function IconButton({
   danger?: boolean;
 }) {
   const { colors } = theme;
+  const activeColor = danger ? colors.statusDanger : colors.foreground;
   return (
     <HoverPressable
       theme={theme}
@@ -264,13 +269,7 @@ export function IconButton({
       style={base.iconButton}
     >
       {(active) => (
-        <Icon
-          name={name}
-          size={16}
-          color={
-            active ? (danger ? colors.statusDanger : colors.foreground) : colors.foregroundMuted
-          }
-        />
+        <Icon name={name} size={16} color={active ? activeColor : colors.foregroundMuted} />
       )}
     </HoverPressable>
   );

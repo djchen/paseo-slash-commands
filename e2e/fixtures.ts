@@ -61,36 +61,36 @@ function daemonState(): DaemonState {
 
 export const test = base.extend<TestFixtures, WorkerFixtures>({
   daemon: [
-    async ({}, use) => {
-      await use(attachDaemon(daemonState()));
+    async ({}, provide) => {
+      await provide(attachDaemon(daemonState()));
     },
     { scope: "worker" },
   ],
 
-  commands: async ({ daemon }, use) => {
-    await use(commandFiles(daemon.state.commandsDir));
+  commands: async ({ daemon }, provide) => {
+    await provide(commandFiles(daemon.state.commandsDir));
   },
 
   reset: [
-    async ({ commands }, use) => {
+    async ({ commands }, provide) => {
       await commands.reset();
-      await use();
+      await provide();
     },
     { auto: true },
   ],
 
-  context: async ({ context, daemon }, use) => {
+  context: async ({ context, daemon }, provide) => {
     // Before any page exists, so the guards cover every request and socket.
     await installContextGuards(context, { port: daemon.state.port });
-    await use(context);
+    await provide(context);
   },
 
-  page: async ({ page, daemon, reset }, use, testInfo) => {
+  page: async ({ page, daemon, reset }, provide, testInfo) => {
     void reset; // The commands folder must be reset before the page loads.
     const errors = createPageErrors();
     await installPageGuards(page, errors);
     await connectAuthenticatedHost(page, daemon.state);
-    await use(page);
+    await provide(page);
     if (errors.console.length) {
       await testInfo.attach("console-errors", {
         body: errors.console.join("\n"),
@@ -100,16 +100,16 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
     expect(errors.fatal, "page errors or unexpected trust prompts").toEqual([]);
   },
 
-  settingsPage: async ({ page, daemon }, use) => {
+  settingsPage: async ({ page, daemon }, provide) => {
     await openPluginSettings(page, daemon.state);
     await expect(page.getByRole("button", { name: "New command", exact: true })).toBeVisible();
-    await use(page);
+    await provide(page);
   },
 
-  agent: async ({ daemon }, use) => {
+  agent: async ({ daemon }, provide) => {
     const { workspaceId } = daemon.state;
     if (!workspaceId) throw new Error("PASEO_E2E_STATE has no workspaceId");
-    await use(async (prefix, opts = {}) => {
+    await provide(async (prefix, opts = {}) => {
       const title = `${prefix} ${randomUUID().slice(0, 8)}`;
       const { agentId } = await daemon.runAgent({
         workspaceId,
@@ -124,14 +124,14 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
     });
   },
 
-  openAgent: async ({ page, daemon }, use) => {
-    await use((agent) =>
+  openAgent: async ({ page, daemon }, provide) => {
+    await provide((agent) =>
       openAgent(page, { baseUrl: daemon.state.baseUrl, workspace: "main", title: agent.title }),
     );
   },
 
-  openNewWorkspace: async ({ page, daemon }, use) => {
-    await use(() =>
+  openNewWorkspace: async ({ page, daemon }, provide) => {
+    await provide(() =>
       openNewWorkspaceComposer(page, { baseUrl: daemon.state.baseUrl, project: "demo-app" }),
     );
   },

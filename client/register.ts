@@ -41,7 +41,7 @@ export function createRegistrar(
       async onSubmit({ args, agent, paseo, rpc }) {
         if (disposed) throw new Error(`/${name} was removed`);
         const agentId = agent.id;
-        const run = (submitTails.get(agentId) ?? Promise.resolve()).then(async () => {
+        async function submit(): Promise<void> {
           if (disposed) throw new Error(`/${name} was removed`);
           requireCommand(store, name);
           const { command } = await rpc(getCommand, { name });
@@ -53,7 +53,8 @@ export function createRegistrar(
             );
           const text = expand(name, command.template, args);
           await paseo.agents.ref(agentId).send(text, { activeTurnBehavior: "steer" });
-        });
+        }
+        const run = (submitTails.get(agentId) ?? Promise.resolve()).then(submit);
         const tail = run
           .catch(() => {})
           .finally(() => {
@@ -72,7 +73,7 @@ export function createRegistrar(
     const next = new Map(
       commands.map(({ name, description }) => [name, displayDescription(name, description)]),
     );
-    for (const name of [...registered.keys()]) {
+    for (const name of registered.keys()) {
       if (!next.has(name)) unregister(name);
     }
     for (const [name, description] of next) {
@@ -93,6 +94,6 @@ export function createRegistrar(
     disposed = true;
     submitTails.clear();
     stopListening();
-    for (const name of [...registered.keys()]) unregister(name);
+    for (const name of registered.keys()) unregister(name);
   };
 }

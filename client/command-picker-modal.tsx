@@ -61,6 +61,7 @@ type KeyEvent = {
   metaKey?: boolean;
 };
 
+// oxlint-disable-next-line complexity -- one render owns the picker's highlight, focus, and announcements
 export function CommandPickerModal({
   onOpenChange,
   commands,
@@ -93,6 +94,7 @@ export function CommandPickerModal({
   // render doesn't rerun the scroll effect (extraData still re-renders the row's arguments).
   const matches = useMemo(
     () => parsedMatches(parsed),
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- see the comment above
     [parsed.mode === "args" ? parsed.command : parsed],
   );
   // Catalog updates keep the highlighted command by name; if it's gone, or the same query now
@@ -230,6 +232,7 @@ export function CommandPickerModal({
     const target = Math.min(top, Math.max(offset, top + rowHeight - listHeight));
     if (target !== offset) list.current?.scrollToOffset({ offset: target, animated: false });
     // Only a resize: a new highlight or matches already re-centered above.
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- deliberately resize-only (see above)
   }, [listHeight]);
 
   return (
@@ -394,21 +397,19 @@ export function CommandPickerModal({
                         paddingHorizontal: ROW_INSET,
                       }}
                     >
+                      {/* oxlint-disable-next-line react/jsx-max-depth -- row markup carries the a11y the element-tree tests cover */}
                       <Text
                         style={[styles.title, { lineHeight: TITLE_LINE_HEIGHT }]}
                         numberOfLines={1}
                       >
                         /{name}
                       </Text>
+                      {/* oxlint-disable-next-line react/jsx-max-depth -- see above */}
                       <Text
                         style={[styles.muted, { lineHeight: DETAIL_LINE_HEIGHT }]}
                         numberOfLines={2}
                       >
-                        {parsed.mode === "args"
-                          ? parsed.args
-                            ? `Arguments: ${collapseWhitespace(parsed.args)}`
-                            : "No arguments"
-                          : displayDescription(name, description)}
+                        {rowDetail(name, description, parsed)}
                       </Text>
                     </Pressable>
                     {parsed.mode === "search" ? (
@@ -449,11 +450,13 @@ export function CommandPickerModal({
                   >
                     {(active) => (
                       <>
+                        {/* oxlint-disable-next-line react/jsx-max-depth -- footer markup, as for rows above */}
                         <Icon
                           name="Settings"
                           size={16}
                           color={active ? theme.colors.foreground : theme.colors.foregroundMuted}
                         />
+                        {/* oxlint-disable-next-line react/jsx-max-depth -- see above */}
                         <Text
                           style={[
                             styles.muted,
@@ -493,6 +496,12 @@ function helperText(parsed: PickerQuery, hasMessage: boolean, web: boolean): str
   }
   if (hasMessage) return "Picking a command uses your message as its arguments.";
   return web ? "Press Tab to add arguments." : "Tap → to add arguments.";
+}
+
+/** The row's second line: the arguments while typing them, otherwise the description. */
+function rowDetail(name: string, description: string, parsed: PickerQuery): string {
+  if (parsed.mode !== "args") return displayDescription(name, description);
+  return parsed.args ? `Arguments: ${collapseWhitespace(parsed.args)}` : "No arguments";
 }
 
 /**
