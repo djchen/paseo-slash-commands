@@ -11,8 +11,6 @@
   "files": [
     "paseo-plugin.json",
     "docs/images/icon.png",
-    "OVERVIEW.md",
-    "OVERVIEW.*.md",
     "THIRD_PARTY_NOTICES",
     "index.client.tsx",
     "index.server.ts",

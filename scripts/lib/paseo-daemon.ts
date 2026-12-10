@@ -12,6 +12,7 @@ import os from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
+import { errorMessage } from "../../shared/errors.ts";
 
 export const PLUGIN_ID = "slash-commands";
 
@@ -231,10 +232,6 @@ function raceTimeout(promise: Promise<unknown>, ms: number): Promise<boolean> {
       timer = setTimeout(() => resolve(false), ms);
     }),
   ]).finally(() => clearTimeout(timer));
-}
-
-export function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 function errnoCode(error: unknown): string | undefined {

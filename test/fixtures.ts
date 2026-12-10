@@ -8,17 +8,9 @@ export function cmd(name: string, template = "Do it", description = ""): Command
   return { name, fileName: `${name}.md`, revision: "r", description, template, warnings: [] };
 }
 
-/** A runnable command at revision "1" with template "Prompt", as the picker suites use. */
-export function pickerCmd(name: string, description = ""): Command {
-  return {
-    name,
-    description,
-    fileName: `${name}.md`,
-    revision: "1",
-    template: "Prompt",
-    warnings: [],
-  };
-}
+/** A runnable command, as the picker suites use. */
+export const pickerCmd = (name: string, description = ""): Command =>
+  cmd(name, undefined, description);
 
 /** The props of the first element with the given accessibility label. */
 export function controlIn<P extends { accessibilityLabel?: string }>(
