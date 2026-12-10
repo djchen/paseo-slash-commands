@@ -7,10 +7,22 @@ composer slash commands:
 /ponytail-review uncommitted
 ```
 
-Paseo expands the template and sends it as your message, so one command works with every provider
-Paseo runs (Claude Code, Codex, OpenCode, …), with no copy in each provider's commands folder.
+Paseo expands the template into your message, so one command works with every provider Paseo runs
+(Claude Code, Codex, OpenCode, …), with no copy in each provider's commands folder.
 
-![Autocomplete listing /ponytail-review and /review-panel, tagged Slash Commands, alongside Claude Code skills](docs/images/autocomplete.png)
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/images/new-agent.png" alt="Slash commands picker on a new agent, searching &quot;review&quot;, listing /review-panel and /ponytail-review with their descriptions">
+      <br><b>New agent:</b> pick a command from <b>Commands</b> to expand it into the composer.
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/images/autocomplete.png" alt="Autocomplete in an existing agent listing /ponytail-review and /review-panel, tagged Slash Commands, alongside Claude Code skills">
+      <br><b>Existing agent:</b> type <code>/review</code> and autocomplete lists your commands beside
+      the provider's skills.
+    </td>
+  </tr>
+</table>
 
 ## Install
 
@@ -78,8 +90,6 @@ elsewhere; rebind in **Settings → Shortcuts**), or **Insert slash command** in
 - **Type `/name arguments`** (Tab fills in `/name `) to use those arguments instead of your
   message.
 - **Manage commands** opens Settings.
-
-![Slash commands picker with "/review-panel uncommitted" typed, showing /review-panel with the argument "uncommitted"](docs/images/new-agent-picker.png)
 
 ## Manage in Settings
 
