@@ -3,6 +3,7 @@ import { presetProblem, type ProviderCatalog } from "../preset";
 import {
   applyPick,
   filterOptions,
+  highlightedIndex,
   hostNotes,
   optionRowMetrics,
   pickerNote,
@@ -125,6 +126,16 @@ describe("pillState", () => {
       unset: false,
       disabled: true,
     });
+  });
+
+  it("disables all but Provider while the provider's settings load", () => {
+    const draft = { provider: "mock", model: "ten", mode: "load-test", thinking: "high" };
+    expect(
+      (["provider", "model", "mode", "thinking"] as const).map(
+        (field) => pillState(field, draft, catalogs.pending).disabled,
+      ),
+    ).toEqual([false, true, true, true]);
+    expect(pillState("mode", draft, catalogs.ready).disabled).toBe(false);
   });
 
   it("warns about IDs a ready catalog lacks, and only then", () => {
@@ -255,6 +266,33 @@ describe("pickerOptions", () => {
   });
 });
 
+describe("models that share a label", () => {
+  const models = [
+    { provider: "opencode", id: "openai/gpt-5.4", label: "GPT-5.4" },
+    { provider: "opencode", id: "gateway/gpt-5.4", label: "GPT-5.4", thinkingOptions: [] },
+    { provider: "opencode", id: "other", label: "Other" },
+    // Not listed, so it doesn't make Other ambiguous.
+    { provider: "opencode", id: "other-hidden", label: "Other", isSelectable: false },
+  ] as Ready["models"];
+  const catalog: ReadyCatalog = {
+    status: "ready",
+    providers: [MOCK],
+    selected: { ...ready, models },
+  };
+
+  it("show their IDs in the picker and on the pill", () => {
+    expect(pickerOptions("model", { provider: "mock" }, catalog).slice(1)).toEqual([
+      { value: "openai/gpt-5.4", label: "GPT-5.4", hint: "openai/gpt-5.4, No thinking" },
+      { value: "gateway/gpt-5.4", label: "GPT-5.4", hint: "gateway/gpt-5.4, No thinking" },
+      { value: "other", label: "Other", hint: "No thinking" },
+    ]);
+    const pill = (model: string) =>
+      pillState("model", { provider: "mock", model }, catalog).valueLabel;
+    expect(pill("gateway/gpt-5.4")).toBe("GPT-5.4 (gateway/gpt-5.4)");
+    expect(pill("other")).toBe("Other");
+  });
+});
+
 describe("filterOptions", () => {
   const options = pickerOptions("model", { provider: "mock" }, catalogs.ready);
 
@@ -272,6 +310,17 @@ describe("filterOptions", () => {
     expect(stepHighlight(options, null, 1)).toBe("five");
     expect(stepHighlight(options, "ten", 1)).toBe("ten");
     expect(stepHighlight(options, "five", -1)).toBe("");
+    // With a query and no arrow key yet, stepping starts from the first match.
+    expect(stepHighlight(filterOptions(options, "e"), null, 1, "e")).toBe("ten");
+  });
+
+  it("highlights a query's first match from the current options, not the ones it was typed against", () => {
+    const draft = { provider: "mock" };
+    const loading = filterOptions(pickerOptions("model", draft, catalogs.pending), "fiv");
+    expect(highlightedIndex(loading, null, "fiv")).toBe(0);
+    const loaded = filterOptions(pickerOptions("model", draft, catalogs.ready), "fiv");
+    expect(loaded[highlightedIndex(loaded, null, "fiv")]!.value).toBe("five");
+    expect(highlightedIndex(loaded, null, "")).toBe(0);
   });
 });
 

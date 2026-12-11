@@ -10,6 +10,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SnapshotSchema, type Command, type Snapshot } from "../../shared/commands";
 import { loadNotice, type CommandStoreState } from "../command-store";
 import { CommandEditor, draftOf, type EditorTarget } from "./command-editor";
+import { PresetPicker } from "./preset-picker";
 import { SlashCommandsSettings } from "./command-list";
 import type { Theme } from "./ui";
 import { controlIn, deferred, elements as walkElements } from "../../test/fixtures";
@@ -612,6 +613,7 @@ describe("preset", () => {
     data?: unknown[];
     renderItem?: (info: { item: unknown; index: number }) => ReactElement;
     onSubmitEditing?: (event: { nativeEvent: object }) => void;
+    onFocus?: () => void;
   };
   const flush = () => new Promise((resolve) => setImmediate(resolve));
 
@@ -980,6 +982,8 @@ describe("preset", () => {
     // Changing the provider reuses the host's provider list instead of reloading it.
     expect(waitForReady).not.toHaveBeenCalled();
     expect(pills(nodes).model!.value).toBe("gone, not on this host");
+    // The file's error is repaired in the draft.
+    expect(textIn(nodes)).not.toContain("paseo-provider is required");
     expect(textIn(nodes)).toContain(
       "Mock on this host has no gone model, so picking this command in a new agent here changes nothing. Pick another model or remove the preset.",
     );
@@ -1060,6 +1064,8 @@ describe("preset", () => {
     await loaded(render);
     choose(render, "mode", "Load Test");
     let nodes = render();
+    // Still unrepaired: the draft's thinking still has no model.
+    expect(textIn(nodes)).toContain("paseo-thinking needs paseo-model");
     expect(pills(nodes).thinking).toMatchObject({
       value: "high, needs a model",
       accessibilityState: { disabled: false },
@@ -1071,6 +1077,7 @@ describe("preset", () => {
 
     choose(render, "thinking", "Don't change");
     nodes = render();
+    expect(textIn(nodes)).not.toContain("paseo-thinking needs paseo-model");
     expect(controlIn(nodes, "Save").disabled).toBe(false);
     save.mockResolvedValueOnce({ revision: "r2" });
     await controlIn(nodes, "Save").onPress!();
@@ -1096,6 +1103,151 @@ describe("preset", () => {
     expect(textIn(nodes)).not.toContain(warning);
     choose(render, "mode", "Load Test");
     expect(textIn(render())).toContain(warning);
+  });
+
+  it("hides a model's saved thinking error once a model is picked", async () => {
+    useHost();
+    const command: Command = {
+      ...original,
+      preset: {
+        values: { provider: "mock", thinking: "high" },
+        errors: [{ field: "thinking", message: "paseo-thinking needs paseo-model" }],
+      },
+      presetEditable: true,
+    };
+    const target = { draft: draftOf(command), original: command };
+    const render = () => renderEditor({ commands: [command], problems: [] }, target);
+    expect(textIn(await loaded(render))).toContain("paseo-thinking needs paseo-model");
+    choose(render, "model", "10s");
+    expect(textIn(render())).not.toContain("paseo-thinking needs paseo-model");
+  });
+
+  it("saves a preset with an unreadable key after it's removed and added back unchanged", async () => {
+    useHost();
+    const command: Command = {
+      ...original,
+      preset: {
+        values: { provider: "mock" },
+        errors: [{ field: "mode", message: "paseo-mode can't be null" }],
+      },
+      presetEditable: true,
+    };
+    const target = { draft: draftOf(command), original: command };
+    const render = () => renderEditor({ commands: [command], problems: [] }, target);
+    const warning = "Saving removes the paseo-mode line, since its value couldn't be read.";
+    await loaded(render);
+    // Undoing the removal leaves nothing to save.
+    controlIn(render(), "Remove preset").onPress!();
+    controlIn(render(), "Undo").onPress!();
+    let nodes = render();
+    expect(textIn(nodes)).toContain("No changes");
+    expect(controlIn(nodes, "Save").disabled).toBe(true);
+
+    controlIn(render(), "Remove preset").onPress!();
+    controlIn(render(), "Add preset").onPress!();
+    radio(render(), "Mock").onPress!();
+    nodes = await loaded(render);
+    expect(textIn(nodes)).toContain("Unsaved changes");
+    expect(textIn(nodes)).toContain(warning);
+    expect(controlIn(nodes, "Save").disabled).toBe(false);
+    save.mockResolvedValueOnce({ revision: "r2" });
+    await controlIn(nodes, "Save").onPress!();
+    expect(save.mock.lastCall![0]).toMatchObject({ preset: { provider: "mock" } });
+  });
+
+  it("disables Model, Mode, and Thinking until the provider's settings load", async () => {
+    useHost();
+    const command: Command = {
+      ...original,
+      preset: {
+        values: { provider: "mock", model: "ten-second-stream", thinking: "low" },
+        errors: [],
+      },
+      presetEditable: true,
+    };
+    const target = { draft: draftOf(command), original: command };
+    const render = () => renderEditor({ commands: [command], problems: [] }, target);
+    render();
+    // The host's providers load; the provider's catalog effect hasn't run yet.
+    for (const effect of effects.splice(0)) effect();
+    await flush();
+    const disabled = (nodes: ReactElement<UiProps>[]) =>
+      Object.fromEntries(
+        Object.entries(pills(nodes)).map(([field, pill]) => [
+          field,
+          pill.accessibilityState?.disabled,
+        ]),
+      );
+    expect(disabled(render())).toEqual({
+      provider: false,
+      model: true,
+      mode: true,
+      thinking: true,
+    });
+    expect(disabled(await loaded(render))).toEqual({
+      provider: false,
+      model: false,
+      mode: false,
+      thinking: false,
+    });
+  });
+
+  it("picks the focused option with Space even after the options change", () => {
+    // Refs persist across these renders, as they would in React.
+    const refs: { current: unknown }[] = [];
+    let refIndex = 0;
+    vi.mocked(useRef).mockImplementation(((initial: unknown) => {
+      const index = refIndex++;
+      if (index === refs.length) refs.push({ current: initial });
+      return refs[index]!;
+    }) as typeof useRef);
+    const onPick = vi.fn();
+    const option = (value: string | undefined, label: string) => ({ value, label });
+    const render = (options: { value: string | undefined; label: string }[]) => {
+      refIndex = 0;
+      stateIndex = 0;
+      effectIndex = 0;
+      return all(
+        elements(
+          PresetPicker({
+            theme,
+            field: "mode",
+            options,
+            value: undefined,
+            note: null,
+            onPick,
+            onClose: vi.fn(),
+          }),
+        ),
+      );
+    };
+    const dontChange = option(undefined, "Don't change");
+    const nodes = render([dontChange, option("load-test", "Load Test")]);
+    radio(nodes, "Load Test").onFocus!();
+    // The catalog adds a mode ahead of the focused one.
+    const next = render([
+      dontChange,
+      option("approval-test", "Approval Test"),
+      option("load-test", "Load Test"),
+    ]);
+    const group = next.find(({ props }) => props.accessibilityRole === "radiogroup")!;
+    (group.props as { onKeyDown(event: object): void }).onKeyDown({
+      key: " ",
+      preventDefault: vi.fn(),
+    });
+    expect(onPick).toHaveBeenCalledWith("load-test");
+    // A focused option that's gone picks nothing.
+    onPick.mockClear();
+    const gone = render([dontChange, option("approval-test", "Approval Test")]);
+    const goneGroup = gone.find(({ props }) => props.accessibilityRole === "radiogroup")!;
+    (goneGroup.props as { onKeyDown(event: object): void }).onKeyDown({
+      key: " ",
+      preventDefault: vi.fn(),
+    });
+    expect(onPick).not.toHaveBeenCalled();
+    vi.mocked(useRef).mockImplementation(((initial: unknown) => ({
+      current: initial,
+    })) as typeof useRef);
   });
 
   it("shows a preset that isn't editable as a summary, with its errors", async () => {

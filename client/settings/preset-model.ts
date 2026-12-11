@@ -53,6 +53,26 @@ function providerLabel(catalog: ReadyCatalog, id: string): string {
   return catalog.providers.find((entry) => entry.provider === id)?.label || id;
 }
 
+type CatalogModel = ReadyProvider["models"][number];
+
+/**
+ * A model's label, with its ID when another model shares the label (OpenCode can list
+ * `openai/gpt-5.4` and `gateway/gpt-5.4` both as GPT-5.4).
+ */
+function modelLabel(models: readonly CatalogModel[], model: CatalogModel): string {
+  const label = model.label || model.id;
+  return sharesLabel(models, model) ? `${label} (${model.id})` : label;
+}
+
+/** Whether another model the picker lists has the same label. */
+function sharesLabel(models: readonly CatalogModel[], model: CatalogModel): boolean {
+  const label = model.label || model.id;
+  return models.some(
+    (other) =>
+      other.id !== model.id && other.isSelectable !== false && (other.label || other.id) === label,
+  );
+}
+
 function selectedModel(draft: PresetDraft, catalog: ReadyCatalog) {
   const ready = known(catalog);
   return ready && draft.model !== undefined ? findModel(ready.models, draft.model) : undefined;
@@ -117,7 +137,8 @@ export function pillState(
 ): PillState {
   if (field === "provider") return providerPill(draft.provider, catalog);
   const value = draft[field];
-  const disabled = draft.provider === undefined;
+  // Waiting for the provider's catalog: its options would change under the picker.
+  const disabled = draft.provider === undefined || catalog.pending === true;
   if (field === "thinking" && value !== undefined && !disabled && draft.model === undefined)
     return {
       valueLabel: value,
@@ -127,7 +148,7 @@ export function pillState(
       problemLabel: "needs a model",
     };
   if (value === undefined) return { valueLabel: DONT_CHANGE, unset: true, disabled };
-  const ready = disabled ? null : known(catalog);
+  const ready = draft.provider === undefined ? null : known(catalog);
   if (!ready) return { valueLabel: value, unset: false, disabled };
   const provider = providerLabel(catalog, draft.provider!);
   const missing = (what: string, owner = provider, another = what): PillState => ({
@@ -139,7 +160,9 @@ export function pillState(
   });
   if (field === "model") {
     const model = findModel(ready.models, value);
-    return model ? { valueLabel: model.label || value, unset: false, disabled } : missing("model");
+    return model
+      ? { valueLabel: modelLabel(ready.models, model), unset: false, disabled }
+      : missing("model");
   }
   if (field === "mode") {
     const mode = ready.modes.find((candidate) => candidate.id === value);
@@ -194,9 +217,13 @@ export function pickerOptions(
     if (field === "model")
       available = (ready?.models ?? [])
         .filter((model) => model.isSelectable !== false)
-        .map((model) => {
+        .map((model, _, models) => {
           const option: PresetOption = { value: model.id, label: model.label || model.id };
-          if (!model.thinkingOptions?.length) option.hint = "No thinking";
+          // A shared label shows the ID, so the choices can be told apart.
+          const hints = [sharesLabel(models, model) ? model.id : undefined];
+          if (!model.thinkingOptions?.length) hints.push("No thinking");
+          const hint = hints.filter(Boolean).join(", ");
+          if (hint) option.hint = hint;
           return option;
         });
     else if (field === "mode") available = (ready?.modes ?? []).map(named);
@@ -241,11 +268,22 @@ export function filterOptions(options: readonly PresetOption[], query: string): 
 /** A stable key for an option's value: IDs are never empty, so "" is Don't change. */
 export const optionKey = (value: string | undefined): string => value ?? "";
 
-/** The highlighted option's index, or the first when the key isn't listed. */
-export function highlightedIndex(options: readonly PresetOption[], key: string | null): number {
+/**
+ * The highlighted option's index in the `query`-filtered `options`. A null `key` (no arrow key
+ * pressed since the query changed) highlights the first match after Don't change, worked out from
+ * the current options, so options that load later still get it; an unlisted key highlights the first.
+ */
+export function highlightedIndex(
+  options: readonly PresetOption[],
+  key: string | null,
+  query = "",
+): number {
   if (options.length === 0) return -1;
-  const index = key === null ? -1 : options.findIndex((option) => optionKey(option.value) === key);
-  return Math.max(index, 0);
+  if (key === null) return query.trim() && options.length > 1 ? 1 : 0;
+  return Math.max(
+    options.findIndex((option) => optionKey(option.value) === key),
+    0,
+  );
 }
 
 /** The key after moving the highlight by `delta`, clamped to the list. */
@@ -253,9 +291,13 @@ export function stepHighlight(
   options: readonly PresetOption[],
   key: string | null,
   delta: number,
+  query = "",
 ): string | null {
   if (options.length === 0) return key;
-  const index = Math.min(Math.max(highlightedIndex(options, key) + delta, 0), options.length - 1);
+  const index = Math.min(
+    Math.max(highlightedIndex(options, key, query) + delta, 0),
+    options.length - 1,
+  );
   return optionKey(options[index]!.value);
 }
 

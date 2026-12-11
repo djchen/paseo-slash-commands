@@ -126,7 +126,8 @@ function ListOptions({
     options.findIndex((option) => option.value === value),
   );
   const nodes = useRef<(View | null)[]>([]);
-  const focused = useRef(checked);
+  // The focused option's key, not its position: the options can change while the picker is open.
+  const focused = useRef(optionKey(options[checked]?.value));
   // Set when the focus frame found nothing to focus: a sheet can mount its content a frame later.
   const focusPending = useRef(false);
   useEffect(() => {
@@ -150,14 +151,17 @@ function ListOptions({
   const onKeyDown = (event: KeyEvent) => {
     const { key, shiftKey, altKey, ctrlKey, metaKey } = event;
     if (shiftKey || altKey || ctrlKey || metaKey) return;
-    const index = focused.current;
+    const found = options.findIndex((option) => optionKey(option.value) === focused.current);
+    const index = found < 0 ? checked : found;
     if (key === "ArrowDown") move(index + 1);
     else if (key === "ArrowUp") move(index - 1);
     else if (key === "Home") move(0);
     else if (key === "End") move(options.length - 1);
-    // Pressable activates on Enter; Space isn't a key press for a radio there.
-    else if (key === " " || key === "Spacebar") onPick(options[index]?.value);
-    else return;
+    // Pressable activates on Enter; Space isn't a key press for a radio there. A focused option
+    // that's no longer listed picks nothing.
+    else if (key === " " || key === "Spacebar") {
+      if (found >= 0) onPick(options[found]!.value);
+    } else return;
     event.preventDefault();
   };
   return (
@@ -183,7 +187,7 @@ function ListOptions({
           checked={index === checked && option.value === value}
           tabbable={index === checked}
           onFocus={() => {
-            focused.current = index;
+            focused.current = optionKey(option.value);
           }}
           onPress={() => onPick(option.value)}
         />
@@ -209,13 +213,15 @@ function ModelOptions({
 }) {
   const styles = useStyles(theme);
   const web = Platform.OS === "web";
+  // `key` is null until an arrow key picks a highlight; the query's first match is worked out
+  // each render, so it follows the options as they change.
   const [search, setSearch] = useState<{ query: string; key: string | null }>(() => ({
     query: "",
     key: options.some((option) => option.value === value) ? optionKey(value) : null,
   }));
   const { query } = search;
   const filtered = filterOptions(options, query);
-  const highlighted = highlightedIndex(filtered, search.key);
+  const highlighted = highlightedIndex(filtered, search.key, query);
   const highlightedOption = filtered[highlighted];
   const { fontScale } = useWindowDimensions();
   const metrics = optionRowMetrics(interfaceScale(theme), fontScale);
@@ -223,11 +229,7 @@ function ModelOptions({
   const list = useRef<NativeFlatList<PresetOption>>(null);
 
   // Each query highlights its first match; Don't change is first in the unfiltered list.
-  const updateQuery = (next: string) => {
-    const matches = filterOptions(options, next);
-    const first = next.trim() && matches.length > 1 ? matches[1]! : matches[0];
-    setSearch({ query: next, key: first ? optionKey(first.value) : null });
-  };
+  const updateQuery = (next: string) => setSearch({ query: next, key: null });
 
   useEffect(() => {
     if (!web) return;
@@ -289,6 +291,7 @@ function ModelOptions({
               filterOptions(options, current.query),
               current.key,
               key === "ArrowDown" ? 1 : -1,
+              current.query,
             ),
           }));
         }}

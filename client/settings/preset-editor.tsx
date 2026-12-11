@@ -2,7 +2,13 @@ import { usePaseo } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { AccessibilityInfo, Platform, Pressable, Text, View } from "react-native";
-import { PRESET_KEYS, samePreset, type Preset, type PresetField } from "../../shared/commands";
+import {
+  PRESET_KEYS,
+  samePreset,
+  type Preset,
+  type PresetError,
+  type PresetField,
+} from "../../shared/commands";
 import {
   disposeHostClient,
   loadProviderCatalog,
@@ -36,23 +42,24 @@ import { ANNOUNCE_DELAY_MS, DIALOG_EXIT_MS, useStyles, visuallyHidden, type Them
 
 export { presetDraftProblem, type PresetDraft } from "./preset-model";
 
-/** Each pill's accessible name starts with this, then `: value`. */
-export const PRESET_SELECT_LABELS: Readonly<Record<PresetField, string>> = {
-  provider: "Preset provider",
-  model: "Preset model",
-  mode: "Preset mode",
-  thinking: "Preset thinking",
-};
-
 export const ADD_PRESET_LABEL = "Add preset";
 const UNDONE = "Undid the change.";
 
 /**
  * Warnings for saved keys whose values couldn't be read: they aren't in the draft, so saving a
- * changed preset removes their lines.
+ * changed (or `replaced`) preset removes their lines.
  */
-function droppedKeyWarnings(value: PresetDraft | null, saved: Preset | undefined): string[] {
-  if (!saved || !value || value.provider === undefined || samePreset(value, saved.values))
+function droppedKeyWarnings(
+  value: PresetDraft | null,
+  saved: Preset | undefined,
+  replaced: boolean,
+): string[] {
+  if (
+    !saved ||
+    !value ||
+    value.provider === undefined ||
+    (!replaced && samePreset(value, saved.values))
+  )
     return [];
   const fields = new Set(
     saved.errors
@@ -61,6 +68,20 @@ function droppedKeyWarnings(value: PresetDraft | null, saved: Preset | undefined
   );
   return [...fields].map(
     (field) => `Saving removes the ${PRESET_KEYS[field]} line, since its value couldn't be read.`,
+  );
+}
+
+/**
+ * Whether the draft repairs a saved error: its field no longer holds what the file read (a missing
+ * provider filled in, or thinking cleared), or thinking now has a model. Unreadable keys the draft
+ * leaves unset stay listed, beside the warning that saving removes them.
+ */
+function repaired(error: PresetError, draft: PresetDraft, saved: Preset): boolean {
+  if (draft[error.field] !== saved.values[error.field]) return true;
+  return (
+    error.field === "thinking" &&
+    saved.values.thinking !== undefined &&
+    draft.model !== saved.values.model
   );
 }
 
@@ -167,6 +188,7 @@ export function PresetEditor({
   compact,
   undoNote,
   generation,
+  replaced = false,
   onChange,
   onUndo,
 }: {
@@ -185,6 +207,8 @@ export function PresetEditor({
   undoNote: string | null;
   /** Changes when the editor reloads from disk, closing any open picker. */
   generation: number;
+  /** The file's preset was removed and added again, so saving rewrites it even with the same values. */
+  replaced?: boolean;
   /** `note` describes what the edit reset, for Undo; null clears it. */
   onChange(next: PresetDraft | null, note: string | null): void;
   onUndo(): void;
@@ -291,7 +315,7 @@ export function PresetEditor({
     });
   };
 
-  // Notes: the file's errors, then host problems and dropped keys. A pill points at its own.
+  // Notes: the file's unrepaired errors, then host problems and dropped keys. A pill points at its own.
   const notes: Note[] = [];
   const addNote = (note: Note) => {
     const same = notes.find((existing) => existing.text === note.text);
@@ -300,7 +324,8 @@ export function PresetEditor({
   };
   if (!removing) {
     for (const error of saved?.errors ?? [])
-      addNote({ text: error.message, tone: "error", fields: [error.field] });
+      if (!repaired(error, draft, saved!))
+        addNote({ text: error.message, tone: "error", fields: [error.field] });
     const savedProviderError = notes.some((note) => note.fields.includes("provider"));
     if (editable && ready && !empty)
       for (const note of hostNotes(draft, ready)) {
@@ -308,7 +333,7 @@ export function PresetEditor({
         if (note.field === "provider" && note.tone === "error" && savedProviderError) continue;
         addNote({ text: note.text, tone: note.tone, fields: note.field ? [note.field] : [] });
       }
-    for (const warning of droppedKeyWarnings(value, saved))
+    for (const warning of droppedKeyWarnings(value, saved, replaced))
       addNote({ text: warning, tone: "warning", fields: [] });
   }
   const noteId = (index: number) => `${baseId}-note-${index}`;
@@ -391,7 +416,7 @@ export function PresetEditor({
               ref={nodeRef(field)}
               title={PRESET_FIELD_TITLES[field]}
               value={state.valueLabel}
-              accessibilityLabel={`${PRESET_SELECT_LABELS[field]}: ${state.valueLabel}${problem}`}
+              accessibilityLabel={`Preset ${field}: ${state.valueLabel}${problem}`}
               unset={state.unset}
               tone={pillTone(state)}
               disabled={disabled || state.disabled}

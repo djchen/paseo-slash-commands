@@ -120,7 +120,14 @@ export function CommandEditor({
   const [confirmingDiscard, setConfirmingDiscard] = useState(false);
   // The preset before the last edit that reset something, for Undo. Draft-only: Save and discard
   // close the editor, which drops it; a reload clears it, so Undo never restores pre-reload values.
-  const [undo, setUndo] = useState<{ preset: PresetDraft | null; note: string } | null>(null);
+  const [undo, setUndo] = useState<{
+    preset: PresetDraft | null;
+    replaced: boolean;
+    note: string;
+  } | null>(null);
+  // The file's preset was removed during this edit, so a preset added back replaces it, even when
+  // its values match the ones the file could read (its unreadable keys go).
+  const [replaced, setReplaced] = useState(false);
   // Bumped by a reload, closing any open preset picker.
   const [generation, setGeneration] = useState(0);
 
@@ -138,8 +145,12 @@ export function CommandEditor({
   const nameProblem = nameError(draft.name, snapshot, original?.name);
   const templateProblem = draft.template.trim() ? null : "Template required";
   const presetEditable = original?.presetEditable !== false;
+  // Re-adding the readable values of a preset with errors still rewrites it, dropping the bad keys.
+  const replacesInvalid = replaced && (original?.preset?.errors.length ?? 0) > 0;
   const presetChanged =
-    draft.preset === null || !samePreset(draft.preset, original?.preset?.values ?? {});
+    draft.preset === null ||
+    replacesInvalid ||
+    !samePreset(draft.preset, original?.preset?.values ?? {});
   const changed =
     !original ||
     draft.name !== original.name ||
@@ -148,7 +159,7 @@ export function CommandEditor({
     presetChanged;
   // Differs from what the form opened with (or last reloaded), so Cancel would lose something. Unlike
   // `changed`, an untouched New or Duplicate form isn't dirty.
-  const dirty = !sameDraft(draft, original ? draftOf(original) : target.draft);
+  const dirty = replacesInvalid || !sameDraft(draft, original ? draftOf(original) : target.draft);
   // Unrelated edits still save: an unchanged preset is left as the file has it.
   const presetProblem = presetChanged ? presetDraftProblem(draft.preset) : null;
   const canSave =
@@ -171,6 +182,7 @@ export function CommandEditor({
     setEdited({});
     setError(null);
     setUndo(null);
+    setReplaced(false);
     setGeneration((current) => current + 1);
   }, [onDisk]);
 
@@ -178,14 +190,16 @@ export function CommandEditor({
   const changePreset = useCallback(
     (preset: PresetDraft | null, note: string | null) => {
       if (savePending.current) return;
-      setUndo(note ? { preset: draft.preset, note } : null);
+      setUndo(note ? { preset: draft.preset, replaced, note } : null);
+      if (preset === null) setReplaced(true);
       update({ preset });
     },
-    [draft.preset, update],
+    [draft.preset, replaced, update],
   );
   const undoPreset = useCallback(() => {
     if (savePending.current || !undo) return;
     setUndo(null);
+    setReplaced(undo.replaced);
     update({ preset: undo.preset });
   }, [undo, update]);
 
@@ -318,6 +332,7 @@ export function CommandEditor({
         compact={compact}
         undoNote={undo?.note ?? null}
         generation={generation}
+        replaced={replacesInvalid}
         onChange={changePreset}
         onUndo={undoPreset}
       />
