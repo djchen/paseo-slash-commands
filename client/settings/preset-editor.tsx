@@ -228,6 +228,9 @@ export function PresetEditor({
   const timers = useRef(new Set<ReturnType<typeof setTimeout>>());
   // A pick closes the picker; a second activation from the same render (Enter, then Space) is ignored.
   const picked = useRef(false);
+  // Bumped when a picker opens, so a focus return scheduled by an earlier close doesn't pull focus
+  // out of the new dialog.
+  const focusTurn = useRef(0);
   useEffect(() => {
     const pending = timers.current;
     return () => {
@@ -251,13 +254,17 @@ export function PresetEditor({
     setAnnouncement("");
     later(ANNOUNCE_DELAY_MS, () => setAnnouncement(message));
   };
-  // Focus targets are read when the timer fires, from the pills mounted then.
-  const focus = (...targets: Opener[]) => {
-    if (Platform.OS !== "web") return;
-    for (const target of targets) {
-      const node = nodes.current[target];
-      if (node) return node.focus();
-    }
+  // Focus targets are read when the timer fires, from the pills mounted then. Call while scheduling:
+  // the result does nothing once another picker has opened.
+  const focusLater = () => {
+    const turn = focusTurn.current;
+    return (...targets: Opener[]) => {
+      if (Platform.OS !== "web" || focusTurn.current !== turn) return;
+      for (const target of targets) {
+        const node = nodes.current[target];
+        if (node) return node.focus();
+      }
+    };
   };
   const nodeRef = (key: Opener) => (node: View | null) => {
     nodes.current[key] = node;
@@ -271,12 +278,14 @@ export function PresetEditor({
 
   const openPicker = (field: PresetField, opener: Opener) => {
     picked.current = false;
+    focusTurn.current += 1;
     setPicker({ field, opener, generation });
   };
   const closePicker = () => {
     if (!open) return;
     const { opener } = open;
     setPicker(null);
+    const focus = focusLater();
     later(DIALOG_EXIT_MS, () => focus(opener, "provider", ADD));
   };
   const pick = (next: string | undefined) => {
@@ -291,6 +300,7 @@ export function PresetEditor({
       onChange(result.next, note);
     }
     const removed = !hasValues(result.next);
+    const focus = focusLater();
     later(DIALOG_EXIT_MS, () => {
       if (removed) focus(ADD);
       else if (opener === ADD) focus("provider");
@@ -302,6 +312,7 @@ export function PresetEditor({
     const result = applyPick(value, "provider", undefined, hasSaved);
     if (result.next === value) return;
     onChange(result.next, PRESET_REMOVED);
+    const focus = focusLater();
     later(ANNOUNCE_DELAY_MS, () => {
       focus(ADD);
       announce(PRESET_REMOVED);
@@ -309,6 +320,7 @@ export function PresetEditor({
   };
   const undo = () => {
     onUndo();
+    const focus = focusLater();
     later(ANNOUNCE_DELAY_MS, () => {
       focus("provider", ADD);
       announce(UNDONE);

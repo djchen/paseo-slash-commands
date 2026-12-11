@@ -314,3 +314,20 @@ test("preset pickers work by keyboard and return focus", async ({
   await expect(pill(page, "provider")).toHaveAccessibleName("Preset provider: Mock Load Test");
   await expect(page.getByText("Preset removed.", { exact: true })).toHaveCount(0);
 });
+
+test("a picker opened right after another closes keeps focus", async ({
+  settingsPage: page,
+  commands,
+}) => {
+  await commands.write("preset-quick.md", commandMd("Quick", "Quick $ARGUMENTS"));
+  await editButton(page, "preset-quick").click();
+  await button(page, "Add preset").click();
+  await option(page, "Mock Load Test").click();
+  // Open Model before the provider picker's focus return (DIALOG_EXIT_MS) fires.
+  await pill(page, "model").click();
+  const filter = picker(page).getByLabel("Filter models");
+  await filter.focus();
+  await page.waitForTimeout(500);
+  await expect(filter).toBeFocused();
+  await expect(picker(page)).toHaveCount(1);
+});
