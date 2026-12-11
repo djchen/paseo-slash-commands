@@ -505,12 +505,48 @@ describe("writeCommandFile: presets", () => {
     ["|+", "agent: build\n"],
     [">+", "# Next key\nagent: build\n"],
     ["|2+", ""],
-  ])("inserts a preset after the trailing lines of a %s description", (style, remainingHeader) => {
-    const description = `---\ndescription: ${style}\n  hi\n\n`;
-    const tail = `${remainingHeader}---\nB\n`;
-    expect(writeCommandFile(description + tail, "hi", "B", { provider: "mock" })).toBe(
-      `${description}paseo-provider: mock\n${tail}`,
+  ])("appends a preset at the header's end after a %s description", (style, remainingHeader) => {
+    const header = `---\ndescription: ${style}\n  hi\n\n${remainingHeader}`;
+    expect(writeCommandFile(`${header}---\nB\n`, "hi", "B", { provider: "mock" })).toBe(
+      `${header}paseo-provider: mock\n---\nB\n`,
     );
+  });
+
+  it.each([
+    ["an anchor", "&summary |"],
+    ["a tag", "!!str |"],
+    ["an anchor and a tag", "!!str &summary |-"],
+    ["an anchored folded", "&s >"],
+  ])("keeps %s block description whole when adding a preset", (_, style) => {
+    const header = `---\ndescription: ${style}\n  Review\n  # Notes\n  Last\nagent: build\n`;
+    const original = `${header}---\nB\n`;
+    expect(parse(original).description).toBe("Review # Notes Last");
+    expect(parse(original).descriptionEditable).toBe(false);
+    expect(writeCommandFile(original, "Review # Notes Last", "B", { provider: "mock" })).toBe(
+      `${header}paseo-provider: mock\n---\nB\n`,
+    );
+  });
+
+  it.each([
+    ["U+2028", "\u2028"],
+    ["U+2029", "\u2029"],
+  ])("reads a preset key with %s in its comment and keeps one key on save", (_, separator) => {
+    const original = `---\npaseo-provider: claude # a${separator}b\n---\nB\n`;
+    expect(parse(original).preset).toEqual({ values: { provider: "claude" }, errors: [] });
+    expect(writeCommandFile(original, "", "B", { provider: "mock" })).toBe(
+      `---\npaseo-provider: mock # a${separator}b\n---\nB\n`,
+    );
+  });
+
+  it.each([
+    ["U+2028", "\u2028"],
+    ["U+2029", "\u2029"],
+  ])("rejects a preset value containing %s", (_, separator) => {
+    for (const value of [`a${separator}b`, `"a${separator}b"`]) {
+      expect(parse(`---\npaseo-provider: ${value}\n---\nB`).preset?.errors).toEqual([
+        { field: "provider", message: "paseo-provider can't contain spaces or control characters" },
+      ]);
+    }
   });
 
   it("adds a new description at the top with the preset after it", () => {

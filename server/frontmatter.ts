@@ -49,14 +49,16 @@ function splitFile(text: string): Split {
 function keyPattern(key: string, quoted = false): RegExp {
   const plain = key.replace(/[.-]/g, "\\$&");
   const name = quoted ? `(?:${plain}|"${plain}"|'${plain}')` : plain;
-  return new RegExp(`^${name}[ \\t]*:(.*)$`);
+  // `.` skips U+2028 and U+2029, which YAML reads as ordinary characters within a line.
+  return new RegExp(`^${name}[ \\t]*:([^\\r\\n]*)$`);
 }
 
 const KEY = keyPattern("description");
 const PRESET_PATTERNS = Object.fromEntries(
   PRESET_FIELDS.map((field) => [field, keyPattern(PRESET_KEYS[field], true)]),
 ) as Record<PresetField, RegExp>;
-const BLOCK = /^[|>][+-]?([1-9])?[+-]?(?:[ \t]+#.*)?[ \t]*$/;
+/** A block scalar header, after any anchor and tag properties (`&a !!str |`). */
+const BLOCK = /^(?:[&!][^ \t]*[ \t]+){0,2}[|>][+-]?([1-9])?[+-]?(?:[ \t]+#[^\r\n]*)?[ \t]*$/;
 
 interface Entry {
   start: number;
@@ -215,7 +217,7 @@ function readPresetValue(
   if (quote === '"' || quote === "'") {
     const quoted = readQuoted(raw, quote);
     if (!quoted) return { error: `${key} has no closing quote` };
-    if (!/^(?:[ \t]+#.*)?$/.test(raw.slice(quoted.close + 1)))
+    if (!/^(?:[ \t]+#[^\r\n]*)?$/.test(raw.slice(quoted.close + 1)))
       return { error: `${key} must be a single ID` };
     value = quoted.value;
     if (quote === '"') {
@@ -427,17 +429,18 @@ export function writeCommandFile(
     }
   }
 
-  // Rows are the opening fence, the header lines, then the closing fence. New keys go after the
-  // description, or at the top of the header for a new description, or else at the header's end.
+  // Rows are the opening fence, the header lines, then the closing fence. New keys go after an
+  // editable description, or at the top of the header for a new description, or else at the
+  // header's end, since the reader may not see where a complex description ends.
   const replaced = new Map<number, string | null>();
   const inserted = new Map<number, string[]>();
   const descriptionEntry = entries.at(-1);
   let anchor = rows.length - 1;
-  if (descriptionEntry) {
+  if (!descriptionEntry) {
+    if (value) anchor = 1;
+  } else if (editableDescriptionComment(header, entries) !== null) {
     anchor = descriptionEntry.end + 1;
-    // Blank lines can still be part of a block description with `|+` or `>+`.
-    while (anchor < rows.length - 1 && rows[anchor]!.trim() === "") anchor++;
-  } else if (value) anchor = 1;
+  }
   for (const edit of edits) {
     if (!edit.entry) {
       if (edit.text === null) continue;
