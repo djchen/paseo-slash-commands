@@ -527,8 +527,18 @@ async function tidyWindow(page: Page): Promise<void> {
     await callout.getByRole("button", { name: "Dismiss", exact: true }).click();
     await waitHidden(tip, "worktree scripts tip", 5_000);
   }
-  // The daemon runs with usage reporting off; fail rather than publish real account usage.
-  if (await page.getByTestId("sidebar-usage").filter({ visible: true }).count()) {
+  // The daemon runs with usage reporting off; fail rather than publish real account usage. Since
+  // Paseo 0.21 `sidebar-usage` is also the plain "Usage" nav entry, so fail on any usage values
+  // (their own test IDs, or an entry named with more than its label).
+  const values = page.getByTestId(/^sidebar-usage-(source|pinned-value|error)$/);
+  const entries = page.getByTestId("sidebar-usage").filter({ visible: true });
+  const names = await Promise.all(
+    (await entries.all()).map(async (entry) => (await entry.getAttribute("aria-label")) ?? ""),
+  );
+  if (
+    (await values.filter({ visible: true }).count()) > 0 ||
+    names.some((name) => name !== "" && name !== "Usage")
+  ) {
     throw new Error(`[${run.step}] the sidebar usage meter is visible`);
   }
 }
