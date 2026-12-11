@@ -726,7 +726,8 @@ describe("conflict report", () => {
     { layout: "compact", compact: true, padding: 8 },
     { layout: "wide", compact: false, padding: 12 },
   ])(
-    "keeps the dismiss button 4px inside the report's border on $layout layouts",
+    // A headline taller than the button centers it lower, so 4px is the top inset's minimum.
+    "keeps the dismiss button at least 4px inside the report's border on $layout layouts",
     async ({ compact, padding }) => {
       mockPaseo(async () => ({ entries: [{ provider: "a", label: "A" }] }), {
         a: { commands: [] },
@@ -739,9 +740,14 @@ describe("conflict report", () => {
       await checkConflicts(render);
       const panel = busyContainer(render())!;
       expect(flat(panel.props.style)).toMatchObject({ padding });
-      const header = Children.toArray(renderChildren(panel.props.children)).find(
-        isValidElement,
-      ) as ReactElement<UiProps>;
+      // The panel's row that holds the dismiss button carries the negative margins.
+      const header = Children.toArray(renderChildren(panel.props.children))
+        .filter(isValidElement<UiProps>)
+        .find((row) =>
+          elements(row).some(
+            ({ props }) => props.accessibilityLabel === "Dismiss conflict results",
+          ),
+        )!;
       const { marginTop, marginRight } = flat(header.props.style);
       expect(padding + Number(marginTop)).toBe(4);
       expect(padding + Number(marginRight)).toBe(4);
