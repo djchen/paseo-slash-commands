@@ -339,3 +339,51 @@ test("typed /cmd steers a running turn", async ({ page, daemon, commands, agent,
     await daemon.paseo(["stop", busy.agentId]).catch(() => {});
   }
 });
+
+/** `/review-change` with a mock preset that sets `mode`. */
+const presetMd = (mode: string) => `---
+description: Review a change for bugs
+paseo-provider: mock
+paseo-mode: ${mode}
+---
+Review $ARGUMENTS
+`;
+
+test("typed /cmd with a preset refuses a mismatched agent and steers a matching one", async ({
+  page,
+  daemon,
+  commands,
+  agent,
+  openAgent,
+}) => {
+  await commands.write("review-change.md", presetMd("approval-test"));
+  const demo = await agent("Preset");
+  const composer = await openAgent(demo);
+  const before = await userMessages(daemon, demo.agentId);
+
+  await typeCommand(page, composer, "x");
+  await Promise.all([
+    page.waitForEvent("console", {
+      predicate: (message) =>
+        message.type() === "error" &&
+        message.text().startsWith("[Composer] Failed to run plugin client slash command"),
+    }),
+    expect(
+      SEL.text(
+        page,
+        "/review-change needs mode approval-test (this agent uses load-test). Start a new agent and pick /review-change, or change the agent's settings.",
+      ),
+    ).toBeVisible(),
+    composer.press("Enter"),
+  ]);
+  expect(await userMessages(daemon, demo.agentId)).toEqual(before);
+  expect(await daemon.paseoJson(["inspect", demo.agentId])).toMatchObject({
+    Provider: "mock",
+    Mode: "load-test",
+  });
+
+  await commands.write("review-change.md", presetMd("load-test"));
+  await typeCommand(page, composer, "y");
+  await composer.press("Enter");
+  await expect.poll(async () => (await userMessages(daemon, demo.agentId)).at(-1)).toBe("Review y");
+});

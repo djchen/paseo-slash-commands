@@ -1,6 +1,7 @@
 import {
   useActionHandler,
   useComposer,
+  usePaseo,
   type PluginComposer,
   type PluginComposerItemProps,
 } from "@getpaseo/plugin/client";
@@ -24,7 +25,7 @@ import { CommandPickerModal } from "./command-picker-modal";
 import type { CommandStoreState } from "./command-store";
 import { createComposerItem } from "./composer-item";
 import { expandPrompt, parseInvocation } from "./composer";
-import { cmd } from "../test/fixtures";
+import { cmd, deferred } from "../test/fixtures";
 
 vi.mock("react", async (importOriginal) => ({
   ...(await importOriginal<typeof import("react")>()),
@@ -37,6 +38,7 @@ vi.mock("react", async (importOriginal) => ({
 vi.mock("@getpaseo/plugin/client", () => ({
   useActionHandler: vi.fn(),
   useComposer: vi.fn(),
+  usePaseo: vi.fn(),
 }));
 vi.mock("@getpaseo/plugin/client/ui", () => ({
   Action: () => null,
@@ -44,6 +46,39 @@ vi.mock("@getpaseo/plugin/client/ui", () => ({
   useToast: vi.fn(),
 }));
 vi.mock("./command-picker-modal", () => ({ CommandPickerModal: () => null }));
+
+/** The mock provider as Paseo 0.20.1's catalog lists it. */
+const MOCK_ENTRY = {
+  provider: "mock",
+  enabled: true,
+  status: "ready" as const,
+  defaultModeId: "load-test",
+  modes: [
+    { id: "load-test", label: "Load Test" },
+    { id: "approval-test", label: "Approval Test" },
+  ],
+  models: [
+    {
+      provider: "mock",
+      id: "five-minute-stream",
+      label: "5m",
+      isDefault: true,
+      thinkingOptions: [{ id: "low", label: "Low" }],
+      defaultThinkingOptionId: "low",
+    },
+    {
+      provider: "mock",
+      id: "ten-second-stream",
+      label: "10s",
+      thinkingOptions: [
+        { id: "low", label: "Low" },
+        { id: "high", label: "High" },
+      ],
+      defaultThinkingOptionId: "low",
+    },
+    { provider: "mock", id: "hidden", label: "Hidden", isSelectable: false },
+  ],
+};
 
 describe("parseInvocation", () => {
   const commands = [cmd("review"), cmd("fix")];
@@ -124,12 +159,55 @@ describe("composer picker", () => {
     const focus = vi.fn(async () => {});
     const toast = { show: vi.fn(), error: vi.fn() };
     let opened: unknown = null;
+    const states: unknown[] = [];
     let lastComposer: PluginComposer | undefined;
     const activeRef = { current: null };
     const memos: { deps: DependencyList; value: unknown }[] = [];
     let effectDeps: DependencyList | undefined;
     let cleanup: (() => void) | void;
     const openSettings = vi.fn();
+    // A draft agent whose setters reset later controls the way Paseo's do, then re-render the item.
+    let agent: PluginComposer["agent"] = {
+      provider: null,
+      model: null,
+      mode: null,
+      thinking: null,
+      options: {},
+      metadata: {},
+    };
+    let lastRender: Parameters<typeof renderCurrent> = [];
+    const beforeSet = vi.fn<(field: string, value: string) => void | Promise<void>>();
+    const providers = {
+      waitForReady: vi.fn(async () => ({ entries: [MOCK_ENTRY] })),
+      listModels: vi.fn(),
+      listModes: vi.fn(),
+    };
+    const hostsClient = vi.fn(async () => ({ providers }));
+    const paseo = { hosts: { client: hostsClient } } as unknown as ReturnType<typeof usePaseo>;
+    const setter =
+      (field: string, update: (value: string) => Partial<PluginComposer["agent"]>) =>
+      async (value: string) => {
+        await beforeSet(field, value);
+        agent = { ...agent, ...update(value) };
+        renderCurrent(...lastRender);
+      };
+    const models = MOCK_ENTRY.models;
+    const modelDefaults = (id: string) => {
+      const model = models.find((candidate) => candidate.id === id) ?? models[0]!;
+      return { model: model.id, thinking: model.defaultThinkingOptionId ?? null };
+    };
+    const setters = {
+      setProvider: vi.fn(
+        setter("provider", (provider) => ({
+          provider,
+          ...modelDefaults(models[0]!.id),
+          mode: agent.mode ?? "load-test",
+        })),
+      ),
+      setModel: vi.fn(setter("model", (model) => modelDefaults(model))),
+      setMode: vi.fn(setter("mode", (mode) => ({ mode }))),
+      setThinking: vi.fn(setter("thinking", (thinking) => ({ thinking }))),
+    };
     const Picker = createComposerItem(
       {
         getState: () => state,
@@ -148,11 +226,25 @@ describe("composer picker", () => {
         focus?: PluginComposer["focus"];
       } = {},
     ) {
-      const fields: Pick<PluginComposer, "context" | "prompt" | "setPrompt" | "focus"> = {
+      lastRender = [prompt, context, options];
+      const fields: Pick<
+        PluginComposer,
+        | "context"
+        | "prompt"
+        | "setPrompt"
+        | "focus"
+        | "agent"
+        | "setProvider"
+        | "setModel"
+        | "setMode"
+        | "setThinking"
+      > = {
         context,
         prompt,
         setPrompt: options.setPrompt ?? setPrompt,
         focus: options.focus ?? focus,
+        agent,
+        ...setters,
       };
       // Like the host, hand out the exact same snapshot until something in it changes.
       const unchanged =
@@ -167,12 +259,28 @@ describe("composer picker", () => {
       const actionHandler = vi.mocked(useActionHandler);
       actionHandler.mockClear();
       vi.mocked(useRef).mockReturnValue(activeRef);
-      vi.mocked(useState).mockImplementation(<S>() => [
-        opened as S,
-        (next) => {
-          opened = typeof next === "function" ? (next as (prev: S) => S)(opened as S) : next;
-        },
-      ]);
+      // The first state is the opened picker; later ones are kept by call order, like React.
+      let stateIndex = 0;
+      vi.mocked(useState).mockImplementation(<S>(initial?: S | (() => S)) => {
+        const index = stateIndex++;
+        if (index === 0)
+          return [
+            opened as S,
+            (next) => {
+              opened = typeof next === "function" ? (next as (prev: S) => S)(opened as S) : next;
+            },
+          ];
+        if (!(index in states))
+          states[index] = typeof initial === "function" ? (initial as () => S)() : initial;
+        return [
+          states[index] as S,
+          (next) => {
+            states[index] =
+              typeof next === "function" ? (next as (prev: S) => S)(states[index] as S) : next;
+          },
+        ];
+      });
+      vi.mocked(usePaseo).mockReturnValue(paseo);
       let memoIndex = 0;
       vi.mocked(useMemo).mockImplementation(<T>(factory: () => T, deps: DependencyList) => {
         const index = memoIndex++;
@@ -222,7 +330,7 @@ describe("composer picker", () => {
       );
       return {
         commandsButton: actions.find((action) => action.props.title === "Commands"),
-        expandButton: actions.find((action) => action.props.title.startsWith("Expand /")),
+        expandButton: actions.find((action) => action.props.title !== "Commands"),
         modal,
         binding: actionHandler.mock.lastCall,
       };
@@ -260,6 +368,14 @@ describe("composer picker", () => {
       focus,
       toast,
       openSettings,
+      setters,
+      beforeSet,
+      providers,
+      hostsClient,
+      agent: () => agent,
+      setAgent: (next: Partial<PluginComposer["agent"]>) => {
+        agent = { ...agent, ...next };
+      },
       setState: (next: CommandStoreState) => {
         state = next;
       },
@@ -821,4 +937,379 @@ describe("composer picker", () => {
       expect(focus).toHaveBeenCalledExactlyOnceWith({ selection: { start: 13, end: 13 } });
     },
   );
+  describe("presets", () => {
+    const FULL = {
+      provider: "mock",
+      model: "ten-second-stream",
+      mode: "approval-test",
+      thinking: "high",
+    };
+    const withPreset = (
+      values: Partial<Record<"provider" | "model" | "mode" | "thinking", string>> = FULL,
+      errors: { field: "provider" | "model" | "mode" | "thinking"; message: string }[] = [],
+      template = "Review $ARGUMENTS",
+    ): Command => ({ ...cmd("review", template), preset: { values, errors } });
+    const calls = (setters: ReturnType<typeof picker>["setters"]) =>
+      Object.entries(setters)
+        .flatMap(([name, fn]) =>
+          fn.mock.calls.map((args, i) => ({ name, args, order: fn.mock.invocationCallOrder[i]! })),
+        )
+        .sort((a, b) => a.order - b.order)
+        .map(({ name, args }) => `${name}(${args.join()})`);
+
+    it.each(["draft", "new-workspace"] as const)(
+      "in %s, Quick Expand names the IDs, sets provider → model → mode → thinking, then expands",
+      async (context) => {
+        const p = picker();
+        const { expandButton } = p.render([withPreset()], "/review the diff", context);
+        expect(expandButton?.props.title).toBe(
+          "Apply preset and expand /review (mock/ten-second-stream, mode approval-test, thinking high)",
+        );
+        await expandButton!.props.onPress({});
+        expect(calls(p.setters)).toEqual([
+          "setProvider(mock)",
+          "setModel(ten-second-stream)",
+          "setMode(approval-test)",
+          "setThinking(high)",
+        ]);
+        expect(p.hostsClient).toHaveBeenCalledExactlyOnceWith("host");
+        expect(p.agent()).toMatchObject(FULL);
+        expect(p.setPrompt).toHaveBeenCalledExactlyOnceWith("Review the diff");
+        expect(p.focus).toHaveBeenCalledOnce();
+      },
+    );
+
+    it("applies from a picker pick and skips values that already read back", async () => {
+      const p = picker();
+      p.setAgent({
+        provider: "mock",
+        model: "ten-second-stream",
+        mode: "load-test",
+        thinking: "high",
+      });
+      p.render([
+        withPreset({ provider: "mock", model: "ten-second-stream", mode: "approval-test" }),
+      ]);
+      p.openFromButton("the diff").props.onPick("review");
+      await flush();
+      expect(calls(p.setters)).toEqual(["setMode(approval-test)"]);
+      expect(p.setPrompt).toHaveBeenCalledExactlyOnceWith("Review the diff");
+      expect(p.toast.error).not.toHaveBeenCalled();
+    });
+
+    it("re-reads after each setter, setting a model the provider change reset", async () => {
+      const p = picker();
+      p.setAgent({ provider: "other", model: "ten-second-stream" });
+      const { expandButton } = p.render(
+        [withPreset({ provider: "mock", model: "ten-second-stream" })],
+        "/review x",
+      );
+      await expandButton!.props.onPress({});
+      expect(calls(p.setters)).toEqual(["setProvider(mock)", "setModel(ten-second-stream)"]);
+    });
+
+    it("keeps the plain path, label, and synchronous insert for commands without a preset", () => {
+      const p = picker();
+      const { expandButton } = p.render([cmd("review", "Review $ARGUMENTS")], "/review x");
+      expect(expandButton?.props.title).toBe("Expand /review");
+      void expandButton!.props.onPress({});
+      expect(p.setPrompt).toHaveBeenCalledExactlyOnceWith("Review x");
+      expect(p.hostsClient).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["a missing model", { provider: "mock", model: "nope" }, "has no model nope"],
+      ["an unselectable model", { provider: "mock", model: "hidden" }, "has no model hidden"],
+      ["a missing mode", { provider: "mock", mode: "nope" }, "has no mode nope"],
+      [
+        "a missing thinking option",
+        { provider: "mock", model: "ten-second-stream", thinking: "max" },
+        "has no thinking max",
+      ],
+      ["a missing provider", { provider: "nope" }, "The nope provider isn't on this host"],
+    ])("refuses %s before any setter, keeping the prompt", async (_label, values, message) => {
+      const p = picker();
+      const { expandButton } = p.render([withPreset(values)], "/review x");
+      expect(expandButton?.props.title).toMatch(/^Apply preset and expand \/review/);
+      await expect(expandButton!.props.onPress({})).rejects.toThrow(message);
+      expect(calls(p.setters)).toEqual([]);
+      expect(p.setPrompt).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["the catalog fails", () => Promise.reject(new Error("offline"))],
+      [
+        "the provider is still loading",
+        async () => ({ entries: [{ ...MOCK_ENTRY, status: "loading" as const }] }),
+      ],
+    ])("refuses when %s", async (_label, waitForReady) => {
+      const p = picker();
+      p.providers.waitForReady.mockImplementationOnce(waitForReady as never);
+      const { expandButton } = p.render([withPreset()], "/review x");
+      await expect(expandButton!.props.onPress({})).rejects.toThrow(
+        "Couldn't check the mock provider",
+      );
+      expect(calls(p.setters)).toEqual([]);
+      expect(p.setPrompt).not.toHaveBeenCalled();
+    });
+
+    it("lists models and modes when the snapshot lacks them", async () => {
+      const p = picker();
+      p.providers.waitForReady.mockResolvedValueOnce({
+        entries: [{ ...MOCK_ENTRY, models: undefined, modes: undefined }],
+      } as never);
+      p.providers.listModels.mockResolvedValueOnce({ models: MOCK_ENTRY.models });
+      p.providers.listModes.mockResolvedValueOnce({ modes: MOCK_ENTRY.modes });
+      const { expandButton } = p.render([withPreset()], "/review x");
+      await expandButton!.props.onPress({});
+      expect(p.providers.listModels).toHaveBeenCalledWith("mock", {});
+      expect(p.setPrompt).toHaveBeenCalledOnce();
+    });
+
+    it("stops at a rejected setter and says which controls may have changed", async () => {
+      const p = picker();
+      p.beforeSet.mockImplementation((field) => {
+        if (field === "mode") throw new Error("nope");
+      });
+      const { expandButton } = p.render([withPreset()], "/review x");
+      await expect(expandButton!.props.onPress({})).rejects.toThrow(
+        "/review's preset wasn't fully applied: Paseo refused mode approval-test (nope). Its provider, model and mode may already have changed.",
+      );
+      expect(p.setters.setThinking).not.toHaveBeenCalled();
+      expect(p.setPrompt).not.toHaveBeenCalled();
+    });
+
+    it("stops when a value doesn't read back", async () => {
+      const p = picker();
+      p.setters.setModel.mockImplementationOnce(async () => {});
+      const { expandButton } = p.render([withPreset()], "/review x");
+      await expect(expandButton!.props.onPress({})).rejects.toThrow(
+        "model reads five-minute-stream, not ten-second-stream",
+      );
+      expect(p.setters.setMode).not.toHaveBeenCalled();
+      expect(p.setPrompt).not.toHaveBeenCalled();
+    });
+
+    it("stops when the prompt changes mid-way", async () => {
+      const p = picker();
+      const gate = deferred();
+      p.beforeSet.mockImplementationOnce(() => gate.promise);
+      const { expandButton } = p.render([withPreset()], "/review x");
+      const run = expandButton!.props.onPress({});
+      await flush();
+      p.renderCurrent("/review y");
+      gate.resolve();
+      await expect(run).rejects.toThrow(
+        "the message changed. Its provider may already have changed.",
+      );
+      expect(p.setters.setModel).not.toHaveBeenCalled();
+      expect(p.setPrompt).not.toHaveBeenCalled();
+    });
+
+    it("stops when the command changes mid-way", async () => {
+      const p = picker();
+      const gate = deferred();
+      p.beforeSet.mockImplementationOnce(() => gate.promise);
+      const command = withPreset();
+      const { expandButton } = p.render([command], "/review x");
+      const run = expandButton!.props.onPress({});
+      await flush();
+      p.setState({
+        status: "ready",
+        snapshot: { commands: [{ ...command, revision: "r2" }], problems: [] },
+      });
+      gate.resolve();
+      await expect(run).rejects.toThrow("/review changed");
+      expect(p.setPrompt).not.toHaveBeenCalled();
+    });
+
+    it("says the list is unavailable, not changed, when the store reconnects mid-way", async () => {
+      const p = picker();
+      const gate = deferred();
+      p.beforeSet.mockImplementationOnce(() => gate.promise);
+      const command = withPreset();
+      const { expandButton } = p.render([command], "/review x");
+      const run = expandButton!.props.onPress({});
+      await flush();
+      p.setState({
+        status: "reconnecting",
+        lastGood: { commands: [command], problems: [] },
+      });
+      gate.resolve();
+      await expect(run).rejects.toThrow(
+        "/review's preset wasn't fully applied: Slash commands won't run until the command list is back. Try again in a moment. Its provider may already have changed.",
+      );
+      expect(p.setPrompt).not.toHaveBeenCalled();
+    });
+
+    it("stops before any setter when the host changes while reading the catalog", async () => {
+      const p = picker();
+      const gate = deferred<{ entries: (typeof MOCK_ENTRY)[] }>();
+      p.providers.waitForReady.mockImplementationOnce(() => gate.promise);
+      const { expandButton } = p.render([withPreset()], "/review x");
+      const run = expandButton!.props.onPress({});
+      await flush();
+      p.renderCurrent("/review x", "draft", { hostId: "other" });
+      gate.resolve({ entries: [MOCK_ENTRY] });
+      await expect(run).rejects.toThrow(
+        "/review wasn't applied because the original composer is no longer active.",
+      );
+      expect(calls(p.setters)).toEqual([]);
+    });
+
+    it("ignores a second pick while one is applying, and disables Quick Expand", async () => {
+      const p = picker();
+      const gate = deferred();
+      p.beforeSet.mockImplementationOnce(() => gate.promise);
+      const { expandButton } = p.render([withPreset(), cmd("audit", "Audit")], "/review x");
+      const run = expandButton!.props.onPress({});
+      await flush();
+      expect(p.renderCurrent("/review x").expandButton?.props.disabled).toBe(true);
+      await expandButton!.props.onPress({});
+      // A plain command from the picker would replace the prompt too; the picker stays open.
+      p.openFromButton("/review x").props.onPick("audit");
+      expect(p.renderCurrent("/review x").modal).toBeDefined();
+      expect(p.toast.show).toHaveBeenCalledTimes(2);
+      expect(p.toast.show).toHaveBeenCalledWith(
+        "A preset is still being applied. Wait for it to finish.",
+        { variant: "warning" },
+      );
+      // Another mounted item for the same draft (e.g. the composer settings sheet) waits too.
+      const other = picker();
+      await other.render([withPreset()], "/review x").expandButton!.props.onPress({});
+      expect(other.toast.show).toHaveBeenCalledOnce();
+      expect(calls(other.setters)).toEqual([]);
+      gate.resolve();
+      await run;
+      expect(p.setters.setProvider).toHaveBeenCalledOnce();
+      expect(p.setPrompt).toHaveBeenCalledOnce();
+      expect(p.renderCurrent("/review x").expandButton?.props.disabled).toBe(false);
+    });
+
+    it("gives up on a catalog that never answers and re-enables Quick Expand", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        const p = picker();
+        p.providers.waitForReady.mockImplementationOnce(() => new Promise(() => {}));
+        const { expandButton } = p.render([withPreset()], "/review x");
+        const run = expect(expandButton!.props.onPress({})).rejects.toThrow(
+          "/review wasn't applied. Couldn't check the mock provider on this host: it didn't respond in time.",
+        );
+        await vi.advanceTimersByTimeAsync(10_000);
+        await run;
+        expect(calls(p.setters)).toEqual([]);
+        expect(p.setPrompt).not.toHaveBeenCalled();
+        expect(p.renderCurrent("/review x").expandButton?.props.disabled).toBe(false);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("calls no setters when expansion fails", async () => {
+      const p = picker();
+      const { expandButton } = p.render([withPreset(FULL, [], "Run !`ls`")], "/review x");
+      await expect(expandButton!.props.onPress({})).rejects.toThrow();
+      expect(p.hostsClient).not.toHaveBeenCalled();
+      expect(calls(p.setters)).toEqual([]);
+    });
+
+    it("refuses a preset with errors in a draft", async () => {
+      const p = picker();
+      const invalid = withPreset({ model: "x" }, [
+        { field: "provider", message: "paseo-provider is required for a preset" },
+      ]);
+      const { expandButton } = p.render([invalid], "/review x");
+      expect(expandButton?.props.title).toBe("Expand /review (preset has errors)");
+      await expect(expandButton!.props.onPress({})).rejects.toThrow(
+        "/review wasn't expanded because its preset has errors (paseo-provider is required for a preset)",
+      );
+      expect(p.hostsClient).not.toHaveBeenCalled();
+      expect(p.setPrompt).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      [
+        "a different",
+        { provider: "mock", model: "five-minute-stream" },
+        "wasn't applied. This agent keeps its settings.",
+      ],
+      ["an invalid", undefined, "has errors and wasn't applied"],
+    ])(
+      "in an agent, expands %s preset without setters and warns",
+      async (_label, agent, warning) => {
+        const p = picker();
+        if (agent) p.setAgent(agent);
+        const command = agent
+          ? withPreset()
+          : withPreset({ model: "x" }, [{ field: "provider", message: "missing" }]);
+        p.render([command], "", "agent");
+        p.openFromButton("the diff", "agent").props.onPick("review");
+        await flush();
+        expect(p.setPrompt).toHaveBeenCalledExactlyOnceWith("Review the diff");
+        expect(calls(p.setters)).toEqual([]);
+        expect(p.hostsClient).not.toHaveBeenCalled();
+        expect(p.toast.show).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(warning), {
+          variant: "warning",
+        });
+      },
+    );
+
+    it("in an agent that already matches, expands without a warning", async () => {
+      const p = picker();
+      p.setAgent(FULL);
+      p.render([withPreset()], "", "agent");
+      p.openFromButton("the diff", "agent").props.onPick("review");
+      await flush();
+      expect(p.setPrompt).toHaveBeenCalledOnce();
+      expect(p.toast.show).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["already runs the preset's defaults, without a warning", "five-minute-stream", false],
+      ["runs other defaults, with a warning", "ten-second-stream", true],
+    ])("in an agent that %s", async (_label, model, warns) => {
+      const p = picker();
+      p.setAgent({ provider: "mock" });
+      p.render(
+        [withPreset({ provider: "mock", model, mode: "load-test", thinking: "low" })],
+        "",
+        "agent",
+      );
+      p.openFromButton("the diff", "agent").props.onPick("review");
+      await flush();
+      await flush();
+      expect(p.setPrompt).toHaveBeenCalledOnce();
+      expect(calls(p.setters)).toEqual([]);
+      expect(p.hostsClient).toHaveBeenCalledExactlyOnceWith("host");
+      expect(p.toast.show).toHaveBeenCalledTimes(warns ? 1 : 0);
+    });
+
+    it("drops the warning when the item unmounts while the catalog loads", async () => {
+      const p = picker();
+      const ready = deferred<{ entries: (typeof MOCK_ENTRY)[] }>();
+      p.providers.waitForReady.mockReturnValueOnce(ready.promise);
+      p.setAgent({ provider: "mock" });
+      p.render([withPreset({ provider: "mock", model: "ten-second-stream" })], "", "agent");
+      p.openFromButton("the diff", "agent").props.onPick("review");
+      await flush();
+      expect(p.setPrompt).toHaveBeenCalledOnce();
+      p.unmount();
+      ready.resolve({ entries: [MOCK_ENTRY] });
+      await flush();
+      await flush();
+      expect(p.toast.show).not.toHaveBeenCalled();
+    });
+
+    it("reports a failed picker pick with a toast", async () => {
+      const p = picker();
+      p.render([withPreset({ provider: "mock", model: "nope" })]);
+      p.openFromButton("the diff").props.onPick("review");
+      await flush();
+      await flush();
+      expect(p.toast.error).toHaveBeenCalledExactlyOnceWith(
+        expect.stringContaining("has no model nope"),
+      );
+      expect(p.setPrompt).not.toHaveBeenCalled();
+    });
+  });
 });

@@ -1,5 +1,10 @@
-import { getPaseoClient, type PluginClientContext } from "@getpaseo/plugin/client";
-import { displayDescription, getCommand, type Command } from "../shared/commands";
+import type { PluginAgentSnapshot } from "@getpaseo/plugin";
+import {
+  getPaseoClient,
+  type PluginClientContext,
+  type PluginPaseoApi,
+} from "@getpaseo/plugin/client";
+import { displayDescription, getCommand, validPreset, type Command } from "../shared/commands";
 import { expand } from "../shared/template";
 import {
   lastGoodSnapshot,
@@ -9,6 +14,18 @@ import {
   type CommandStore,
 } from "./command-store";
 import { isConnectionError, isUnsentError } from "./connection";
+import {
+  AGENT_TIMEOUT_MS,
+  disposeHostClient,
+  listFields,
+  loadProviderCatalog,
+  mismatchMessage,
+  needsDefaults,
+  openHostClient,
+  presetMismatch,
+  withTimeout,
+  type ProviderCatalog,
+} from "./preset";
 
 function disposedError(name: string): Error {
   // Dispose also runs when the plugin is turned off or removed, not only on reload.
@@ -72,7 +89,7 @@ export function createRegistrar(
       description,
       argumentHint: "",
       context: "agent",
-      async onSubmit({ args, agent, workspace, rpc }) {
+      async onSubmit({ args, agent, workspace, paseo, rpc }) {
         if (disposed) throw disposedError(name);
         const agentId = agent.id;
         const hostId = workspace.hostId;
@@ -127,6 +144,18 @@ export function createRegistrar(
           requireCommand(store, name);
           if (!command) throw missingCommandError(name);
           const text = expand(name, command.template, args);
+          if (command.preset) {
+            await requireMatchingPreset(name, command, agent, paseo);
+            // Reading the agent and the catalog can take seconds; refuse if the file changed
+            // meanwhile. Compare disk reads, since the watched store can lag a save either way.
+            const latest = await lookup();
+            if (disposed) throw disposedError(name);
+            if (latest?.revision !== command.revision)
+              throw new Error(
+                `/${name} changed while its preset was checked, so nothing was sent.`,
+              );
+            requireCommand(store, name);
+          }
           try {
             await onlineHost().agents.ref(agentId).send(text, { activeTurnBehavior: "steer" });
           } catch (error) {
@@ -179,4 +208,75 @@ export function createRegistrar(
     stopListening();
     for (const name of registered.keys()) unregister(name);
   };
+}
+
+/**
+ * Throws unless `agent` already runs with `command`'s preset. Running agents keep their settings,
+ * so a typed command with a preset only runs where it would behave as configured. Re-reads the
+ * agent's settings, since a queued submit can run seconds after `agent` was captured.
+ */
+async function requireMatchingPreset(
+  name: string,
+  command: Command,
+  agent: PluginAgentSnapshot,
+  paseo: Pick<PluginPaseoApi, "agents" | "hosts">,
+): Promise<void> {
+  if (!command.preset) return;
+  const preset = validPreset(command);
+  if (!preset) {
+    const errors = command.preset.errors.map((error) => error.message).join("; ");
+    throw new Error(
+      `/${name} has preset errors (${errors}), so it doesn't run as a typed command. Fix it in Settings or the Markdown file.`,
+    );
+  }
+  let current;
+  try {
+    current = (
+      await withTimeout(
+        paseo.agents.ref(agent.id).refresh(),
+        AGENT_TIMEOUT_MS,
+        "Paseo didn't return them in time",
+      )
+    )?.agent;
+  } catch (error) {
+    throw new Error(
+      `/${name} couldn't read this agent's settings to check its preset, so nothing was sent: ${error instanceof Error ? error.message : String(error)}`,
+      { cause: error },
+    );
+  }
+  if (!current) throw new Error(`/${name} couldn't find this agent, so nothing was sent.`);
+  const settings = {
+    provider: current.provider,
+    model: current.model ?? null,
+    mode: current.currentModeId ?? null,
+    thinking: current.thinkingOptionId ?? null,
+  };
+  let catalog: ProviderCatalog | null = null;
+  if (needsDefaults(preset, settings)) {
+    try {
+      const api = await openHostClient(paseo, agent.hostId);
+      try {
+        catalog = await loadProviderCatalog(api.providers, preset.provider, { cwd: agent.cwd });
+      } finally {
+        disposeHostClient(api);
+      }
+    } catch (error) {
+      catalog = {
+        status: "unverifiable",
+        message: error instanceof Error ? error.message : String(error),
+      };
+    }
+  }
+  const { mismatches, unresolved } = presetMismatch(preset, settings, catalog);
+  if (mismatches.length) throw new Error(mismatchMessage(name, preset, mismatches));
+  if (unresolved.length) {
+    const reason =
+      catalog && catalog.status !== "ready"
+        ? ` ${catalog.message}.`
+        : ` The provider catalog couldn't confirm the default. Set the agent's ${listFields(unresolved)} to match, or start a new agent and pick /${name}.`;
+    const verb = unresolved.length === 1 ? "matches" : "match";
+    throw new Error(
+      `/${name} couldn't confirm that this agent's default ${listFields(unresolved)} ${verb} its preset, so nothing was sent.${reason}`,
+    );
+  }
 }

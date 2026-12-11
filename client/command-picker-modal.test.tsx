@@ -193,9 +193,15 @@ function render(commands: readonly Command[], message = "") {
     const row = list.renderItem({ item, index }) as ReactElement<Props>;
     const parts = elements(row.props.children);
     const button = parts.find((element) => element.type === "Pressable")!.props;
-    const texts = elements(button.children).filter((element) => element.type === "Text");
+    const texts = Children.toArray(button.children).filter(
+      (child): child is ReactElement<Props> =>
+        isValidElement<Props>(child) && child.type === "Text",
+    );
+    const note = elements(texts[0]!.props.children).find((element) => element.type === "Text");
     return {
       name: `/${item.name}`,
+      /** The muted preset summary beside the name. */
+      note: note?.props.children as string | undefined,
       label: button.accessibilityLabel as string,
       detail: texts[1]!.props.children as string,
       /** `numberOfLines` of the name and the detail. */
@@ -470,6 +476,32 @@ describe("command picker modal", () => {
       pickerCmd("scan", "scan"),
     ]);
     expect(opened.rows.map((row) => row.label)).toEqual(["/audit", "/review, Find bugs", "/scan"]);
+  });
+
+  it("shows a command's preset beside its name and in its label", () => {
+    const opened = open([
+      pickerCmd("audit"),
+      {
+        ...pickerCmd("review", "Find bugs"),
+        preset: { values: { provider: "mock", model: "ten-second-stream", mode: "m" }, errors: [] },
+      },
+      {
+        ...pickerCmd("scan"),
+        preset: {
+          values: { model: "x" },
+          errors: [{ field: "provider", message: "paseo-provider is required for a preset" }],
+        },
+      },
+    ]);
+    expect(opened.rows.map((row) => [row.label, row.note])).toEqual([
+      ["/audit", undefined],
+      [
+        "/review, Find bugs, preset: mock/ten-second-stream, mode m",
+        "  mock/ten-second-stream, mode m",
+      ],
+      ["/scan, Preset has errors", "  Preset has errors"],
+    ]);
+    expect(opened.rows[1]!.detail).toBe("Find bugs");
   });
 
   it.each([

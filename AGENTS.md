@@ -90,6 +90,20 @@ keep RPC schemas in `shared/commands.ts`.
   stays pinned to one composer; a real prompt change (e.g. another browser tab sharing the draft)
   still refuses. A stale pick keeps the modal open, preserves the text, and adopts the latest
   snapshot for the next pick. Refocusing after **Manage commands** would reopen the agent tab.
+- Presets (`client/preset.ts`) configure drafts only. Bound every catalog, host, and agent read
+  (`waitForReady` waits out a disconnect before its own timeout starts) and dispose `hosts.client`
+  results; never time out a setter or send. Check IDs against `hosts.client(host.id)`'s
+  catalog first: `setThinking` accepts and reads back an unknown ID, and `setModel` silently falls
+  back to the default. Then await provider → model → mode → thinking, skipping values that already
+  read back (`setProvider` resets the model even for the same provider) and re-reading
+  `composer.agent` after each await. Before each step and the insert, require the same `scope`, an
+  unchanged prompt, and the same command revision; never roll back. Allow one preset application
+  in flight per host and composer context, not per `scope`: Paseo can mount two items for one
+  draft (a hidden toolbar slot beside the composer settings sheet), and closing the compact sheet
+  unmounts the item that started it. Typed `/cmd` and the agent picker never call setters: typed
+  refuses unless the agent matches, the picker warns. Typed checks re-read the agent when they run
+  (they queue per agent) and load the catalog with its `cwd`, which is fixed at creation; drafts, Settings, and the agent picker's warning use the
+  host default, since the SDK exposes no draft workspace and composers expose no agent id or `cwd`.
 - Keep the picker's status region empty on mount before announcing its highlight (iOS announces
   directly). If the last usable command disappears while open, web focus moves to the message so
   Enter/Space won't trigger an action; native announces the empty state.

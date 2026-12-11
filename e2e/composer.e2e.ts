@@ -599,3 +599,52 @@ test("a short window gives the picker's room to results instead of Manage comman
   await expect(SEL.manageCommandsButton(page)).toBeHidden();
   await expect(row).toBeInViewport({ ratio: 0.9 });
 });
+
+const PRESET_MD = `---
+description: Review with a preset
+paseo-provider: mock
+paseo-model: ten-second-stream
+paseo-mode: approval-test
+paseo-thinking: high
+---
+Review $ARGUMENTS
+`;
+
+for (const surface of ["new workspace", "workspace draft"] as const) {
+  test(`${surface}: picking a preset command sets the draft's controls and expands without sending`, async ({
+    page,
+    daemon,
+    commands,
+    openNewWorkspace,
+  }) => {
+    await commands.write("preset-review.md", PRESET_MD);
+    const agentsBefore = await agentCount(daemon);
+    const composer = await openSurface(page, surface, daemon.state.baseUrl, openNewWorkspace);
+    await composer.fill("the last commit");
+    await SEL.commandsButton(page).click();
+    const row = SEL.slashCommandRow(page, "preset-review");
+    await expect(row).toHaveAccessibleName(
+      "/preset-review, Review with a preset, preset: mock/ten-second-stream, mode approval-test, thinking high",
+    );
+    await row.click();
+    await expect(composer).toHaveValue("Review the last commit");
+    // Paseo's own controls show the mock catalog's labels for the preset's IDs.
+    const box = SEL.composerBox(page);
+    for (const label of ["Ten second stream", "High", "Approval test"])
+      await expect(box).toContainText(label);
+    expect(await agentCount(daemon)).toBe(agentsBefore);
+    if (surface !== "new workspace") return;
+
+    // The launched agent runs with the preset.
+    await composer.press("Enter");
+    await expect.poll(() => agentCount(daemon), { timeout: 30_000 }).toBe(agentsBefore + 1);
+    const agents = await daemon.paseoJson<{ id: string; createdAt: string }[]>(["ls", "--all"]);
+    const newest = agents.toSorted((a, b) => b.createdAt.localeCompare(a.createdAt))[0]!;
+    expect(await daemon.paseoJson(["inspect", newest.id])).toMatchObject({
+      Provider: "mock",
+      Model: "ten-second-stream",
+      Mode: "approval-test",
+      Thinking: "high",
+    });
+  });
+}

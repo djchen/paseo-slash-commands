@@ -30,6 +30,7 @@ import {
   type Highlight,
   type PickerQuery,
 } from "./picker";
+import { presetNote } from "./preset";
 import {
   Button,
   HoverPressable,
@@ -375,56 +376,69 @@ export function CommandPickerModal({
                     </Text>
                   ) : null
                 }
-                renderItem={({ item: { name, description }, index }) => (
-                  <View
-                    style={{
-                      flexDirection: "row",
-                      alignItems: "center",
-                      height: rowHeight,
-                      borderRadius: 6,
-                      backgroundColor:
-                        index === highlighted ? theme.colors.surface2 : "transparent",
-                    }}
-                  >
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel={rowLabel(name, description, parsed)}
-                      onPress={() => pick(name)}
+                renderItem={({ item: command, index }) => {
+                  const { name, description } = command;
+                  const note = presetNote(command);
+                  return (
+                    <View
                       style={{
-                        flex: 1,
-                        minWidth: 0,
-                        height: "100%",
-                        justifyContent: "center",
-                        paddingHorizontal: ROW_INSET,
+                        flexDirection: "row",
+                        alignItems: "center",
+                        height: rowHeight,
+                        borderRadius: 6,
+                        backgroundColor:
+                          index === highlighted ? theme.colors.surface2 : "transparent",
                       }}
                     >
-                      {/* oxlint-disable-next-line react/jsx-max-depth -- row markup carries the a11y the element-tree tests cover */}
-                      <Text style={[styles.title, { lineHeight: metrics.title }]} numberOfLines={1}>
-                        /{name}
-                      </Text>
-                      {/* oxlint-disable-next-line react/jsx-max-depth -- see above */}
-                      <Text
-                        style={[styles.muted, { lineHeight: metrics.detail }]}
-                        numberOfLines={2}
-                      >
-                        {rowDetail(name, description, parsed)}
-                      </Text>
-                    </Pressable>
-                    {parsed.mode === "search" ? (
-                      <IconButton
-                        theme={theme}
-                        name="ArrowRight"
-                        label={`Add arguments to /${name}`}
-                        // On web, Tab does this from the search field; keep the button out of the Tab order.
-                        focusable={!web}
-                        onPress={() => {
-                          updateQuery(`/${name} `);
-                          input.current?.focus();
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={
+                          rowLabel(name, description, parsed) + presetLabel(command, note)
+                        }
+                        onPress={() => pick(name)}
+                        style={{
+                          flex: 1,
+                          minWidth: 0,
+                          height: "100%",
+                          justifyContent: "center",
+                          paddingHorizontal: ROW_INSET,
                         }}
-                      />
-                    ) : null}
-                  </View>
-                )}
+                      >
+                        {/* oxlint-disable-next-line react/jsx-max-depth -- row markup carries the a11y the element-tree tests cover */}
+                        <Text
+                          style={[styles.title, { lineHeight: metrics.title }]}
+                          numberOfLines={1}
+                        >
+                          /{name}
+                          {note ? (
+                            // oxlint-disable-next-line react/jsx-max-depth -- see above
+                            <Text style={styles.muted}>{`  ${note}`}</Text>
+                          ) : null}
+                        </Text>
+                        {/* oxlint-disable-next-line react/jsx-max-depth -- see above */}
+                        <Text
+                          style={[styles.muted, { lineHeight: metrics.detail }]}
+                          numberOfLines={2}
+                        >
+                          {rowDetail(name, description, parsed)}
+                        </Text>
+                      </Pressable>
+                      {parsed.mode === "search" ? (
+                        <IconButton
+                          theme={theme}
+                          name="ArrowRight"
+                          label={`Add arguments to /${name}`}
+                          // On web, Tab does this from the search field; keep the button out of the Tab order.
+                          focusable={!web}
+                          onPress={() => {
+                            updateQuery(`/${name} `);
+                            input.current?.focus();
+                          }}
+                        />
+                      ) : null}
+                    </View>
+                  );
+                }}
               />
               {showFooter ? (
                 <View
@@ -514,4 +528,10 @@ function rowLabel(name: string, description: string, parsed: PickerQuery): strin
   }
   const shown = displayDescription(name, description);
   return shown === name ? `/${name}` : `/${name}, ${shown}`;
+}
+
+/** The row label's preset part: a summary's IDs need context, but an error note says "Preset". */
+function presetLabel(command: Command, note: string | null): string {
+  if (!note) return "";
+  return command.preset?.errors.length ? `, ${note}` : `, preset: ${note}`;
 }
