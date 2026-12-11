@@ -18,7 +18,12 @@ import { isReserved } from "../shared/reserved";
 import { SHELL_BLOCK_WARNING, usesShellBlocks } from "../shared/template";
 import { EXAMPLES } from "./examples";
 import { describeFsError, errorCode, FsFailure, fsFailureReason } from "./fs-errors";
-import { normalizeTemplate, parseCommandFile, writeCommandFile } from "./frontmatter";
+import {
+  normalizeTemplate,
+  parseCommandFile,
+  presetUnchanged,
+  writeCommandFile,
+} from "./frontmatter";
 
 export const MAX_FILE_BYTES = 256 * 1024;
 
@@ -313,6 +318,8 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
         descriptionEditable: parsed.descriptionEditable,
         template: parsed.body,
         warnings,
+        ...(parsed.preset ? { preset: parsed.preset } : {}),
+        presetEditable: parsed.presetEditable,
       },
     };
   }
@@ -607,7 +614,7 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
     const filePath = filePathFor(input.name);
 
     if (input.previousName === undefined) {
-      const content = writeCommandFile(null, input.description, input.template);
+      const content = writeCommandFile(null, input.description, input.template, input.preset);
       requireFits(content);
       await ensureDir();
       if ((await createExclusive(filePath, content)) === "exists")
@@ -629,10 +636,11 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
       renamed &&
       collapseWhitespace(input.description) === entry.command.description &&
       (input.template === entry.command.template ||
-        normalizeTemplate(input.template) === entry.command.template);
+        normalizeTemplate(input.template) === entry.command.template) &&
+      presetUnchanged(entry.command.preset, input.preset);
     const content = keepContents
       ? entry.raw
-      : writeCommandFile(entry.raw, input.description, input.template);
+      : writeCommandFile(entry.raw, input.description, input.template, input.preset);
     const unchangedLinkRename = renamed && symlink && content === entry.raw;
     if (!unchangedLinkRename && !entry.validUtf8)
       throw new Error(

@@ -235,6 +235,21 @@ describe("watcher", () => {
     expect(snapshots.length).toBe(count);
   });
 
+  it("pushes a preset-only edit", async () => {
+    const file = path.join(dir, "run.md");
+    await fs.writeFile(file, "---\npaseo-provider: mock\n---\nRun\n");
+    await watcher.refresh();
+    const first = latest()!.commands.find((command) => command.name === "run")!;
+    const count = snapshots.length;
+
+    await fs.writeFile(file, "---\npaseo-provider: other\n---\nRun\n");
+    await watcher.refresh();
+    expect(snapshots.length).toBe(count + 1);
+    const second = latest()!.commands.find((command) => command.name === "run")!;
+    expect(second.revision).not.toBe(first.revision);
+    expect(second.preset?.values.provider).toBe("other");
+  });
+
   it("pushes when a problem's error changes even if its symlink revision stays the same", async () => {
     const target = path.join(root, "target");
     await fs.symlink(target, path.join(dir, "broken.md"));

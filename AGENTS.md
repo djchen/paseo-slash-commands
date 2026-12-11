@@ -106,3 +106,8 @@ keep RPC schemas in `shared/commands.ts`.
   link. Neither may overwrite the destination.
 - Preserve unknown frontmatter, comments, BOM, and CRLF in `server/frontmatter.ts`. Only a simple
   single-line root `description` is editable; leave complex, multiline, or duplicate entries alone.
+  `paseo-*` preset keys are stricter: one single-line plain or quoted ID each, else a field error
+  (including no space after the colon, or an unquoted YAML 1.2 null/boolean).
+  If any present preset key isn't a simple single-line entry, the whole preset is read-only. A
+  `preset` of `undefined` on save leaves those bytes alone. Revisions hash raw bytes, so preset-only
+  edits publish without watcher changes.

@@ -9,6 +9,7 @@ describe("parseCommandFile: header detection", () => {
     expect(parse("Review this.\n")).toEqual({
       description: "",
       descriptionEditable: true,
+      presetEditable: true,
       body: "Review this.",
       warnings: [],
     });
@@ -19,6 +20,7 @@ describe("parseCommandFile: header detection", () => {
     expect(parsed).toEqual({
       description: "Hi",
       descriptionEditable: true,
+      presetEditable: true,
       body: "Line 1\nLine 2",
       warnings: [],
     });
@@ -28,12 +30,14 @@ describe("parseCommandFile: header detection", () => {
     expect(parse("---\n---\nBody")).toEqual({
       description: "",
       descriptionEditable: true,
+      presetEditable: true,
       body: "Body",
       warnings: [],
     });
     expect(parse("---\n# just a note\n---\nBody")).toEqual({
       description: "",
       descriptionEditable: true,
+      presetEditable: true,
       body: "Body",
       warnings: [],
     });
@@ -298,6 +302,246 @@ describe("writeCommandFile", () => {
   it("treats an unclosed header as body when rewriting", () => {
     expect(writeCommandFile("---\nmodel: x\nBody", "d", "Body")).toBe(
       '---\ndescription: "d"\n---\nBody\n',
+    );
+  });
+});
+
+describe("parseCommandFile: presets", () => {
+  const preset = (header: string) => parse(`---\n${header}\n---\nB`).preset;
+
+  it("has no preset without paseo-* keys, and ignores OpenCode's model, agent, and variant", () => {
+    const parsed = parse("---\nmodel: anthropic/x\nagent: build\nvariant: high\n---\nB");
+    expect(parsed.preset).toBeUndefined();
+    expect(parsed.presetEditable).toBe(true);
+  });
+
+  it.each([
+    ["paseo-provider: mock", { provider: "mock" }],
+    [
+      "paseo-provider: mock\npaseo-mode: approval-test",
+      { provider: "mock", mode: "approval-test" },
+    ],
+    [
+      "paseo-provider: mock\npaseo-model: ten-second-stream",
+      { provider: "mock", model: "ten-second-stream" },
+    ],
+    [
+      "paseo-thinking: high # level\npaseo-mode: approval-test\npaseo-model: ten-second-stream\npaseo-provider: mock",
+      { provider: "mock", model: "ten-second-stream", mode: "approval-test", thinking: "high" },
+    ],
+    [
+      `paseo-provider: 'mock'\npaseo-model: "openai/gpt-5.4[1m]"`,
+      { provider: "mock", model: "openai/gpt-5.4[1m]" },
+    ],
+    ["paseo-provider :  mock#x # note", { provider: "mock#x" }],
+    [`paseo-provider: "1e3"\npaseo-model: 'mock:'`, { provider: "1e3", model: "mock:" }],
+  ])("reads %j", (header, values) => {
+    expect(preset(header)).toEqual({ values, errors: [] });
+  });
+
+  it("keeps values case-sensitive and only matches lowercase keys", () => {
+    expect(preset("paseo-provider: Mock\nPaseo-Model: x")).toEqual({
+      values: { provider: "Mock" },
+      errors: [],
+    });
+    expect(preset("PASEO-PROVIDER: mock")).toBeUndefined();
+  });
+
+  it("ignores indented keys", () => {
+    expect(preset("meta:\n  paseo-provider: mock")).toBeUndefined();
+  });
+
+  it.each([
+    ["paseo-provider: mock\npaseo-provider: other", "paseo-provider appears more than once"],
+    ["paseo-provider:", "paseo-provider is empty"],
+    ["paseo-provider: # note", "paseo-provider is empty"],
+    ["paseo-provider: ''", "paseo-provider is empty"],
+    ["paseo-provider: two words", "can't contain spaces"],
+    ['paseo-provider: "tab\\there"', "can't contain spaces"],
+    ['paseo-provider: "bell\\u0007"', "can't contain spaces"],
+    ["paseo-provider: 'mock' extra", "must be a single ID"],
+    ["paseo-provider: 'mock", "has no closing quote"],
+    ["paseo-provider: [mock]", "must be a plain ID"],
+    ["paseo-provider: {a: b}", "must be a plain ID"],
+    ["paseo-provider: &anchor mock", "must be a plain ID"],
+    ["paseo-provider: !tag mock", "must be a plain ID"],
+    ["paseo-provider: |\n  mock", "must be a value on one line"],
+    ["paseo-provider: >-\n  mock", "must be a value on one line"],
+    ["paseo-provider:\n  mock", "must be a value on one line"],
+    ["paseo-provider:\n  id: mock", "must be a value on one line"],
+    ["paseo-provider: mock\n  continued", "must be a value on one line"],
+    ["paseo-provider: 'mock\n  continued'", "must be a value on one line"],
+    ["paseo-provider: - mock", "must be a plain ID"],
+    ["paseo-provider: null", 'quote it ("null")'],
+    ["paseo-provider: 1e3 # note", 'quote it ("1e3")'],
+    ["paseo-provider: .inf", 'quote it (".inf")'],
+    ["paseo-provider: mock:", 'quote it ("mock:")'],
+    ["paseo-provider:mock", "needs a space after the colon"],
+  ])("rejects %j", (header, message) => {
+    const result = preset(header)!;
+    expect(result.errors).toEqual([
+      { field: "provider", message: expect.stringContaining(message) },
+    ]);
+    expect(result.values.provider).toBeUndefined();
+  });
+
+  it("requires a provider and a model for thinking, keeping the values it could read", () => {
+    expect(preset("paseo-model: x")).toEqual({
+      values: { model: "x" },
+      errors: [{ field: "provider", message: "paseo-provider is required for a preset" }],
+    });
+    expect(preset("paseo-provider: mock\npaseo-thinking: high")).toEqual({
+      values: { provider: "mock", thinking: "high" },
+      errors: [{ field: "thinking", message: expect.stringContaining("needs paseo-model") }],
+    });
+    // A present but unreadable model still counts for thinking.
+    expect(preset("paseo-provider: mock\npaseo-model: a b\npaseo-thinking: high")!.errors).toEqual([
+      { field: "model", message: expect.stringContaining("can't contain spaces") },
+    ]);
+  });
+
+  it("allows editing simple single-line keys, even with value errors", () => {
+    expect(parse("---\npaseo-provider: a b # note\n---\nB").presetEditable).toBe(true);
+    expect(parse("---\npaseo-thinking: high\n---\nB").presetEditable).toBe(true);
+  });
+
+  it.each([
+    "paseo-provider: mock\npaseo-provider: other",
+    "paseo-provider: |\n  mock",
+    "paseo-provider: 'mock\n  continued'",
+    "paseo-provider: [mock]",
+    "- item\npaseo-provider: mock",
+    'paseo-provider: mock\n"quoted": key',
+  ])("makes the whole preset read-only for %j", (header) => {
+    expect(parse(`---\n${header}\n---\nB`).presetEditable).toBe(false);
+  });
+
+  it("keeps the description rules: last wins with a warning, independent of the preset", () => {
+    const parsed = parse("---\ndescription: one\npaseo-provider: mock\ndescription: two\n---\nB");
+    expect(parsed).toMatchObject({
+      description: "two",
+      descriptionEditable: false,
+      presetEditable: true,
+      preset: { values: { provider: "mock" }, errors: [] },
+    });
+    expect(parsed.warnings).toEqual([
+      "More than one description in the header; the last one is used",
+    ]);
+  });
+});
+
+describe("writeCommandFile: presets", () => {
+  const full = {
+    provider: "mock",
+    model: "ten-second-stream",
+    mode: "approval-test",
+    thinking: "high",
+  };
+
+  it("creates a header with the preset after the description", () => {
+    expect(writeCommandFile(null, "d", "B", full)).toBe(
+      '---\ndescription: "d"\npaseo-provider: mock\npaseo-model: ten-second-stream\npaseo-mode: approval-test\npaseo-thinking: high\n---\nB\n',
+    );
+    expect(writeCommandFile(null, "", "B", { provider: "mock" })).toBe(
+      "---\npaseo-provider: mock\n---\nB\n",
+    );
+    expect(writeCommandFile("Old\n", "", "B", { provider: "mock" })).toBe(
+      "---\npaseo-provider: mock\n---\nB\n",
+    );
+  });
+
+  it("quotes values that aren't plain IDs and round-trips them", () => {
+    const values = { provider: "off", model: "a:b[1m]", mode: "#x", thinking: "1.5" };
+    const out = writeCommandFile(null, "", "B", values);
+    expect(out).toContain('paseo-provider: "off"\npaseo-model: "a:b[1m]"\n');
+    expect(parse(out).preset).toEqual({ values, errors: [] });
+    expect(writeCommandFile(null, "", "B", { provider: "openai/gpt-5.4" })).toContain(
+      "paseo-provider: openai/gpt-5.4\n",
+    );
+  });
+
+  it("leaves every preset byte alone when preset is undefined", () => {
+    const header = "---\npaseo-provider:   'mock' # pinned\npaseo-thinking: high\n---\n";
+    expect(writeCommandFile(header + "Old", "", "New")).toBe(header + "New\n");
+  });
+
+  it("leaves an unchanged preset alone, even when it isn't editable", () => {
+    const header = "---\npaseo-provider: mock\n- item\n---\n";
+    expect(writeCommandFile(header + "Old", "", "New", { provider: "mock" })).toBe(
+      header + "New\n",
+    );
+    expect(writeCommandFile("---\nmodel: x\n---\nOld", "", "New", null)).toBe(
+      "---\nmodel: x\n---\nNew\n",
+    );
+  });
+
+  it("replaces lines in place, keeps comments, appends new keys after the description, and removes omitted ones", () => {
+    const original =
+      "---\nmodel: anthropic/x # opencode\ndescription: d\nagent: build\npaseo-model: old # why\npaseo-provider: mock\npaseo-mode: load-test # keep\n---\nB";
+    expect(
+      writeCommandFile(original, "d", "B", {
+        provider: "mock",
+        model: "ten-second-stream",
+        thinking: "high",
+      }),
+    ).toBe(
+      "---\nmodel: anthropic/x # opencode\ndescription: d\npaseo-thinking: high\nagent: build\npaseo-model: ten-second-stream # why\npaseo-provider: mock\n# keep\n---\nB\n",
+    );
+  });
+
+  it("appends at the end of a header without a description", () => {
+    expect(writeCommandFile("---\nagent: build\n---\nB", "", "B", { provider: "mock" })).toBe(
+      "---\nagent: build\npaseo-provider: mock\n---\nB\n",
+    );
+  });
+
+  it("adds a new description at the top with the preset after it", () => {
+    expect(writeCommandFile("---\nagent: build\n---\nB", "d", "B", { provider: "mock" })).toBe(
+      '---\ndescription: "d"\npaseo-provider: mock\nagent: build\n---\nB\n',
+    );
+  });
+
+  it("removes every key for null, dropping a header that held only the preset", () => {
+    expect(
+      writeCommandFile("---\npaseo-provider: mock\npaseo-model: x\n---\nB", "", "B", null),
+    ).toBe("B\n");
+    expect(
+      writeCommandFile("---\ndescription: d\npaseo-provider: mock # c\n---\nB", "d", "B", null),
+    ).toBe("---\ndescription: d\n# c\n---\nB\n");
+  });
+
+  it("keeps a separator when removing a key after a block scalar", () => {
+    const original = "---\nmodel: |-\n  x\npaseo-provider: mock\n  # comment\n---\nB";
+    expect(writeCommandFile(original, "", "B", null)).toBe(
+      "---\nmodel: |-\n  x\n#\n  # comment\n---\nB\n",
+    );
+  });
+
+  it("keeps the BOM and line endings, and edits the description and preset together", () => {
+    const original = "\uFEFF---\r\ndescription: old\r\npaseo-provider: a\r\n---\r\nOld\r\n";
+    expect(writeCommandFile(original, "new", "Line 1\nLine 2", { provider: "b", mode: "m" })).toBe(
+      '\uFEFF---\r\ndescription: "new"\r\npaseo-mode: m\r\npaseo-provider: b\r\n---\r\nLine 1\r\nLine 2\r\n',
+    );
+  });
+
+  it("repairs an editable preset with errors", () => {
+    const original = "---\npaseo-provider: a b\npaseo-thinking: high\n---\nB";
+    expect(writeCommandFile(original, "", "B", { provider: "mock" })).toBe(
+      "---\npaseo-provider: mock\n---\nB\n",
+    );
+  });
+
+  it.each([
+    "paseo-provider: mock\npaseo-provider: other",
+    "paseo-provider: |\n  mock",
+    "- item\npaseo-provider: mock",
+  ])("refuses to change a preset that isn't editable (%j)", (header) => {
+    const original = `---\n${header}\n---\nB`;
+    expect(() => writeCommandFile(original, "", "B", { provider: "x" })).toThrow(
+      "Edit the preset in the Markdown file",
+    );
+    expect(() => writeCommandFile(original, "", "B", null)).toThrow(
+      "Edit the preset in the Markdown file",
     );
   });
 });
