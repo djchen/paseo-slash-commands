@@ -118,6 +118,16 @@ describe("buildConfig", () => {
     expect(buildConfig("$2b$hash")).toEqual({ ...fixed, agents: { skills } });
   });
 
+  it("turns off provider usage reporting with usage: false", () => {
+    const config = buildConfig("$2b$hash", { usage: false });
+    expect(config).toEqual({
+      ...fixed,
+      daemon: { ...fixed.daemon, usage: { enabled: false } },
+      agents: { skills },
+    });
+    expect(buildConfig("$2b$hash", { usage: true })).toEqual(buildConfig("$2b$hash"));
+  });
+
   it("adds the mock provider alongside the fixed invariants", () => {
     expect(buildConfig("$2b$hash", { mockProvider: true })).toEqual({
       ...fixed,

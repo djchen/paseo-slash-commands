@@ -91,6 +91,8 @@ export interface ThrowawayDaemonOptions {
   logDir?: string;
   /** Enable the dev-only `mock` agent provider (PASEO_NODE_ENV=development, replies "ok"). */
   mockProvider?: boolean;
+  /** False turns off provider usage reporting (the sidebar usage meter), which shows real account usage. */
+  usage?: boolean;
   /** Parent variables to forward to `paseo` children (credential opt-ins). May not set HOME, PATH, PORT, XDG_*, GIT_CONFIG_*, or PASEO_*. */
   passEnv?: readonly string[];
   /** fileName → contents, written to the commands folder before start. */
@@ -497,7 +499,7 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 
 export function buildConfig(
   passwordHash: string,
-  opts: { mockProvider?: boolean } = {},
+  opts: { mockProvider?: boolean; usage?: boolean } = {},
 ): Record<string, unknown> {
   return {
     version: 1,
@@ -505,6 +507,7 @@ export function buildConfig(
       listen: "127.0.0.1:0",
       relay: { enabled: false },
       auth: { password: passwordHash },
+      ...(opts.usage === false ? { usage: { enabled: false } } : {}),
     },
     pluginsEnabled: true,
     features: { webUi: { enabled: true } },
@@ -1024,6 +1027,7 @@ export async function startThrowawayDaemon(options: ThrowawayDaemonOptions): Pro
       JSON.stringify(
         buildConfig(options.paseo.hashDaemonPassword(password), {
           mockProvider: options.mockProvider,
+          usage: options.usage,
         }),
         null,
         2,

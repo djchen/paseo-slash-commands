@@ -47,7 +47,9 @@ keep RPC schemas in `shared/commands.ts`.
 - Check `e2e/` before changing settings or composer accessibility labels, picker helper text, or
   status announcements. Paseo-owned locators live in `SEL` (`scripts/lib/paseo-ui.ts`).
 - Follow the [`update-screenshots` skill](.agents/skills/update-screenshots/SKILL.md) for README
-  images. `npm run screenshots -- --skip-agent` skips the real Claude turn and `autocomplete.png`.
+  images and the registry listing images in `docs/listing/` (`media` in `paseo-plugin.json` links
+  them on `raw.githubusercontent.com` from `main`; they aren't in the npm package).
+  `npm run screenshots -- --skip-agent` skips the real Claude turn, `autocomplete`, and `listing-run`.
 
 ## Submit and picker
 

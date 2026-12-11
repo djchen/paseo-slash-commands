@@ -3,6 +3,10 @@
   "name": "Slash Commands",
   "description": "Save your go-to prompts as /commands and run them in any agent, on any provider.",
   "icon": "assets/icon.png",
+  "media": [
+    "https://raw.githubusercontent.com/djchen/paseo-slash-commands/main/docs/listing/run.png",
+    "https://raw.githubusercontent.com/djchen/paseo-slash-commands/main/docs/listing/write.png"
+  ],
   "requirements": {
     "paseo": ">=0.20.1"
   }

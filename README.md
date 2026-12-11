@@ -147,10 +147,10 @@ npm run typecheck
 npm run format:check   # npm run format to fix
 paseo plugin install . # then `paseo plugin reload slash-commands` after code changes
 npm run test:e2e       # throwaway daemon, mock provider, no credentials
-npm run screenshots    # regenerates docs/images/; -- --only <name>, -- --skip-agent
+npm run screenshots    # regenerates docs/images/ and docs/listing/; -- --only <name>, -- --skip-agent
 ```
 
-The autocomplete screenshot runs one short Claude Haiku turn using your Claude Code login (or
+The autocomplete screenshot and the listing cover (`listing-run`) run one short Claude Haiku turn using your Claude Code login (or
 `CLAUDE_CODE_OAUTH_TOKEN` / `ANTHROPIC_API_KEY`); `--skip-agent` skips it. Commits follow
 [Conventional Commits](https://www.conventionalcommits.org/).
 
