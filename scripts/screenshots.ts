@@ -809,9 +809,8 @@ const captures: Record<ShotName, (page: Page) => Promise<void>> = {
     await compose("listing-write", {
       layout: "stacked",
       eyebrow: "Slash Commands for Paseo",
-      titleHtml: "Commands are just Markdown.",
-      subtitle:
-        "Same format as OpenCode commands, so many work as-is. Edit them in Settings or any editor.",
+      titleHtml: "Commands are reusable prompts in Markdown.",
+      subtitle: "Like skills, but they run only when you type /name.",
       window,
       frame: { x: 56, y: 218, width: 800 },
       callouts: [
