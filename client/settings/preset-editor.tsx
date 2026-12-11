@@ -468,7 +468,7 @@ export function PresetEditor({
             <Text
               key={`${note.tone}:${note.text}`}
               nativeID={noteId(index)}
-              style={NOTE_STYLES[note.tone](styles)}
+              style={styles[note.tone === "error" ? "danger" : note.tone]}
             >
               {note.text}
             </Text>
@@ -508,12 +508,6 @@ function pillTone(state: PillState): "error" | "warning" | undefined {
   if (state.error) return "error";
   return state.warning ? "warning" : undefined;
 }
-
-const NOTE_STYLES: Record<Note["tone"], (styles: ReturnType<typeof useStyles>) => object> = {
-  error: (styles) => styles.danger,
-  warning: (styles) => styles.warning,
-  muted: (styles) => styles.muted,
-};
 
 /** A text button: accent and underlined, or muted for Remove preset. */
 function LinkButton({

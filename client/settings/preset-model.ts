@@ -186,12 +186,6 @@ export interface PresetOption {
   missing?: boolean;
 }
 
-const KEEP_HINTS: Readonly<Record<Exclude<PresetField, "provider">, string>> = {
-  model: "Keep the new agent's model",
-  mode: "Keep the new agent's mode",
-  thinking: "Keep the new agent's thinking",
-};
-
 /** A field's picker options: the first is Don't change (No preset for Provider). */
 export function pickerOptions(
   field: PresetField,
@@ -213,7 +207,7 @@ export function pickerOptions(
       .map((entry) => named({ id: entry.provider, label: entry.label }));
     checkable = true;
   } else {
-    first = { value: undefined, label: DONT_CHANGE, hint: KEEP_HINTS[field] };
+    first = { value: undefined, label: DONT_CHANGE, hint: `Keep the new agent's ${field}` };
     if (field === "model")
       available = (ready?.models ?? [])
         .filter((model) => model.isSelectable !== false)
