@@ -602,12 +602,17 @@ describe("typed commands with presets", () => {
     thinkingOptionId: "high",
   };
   const catalog = (read: () => Promise<unknown>) => {
-    const waitForReady = vi.fn(read);
+    const readSnapshot = vi.fn(read);
     return {
       client: vi.fn(async () => ({
-        providers: { waitForReady, listModels: vi.fn(), listModes: vi.fn() },
+        providers: {
+          snapshot: readSnapshot,
+          subscribe: vi.fn(() => () => {}),
+          listModels: vi.fn(),
+          listModes: vi.fn(),
+        },
       })),
-      waitForReady,
+      readSnapshot,
     };
   };
   const MOCK_CATALOG = async () => ({
@@ -694,7 +699,7 @@ describe("typed commands with presets", () => {
       "model ten-second-stream (this agent uses five-minute-stream)",
     );
     expect(hosts.client).toHaveBeenCalledExactlyOnceWith(run.hostId);
-    expect(hosts.waitForReady).toHaveBeenCalledExactlyOnceWith(
+    expect(hosts.readSnapshot).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ cwd: "/repo" }),
     );
 

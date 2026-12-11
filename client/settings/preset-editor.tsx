@@ -13,7 +13,7 @@ import {
   disposeHostClient,
   loadProviderCatalog,
   openHostClient,
-  waitForProviders,
+  readProviders,
   type HostClient,
   type ProviderCatalog,
   type ProvidersSnapshot,
@@ -113,7 +113,7 @@ function useCatalog(hostId: string, provider: string | undefined) {
         const opened = await openHostClient(paseo, hostId);
         if (cancelled) return disposeHostClient(opened);
         api = opened;
-        result = { status: "ready", api, snapshot: await waitForProviders(api.providers) };
+        result = { status: "ready", api, snapshot: await readProviders(api.providers) };
       } catch (error) {
         if (api) disposeHostClient(api);
         api = undefined;

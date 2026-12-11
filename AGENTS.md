@@ -91,8 +91,8 @@ keep RPC schemas in `shared/commands.ts`.
   still refuses. A stale pick keeps the modal open, preserves the text, and adopts the latest
   snapshot for the next pick. Refocusing after **Manage commands** would reopen the agent tab.
 - Presets (`client/preset.ts`) configure drafts only. Bound every catalog, host, and agent read
-  (`waitForReady` waits out a disconnect before its own timeout starts) and dispose `hosts.client`
-  results; never time out a setter or send. Check IDs against `hosts.client(host.id)`'s
+  and dispose `hosts.client` results; never time out a setter or send. Read providers with
+  `snapshot()` and wait only for the requested one: `waitForReady` waits for every provider. Check IDs against `hosts.client(host.id)`'s
   catalog first: `setThinking` accepts and reads back an unknown ID, and `setModel` silently falls
   back to the default. Then await provider → model → mode → thinking, skipping values that already
   read back (`setProvider` resets the model even for the same provider) and re-reading

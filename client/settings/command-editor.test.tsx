@@ -622,12 +622,17 @@ describe("preset", () => {
     vi.stubGlobal("cancelAnimationFrame", () => {});
   });
 
-  function useHost(waitForReady = vi.fn(async () => ({ entries: [MOCK, OFF] }))) {
+  function useHost(readSnapshot = vi.fn(async () => ({ entries: [MOCK, OFF] }))) {
     const client = vi.fn(async () => ({
-      providers: { waitForReady, listModels: vi.fn(), listModes: vi.fn() },
+      providers: {
+        snapshot: readSnapshot,
+        subscribe: vi.fn(() => () => {}),
+        listModels: vi.fn(),
+        listModes: vi.fn(),
+      },
     }));
     paseo.value = { hosts: { client } };
-    return { client, waitForReady };
+    return { client, readSnapshot };
   }
 
   /** Renders, then runs the catalog effects and renders again until they settle. */
@@ -957,7 +962,7 @@ describe("preset", () => {
   });
 
   it("keeps saved IDs when a missing provider is filled in, marking ones the host lacks", async () => {
-    const { waitForReady } = useHost();
+    const { readSnapshot } = useHost();
     const command: Command = {
       ...original,
       preset: {
@@ -977,10 +982,10 @@ describe("preset", () => {
     expect(textIn(nodes).match(/paseo-provider is required/g)).toHaveLength(1);
     expect(textIn(nodes)).toContain("Remove preset");
     choose(render, "provider", "Mock");
-    waitForReady.mockClear();
+    readSnapshot.mockClear();
     nodes = await loaded(render);
     // Changing the provider reuses the host's provider list instead of reloading it.
-    expect(waitForReady).not.toHaveBeenCalled();
+    expect(readSnapshot).not.toHaveBeenCalled();
     expect(pills(nodes).model!.value).toBe("gone, not on this host");
     // The file's error is repaired in the draft.
     expect(textIn(nodes)).not.toContain("paseo-provider is required");
@@ -997,33 +1002,43 @@ describe("preset", () => {
   });
 
   it("doesn't mark saved IDs unavailable while the provider can't be checked", async () => {
-    useHost(vi.fn(async () => ({ entries: [{ ...MOCK, status: "loading" }, OFF] })));
-    const command: Command = {
-      ...original,
-      preset: { values: { provider: "mock", model: "gone", mode: "plan" }, errors: [] },
-      presetEditable: true,
-    };
-    const render = () =>
-      renderEditor(
-        { commands: [command], problems: [] },
-        { draft: draftOf(command), original: command },
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      useHost(vi.fn(async () => ({ entries: [{ ...MOCK, status: "loading" }, OFF] })));
+      const command: Command = {
+        ...original,
+        preset: { values: { provider: "mock", model: "gone", mode: "plan" }, errors: [] },
+        presetEditable: true,
+      };
+      const render = () =>
+        renderEditor(
+          { commands: [command], problems: [] },
+          { draft: draftOf(command), original: command },
+        );
+      await loaded(render);
+      // The provider list shows at once; its catalog waits for the provider to finish loading.
+      await vi.advanceTimersByTimeAsync(10_000);
+      const nodes = await loaded(render);
+      expect(pills(nodes).model!.value).toBe("gone");
+      expect(pills(nodes).mode!.value).toBe("plan");
+      expect(pills(nodes).thinking!.value).toBe("Don't change");
+      expect(textIn(nodes)).not.toContain("changes nothing");
+      expect(textIn(nodes)).toContain(
+        "Couldn't check the mock provider on this host: it is loading",
       );
-    const nodes = await loaded(render);
-    expect(pills(nodes).model!.value).toBe("gone");
-    expect(pills(nodes).mode!.value).toBe("plan");
-    expect(pills(nodes).thinking!.value).toBe("Don't change");
-    expect(textIn(nodes)).not.toContain("changes nothing");
-    expect(textIn(nodes)).toContain("Couldn't check the mock provider on this host");
-    const open = openPill(render, "thinking");
-    expect(optionLabels(open)).toEqual(["Don't change, Keep the new agent's thinking"]);
-    expect(textIn(open)).toContain("Can't list this model's thinking levels on this host");
+      const open = openPill(render, "thinking");
+      expect(optionLabels(open)).toEqual(["Don't change, Keep the new agent's thinking"]);
+      expect(textIn(open)).toContain("Can't list this model's thinking levels on this host");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("shows the preset as a summary with Retry when the catalog fails, and saves without it", async () => {
-    const waitForReady = vi.fn(async () => {
+    const readSnapshot = vi.fn(async () => {
       throw new Error("offline");
     });
-    useHost(waitForReady as never);
+    useHost(readSnapshot as never);
     const command: Command = {
       ...original,
       preset: { values: { provider: "mock", mode: "load-test" }, errors: [] },
@@ -1040,7 +1055,7 @@ describe("preset", () => {
     expect(textIn(nodes)).toContain("Remove preset");
 
     controlIn(nodes, "Retry").onPress!();
-    waitForReady.mockResolvedValueOnce({ entries: [MOCK] } as never);
+    readSnapshot.mockResolvedValueOnce({ entries: [MOCK] } as never);
     expect(Object.keys(pills(await loaded(render)))).toEqual(["provider", "model", "mode"]);
 
     controlIn(render(), "Command template").onChangeText!("Changed");

@@ -177,8 +177,10 @@ describe("composer picker", () => {
     };
     let lastRender: Parameters<typeof renderCurrent> = [];
     const beforeSet = vi.fn<(field: string, value: string) => void | Promise<void>>();
+    const unsubscribe = vi.fn();
     const providers = {
-      waitForReady: vi.fn(async () => ({ entries: [MOCK_ENTRY] })),
+      snapshot: vi.fn(async () => ({ entries: [MOCK_ENTRY] })),
+      subscribe: vi.fn((_handler: () => void) => unsubscribe),
       listModels: vi.fn(),
       listModes: vi.fn(),
     };
@@ -372,6 +374,7 @@ describe("composer picker", () => {
       setters,
       beforeSet,
       providers,
+      unsubscribe,
       hostsClient,
       dispose,
       agent: () => agent,
@@ -952,7 +955,7 @@ describe("composer picker", () => {
       });
     });
     /** Lets an application run through its paints and host reads. */
-    const flush = async () => {
+    const drain = async () => {
       for (let i = 0; i < 5; i++) await vi.advanceTimersByTimeAsync(1);
     };
     /**
@@ -1007,7 +1010,7 @@ describe("composer picker", () => {
         expect(p.agent()).toMatchObject(FULL);
         expect(p.setPrompt).toHaveBeenCalledExactlyOnceWith("Review the diff");
         expect(p.focus).toHaveBeenCalledOnce();
-        await flush();
+        await drain();
         expect(p.dispose).toHaveBeenCalledOnce();
       },
     );
@@ -1034,7 +1037,7 @@ describe("composer picker", () => {
     it("refuses before any setter when text typed as the catalog arrives publishes late", async () => {
       const p = picker();
       const gate = deferred<{ entries: (typeof MOCK_ENTRY)[] }>();
-      p.providers.waitForReady.mockImplementationOnce(() => gate.promise);
+      p.providers.snapshot.mockImplementationOnce(() => gate.promise);
       const { expandButton } = p.render([withPreset()], "/review x");
       const { run } = await pressed(expandButton!);
       typeLate(p, "/review x NEW WORDS");
@@ -1060,7 +1063,7 @@ describe("composer picker", () => {
     it("keeps a control the user changes while the catalog loads, and sets nothing", async () => {
       const p = picker();
       const gate = deferred<{ entries: (typeof MOCK_ENTRY)[] }>();
-      p.providers.waitForReady.mockImplementationOnce(() => gate.promise);
+      p.providers.snapshot.mockImplementationOnce(() => gate.promise);
       const { expandButton } = p.render([withPreset()], "/review x");
       const { run } = await pressed(expandButton!);
       p.setAgent({ mode: "load-test" });
@@ -1078,7 +1081,7 @@ describe("composer picker", () => {
       const p = picker();
       p.setAgent({ provider: "mock", model: "five-minute-stream", thinking: "high" });
       const gate = deferred<{ entries: (typeof MOCK_ENTRY)[] }>();
-      p.providers.waitForReady.mockImplementationOnce(() => gate.promise);
+      p.providers.snapshot.mockImplementationOnce(() => gate.promise);
       // Setting the model would reset thinking to the model's default.
       const { expandButton } = p.render(
         [withPreset({ provider: "mock", model: "ten-second-stream" })],
@@ -1108,14 +1111,14 @@ describe("composer picker", () => {
       );
       expect(p.dispose).not.toHaveBeenCalled();
       late.resolve({ providers: p.providers, dispose: p.dispose });
-      await flush();
+      await drain();
       expect(p.dispose).toHaveBeenCalledOnce();
       expect(calls(p.setters)).toEqual([]);
       expect(p.setPrompt).not.toHaveBeenCalled();
 
       await press(p.renderCurrent("/review x").expandButton!);
       expect(p.setPrompt).toHaveBeenCalledExactlyOnceWith("Review x");
-      await flush();
+      await drain();
       expect(p.dispose).toHaveBeenCalledTimes(2);
     });
 
@@ -1131,7 +1134,7 @@ describe("composer picker", () => {
         withPreset({ provider: "mock", model: "ten-second-stream", mode: "approval-test" }),
       ]);
       p.openFromButton("the diff").props.onPick("review");
-      await flush();
+      await drain();
       expect(calls(p.setters)).toEqual(["setMode(approval-test)"]);
       expect(p.setPrompt).toHaveBeenCalledExactlyOnceWith("Review the diff");
       expect(p.toast.error).not.toHaveBeenCalled();
@@ -1176,24 +1179,64 @@ describe("composer picker", () => {
       expect(p.setPrompt).not.toHaveBeenCalled();
     });
 
-    it.each([
-      ["the catalog fails", () => Promise.reject(new Error("offline"))],
-      [
-        "the provider is still loading",
-        async () => ({ entries: [{ ...MOCK_ENTRY, status: "loading" as const }] }),
-      ],
-    ])("refuses when %s", async (_label, waitForReady) => {
+    const LOADING = { ...MOCK_ENTRY, status: "loading" as const };
+
+    it("refuses when the catalog fails", async () => {
       const p = picker();
-      p.providers.waitForReady.mockImplementationOnce(waitForReady as never);
+      p.providers.snapshot.mockRejectedValueOnce(new Error("offline"));
       const { expandButton } = p.render([withPreset()], "/review x");
-      await expect(press(expandButton!)).rejects.toThrow("Couldn't check the mock provider");
+      await expect(press(expandButton!)).rejects.toThrow(
+        "Couldn't check the mock provider on this host: offline",
+      );
       expect(calls(p.setters)).toEqual([]);
       expect(p.setPrompt).not.toHaveBeenCalled();
     });
 
+    it("refuses when the provider is still loading at the deadline", async () => {
+      const p = picker();
+      p.providers.snapshot.mockResolvedValue({ entries: [LOADING] } as never);
+      const { expandButton } = p.render([withPreset()], "/review x");
+      const run = expect(press(expandButton!)).rejects.toThrow(
+        "Couldn't check the mock provider on this host: it is loading",
+      );
+      await vi.advanceTimersByTimeAsync(10_000);
+      await run;
+      expect(p.unsubscribe).toHaveBeenCalledOnce();
+      expect(calls(p.setters)).toEqual([]);
+      expect(p.setPrompt).not.toHaveBeenCalled();
+    });
+
+    it("applies once the provider finishes loading, re-reading on its update", async () => {
+      const p = picker();
+      p.providers.snapshot.mockResolvedValueOnce({ entries: [LOADING] } as never);
+      const { expandButton } = p.render([withPreset()], "/review x");
+      const { run } = await pressed(expandButton!);
+      await drain();
+      expect(p.setPrompt).not.toHaveBeenCalled();
+      // The update wakes the read before the next poll.
+      p.providers.subscribe.mock.lastCall![0]();
+      await drain();
+      await run;
+      expect(p.providers.snapshot).toHaveBeenCalledTimes(2);
+      expect(p.unsubscribe).toHaveBeenCalledOnce();
+      expect(p.setPrompt).toHaveBeenCalledExactlyOnceWith("Review x");
+    });
+
+    it("doesn't wait for another provider that is still loading", async () => {
+      const p = picker();
+      p.providers.snapshot.mockResolvedValueOnce({
+        entries: [MOCK_ENTRY, { ...LOADING, provider: "opencode" }],
+      } as never);
+      const { expandButton } = p.render([withPreset()], "/review x");
+      await press(expandButton!);
+      expect(p.providers.snapshot).toHaveBeenCalledOnce();
+      expect(p.providers.subscribe).not.toHaveBeenCalled();
+      expect(p.setPrompt).toHaveBeenCalledExactlyOnceWith("Review x");
+    });
+
     it("lists models and modes when the snapshot lacks them", async () => {
       const p = picker();
-      p.providers.waitForReady.mockResolvedValueOnce({
+      p.providers.snapshot.mockResolvedValueOnce({
         entries: [{ ...MOCK_ENTRY, models: undefined, modes: undefined }],
       } as never);
       p.providers.listModels.mockResolvedValueOnce({ models: MOCK_ENTRY.models });
@@ -1234,7 +1277,7 @@ describe("composer picker", () => {
       p.beforeSet.mockImplementationOnce(() => gate.promise);
       const { expandButton } = p.render([withPreset()], "/review x");
       const { run } = await pressed(expandButton!);
-      await flush();
+      await drain();
       p.renderCurrent("/review y");
       gate.resolve();
       await expect(run).rejects.toThrow(
@@ -1251,7 +1294,7 @@ describe("composer picker", () => {
       const command = withPreset();
       const { expandButton } = p.render([command], "/review x");
       const { run } = await pressed(expandButton!);
-      await flush();
+      await drain();
       p.setState({
         status: "ready",
         snapshot: { commands: [{ ...command, revision: "r2" }], problems: [] },
@@ -1268,7 +1311,7 @@ describe("composer picker", () => {
       const command = withPreset();
       const { expandButton } = p.render([command], "/review x");
       const { run } = await pressed(expandButton!);
-      await flush();
+      await drain();
       p.setState({
         status: "reconnecting",
         lastGood: { commands: [command], problems: [] },
@@ -1283,10 +1326,10 @@ describe("composer picker", () => {
     it("stops before any setter when the host changes while reading the catalog", async () => {
       const p = picker();
       const gate = deferred<{ entries: (typeof MOCK_ENTRY)[] }>();
-      p.providers.waitForReady.mockImplementationOnce(() => gate.promise);
+      p.providers.snapshot.mockImplementationOnce(() => gate.promise);
       const { expandButton } = p.render([withPreset()], "/review x");
       const { run } = await pressed(expandButton!);
-      await flush();
+      await drain();
       p.renderCurrent("/review x", "draft", { hostId: "other" });
       gate.resolve({ entries: [MOCK_ENTRY] });
       await expect(run).rejects.toThrow(
@@ -1301,7 +1344,7 @@ describe("composer picker", () => {
       p.beforeSet.mockImplementationOnce(() => gate.promise);
       const { expandButton } = p.render([withPreset(), cmd("audit", "Audit")], "/review x");
       const { run } = await pressed(expandButton!);
-      await flush();
+      await drain();
       expect(p.renderCurrent("/review x").expandButton?.props.disabled).toBe(true);
       await press(expandButton!);
       // A plain command from the picker would replace the prompt too; the picker stays open.
@@ -1333,7 +1376,7 @@ describe("composer picker", () => {
       const prompt = "/plain notes";
       p.render(commands, prompt);
       p.openFromButton(prompt).props.onPick("review");
-      await flush();
+      await drain();
       expect(p.setters.setModel).toHaveBeenCalledOnce();
 
       const { expandButton } = other.render(commands, prompt, "draft", {
@@ -1344,7 +1387,7 @@ describe("composer picker", () => {
       });
       await press(expandButton!);
       gate.resolve();
-      await flush();
+      await drain();
       expect(other.setPrompt).not.toHaveBeenCalled();
       expect(other.toast.show).toHaveBeenCalledWith(
         "A preset is still being applied. Wait for it to finish.",
@@ -1355,7 +1398,7 @@ describe("composer picker", () => {
 
     it("gives up on a catalog that never answers and re-enables Quick Expand", async () => {
       const p = picker();
-      p.providers.waitForReady.mockImplementationOnce(() => new Promise(() => {}));
+      p.providers.snapshot.mockImplementationOnce(() => new Promise(() => {}));
       const { expandButton } = p.render([withPreset()], "/review x");
       const run = expect(press(expandButton!)).rejects.toThrow(
         "/review wasn't applied. Couldn't check the mock provider on this host: it didn't respond in time.",
@@ -1406,7 +1449,7 @@ describe("composer picker", () => {
           : withPreset({ model: "x" }, [{ field: "provider", message: "missing" }]);
         p.render([command], "", "agent");
         p.openFromButton("the diff", "agent").props.onPick("review");
-        await flush();
+        await drain();
         expect(p.setPrompt).toHaveBeenCalledExactlyOnceWith("Review the diff");
         expect(calls(p.setters)).toEqual([]);
         expect(p.hostsClient).not.toHaveBeenCalled();
@@ -1421,7 +1464,7 @@ describe("composer picker", () => {
       p.setAgent(FULL);
       p.render([withPreset()], "", "agent");
       p.openFromButton("the diff", "agent").props.onPick("review");
-      await flush();
+      await drain();
       expect(p.setPrompt).toHaveBeenCalledOnce();
       expect(p.toast.show).not.toHaveBeenCalled();
     });
@@ -1438,8 +1481,8 @@ describe("composer picker", () => {
         "agent",
       );
       p.openFromButton("the diff", "agent").props.onPick("review");
-      await flush();
-      await flush();
+      await drain();
+      await drain();
       expect(p.setPrompt).toHaveBeenCalledOnce();
       expect(calls(p.setters)).toEqual([]);
       expect(p.hostsClient).toHaveBeenCalledExactlyOnceWith("host");
@@ -1449,16 +1492,16 @@ describe("composer picker", () => {
     it("drops the warning when the item unmounts while the catalog loads", async () => {
       const p = picker();
       const ready = deferred<{ entries: (typeof MOCK_ENTRY)[] }>();
-      p.providers.waitForReady.mockReturnValueOnce(ready.promise);
+      p.providers.snapshot.mockReturnValueOnce(ready.promise);
       p.setAgent({ provider: "mock" });
       p.render([withPreset({ provider: "mock", model: "ten-second-stream" })], "", "agent");
       p.openFromButton("the diff", "agent").props.onPick("review");
-      await flush();
+      await drain();
       expect(p.setPrompt).toHaveBeenCalledOnce();
       p.unmount();
       ready.resolve({ entries: [MOCK_ENTRY] });
-      await flush();
-      await flush();
+      await drain();
+      await drain();
       expect(p.toast.show).not.toHaveBeenCalled();
     });
 
@@ -1466,8 +1509,8 @@ describe("composer picker", () => {
       const p = picker();
       p.render([withPreset({ provider: "mock", model: "nope" })]);
       p.openFromButton("the diff").props.onPick("review");
-      await flush();
-      await flush();
+      await drain();
+      await drain();
       expect(p.toast.error).toHaveBeenCalledExactlyOnceWith(
         expect.stringContaining("has no model nope"),
       );

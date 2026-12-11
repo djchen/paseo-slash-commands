@@ -11,12 +11,17 @@ import {
 } from "../shared/commands";
 import { errorMessage } from "../shared/errors";
 
-type Providers = Pick<PluginPaseoApi["providers"], "waitForReady" | "listModels" | "listModes">;
-type ProviderEntry = Awaited<ReturnType<Providers["waitForReady"]>>["entries"][number];
+type Providers = Pick<
+  PluginPaseoApi["providers"],
+  "snapshot" | "subscribe" | "listModels" | "listModes"
+>;
+type ProviderEntry = Awaited<ReturnType<Providers["snapshot"]>>["entries"][number];
 type Model = NonNullable<ProviderEntry["models"]>[number];
 type Mode = NonNullable<ProviderEntry["modes"]>[number];
 
 const CATALOG_TIMEOUT_MS = 10_000;
+/** How often a provider that is still loading is re-read, in case its update was missed. */
+const LOADING_POLL_MS = 500;
 const HOST_TIMEOUT_MS = 15_000;
 export const AGENT_TIMEOUT_MS = 10_000;
 
@@ -69,35 +74,81 @@ export type ProviderCatalog =
 
 /**
  * Reads one provider's models and modes, listing them separately when the snapshot lacks them.
- * One deadline covers the whole read: `waitForReady` only starts its own timeout once Paseo's
- * provider subscription is ready, which waits out a disconnect. Pass `snapshot` when the caller
- * already waited for it.
+ * Only that provider has to finish loading: one slow provider doesn't hold up the others. Pass
+ * `snapshot` when the caller already read one; it's re-read if the provider was still loading.
  */
 export async function loadProviderCatalog(
   providers: Providers,
   provider: string,
   options: { cwd?: string; snapshot?: ProvidersSnapshot } = {},
 ): Promise<ProviderCatalog> {
+  const read = { stopped: false };
   try {
     return await withTimeout(
-      readProviderCatalog(providers, provider, options),
+      readProviderCatalog(providers, provider, options, read),
       CATALOG_TIMEOUT_MS,
       "it didn't respond in time",
     );
   } catch (error) {
     return unverifiableCatalog(provider, errorMessage(error));
+  } finally {
+    read.stopped = true;
   }
 }
 
-export type ProvidersSnapshot = Awaited<ReturnType<Providers["waitForReady"]>>;
+export type ProvidersSnapshot = Awaited<ReturnType<Providers["snapshot"]>>;
 
-/** Waits for the host's providers, bounded like `loadProviderCatalog`. */
-export function waitForProviders(providers: Providers): Promise<ProvidersSnapshot> {
+/**
+ * The host's providers as they are now, bounded like `loadProviderCatalog`. Entries can still be
+ * loading; `loadProviderCatalog` waits for the one it reads.
+ */
+export function readProviders(providers: Providers): Promise<ProvidersSnapshot> {
   return withTimeout(
-    providers.waitForReady({ timeoutMs: CATALOG_TIMEOUT_MS }),
+    providers.snapshot(),
     CATALOG_TIMEOUT_MS,
     "the host's providers didn't respond in time",
   );
+}
+
+const isLoading = (snapshot: ProvidersSnapshot, provider: string) =>
+  snapshot.entries.some((entry) => entry.provider === provider && entry.status === "loading");
+
+/**
+ * A snapshot in which `provider` has finished loading, or the last one read when it doesn't
+ * finish in time. Re-reads on each provider update, and every `LOADING_POLL_MS` in case an update
+ * arrived before the subscription was live. Stops once `read.stopped` is set.
+ */
+async function providerSnapshot(
+  providers: Providers,
+  provider: string,
+  options: { cwd?: string },
+  known: ProvidersSnapshot | undefined,
+  read: { stopped: boolean },
+): Promise<ProvidersSnapshot> {
+  let snapshot = known ?? (await providers.snapshot(options));
+  if (!isLoading(snapshot, provider)) return snapshot;
+  let wake: ((reason: "poll" | "update") => void) | undefined;
+  const unsubscribe = providers.subscribe(() => wake?.("update"));
+  try {
+    // Leaves time before CATALOG_TIMEOUT_MS to say the provider is still loading.
+    const maxPolls = CATALOG_TIMEOUT_MS / LOADING_POLL_MS - 2;
+    let polls = 0;
+    while (polls < maxPolls && !read.stopped) {
+      const timer = setTimeout(() => wake?.("poll"), LOADING_POLL_MS);
+      const reason = await new Promise<"poll" | "update">((resolve) => {
+        wake = resolve;
+      });
+      clearTimeout(timer);
+      wake = undefined;
+      if (reason === "poll") polls += 1;
+      if (read.stopped) break;
+      snapshot = await providers.snapshot(options);
+      if (!isLoading(snapshot, provider)) break;
+    }
+    return snapshot;
+  } finally {
+    unsubscribe();
+  }
 }
 
 function unverifiableCatalog(provider: string, detail: string): ProviderCatalog {
@@ -111,10 +162,10 @@ async function readProviderCatalog(
   providers: Providers,
   provider: string,
   { snapshot: known, ...options }: { cwd?: string; snapshot?: ProvidersSnapshot },
+  read: { stopped: boolean },
 ): Promise<ProviderCatalog> {
   const unverifiable = (detail: string) => unverifiableCatalog(provider, detail);
-  const snapshot =
-    known ?? (await providers.waitForReady({ ...options, timeoutMs: CATALOG_TIMEOUT_MS }));
+  const snapshot = await providerSnapshot(providers, provider, options, known, read);
   const entry = snapshot.entries.find((candidate) => candidate.provider === provider);
   if (!entry)
     return { status: "unavailable", message: `The ${provider} provider isn't on this host` };
