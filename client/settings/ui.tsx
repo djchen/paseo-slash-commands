@@ -39,6 +39,17 @@ export const ANNOUNCE_DELAY_MS = 100;
 // Modal reports no "closed" event, so wait past it before focusing or announcing behind it.
 export const DIALOG_EXIT_MS = 250;
 
+/** A web keyboard event as react-native-web passes it to key handlers. */
+export type KeyEvent = {
+  key: string;
+  isComposing?: boolean;
+  shiftKey?: boolean;
+  altKey?: boolean;
+  ctrlKey?: boolean;
+  metaKey?: boolean;
+  preventDefault(): void;
+};
+
 /** Clipped rather than hidden, so web screen readers and TalkBack still read it. */
 export const visuallyHidden = {
   position: "absolute",

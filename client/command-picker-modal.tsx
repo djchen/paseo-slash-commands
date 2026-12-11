@@ -41,6 +41,7 @@ import {
   interfaceScale,
   useStyles,
   visuallyHidden,
+  type KeyEvent,
   type Theme,
 } from "./settings/ui";
 
@@ -52,15 +53,6 @@ const LIST_FOOTER_GAP = 16;
  * it, so text lines up with the title while highlights extend past it.
  */
 const ROW_INSET = 12;
-
-type KeyEvent = {
-  key: string;
-  isComposing?: boolean;
-  shiftKey?: boolean;
-  altKey?: boolean;
-  ctrlKey?: boolean;
-  metaKey?: boolean;
-};
 
 // oxlint-disable-next-line complexity -- one render owns the picker's highlight, focus, and announcements
 export function CommandPickerModal({

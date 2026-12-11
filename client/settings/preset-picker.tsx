@@ -20,22 +20,19 @@ import {
   stepHighlight,
   type PresetOption,
 } from "./preset-model";
-import { ANNOUNCE_DELAY_MS, interfaceScale, useStyles, visuallyHidden, type Theme } from "./ui";
+import {
+  ANNOUNCE_DELAY_MS,
+  interfaceScale,
+  useStyles,
+  visuallyHidden,
+  type KeyEvent,
+  type Theme,
+} from "./ui";
 
 /** Native touch targets; options are at least this tall. */
 const OPTION_MIN_HEIGHT = 44;
 /** Rows pad their text by this much and bleed out by it, so text lines up with the title. */
 const ROW_INSET = 12;
-
-type KeyEvent = {
-  key: string;
-  isComposing?: boolean;
-  shiftKey?: boolean;
-  altKey?: boolean;
-  ctrlKey?: boolean;
-  metaKey?: boolean;
-  preventDefault(): void;
-};
 
 /** An option's accessible name: its label, hint, and whether the host lacks it. */
 export function optionLabel(option: PresetOption): string {
