@@ -70,8 +70,9 @@ keep RPC schemas in `shared/commands.ts`.
 - Drafts and New workspace can't intercept submit; `client/composer-item.tsx` expands into the
   composer synchronously from the watched snapshot to avoid typing/draft races. Agents offer
   Expand too, so a command can be sent with attachments (Paseo refuses commands with them); keep
-  it synchronous there as well, even though typed sends read the latest file via `commands.get`. Explicit picker
-  args, including empty args, bypass `expandPrompt` so `/name` within them stays literal.
+  it synchronous there as well, even though typed sends read the latest file via `commands.get`.
+  Explicit picker args, including empty args, bypass `expandPrompt` so `/name` within them stays
+  literal.
 - In `shared/template.ts`, reject shell blocks in the template before substituting. Keep
   `$ARGUMENTS` and `$N` in one callback-based replacement pass so arguments aren't rescanned and
   `$&`/`$$` stay literal. Preserve OpenCode-style tokenization and highest-`$N`-takes-the-rest.

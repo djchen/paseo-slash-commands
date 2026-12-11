@@ -77,8 +77,8 @@ For example, with `Check $1. Focus on $2.`, `/check src/auth.ts "error handling"
 - **Existing agents:** type `/name …` and send. A busy agent is steered on its current turn; a
   closed one resumes. Commands don't run when the composer has attachments: click **Expand /name**
   (or pick the command in **Commands**) to fill in the template, then send it with the attachments.
-  If the expanded text starts with another `/command`, Paseo treats it as that command; add some
-  plain text before it to send it as a prompt.
+  If the expanded text starts with one of your command names (`/name`), Paseo runs that command,
+  or refuses to send it with attachments; add some plain text before it to send it as a prompt.
 - **New agents and workspaces:** Enter sends `/name …` as plain text. To fill in the template,
   type one of your commands and click the wand icon (**Expand /name**) in the composer toolbar
   (or pick the command in **Commands**), then send.
