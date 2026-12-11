@@ -15,7 +15,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { chromium, type Browser, type Locator, type Page } from "@playwright/test";
+import { chromium, expect, type Browser, type Locator, type Page } from "@playwright/test";
 import {
   AbortedError,
   PLUGIN_ID,
@@ -685,6 +685,35 @@ async function sharedPrep(page: Page): Promise<void> {
   assertNoPageErrors();
 }
 
+/** Picks Claude, an Opus model, Plan Mode, and High thinking through the editor's preset pills. */
+async function choosePreset(page: Page): Promise<void> {
+  const pill = (field: string) =>
+    page.getByRole("button", { name: new RegExp(`^Preset ${field}: `) });
+  // The open picker: a Modal whose options are a radio group.
+  const picker = page.getByRole("dialog").filter({ has: page.getByRole("radiogroup") });
+  const pick = async (label: string, name: RegExp) => {
+    const option = await firstVisible(picker.getByRole("radio", { name }), `${label} option`);
+    await option.click();
+    await waitHidden(picker, `${label} picker`);
+  };
+  await (
+    await firstVisible(page.getByRole("button", { name: "Add preset", exact: true }), "Add preset")
+  ).click();
+  await pick("Provider", /^Claude$/);
+  await (await firstVisible(pill("model"), "Model pill")).click();
+  // Model labels come from the installed Claude CLI. Pick an Opus model, so the README's alt text
+  // ("Opus …, Plan Mode, and High thinking") stays true and the Thinking pill appears.
+  await firstVisible(picker.getByRole("radio", { name: /Opus/ }), "an Opus model", 30_000);
+  await picker.getByLabel("Filter models").fill("Opus");
+  await page.keyboard.press("Enter");
+  await waitHidden(picker, "Model picker");
+  await expect(pill("model")).toHaveAccessibleName(/Opus/);
+  await (await firstVisible(pill("mode"), "Mode pill")).click();
+  await pick("Mode", /^Plan Mode(,|$)/);
+  await (await firstVisible(pill("thinking"), "Thinking pill")).click();
+  await pick("Thinking", /^High(,|$)/);
+}
+
 const captures: Record<ShotName, (page: Page) => Promise<void>> = {
   async settings(page) {
     const header = await firstVisible(SEL.pluginHeader(page), "plugin header");
@@ -700,7 +729,8 @@ const captures: Record<ShotName, (page: Page) => Promise<void>> = {
   },
 
   async editor(page) {
-    await page.setViewportSize({ ...VIEWPORT, width: 1000 });
+    // Tall enough for the whole editor, including the Preset group above Save.
+    await page.setViewportSize({ width: 1000, height: 1400 });
     await page.getByRole("button", { name: /^Edit \/review-panel(,|$)/ }).click();
     const title = await firstVisible(
       page.getByText("Edit /review-panel", { exact: true }),
@@ -718,8 +748,19 @@ const captures: Record<ShotName, (page: Page) => Promise<void>> = {
     const description = page.getByRole("textbox", { name: "Command description", exact: true });
     const clipped = await description.evaluate((el) => el.scrollWidth > el.clientWidth);
     if (clipped) throw new Error("Command description is clipped in the editor; widen the field");
+    // Show a filled-in preset without saving it: the demo file stays preset-free, so the other
+    // shots (Quick Expand, the typed command on the Claude agent) are unaffected. Cancel discards it.
+    await choosePreset(page);
+    await save.scrollIntoViewIfNeeded();
+    const saveBox = await save.boundingBox();
+    if (!saveBox || saveBox.y + saveBox.height > (page.viewportSize()?.height ?? 0))
+      throw new Error("The editor doesn't fit the viewport; make the editor capture taller");
     await shot(page, "editor", [title, cancel, save, SEL.editorBody(page)]);
     await cancel.click();
+    // The preset makes the draft dirty, so Cancel asks first.
+    await (
+      await firstVisible(page.getByRole("button", { name: "Discard", exact: true }), "Discard")
+    ).click();
     await waitHidden(page.getByText("Edit /review-panel", { exact: true }), "editor");
     await page.setViewportSize(VIEWPORT);
   },

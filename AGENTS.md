@@ -107,6 +107,12 @@ keep RPC schemas in `shared/commands.ts`.
 - Keep the picker's status region empty on mount before announcing its highlight (iOS announces
   directly). If the last usable command disappears while open, web focus moves to the message so
   Enter/Space won't trigger an action; native announces the empty state.
+- The Settings preset editor (`client/settings/preset-*.tsx`, logic in `preset-model.ts`) opens a
+  host `Modal` picker per pill: Settings surfaces have no `openPopover`, and `SettingsSelect` takes
+  no custom trigger. "Don't change" is `undefined`, never a sentinel string, so a real `default` ID
+  can't collide. `Draft.preset` `null` means remove the file's preset (even an all-errors one);
+  it's dirty, and Save sends `preset: null`. `Modal` reports no closed event, so focus return and
+  announcements wait `DIALOG_EXIT_MS`.
 
 ## Server store and watcher
 

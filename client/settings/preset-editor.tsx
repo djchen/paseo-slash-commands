@@ -1,0 +1,520 @@
+import { usePaseo } from "@getpaseo/plugin/client";
+import { Icon } from "@getpaseo/plugin/client/ui";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { AccessibilityInfo, Platform, Pressable, Text, View } from "react-native";
+import { PRESET_KEYS, samePreset, type Preset, type PresetField } from "../../shared/commands";
+import {
+  disposeHostClient,
+  loadProviderCatalog,
+  openHostClient,
+  waitForProviders,
+  type HostClient,
+  type ProviderCatalog,
+  type ProvidersSnapshot,
+} from "../preset";
+import { errorText } from "./names";
+import { PresetPicker } from "./preset-picker";
+import { PresetPill } from "./preset-pill";
+import {
+  PRESET_FIELD_TITLES,
+  PRESET_REMOVED,
+  applyPick,
+  hasValues,
+  hostNotes,
+  pickerNote,
+  pickerOptions,
+  pillState,
+  resetNote,
+  summaryParts,
+  visibleFields,
+  type CatalogState,
+  type PillState,
+  type PresetDraft,
+  type ReadyCatalog,
+} from "./preset-model";
+import { ANNOUNCE_DELAY_MS, DIALOG_EXIT_MS, useStyles, visuallyHidden, type Theme } from "./ui";
+
+export { presetDraftProblem, type PresetDraft } from "./preset-model";
+
+/** Each pill's accessible name starts with this, then `: value`. */
+export const PRESET_SELECT_LABELS: Readonly<Record<PresetField, string>> = {
+  provider: "Preset provider",
+  model: "Preset model",
+  mode: "Preset mode",
+  thinking: "Preset thinking",
+};
+
+export const ADD_PRESET_LABEL = "Add preset";
+const UNDONE = "Undid the change.";
+
+/**
+ * Warnings for saved keys whose values couldn't be read: they aren't in the draft, so saving a
+ * changed preset removes their lines.
+ */
+function droppedKeyWarnings(value: PresetDraft | null, saved: Preset | undefined): string[] {
+  if (!saved || !value || value.provider === undefined || samePreset(value, saved.values))
+    return [];
+  const fields = new Set(
+    saved.errors
+      .map((error) => error.field)
+      .filter((field) => saved.values[field] === undefined && value[field] === undefined),
+  );
+  return [...fields].map(
+    (field) => `Saving removes the ${PRESET_KEYS[field]} line, since its value couldn't be read.`,
+  );
+}
+
+type HostProviders =
+  | { status: "loading" }
+  | { status: "error"; message: string }
+  | { status: "ready"; api: HostClient; snapshot: ProvidersSnapshot };
+
+/**
+ * The host's providers, and the selected provider's catalog, for the settings host. The provider
+ * list loads once per host and Retry, and its host client stays open until the next one or unmount.
+ * Changing the provider only reads that provider's catalog, which reports its own failures, so the
+ * pills stay.
+ */
+function useCatalog(hostId: string, provider: string | undefined) {
+  const paseo = usePaseo();
+  const [attempt, setAttempt] = useState(0);
+  const hostKey = `${hostId}\n${attempt}`;
+  const [host, setHost] = useState<{ key: string; result: HostProviders }>({
+    key: "",
+    result: { status: "loading" },
+  });
+  useEffect(() => {
+    let cancelled = false;
+    let api: HostClient | undefined;
+    void (async () => {
+      let result: HostProviders;
+      try {
+        const opened = await openHostClient(paseo, hostId);
+        if (cancelled) return disposeHostClient(opened);
+        api = opened;
+        result = { status: "ready", api, snapshot: await waitForProviders(api.providers) };
+      } catch (error) {
+        if (api) disposeHostClient(api);
+        api = undefined;
+        result = { status: "error", message: errorText(error) };
+      }
+      if (!cancelled) setHost({ key: hostKey, result });
+    })();
+    return () => {
+      cancelled = true;
+      if (api) disposeHostClient(api);
+    };
+  }, [paseo, hostId, hostKey]);
+  const loaded = host.key === hostKey && host.result.status === "ready" ? host.result : null;
+  const [selected, setSelected] = useState<{
+    loaded: typeof loaded;
+    provider: string;
+    catalog: ProviderCatalog;
+  } | null>(null);
+  useEffect(() => {
+    if (!loaded || !provider) return;
+    let cancelled = false;
+    void (async () => {
+      const catalog = await loadProviderCatalog(loaded.api.providers, provider, {
+        snapshot: loaded.snapshot,
+      });
+      if (!cancelled) setSelected({ loaded, provider, catalog });
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [loaded, provider]);
+  const retry = useCallback(() => setAttempt((value) => value + 1), []);
+  let catalog: CatalogState;
+  if (host.key !== hostKey) catalog = { status: "loading" };
+  else if (host.result.status !== "ready") catalog = host.result;
+  else if (!provider)
+    catalog = { status: "ready", providers: host.result.snapshot.entries, selected: null };
+  else {
+    // Results for another provider or provider list are discarded; the list stays meanwhile.
+    const current = selected?.loaded === loaded && selected?.provider === provider;
+    catalog = {
+      status: "ready",
+      providers: host.result.snapshot.entries,
+      selected: current ? selected.catalog : null,
+      pending: !current,
+    };
+  }
+  return { catalog, retry };
+}
+
+let idCounter = 0;
+const ADD = "add";
+
+type Opener = PresetField | "add";
+type Note = { text: string; tone: "error" | "warning" | "muted"; fields: PresetField[] };
+
+/**
+ * The command editor's Preset group: a wrapping row of pills (Provider, Model, Mode, Thinking)
+ * backed by the settings host's catalog, each opening a picker. Shows a plain summary when the
+ * preset can't be edited here or the catalog can't be read; saving then leaves the file's preset
+ * as it is, unless it was already changed here. `value` is `null` while removing the file's preset.
+ */
+// oxlint-disable-next-line complexity -- one render owns the pills, notes, focus, and announcements
+export function PresetEditor({
+  theme,
+  hostId,
+  value,
+  saved,
+  editable,
+  disabled,
+  fileName,
+  compact,
+  undoNote,
+  generation,
+  onChange,
+  onUndo,
+}: {
+  theme: Theme;
+  hostId: string;
+  value: PresetDraft | null;
+  /** The file's preset, for its errors. */
+  saved: Preset | undefined;
+  editable: boolean;
+  disabled: boolean;
+  /** The command's file, named by the read-only note. */
+  fileName?: string;
+  /** Pills take the full width on compact layouts. */
+  compact: boolean;
+  /** What the last preset edit reset, shown with Undo; null when there's nothing to undo. */
+  undoNote: string | null;
+  /** Changes when the editor reloads from disk, closing any open picker. */
+  generation: number;
+  /** `note` describes what the edit reset, for Undo; null clears it. */
+  onChange(next: PresetDraft | null, note: string | null): void;
+  onUndo(): void;
+}) {
+  const styles = useStyles(theme);
+  const { colors } = theme;
+  const { catalog, retry } = useCatalog(hostId, value?.provider);
+  const [baseId] = useState(() => `slash-preset-${++idCounter}`);
+  const [picker, setPicker] = useState<{
+    field: PresetField;
+    opener: Opener;
+    generation: number;
+  } | null>(null);
+  const open = picker && picker.generation === generation ? picker : null;
+  const [announcement, setAnnouncement] = useState("");
+  const nodes = useRef<Partial<Record<Opener, View | null>>>({});
+  const timers = useRef(new Set<ReturnType<typeof setTimeout>>());
+  // A pick closes the picker; a second activation from the same render (Enter, then Space) is ignored.
+  const picked = useRef(false);
+  useEffect(() => {
+    const pending = timers.current;
+    return () => {
+      for (const timer of pending) clearTimeout(timer);
+      pending.clear();
+    };
+  }, []);
+  const later = (ms: number, run: () => void) => {
+    const timer = setTimeout(() => {
+      timers.current.delete(timer);
+      run();
+    }, ms);
+    timers.current.add(timer);
+  };
+  // The status region mounts empty; clearing it first lets the same message be announced again.
+  const announce = (message: string) => {
+    if (Platform.OS === "ios") {
+      AccessibilityInfo.announceForAccessibility(message);
+      return;
+    }
+    setAnnouncement("");
+    later(ANNOUNCE_DELAY_MS, () => setAnnouncement(message));
+  };
+  // Focus targets are read when the timer fires, from the pills mounted then.
+  const focus = (...targets: Opener[]) => {
+    if (Platform.OS !== "web") return;
+    for (const target of targets) {
+      const node = nodes.current[target];
+      if (node) return node.focus();
+    }
+  };
+  const nodeRef = (key: Opener) => (node: View | null) => {
+    nodes.current[key] = node;
+  };
+
+  const hasSaved = saved !== undefined;
+  const ready: ReadyCatalog | null = catalog.status === "ready" ? catalog : null;
+  const draft = value ?? {};
+  const empty = !hasValues(value);
+  const removing = value === null;
+
+  const openPicker = (field: PresetField, opener: Opener) => {
+    picked.current = false;
+    setPicker({ field, opener, generation });
+  };
+  const closePicker = () => {
+    if (!open) return;
+    const { opener } = open;
+    setPicker(null);
+    later(DIALOG_EXIT_MS, () => focus(opener, "provider", ADD));
+  };
+  const pick = (next: string | undefined) => {
+    if (!open || picked.current) return;
+    picked.current = true;
+    const { field, opener } = open;
+    setPicker(null);
+    const result = applyPick(value, field, next, hasSaved);
+    let note: string | null = null;
+    if (result.next !== value) {
+      note = resetNote(value, result.next, result.dropped, ready);
+      onChange(result.next, note);
+    }
+    const removed = !hasValues(result.next);
+    later(DIALOG_EXIT_MS, () => {
+      if (removed) focus(ADD);
+      else if (opener === ADD) focus("provider");
+      else focus(opener, opener === "thinking" ? "model" : "provider");
+      if (note) announce(note);
+    });
+  };
+  const remove = () => {
+    const result = applyPick(value, "provider", undefined, hasSaved);
+    if (result.next === value) return;
+    onChange(result.next, PRESET_REMOVED);
+    later(ANNOUNCE_DELAY_MS, () => {
+      focus(ADD);
+      announce(PRESET_REMOVED);
+    });
+  };
+  const undo = () => {
+    onUndo();
+    later(ANNOUNCE_DELAY_MS, () => {
+      focus("provider", ADD);
+      announce(UNDONE);
+    });
+  };
+
+  // Notes: the file's errors, then host problems and dropped keys. A pill points at its own.
+  const notes: Note[] = [];
+  const addNote = (note: Note) => {
+    const same = notes.find((existing) => existing.text === note.text);
+    if (same) same.fields.push(...note.fields);
+    else notes.push(note);
+  };
+  if (!removing) {
+    for (const error of saved?.errors ?? [])
+      addNote({ text: error.message, tone: "error", fields: [error.field] });
+    const savedProviderError = notes.some((note) => note.fields.includes("provider"));
+    if (editable && ready && !empty)
+      for (const note of hostNotes(draft, ready)) {
+        // The file's own provider error already explains a missing provider.
+        if (note.field === "provider" && note.tone === "error" && savedProviderError) continue;
+        addNote({ text: note.text, tone: note.tone, fields: note.field ? [note.field] : [] });
+      }
+    for (const warning of droppedKeyWarnings(value, saved))
+      addNote({ text: warning, tone: "warning", fields: [] });
+  }
+  const noteId = (index: number) => `${baseId}-note-${index}`;
+  const describedBy = (field: PresetField) =>
+    notes
+      .map((note, index) => (note.fields.includes(field) ? noteId(index) : null))
+      .filter(Boolean)
+      .join(" ") || undefined;
+
+  const summary = (note: ReactNode) => {
+    const parts = summaryParts(draft, catalog);
+    return (
+      <View style={styles.stack}>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", columnGap: 6, rowGap: 2 }}>
+          {parts.length === 0 ? <Text style={styles.muted}>None</Text> : null}
+          {parts.map(({ title, value: shown }, index) => (
+            <Text key={title} selectable style={styles.text}>
+              {index > 0 ? <Text style={styles.muted}>{"· "}</Text> : null}
+              <Text style={styles.muted}>{title} </Text>
+              {shown}
+            </Text>
+          ))}
+        </View>
+        {note}
+      </View>
+    );
+  };
+
+  let body;
+  if (!editable)
+    body = summary(
+      <View style={{ flexDirection: "row", gap: 6, alignItems: "flex-start" }}>
+        <Icon name="Lock" size={14} color={colors.foregroundMuted} />
+        <Text style={[styles.muted, { flexShrink: 1 }]}>
+          Settings can only edit single-line <Text style={styles.mono}>paseo-*</Text> values. Edit
+          this preset in {fileName ?? "the Markdown file"}.
+        </Text>
+      </View>,
+    );
+  else if (catalog.status === "loading")
+    body = summary(<Text style={styles.muted}>Loading this host&apos;s providers…</Text>);
+  else if (catalog.status === "error")
+    body = summary(
+      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
+        <Text style={styles.danger}>
+          Couldn&apos;t load this host&apos;s providers: {catalog.message}.
+        </Text>
+        <LinkButton theme={theme} label="Retry" disabled={disabled} onPress={retry} />
+      </View>,
+    );
+  else if (empty)
+    body = (
+      <View style={{ flexDirection: "row" }}>
+        <PresetPill
+          theme={theme}
+          ref={nodeRef(ADD)}
+          value={`+ ${ADD_PRESET_LABEL}`}
+          accessibilityLabel={ADD_PRESET_LABEL}
+          unset
+          chevron={false}
+          compact={false}
+          disabled={disabled}
+          expanded={open?.opener === ADD}
+          onPress={() => openPicker("provider", ADD)}
+        />
+      </View>
+    );
+  else
+    body = (
+      <View
+        style={[styles.panel, { flexDirection: "row", flexWrap: "wrap", columnGap: 8, rowGap: 10 }]}
+      >
+        {visibleFields(draft, catalog).map((field) => {
+          const state = pillState(field, draft, catalog);
+          const problem = state.problemLabel ? `, ${state.problemLabel}` : "";
+          return (
+            <PresetPill
+              key={field}
+              theme={theme}
+              ref={nodeRef(field)}
+              title={PRESET_FIELD_TITLES[field]}
+              value={state.valueLabel}
+              accessibilityLabel={`${PRESET_SELECT_LABELS[field]}: ${state.valueLabel}${problem}`}
+              unset={state.unset}
+              tone={pillTone(state)}
+              disabled={disabled || state.disabled}
+              expanded={open?.field === field && open.opener === field}
+              compact={compact}
+              describedBy={describedBy(field)}
+              onPress={() => openPicker(field, field)}
+            />
+          );
+        })}
+      </View>
+    );
+
+  const canRemove = editable && !removing && (hasSaved || !empty);
+
+  return (
+    <View style={styles.stack}>
+      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+        <Text style={styles.title}>Preset</Text>
+        {canRemove ? (
+          <LinkButton
+            theme={theme}
+            label="Remove preset"
+            muted
+            disabled={disabled}
+            onPress={remove}
+          />
+        ) : null}
+      </View>
+      <Text style={styles.muted}>
+        Sets up a new agent before expanding the prompt. Running agents keep their settings.
+      </Text>
+      {body}
+      {notes.length ? (
+        <View style={styles.stack}>
+          {notes.map((note, index) => (
+            <Text
+              key={`${note.tone}:${note.text}`}
+              nativeID={noteId(index)}
+              style={NOTE_STYLES[note.tone](styles)}
+            >
+              {note.text}
+            </Text>
+          ))}
+        </View>
+      ) : null}
+      {editable && undoNote ? (
+        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
+          <Text style={styles.muted}>{undoNote}</Text>
+          <LinkButton theme={theme} label="Undo" disabled={disabled} onPress={undo} />
+        </View>
+      ) : null}
+      <Text
+        role="status"
+        aria-live="polite"
+        accessibilityLiveRegion="polite"
+        style={visuallyHidden}
+      >
+        {announcement}
+      </Text>
+      {open && ready ? (
+        <PresetPicker
+          theme={theme}
+          field={open.field}
+          options={pickerOptions(open.field, draft, ready)}
+          value={draft[open.field]}
+          note={pickerNote(open.field, draft, ready)}
+          onPick={pick}
+          onClose={closePicker}
+        />
+      ) : null}
+    </View>
+  );
+}
+
+function pillTone(state: PillState): "error" | "warning" | undefined {
+  if (state.error) return "error";
+  return state.warning ? "warning" : undefined;
+}
+
+const NOTE_STYLES: Record<Note["tone"], (styles: ReturnType<typeof useStyles>) => object> = {
+  error: (styles) => styles.danger,
+  warning: (styles) => styles.warning,
+  muted: (styles) => styles.muted,
+};
+
+/** A text button: accent and underlined, or muted for Remove preset. */
+function LinkButton({
+  theme,
+  label,
+  muted = false,
+  disabled = false,
+  onPress,
+}: {
+  theme: Theme;
+  label: string;
+  muted?: boolean;
+  disabled?: boolean;
+  onPress(): void;
+}) {
+  const styles = useStyles(theme);
+  const { colors } = theme;
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{ disabled }}
+      disabled={disabled}
+      hitSlop={8}
+      onPress={onPress}
+      style={{ opacity: disabled ? 0.5 : 1 }}
+    >
+      <Text
+        style={[
+          styles.muted,
+          {
+            color: muted ? colors.foregroundMuted : colors.accent,
+            textDecorationLine: "underline",
+          },
+        ]}
+      >
+        {label}
+      </Text>
+    </Pressable>
+  );
+}

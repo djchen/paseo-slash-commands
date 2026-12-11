@@ -1,28 +1,50 @@
-import { Children, useRef, useState, type ReactElement, type ReactNode } from "react";
-import { beforeEach, expect, it, vi } from "vitest";
+import {
+  Children,
+  createElement,
+  useRef,
+  useState,
+  type ReactElement,
+  type ReactNode,
+} from "react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SnapshotSchema, type Command, type Snapshot } from "../../shared/commands";
 import { loadNotice, type CommandStoreState } from "../command-store";
-import { CommandEditor, type EditorTarget } from "./command-editor";
+import { CommandEditor, draftOf, type EditorTarget } from "./command-editor";
 import { SlashCommandsSettings } from "./command-list";
 import type { Theme } from "./ui";
 import { controlIn, deferred, elements as walkElements } from "../../test/fixtures";
 
-const { save, hosts } = vi.hoisted(() => ({
+const { save, hosts, paseo, effects, ranDeps } = vi.hoisted(() => ({
   save: vi.fn(),
   hosts: { value: [] as { serverId: string; label: string; status: string }[] },
+  paseo: { value: {} as unknown },
+  effects: [] as (() => void)[],
+  ranDeps: [] as (readonly unknown[] | undefined)[],
 }));
 const hookStates: unknown[] = [];
 let stateIndex = 0;
+let effectIndex = 0;
 
 vi.mock("react", async (importOriginal) => ({
   ...(await importOriginal<typeof import("react")>()),
   useCallback: <T,>(callback: T) => callback,
-  useEffect: () => {},
+  // Recorded, not run: preset tests run the latest render's effects with `loaded`. Like React,
+  // an effect whose deps match its last run is skipped (cleanups aren't run).
+  useEffect: (effect: () => void, deps?: readonly unknown[]) => {
+    const index = effectIndex++;
+    const last = ranDeps[index];
+    if (last && deps?.every((dep, i) => Object.is(dep, last[i]))) return;
+    effects.push(() => {
+      ranDeps[index] = deps;
+      effect();
+    });
+  },
   useMemo: (factory: () => unknown) => factory(),
   useRef: vi.fn((initial: unknown) => ({ current: initial })),
   useState: vi.fn((initial: unknown) => {
     const index = stateIndex++;
-    if (index === hookStates.length) hookStates.push(initial);
+    if (index === hookStates.length)
+      hookStates.push(typeof initial === "function" ? (initial as () => unknown)() : initial);
     return [
       hookStates[index],
       (next: unknown) => {
@@ -34,15 +56,22 @@ vi.mock("react", async (importOriginal) => ({
 }));
 vi.mock("@getpaseo/plugin/client", () => ({
   useHosts: () => hosts.value,
-  usePaseo: () => ({}),
+  usePaseo: () => paseo.value,
   useRpc: () => save,
 }));
 vi.mock("@getpaseo/plugin/client/ui", () => ({
+  FlatList: "FlatList",
   Icon: "Icon",
+  Modal: Object.assign(
+    (props: { open?: boolean; onOpenChange?: (open: boolean) => void; children?: ReactNode }) =>
+      props.open ? createElement("Modal", props) : null,
+    { Content: "ModalContent" },
+  ),
   ProviderIcon: "ProviderIcon",
   SettingsCard: "SettingsCard",
   SettingsRow: "SettingsRow",
   SettingsSection: "SettingsSection",
+  SettingsSelect: "SettingsSelect",
   TextInput: "TextInput",
   useToast: () => ({ show: vi.fn() }),
 }));
@@ -53,6 +82,7 @@ vi.mock("react-native", () => ({
   StyleSheet: { create: (styles: unknown) => styles },
   Text: "Text",
   View: "View",
+  useWindowDimensions: () => ({ fontScale: 1 }),
 }));
 
 type UiProps = {
@@ -69,6 +99,22 @@ type UiProps = {
 };
 
 const elements = (node: ReactNode) => walkElements<UiProps>(node);
+
+/** Each Text's content, with nested Text flattened in (so `Provider mock` reads as one line). */
+function deepTextIn(nodes: ReactElement<UiProps>[]) {
+  const flat = (node: ReactNode): string =>
+    Children.toArray(node)
+      .map((child) =>
+        typeof child === "object" && "props" in child
+          ? flat((child.props as UiProps).children)
+          : String(child),
+      )
+      .join("");
+  return nodes
+    .filter(({ type }) => type === "Text")
+    .map(({ props }) => flat(props.children))
+    .join("\n");
+}
 
 function textIn(nodes: ReactElement<UiProps>[]) {
   return nodes
@@ -99,6 +145,9 @@ function descriptionIn(nodes: ReactElement<UiProps>[]) {
 
 beforeEach(() => {
   hookStates.length = 0;
+  effects.length = 0;
+  ranDeps.length = 0;
+  paseo.value = {};
   save.mockReset();
   hosts.value = [];
 });
@@ -121,12 +170,16 @@ function renderEditor(
   canWrite = true,
 ) {
   stateIndex = 0;
-  return elements(CommandEditor({ theme, snapshot, canWrite, target, onClose }));
+  effectIndex = 0;
+  effects.length = 0;
+  return elements(CommandEditor({ theme, hostId: "host", snapshot, canWrite, target, onClose }));
 }
 
 /** Renders Settings; seed `hookStates[0]` (its editor state) to open the editor. */
 function renderSettingsEditor(storeState: CommandStoreState) {
   stateIndex = 0;
+  effectIndex = 0;
+  effects.length = 0;
   return elements(
     SlashCommandsSettings({
       theme,
@@ -149,7 +202,7 @@ it.each<CommandStoreState>([
   const lines = notice.detail ? [notice.text, notice.detail] : [notice.text];
   function renderSettingsWith(storeState: CommandStoreState) {
     stateIndex = 0;
-    vi.mocked(useState).mockReturnValueOnce([{ draft: original, original }, vi.fn()]);
+    vi.mocked(useState).mockReturnValueOnce([{ draft: draftOf(original), original }, vi.fn()]);
     return textIn(
       elements(
         SlashCommandsSettings({
@@ -178,7 +231,7 @@ it.each<CommandStoreState>([
 });
 
 it("locks a pending save, keeps the draft on failure, and closes once on success", async () => {
-  const target = { draft: original, original };
+  const target = { draft: draftOf(original), original };
   const onClose = vi.fn();
   const savePending = { current: false };
   let snapshot: Snapshot = {
@@ -253,7 +306,7 @@ it("keeps a complex description read-only and saves template edits with the orig
     problems: [],
   });
   const command = snapshot.commands[0]!;
-  const target = { draft: command, original: command };
+  const target = { draft: draftOf(command), original: command };
   const onClose = vi.fn();
   const render = () => renderEditor(snapshot, target, onClose);
   const control = (label: string, nodes = render()) => controlIn(nodes, label);
@@ -291,7 +344,7 @@ it("keeps a complex description read-only and saves template edits with the orig
 it("shows the name for an empty read-only description and saves the description unchanged", async () => {
   const command = { ...original, description: "", descriptionEditable: false };
   const snapshot = { commands: [command], problems: [] };
-  const render = () => renderEditor(snapshot, { draft: command, original: command });
+  const render = () => renderEditor(snapshot, { draft: draftOf(command), original: command });
 
   const nodes = render();
   expect(descriptionIn(nodes)).toEqual({
@@ -332,7 +385,7 @@ it.each([true, false])(
       description: "Description on disk",
       descriptionEditable,
     };
-    const target = { draft: previous, original: previous };
+    const target = { draft: draftOf(previous), original: previous };
     const snapshot = { commands: [onDisk], problems: [] };
     const render = () => renderEditor(snapshot, target);
 
@@ -353,8 +406,8 @@ it.each([true, false])(
 );
 
 it.each([
-  { name: "", description: "", template: "" },
-  { name: "review-copy", description: "First second", template: original.template },
+  { name: "", description: "", template: "", preset: {} },
+  { name: "review-copy", description: "First second", template: original.template, preset: {} },
 ])("allows description editing on a new draft ($name)", (draft) => {
   const render = () => controlIn(renderEditor(null, { draft }), "Command description");
   expect(render()).toMatchObject({ editable: true, value: draft.description });
@@ -363,7 +416,7 @@ it.each([
 });
 
 it("reports an unreadable file on disk instead of deleted, then falls back if removed", () => {
-  const target = { draft: original, original };
+  const target = { draft: draftOf(original), original };
   const render = (snapshot: Snapshot) => renderEditor(snapshot, target);
 
   const broken = render({
@@ -396,7 +449,7 @@ it("reports an unreadable file on disk instead of deleted, then falls back if re
 });
 
 it("hides Template required on a pristine New form, but shows it for a whitespace-only template", () => {
-  const blank = { name: "", description: "", template: "" };
+  const blank = { name: "", description: "", template: "", preset: {} };
   const templateErrors = (template: string) => {
     hookStates.length = 0;
     const nodes = renderEditor(null, { draft: { ...blank, name: "fresh", template } });
@@ -427,8 +480,10 @@ it("shows required errors once a field is cleared, on New and Edit", () => {
     };
   };
   const cleared = { name: "Name required", template: true, save: true };
-  expect(requiredErrors({ draft: { name: "", description: "", template: "" } })).toEqual(cleared);
-  expect(requiredErrors({ draft: original, original })).toEqual(cleared);
+  expect(
+    requiredErrors({ draft: { name: "", description: "", template: "", preset: {} } }),
+  ).toEqual(cleared);
+  expect(requiredErrors({ draft: { ...original, preset: {} }, original })).toEqual(cleared);
 });
 
 it("titles the editor for New, Edit, and Duplicate", () => {
@@ -438,17 +493,638 @@ it("titles the editor for New, Edit, and Duplicate", () => {
     return (nodes.find(({ type }) => type === "SettingsSection")!.props as { title?: string })
       .title;
   };
-  expect(titleOf({ draft: { name: "", description: "", template: "" } })).toBe("New command");
-  expect(titleOf({ draft: original, original })).toBe("Edit /review");
-  expect(titleOf({ draft: { ...original, name: "review-copy" }, source: "review" })).toBe(
-    "Duplicate /review",
+  expect(titleOf({ draft: { name: "", description: "", template: "", preset: {} } })).toBe(
+    "New command",
   );
+  expect(titleOf({ draft: { ...original, preset: {} }, original })).toBe("Edit /review");
+  expect(
+    titleOf({ draft: { ...original, name: "review-copy", preset: {} }, source: "review" }),
+  ).toBe("Duplicate /review");
+});
+
+describe("leaving with unsaved changes", () => {
+  const blank = { name: "", description: "", template: "", preset: {} };
+  const dialogIn = (nodes: ReactElement<UiProps>[]) =>
+    nodes.find(({ type }) => type === "Modal")?.props as { title?: string } | undefined;
+
+  it.each<[string, EditorTarget, string]>([
+    ["New", { draft: blank }, ""],
+    ["Edit", { draft: draftOf(original), original }, "No changes"],
+    ["Duplicate", { draft: { ...draftOf(original), name: "review-copy" }, source: "review" }, ""],
+  ])("closes an untouched %s form without asking", (_kind, target, status) => {
+    const onClose = vi.fn();
+    const nodes = renderEditor(null, target, onClose);
+    expect(textIn(nodes)).not.toContain("Unsaved changes");
+    if (status) expect(textIn(nodes)).toContain(status);
+    controlIn(nodes, "Cancel").onPress!();
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(dialogIn(renderEditor(null, target, onClose))).toBeUndefined();
+  });
+
+  it("asks before Cancel discards an edit, and Keep editing keeps the draft", () => {
+    const target = { draft: draftOf(original), original };
+    const onClose = vi.fn();
+    const render = () => renderEditor(null, target, onClose);
+    controlIn(render(), "Command template").onChangeText!("Review that");
+    const edited = render();
+    expect(textIn(edited)).toContain("Unsaved changes");
+    expect(textIn(edited)).not.toContain("No changes");
+
+    controlIn(edited, "Cancel").onPress!();
+    const asking = render();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(dialogIn(asking)?.title).toBe("Discard changes?");
+    expect(textIn(asking)).toContain("Your changes to /review will be lost.");
+
+    controlIn(asking, "Keep editing").onPress!();
+    const kept = render();
+    expect(dialogIn(kept)).toBeUndefined();
+    expect(controlIn(kept, "Command template").value).toBe("Review that");
+    expect(onClose).not.toHaveBeenCalled();
+
+    controlIn(kept, "Cancel").onPress!();
+    controlIn(render(), "Discard").onPress!();
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(dialogIn(render())).toBeUndefined();
+  });
+
+  it("asks before discarding a typed New command", () => {
+    const onClose = vi.fn();
+    const render = () => renderEditor(null, { draft: blank }, onClose);
+    controlIn(render(), "Command name").onChangeText!("fresh");
+    expect(textIn(render())).toContain("Unsaved changes");
+    controlIn(render(), "Cancel").onPress!();
+    const asking = render();
+    expect(textIn(asking)).toContain("This new command won't be saved.");
+    controlIn(asking, "Discard").onPress!();
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("doesn't ask once an edit is undone or replaced by a reload from disk", () => {
+    const target = { draft: draftOf(original), original };
+    const onClose = vi.fn();
+    const onDisk = { ...original, revision: "new", template: "Version on disk" };
+    const snapshot = { commands: [onDisk], problems: [] };
+    const render = () => renderEditor(snapshot, target, onClose);
+
+    controlIn(render(), "Command template").onChangeText!("Draft");
+    controlIn(render(), "Command template").onChangeText!(original.template);
+    expect(textIn(render())).not.toContain("Unsaved changes");
+
+    controlIn(render(), "Command template").onChangeText!("Draft");
+    controlIn(render(), "Discard changes and reload").onPress!();
+    const reloaded = render();
+    expect(controlIn(reloaded, "Command template").value).toBe("Version on disk");
+    expect(textIn(reloaded)).toContain("No changes");
+    controlIn(reloaded, "Cancel").onPress!();
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("preset", () => {
+  const MOCK = {
+    provider: "mock",
+    label: "Mock",
+    enabled: true,
+    status: "ready",
+    modes: [
+      { id: "load-test", label: "Load Test" },
+      { id: "approval-test", label: "Approval Test" },
+    ],
+    models: [
+      { provider: "mock", id: "five-minute-stream", label: "5m", isDefault: true },
+      {
+        provider: "mock",
+        id: "ten-second-stream",
+        label: "10s",
+        thinkingOptions: [
+          { id: "low", label: "Low" },
+          { id: "high", label: "High" },
+        ],
+      },
+      { provider: "mock", id: "hidden", label: "Hidden", isSelectable: false },
+    ],
+  };
+  const OFF = { provider: "off", enabled: false, status: "ready" };
+  type PickerProps = UiProps & {
+    accessibilityRole?: string;
+    accessibilityState?: { checked?: boolean; disabled?: boolean; expanded?: boolean };
+    data?: unknown[];
+    renderItem?: (info: { item: unknown; index: number }) => ReactElement;
+    onSubmitEditing?: (event: { nativeEvent: object }) => void;
+  };
+  const flush = () => new Promise((resolve) => setImmediate(resolve));
+
+  beforeEach(() => {
+    vi.stubGlobal("requestAnimationFrame", () => 0);
+    vi.stubGlobal("cancelAnimationFrame", () => {});
+  });
+
+  function useHost(waitForReady = vi.fn(async () => ({ entries: [MOCK, OFF] }))) {
+    const client = vi.fn(async () => ({
+      providers: { waitForReady, listModels: vi.fn(), listModes: vi.fn() },
+    }));
+    paseo.value = { hosts: { client } };
+    return { client, waitForReady };
+  }
+
+  /** Renders, then runs the catalog effects and renders again until they settle. */
+  async function loaded(render: () => ReactElement<UiProps>[]) {
+    let nodes = render();
+    while (effects.length > 0) {
+      for (const effect of effects.splice(0)) effect();
+      await flush();
+      nodes = render();
+    }
+    return nodes;
+  }
+
+  const all = (nodes: ReactElement<UiProps>[]) => nodes as ReactElement<PickerProps>[];
+  /** The pills, by field, from their accessible names (`Preset model: 10s`). */
+  const pills = (nodes: ReactElement<UiProps>[]) =>
+    Object.fromEntries(
+      all(nodes)
+        .filter(({ props }) => props.accessibilityLabel?.startsWith("Preset "))
+        .map(({ props }) => {
+          const [label, value] = props.accessibilityLabel!.split(": ");
+          return [label!.replace("Preset ", ""), { ...props, value }];
+        }),
+    ) as Record<string, PickerProps & { value: string }>;
+  /** The open picker's radios, including the Model list's rendered rows. */
+  const radios = (nodes: ReactElement<UiProps>[]) => {
+    const rows = all(nodes).flatMap((node) =>
+      node.type === "FlatList"
+        ? all(
+            (node.props.data ?? []).flatMap((item, index) =>
+              elements(node.props.renderItem!({ item, index })),
+            ),
+          )
+        : [node],
+    );
+    return rows
+      .filter(({ props }) => props.accessibilityRole === "radio")
+      .map(({ props }) => props);
+  };
+  const optionLabels = (nodes: ReactElement<UiProps>[]) =>
+    radios(nodes).map((props) => props.accessibilityLabel);
+  const radio = (nodes: ReactElement<UiProps>[], name: string) =>
+    radios(nodes).find(
+      ({ accessibilityLabel: label }) => label === name || label?.startsWith(`${name}, `),
+    )!;
+  /** Opens `field`'s pill and returns the next render (with the picker). */
+  function openPill(render: () => ReactElement<UiProps>[], field: string) {
+    pills(render())[field]!.onPress!();
+    return render();
+  }
+  function choose(render: () => ReactElement<UiProps>[], field: string, option: string) {
+    radio(openPill(render, field), option).onPress!();
+  }
+  const modal = (nodes: ReactElement<UiProps>[]) =>
+    all(nodes).find(({ type }) => type === "Modal")?.props as
+      | (PickerProps & { title: string; onOpenChange(open: boolean): void })
+      | undefined;
+
+  it("+ Add preset opens the Provider picker, which offers No preset and the enabled providers", async () => {
+    const { client } = useHost();
+    const render = () =>
+      renderEditor(null, { draft: { name: "", description: "", template: "", preset: {} } });
+    const nodes = await loaded(render);
+    expect(client).toHaveBeenCalledWith("host");
+    expect(pills(nodes)).toEqual({});
+    expect(textIn(nodes)).not.toContain("Remove preset");
+    controlIn(nodes, "Add preset").onPress!();
+    const open = render();
+    expect(modal(open)!.title).toBe("Provider");
+    expect(optionLabels(open)).toEqual(["No preset", "Mock"]);
+    expect(radio(open, "No preset").accessibilityState).toEqual({ checked: true });
+    radio(open, "Mock").onPress!();
+    const picked = await loaded(render);
+    expect(modal(picked)).toBeUndefined();
+    expect(Object.keys(pills(picked))).toEqual(["provider", "model", "mode"]);
+    expect(pills(picked).model!.value).toBe("Don't change");
+    // The existing labels stay.
+    expect(controlIn(nodes, "Command description")).toBeDefined();
+    expect(controlIn(nodes, "Command template")).toBeDefined();
+  });
+
+  it("resets thinking on a model change like the native controls, and saves the preset", async () => {
+    useHost();
+    const target = { draft: draftOf(original), original };
+    const render = () => renderEditor({ commands: [original], problems: [] }, target);
+    await loaded(render);
+    controlIn(render(), "Add preset").onPress!();
+    radio(render(), "Mock").onPress!();
+    await loaded(render);
+    expect(optionLabels(openPill(render, "model"))).toEqual([
+      "Don't change, Keep the new agent's model",
+      "5m, No thinking",
+      "10s",
+    ]);
+    modal(render())!.onOpenChange(false);
+    choose(render, "mode", "Approval Test");
+    choose(render, "model", "10s");
+    expect(optionLabels(openPill(render, "thinking"))).toEqual([
+      "Don't change, Keep the new agent's thinking",
+      "Low",
+      "High",
+    ]);
+    radio(render(), "High").onPress!();
+
+    // A new model clears thinking, and a model without levels hides it.
+    choose(render, "model", "5m");
+    let nodes = render();
+    expect(pills(nodes).thinking).toBeUndefined();
+    expect(textIn(nodes)).toContain("5m has no thinking levels, so thinking was removed.");
+    choose(render, "model", "10s");
+    nodes = render();
+    expect(pills(nodes).thinking!.value).toBe("Don't change");
+    // Nothing was reset this time, so the last note clears.
+    expect(textIn(nodes)).not.toContain("so thinking was removed");
+    choose(render, "thinking", "High");
+
+    save.mockResolvedValueOnce({ revision: "r2" });
+    await controlIn(render(), "Save").onPress!();
+    expect(save).toHaveBeenCalledWith({
+      name: "review",
+      description: "",
+      template: "Review this",
+      preset: {
+        provider: "mock",
+        model: "ten-second-stream",
+        mode: "approval-test",
+        thinking: "high",
+      },
+      previousName: "review",
+      revision: "r",
+    });
+  });
+
+  it("filters models, picking the highlighted match with Enter", async () => {
+    useHost();
+    const command: Command = {
+      ...original,
+      preset: { values: { provider: "mock" }, errors: [] },
+      presetEditable: true,
+    };
+    const target = { draft: draftOf(command), original: command };
+    const render = () => renderEditor({ commands: [command], problems: [] }, target);
+    await loaded(render);
+    controlIn(openPill(render, "model"), "Filter models").onChangeText!("1");
+    let nodes = render();
+    expect(optionLabels(nodes)).toEqual(["Don't change, Keep the new agent's model", "10s"]);
+    controlIn(nodes, "Filter models").onChangeText!("zzz");
+    nodes = render();
+    expect(optionLabels(nodes)).toEqual(["Don't change, Keep the new agent's model"]);
+    expect(textIn(nodes)).toContain("No models match zzz.");
+    controlIn(nodes, "Filter models").onChangeText!("10");
+    (controlIn(render(), "Filter models") as PickerProps).onSubmitEditing!({ nativeEvent: {} });
+    expect(pills(render()).model!.value).toBe("10s");
+  });
+
+  it("clears the rest on a provider change, with Undo", async () => {
+    useHost(
+      vi.fn(async () => ({ entries: [MOCK, { ...MOCK, provider: "other", label: "Other" }] })),
+    );
+    const values = {
+      provider: "mock",
+      model: "ten-second-stream",
+      mode: "load-test",
+      thinking: "low",
+    };
+    const command: Command = {
+      ...original,
+      preset: { values, errors: [] },
+      presetEditable: true,
+    };
+    const target = { draft: draftOf(command), original: command };
+    const render = () => renderEditor({ commands: [command], problems: [] }, target);
+    await loaded(render);
+    choose(render, "provider", "Other");
+    // Mode IDs belong to the provider, so the mode resets even before the new catalog loads.
+    let nodes = render();
+    expect([pills(nodes).model!.value, pills(nodes).mode!.value]).toEqual([
+      "Don't change",
+      "Don't change",
+    ]);
+    expect(textIn(nodes)).toContain("Changing to Other reset the model, mode and thinking.");
+    controlIn(nodes, "Undo").onPress!();
+    nodes = await loaded(render);
+    expect(pills(nodes).model!.value).toBe("10s");
+    expect(textIn(nodes)).not.toContain("Changing to Other");
+    expect(textIn(nodes)).toContain("No changes");
+  });
+
+  it.each([
+    { name: "a normal preset", values: { provider: "mock", mode: "load-test" }, errors: [] },
+    {
+      name: "a preset whose values all failed to parse",
+      values: {},
+      errors: [{ field: "provider" as const, message: "paseo-provider is empty" }],
+    },
+  ])("removes $name with Remove preset, and Undo restores it", async ({ values, errors }) => {
+    useHost();
+    const command: Command = {
+      ...original,
+      preset: { values, errors },
+      presetEditable: true,
+    };
+    const target = { draft: draftOf(command), original: command };
+    const onClose = vi.fn();
+    const render = () => renderEditor({ commands: [command], problems: [] }, target, onClose);
+    await loaded(render);
+    controlIn(render(), "Remove preset").onPress!();
+    let nodes = render();
+    expect(controlIn(nodes, "Add preset")).toBeDefined();
+    expect(textIn(nodes)).toContain("Preset removed.");
+    // The file's errors go with it.
+    expect(textIn(nodes)).not.toContain("paseo-provider is empty");
+    expect(textIn(nodes)).toContain("Unsaved changes");
+    expect(textIn(nodes)).not.toContain("Remove preset");
+
+    controlIn(nodes, "Undo").onPress!();
+    nodes = render();
+    expect(textIn(nodes)).toContain("No changes");
+    expect(textIn(nodes)).not.toContain("Preset removed.");
+    controlIn(nodes, "Cancel").onPress!();
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    controlIn(render(), "Remove preset").onPress!();
+    save.mockResolvedValueOnce({ revision: "r2" });
+    await controlIn(render(), "Save").onPress!();
+    expect(save.mock.lastCall![0]).toMatchObject({ preset: null });
+  });
+
+  it("removes the preset with No preset", async () => {
+    useHost();
+    const command: Command = {
+      ...original,
+      preset: { values: { provider: "mock" }, errors: [] },
+      presetEditable: true,
+    };
+    const target = { draft: draftOf(command), original: command };
+    const render = () => renderEditor({ commands: [command], problems: [] }, target);
+    await loaded(render);
+    choose(render, "provider", "No preset");
+    const nodes = render();
+    expect(controlIn(nodes, "Add preset")).toBeDefined();
+    expect(textIn(nodes)).toContain("Preset removed.");
+    save.mockResolvedValueOnce({ revision: "r2" });
+    await controlIn(nodes, "Save").onPress!();
+    expect(save.mock.lastCall![0]).toMatchObject({ preset: null });
+  });
+
+  it("clears the undo note and closes the picker on a reload from disk", async () => {
+    useHost();
+    const command: Command = {
+      ...original,
+      preset: {
+        values: { provider: "mock", model: "ten-second-stream", thinking: "low" },
+        errors: [],
+      },
+      presetEditable: true,
+    };
+    const onDisk = { ...command, revision: "new" };
+    const target = { draft: draftOf(command), original: command };
+    const render = () => renderEditor({ commands: [onDisk], problems: [] }, target);
+    await loaded(render);
+    choose(render, "model", "5m");
+    expect(textIn(render())).toContain("5m has no thinking levels");
+    openPill(render, "mode");
+    controlIn(render(), "Discard changes and reload").onPress!();
+    const nodes = render();
+    expect(modal(nodes)).toBeUndefined();
+    expect(textIn(nodes)).not.toContain("5m has no thinking levels");
+    expect(nodes.some(({ props }) => props.accessibilityLabel === "Undo")).toBe(false);
+    expect(pills(nodes).thinking!.value).toBe("Low");
+  });
+
+  it("keeps a catalog Default option apart from Don't change", async () => {
+    // OpenCode lists `default` as a real thinking ID; Antigravity does the same for modes.
+    const withDefaults = {
+      ...MOCK,
+      modes: [{ id: "default", label: "Default" }, ...MOCK.modes],
+      models: MOCK.models.map((model) =>
+        model.thinkingOptions
+          ? {
+              ...model,
+              thinkingOptions: [
+                { id: "default", label: "Default", isDefault: true },
+                ...model.thinkingOptions,
+              ],
+            }
+          : model,
+      ),
+    };
+    useHost(vi.fn(async () => ({ entries: [withDefaults] })));
+    const target = { draft: draftOf(original), original };
+    const render = () => renderEditor({ commands: [original], problems: [] }, target);
+    await loaded(render);
+    controlIn(render(), "Add preset").onPress!();
+    radio(render(), "Mock").onPress!();
+    await loaded(render);
+    choose(render, "model", "10s");
+    expect(optionLabels(openPill(render, "mode"))).toEqual([
+      "Don't change, Keep the new agent's mode",
+      "Default",
+      "Load Test",
+      "Approval Test",
+    ]);
+    radio(render(), "Default").onPress!();
+    expect(optionLabels(openPill(render, "thinking"))).toEqual([
+      "Don't change, Keep the new agent's thinking",
+      "Default",
+      "Low",
+      "High",
+    ]);
+    radio(render(), "Default").onPress!();
+
+    save.mockResolvedValueOnce({ revision: "r2" });
+    await controlIn(render(), "Save").onPress!();
+    expect(save.mock.lastCall![0]).toMatchObject({
+      preset: {
+        provider: "mock",
+        model: "ten-second-stream",
+        mode: "default",
+        thinking: "default",
+      },
+    });
+  });
+
+  it("keeps saved IDs when a missing provider is filled in, marking ones the host lacks", async () => {
+    const { waitForReady } = useHost();
+    const command: Command = {
+      ...original,
+      preset: {
+        values: { model: "gone", mode: "load-test" },
+        errors: [{ field: "provider", message: "paseo-provider is required for a preset" }],
+      },
+      presetEditable: true,
+    };
+    const target = { draft: draftOf(command), original: command };
+    const render = () => renderEditor({ commands: [command], problems: [] }, target);
+    let nodes = await loaded(render);
+    expect(pills(nodes).provider).toMatchObject({ value: "Not set, required" });
+    expect(pills(nodes).model).toMatchObject({
+      value: "gone",
+      accessibilityState: { disabled: true },
+    });
+    expect(textIn(nodes).match(/paseo-provider is required/g)).toHaveLength(1);
+    expect(textIn(nodes)).toContain("Remove preset");
+    choose(render, "provider", "Mock");
+    waitForReady.mockClear();
+    nodes = await loaded(render);
+    // Changing the provider reuses the host's provider list instead of reloading it.
+    expect(waitForReady).not.toHaveBeenCalled();
+    expect(pills(nodes).model!.value).toBe("gone, not on this host");
+    expect(textIn(nodes)).toContain(
+      "Mock on this host has no gone model, so picking this command in a new agent here changes nothing. Pick another model or remove the preset.",
+    );
+    expect(optionLabels(openPill(render, "model"))).toContain("gone, not on this host");
+    modal(render())!.onOpenChange(false);
+    save.mockResolvedValueOnce({ revision: "r2" });
+    await controlIn(render(), "Save").onPress!();
+    expect(save.mock.lastCall![0]).toMatchObject({
+      preset: { provider: "mock", model: "gone", mode: "load-test" },
+    });
+  });
+
+  it("doesn't mark saved IDs unavailable while the provider can't be checked", async () => {
+    useHost(vi.fn(async () => ({ entries: [{ ...MOCK, status: "loading" }, OFF] })));
+    const command: Command = {
+      ...original,
+      preset: { values: { provider: "mock", model: "gone", mode: "plan" }, errors: [] },
+      presetEditable: true,
+    };
+    const render = () =>
+      renderEditor(
+        { commands: [command], problems: [] },
+        { draft: draftOf(command), original: command },
+      );
+    const nodes = await loaded(render);
+    expect(pills(nodes).model!.value).toBe("gone");
+    expect(pills(nodes).mode!.value).toBe("plan");
+    expect(pills(nodes).thinking!.value).toBe("Don't change");
+    expect(textIn(nodes)).not.toContain("changes nothing");
+    expect(textIn(nodes)).toContain("Couldn't check the mock provider on this host");
+    const open = openPill(render, "thinking");
+    expect(optionLabels(open)).toEqual(["Don't change, Keep the new agent's thinking"]);
+    expect(textIn(open)).toContain("Can't list this model's thinking levels on this host");
+  });
+
+  it("shows the preset as a summary with Retry when the catalog fails, and saves without it", async () => {
+    const waitForReady = vi.fn(async () => {
+      throw new Error("offline");
+    });
+    useHost(waitForReady as never);
+    const command: Command = {
+      ...original,
+      preset: { values: { provider: "mock", mode: "load-test" }, errors: [] },
+      presetEditable: true,
+    };
+    const target = { draft: draftOf(command), original: command };
+    const render = () => renderEditor({ commands: [command], problems: [] }, target);
+    expect(textIn(render())).toContain("Loading this host's providers…");
+    const nodes = await loaded(render);
+    expect(pills(nodes)).toEqual({});
+    expect(deepTextIn(nodes)).toContain("Provider mock\n");
+    expect(deepTextIn(nodes)).toContain("· Mode load-test");
+    expect(textIn(nodes)).toContain("Couldn't load this host's providers: offline.");
+    expect(textIn(nodes)).toContain("Remove preset");
+
+    controlIn(nodes, "Retry").onPress!();
+    waitForReady.mockResolvedValueOnce({ entries: [MOCK] } as never);
+    expect(Object.keys(pills(await loaded(render)))).toEqual(["provider", "model", "mode"]);
+
+    controlIn(render(), "Command template").onChangeText!("Changed");
+    save.mockResolvedValueOnce({ revision: "r2" });
+    await controlIn(render(), "Save").onPress!();
+    expect(save.mock.lastCall![0]).not.toHaveProperty("preset");
+  });
+
+  it("lets thinking without a model be cleared, and blocks saving it with another preset edit", async () => {
+    useHost();
+    const command: Command = {
+      ...original,
+      preset: {
+        values: { provider: "mock", thinking: "high" },
+        errors: [{ field: "thinking", message: "paseo-thinking needs paseo-model" }],
+      },
+      presetEditable: true,
+    };
+    const target = { draft: draftOf(command), original: command };
+    const render = () => renderEditor({ commands: [command], problems: [] }, target);
+    await loaded(render);
+    choose(render, "mode", "Load Test");
+    let nodes = render();
+    expect(pills(nodes).thinking).toMatchObject({
+      value: "high, needs a model",
+      accessibilityState: { disabled: false },
+    });
+    expect(textIn(nodes)).toContain(
+      "Thinking needs a model. Pick a model, or set thinking to Don't change.",
+    );
+    expect(controlIn(nodes, "Save").disabled).toBe(true);
+
+    choose(render, "thinking", "Don't change");
+    nodes = render();
+    expect(controlIn(nodes, "Save").disabled).toBe(false);
+    save.mockResolvedValueOnce({ revision: "r2" });
+    await controlIn(nodes, "Save").onPress!();
+    expect(save.mock.lastCall![0]).toMatchObject({
+      preset: { provider: "mock", mode: "load-test" },
+    });
+  });
+
+  it("warns that a preset edit removes a key whose value couldn't be read", async () => {
+    useHost();
+    const command: Command = {
+      ...original,
+      preset: {
+        values: { provider: "mock" },
+        errors: [{ field: "model", message: "paseo-model can't contain spaces" }],
+      },
+      presetEditable: true,
+    };
+    const target = { draft: draftOf(command), original: command };
+    const render = () => renderEditor({ commands: [command], problems: [] }, target);
+    const warning = "Saving removes the paseo-model line, since its value couldn't be read.";
+    const nodes = await loaded(render);
+    expect(textIn(nodes)).not.toContain(warning);
+    choose(render, "mode", "Load Test");
+    expect(textIn(render())).toContain(warning);
+  });
+
+  it("shows a preset that isn't editable as a summary, with its errors", async () => {
+    useHost();
+    const command: Command = {
+      ...original,
+      fileName: "review.md",
+      preset: {
+        values: { model: "x" },
+        errors: [{ field: "provider", message: "paseo-provider appears more than once" }],
+      },
+      presetEditable: false,
+    };
+    const nodes = await loaded(() =>
+      renderEditor(
+        { commands: [command], problems: [] },
+        { draft: draftOf(command), original: command },
+      ),
+    );
+    expect(pills(nodes)).toEqual({});
+    expect(textIn(nodes)).not.toContain("Remove preset");
+    expect(deepTextIn(nodes)).toContain(
+      "Settings can only edit single-line paseo-* values. Edit this preset in review.md.",
+    );
+    expect(deepTextIn(nodes)).toContain("Model x");
+    expect(textIn(nodes)).toContain("paseo-provider appears more than once");
+  });
 });
 
 it("disables Save while offline or without a ready list, keeping the draft for when it recovers", async () => {
   const snapshot = { commands: [original], problems: [] };
   const ready: CommandStoreState = { status: "ready", snapshot };
-  const target = { draft: original, original };
+  const target = { draft: draftOf(original), original };
   // The editor state is the first useState; keep it open across renders.
   hookStates.push(target);
   const render = (state: CommandStoreState = ready) => renderSettingsEditor(state);
@@ -481,7 +1157,7 @@ it("disables Save while offline or without a ready list, keeping the draft for w
 });
 
 it("disables Save in the editor alone when it can't write", () => {
-  const draft = { name: "fresh", description: "", template: "Review" };
+  const draft = { name: "fresh", description: "", template: "Review", preset: {} };
   expect(controlIn(renderEditor(null, { draft }), "Save").disabled).toBe(false);
   hookStates.length = 0;
   expect(controlIn(renderEditor(null, { draft }, vi.fn(), false), "Save").disabled).toBe(true);
@@ -498,9 +1174,10 @@ it.each([
     const nodes = elements(
       CommandEditor({
         theme: { colors: {}, fontSize } as Theme,
+        hostId: "host",
         snapshot: null,
         canWrite: true,
-        target: { draft: original },
+        target: { draft: draftOf(original) },
         onClose: vi.fn(),
       }),
     );

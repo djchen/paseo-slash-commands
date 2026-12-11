@@ -1,0 +1,392 @@
+// The Settings preset editor's pure logic: which pills show, what they say, the picker options,
+// and the notes after an edit. React-free, so it's unit-tested without element trees. The runtime's
+// checks live in ../preset.ts; host notes here follow the same rules as its `presetProblem`.
+import { PRESET_FIELDS, type PresetField } from "../../shared/commands";
+import { findModel, listFields, type ProviderCatalog } from "../preset";
+
+/** The preset as the editor holds it; an omitted field keeps the new agent's value. */
+export type PresetDraft = Partial<Record<PresetField, string>>;
+
+type ReadyProvider = Extract<ProviderCatalog, { status: "ready" }>;
+type ProviderEntry = ReadyProvider["entry"];
+
+/** The settings host's providers, and the selected provider's catalog. */
+export type CatalogState =
+  | { status: "loading" }
+  | { status: "error"; message: string }
+  | ReadyCatalog;
+
+export type ReadyCatalog = {
+  status: "ready";
+  providers: readonly ProviderEntry[];
+  /** The selected provider's models and modes, when one is selected and could be read. */
+  selected: ProviderCatalog | null;
+  /** The selected provider's catalog is still loading. */
+  pending?: boolean;
+};
+
+/** Each field's visible name on its pill and as its picker's title. */
+export const PRESET_FIELD_TITLES: Readonly<Record<PresetField, string>> = {
+  provider: "Provider",
+  model: "Model",
+  mode: "Mode",
+  thinking: "Thinking",
+};
+
+export const DONT_CHANGE = "Don't change";
+export const NO_PRESET = "No preset";
+const PROVIDER_REQUIRED = "paseo-provider is required for a preset";
+export const THINKING_NEEDS_MODEL =
+  "Thinking needs a model. Pick a model, or set thinking to Don't change.";
+const CHANGES_NOTHING = "so picking this command in a new agent here changes nothing";
+
+export function hasValues(draft: PresetDraft | null): boolean {
+  return draft !== null && PRESET_FIELDS.some((field) => draft[field] !== undefined);
+}
+
+/** The selected provider's catalog when it's loaded and current; only then is an ID known missing. */
+function known(catalog: ReadyCatalog): ReadyProvider | null {
+  return !catalog.pending && catalog.selected?.status === "ready" ? catalog.selected : null;
+}
+
+function providerLabel(catalog: ReadyCatalog, id: string): string {
+  return catalog.providers.find((entry) => entry.provider === id)?.label || id;
+}
+
+function selectedModel(draft: PresetDraft, catalog: ReadyCatalog) {
+  const ready = known(catalog);
+  return ready && draft.model !== undefined ? findModel(ready.models, draft.model) : undefined;
+}
+
+/** Which pills render, in order. */
+export function visibleFields(draft: PresetDraft, catalog: ReadyCatalog): PresetField[] {
+  if (draft.provider === undefined)
+    return PRESET_FIELDS.filter((field) => field === "provider" || draft[field] !== undefined);
+  const ready = known(catalog);
+  const fields: PresetField[] = ["provider", "model"];
+  if (draft.mode !== undefined || !ready || ready.modes.length > 0) fields.push("mode");
+  if (draft.thinking !== undefined) fields.push("thinking");
+  else if (draft.model !== undefined) {
+    // Pending, unverifiable, or unavailable: shown (as Don't change), so nothing jumps.
+    const model = selectedModel(draft, catalog);
+    if (!ready || (model?.thinkingOptions?.length ?? 0) > 0) fields.push("thinking");
+  }
+  return fields;
+}
+
+export interface PillState {
+  valueLabel: string;
+  /** Shown dashed: the field isn't set. */
+  unset: boolean;
+  disabled: boolean;
+  /** A host problem against a ready catalog: the note's text. */
+  warning?: string;
+  /** A problem that blocks the preset: the note's text. */
+  error?: string;
+  /** The problem, briefly, for the pill's accessibility label. */
+  problemLabel?: string;
+}
+
+function providerPill(value: string | undefined, catalog: ReadyCatalog): PillState {
+  if (value === undefined)
+    return {
+      valueLabel: "Not set",
+      unset: true,
+      disabled: false,
+      error: PROVIDER_REQUIRED,
+      problemLabel: "required",
+    };
+  const selected = catalog.pending ? null : catalog.selected;
+  const state: PillState = {
+    valueLabel: providerLabel(catalog, value),
+    unset: false,
+    disabled: false,
+  };
+  if (selected?.status === "unavailable") {
+    state.warning = `${selected.message}, ${CHANGES_NOTHING}.`;
+    state.problemLabel = "not on this host";
+  }
+  return state;
+}
+
+/** What a field's pill shows. Warnings appear only against a ready catalog. */
+export function pillState(
+  field: PresetField,
+  draft: PresetDraft,
+  catalog: ReadyCatalog,
+): PillState {
+  if (field === "provider") return providerPill(draft.provider, catalog);
+  const value = draft[field];
+  const disabled = draft.provider === undefined;
+  if (field === "thinking" && value !== undefined && !disabled && draft.model === undefined)
+    return {
+      valueLabel: value,
+      unset: false,
+      disabled,
+      error: THINKING_NEEDS_MODEL,
+      problemLabel: "needs a model",
+    };
+  if (value === undefined) return { valueLabel: DONT_CHANGE, unset: true, disabled };
+  const ready = disabled ? null : known(catalog);
+  if (!ready) return { valueLabel: value, unset: false, disabled };
+  const provider = providerLabel(catalog, draft.provider!);
+  const missing = (what: string, owner = provider, another = what): PillState => ({
+    valueLabel: value,
+    unset: false,
+    disabled,
+    warning: `${owner} on this host has no ${value} ${what}, ${CHANGES_NOTHING}. Pick another ${another} or remove the preset.`,
+    problemLabel: "not on this host",
+  });
+  if (field === "model") {
+    const model = findModel(ready.models, value);
+    return model ? { valueLabel: model.label || value, unset: false, disabled } : missing("model");
+  }
+  if (field === "mode") {
+    const mode = ready.modes.find((candidate) => candidate.id === value);
+    return mode ? { valueLabel: mode.label || value, unset: false, disabled } : missing("mode");
+  }
+  // Thinking is checked only against a model the host has, as the runtime does.
+  const model = selectedModel(draft, catalog);
+  if (!model) return { valueLabel: value, unset: false, disabled };
+  const option = model.thinkingOptions?.find((candidate) => candidate.id === value);
+  return option
+    ? { valueLabel: option.label || value, unset: false, disabled }
+    : missing("thinking", model.label || model.id, "thinking level");
+}
+
+export interface PresetOption {
+  /** `undefined` is "Don't change" (or No preset), so no real ID such as `default` collides. */
+  value: string | undefined;
+  label: string;
+  hint?: string;
+  /** A saved ID the ready catalog lacks; still selectable so it can be kept. */
+  missing?: boolean;
+}
+
+const KEEP_HINTS: Readonly<Record<Exclude<PresetField, "provider">, string>> = {
+  model: "Keep the new agent's model",
+  mode: "Keep the new agent's mode",
+  thinking: "Keep the new agent's thinking",
+};
+
+/** A field's picker options: the first is Don't change (No preset for Provider). */
+export function pickerOptions(
+  field: PresetField,
+  draft: PresetDraft,
+  catalog: ReadyCatalog,
+): PresetOption[] {
+  const ready = known(catalog);
+  const named = (item: { id: string; label?: string }) => ({
+    value: item.id,
+    label: item.label || item.id,
+  });
+  let available: PresetOption[];
+  let first: PresetOption;
+  let checkable = ready !== null;
+  if (field === "provider") {
+    first = { value: undefined, label: NO_PRESET };
+    available = catalog.providers
+      .filter((entry) => entry.enabled !== false)
+      .map((entry) => named({ id: entry.provider, label: entry.label }));
+    checkable = true;
+  } else {
+    first = { value: undefined, label: DONT_CHANGE, hint: KEEP_HINTS[field] };
+    if (field === "model")
+      available = (ready?.models ?? [])
+        .filter((model) => model.isSelectable !== false)
+        .map((model) => {
+          const option: PresetOption = { value: model.id, label: model.label || model.id };
+          if (!model.thinkingOptions?.length) option.hint = "No thinking";
+          return option;
+        });
+    else if (field === "mode") available = (ready?.modes ?? []).map(named);
+    else {
+      const model = selectedModel(draft, catalog);
+      available = (model?.thinkingOptions ?? []).map(named);
+      checkable = model !== undefined;
+    }
+  }
+  const options = [first, ...available];
+  const current = draft[field];
+  if (current !== undefined && !available.some((option) => option.value === current))
+    options.push({ value: current, label: current, ...(checkable ? { missing: true } : {}) });
+  return options;
+}
+
+/** A muted note for a picker whose catalog can't be listed, or null. */
+export function pickerNote(
+  field: PresetField,
+  draft: PresetDraft,
+  catalog: ReadyCatalog,
+): string | null {
+  if (field === "provider") return null;
+  if (catalog.pending) return "Loading this provider's settings…";
+  if (field === "thinking" && draft.model !== undefined && !selectedModel(draft, catalog))
+    return "Can't list this model's thinking levels on this host";
+  return null;
+}
+
+/** Case-insensitive match on label and ID; the first option (Don't change) always stays. */
+export function filterOptions(options: readonly PresetOption[], query: string): PresetOption[] {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return [...options];
+  return options.filter(
+    (option, index) =>
+      index === 0 ||
+      option.label.toLowerCase().includes(needle) ||
+      (option.value ?? "").toLowerCase().includes(needle),
+  );
+}
+
+/** A stable key for an option's value: IDs are never empty, so "" is Don't change. */
+export const optionKey = (value: string | undefined): string => value ?? "";
+
+/** The highlighted option's index, or the first when the key isn't listed. */
+export function highlightedIndex(options: readonly PresetOption[], key: string | null): number {
+  if (options.length === 0) return -1;
+  const index = key === null ? -1 : options.findIndex((option) => optionKey(option.value) === key);
+  return Math.max(index, 0);
+}
+
+/** The key after moving the highlight by `delta`, clamped to the list. */
+export function stepHighlight(
+  options: readonly PresetOption[],
+  key: string | null,
+  delta: number,
+): string | null {
+  if (options.length === 0) return key;
+  const index = Math.min(Math.max(highlightedIndex(options, key) + delta, 0), options.length - 1);
+  return optionKey(options[index]!.value);
+}
+
+/**
+ * The draft after setting `field`. Changing the provider clears the rest, since model and mode IDs
+ * belong to the provider, and changing the model clears thinking, as the native controls reset
+ * them. Filling in a missing provider keeps the file's other IDs. No provider, no preset: `null`
+ * (remove the file's preset) when it has one, else `{}`. Returns `draft` itself when nothing
+ * changes.
+ */
+export function applyPick(
+  draft: PresetDraft | null,
+  field: PresetField,
+  picked: string | undefined,
+  hasSaved: boolean,
+): { next: PresetDraft | null; dropped: PresetField[] } {
+  const current = draft ?? {};
+  if (field === "provider" && picked === undefined) {
+    const next = hasSaved ? null : {};
+    if (draft === next || (next !== null && draft !== null && !hasValues(draft)))
+      return { next: draft, dropped: [] };
+    return { next, dropped: [] };
+  }
+  if (draft !== null && picked === current[field]) return { next: draft, dropped: [] };
+  const next = withoutUndefined(resetFrom(current, field, picked));
+  const dropped = PRESET_FIELDS.filter(
+    (other) => other !== field && current[other] !== undefined && next[other] === undefined,
+  );
+  return { next, dropped };
+}
+
+function resetFrom(
+  value: PresetDraft,
+  field: PresetField,
+  picked: string | undefined,
+): PresetDraft {
+  if (field === "provider")
+    return value.provider === undefined ? { ...value, provider: picked } : { provider: picked };
+  if (field === "model") return { ...value, model: picked, thinking: undefined };
+  return { ...value, [field]: picked };
+}
+
+function withoutUndefined(draft: PresetDraft): PresetDraft {
+  const result: PresetDraft = {};
+  for (const field of PRESET_FIELDS) {
+    const value = draft[field];
+    if (value !== undefined) result[field] = value;
+  }
+  return result;
+}
+
+export const PRESET_REMOVED = "Preset removed.";
+
+/** What an edit reset, for the note under the pills (with Undo), or null. */
+export function resetNote(
+  prev: PresetDraft | null,
+  next: PresetDraft | null,
+  dropped: readonly PresetField[],
+  catalog: ReadyCatalog | null,
+): string | null {
+  if (next === null || (hasValues(prev) && !hasValues(next))) return PRESET_REMOVED;
+  if (dropped.length === 0) return null;
+  if (prev?.provider !== next.provider) {
+    const label = catalog ? providerLabel(catalog, next.provider!) : next.provider!;
+    return `Changing to ${label} reset the ${listFields(dropped)}.`;
+  }
+  if (dropped.includes("thinking") && next.model !== undefined && catalog) {
+    const model = selectedModel(next, catalog);
+    if (model && !model.thinkingOptions?.length)
+      return `${model.label || model.id} has no thinking levels, so thinking was removed.`;
+  }
+  return "Changing the model reset thinking.";
+}
+
+/**
+ * Notes for the visible pills' problems (`field` names the pill each describes), plus the selected
+ * provider's catalog error as a muted note when it couldn't be checked.
+ */
+export function hostNotes(
+  draft: PresetDraft,
+  catalog: ReadyCatalog,
+): { field: PresetField | null; text: string; tone: "error" | "warning" | "muted" }[] {
+  const notes: { field: PresetField | null; text: string; tone: "error" | "warning" | "muted" }[] =
+    [];
+  for (const field of visibleFields(draft, catalog)) {
+    const state = pillState(field, draft, catalog);
+    if (state.error) notes.push({ field, text: state.error, tone: "error" });
+    if (state.warning) notes.push({ field, text: state.warning, tone: "warning" });
+  }
+  if (!catalog.pending && catalog.selected?.status === "unverifiable")
+    notes.push({ field: null, text: `${catalog.selected.message}.`, tone: "muted" });
+  return notes;
+}
+
+/** Why the draft's preset can't be saved, if it can't: thinking left over from a file without a model. */
+export function presetDraftProblem(draft: PresetDraft | null): string | null {
+  return draft !== null &&
+    draft.provider !== undefined &&
+    draft.thinking !== undefined &&
+    draft.model === undefined
+    ? THINKING_NEEDS_MODEL
+    : null;
+}
+
+/** The read-only summary's parts: each set field's title and value. */
+export function summaryParts(
+  draft: PresetDraft,
+  catalog: CatalogState,
+): { title: string; value: string }[] {
+  return PRESET_FIELDS.filter((field) => draft[field] !== undefined).map((field) => ({
+    title: PRESET_FIELD_TITLES[field],
+    value:
+      catalog.status === "ready" && (field === "provider" || draft.provider !== undefined)
+        ? pillState(field, draft, catalog).valueLabel
+        : draft[field]!,
+  }));
+}
+
+/**
+ * A Model picker row's height for an Interface size `scale` and the OS font scale: a label and a
+ * hint line, at least 44 px. Rendering, `getItemLayout`, and scrolling all use it.
+ */
+export function optionRowMetrics(
+  scale: number,
+  fontScale: number,
+): { label: number; hint: number; row: number } {
+  const label = Math.round(18 * scale);
+  const hint = Math.round(16 * scale);
+  return {
+    label,
+    hint,
+    row: Math.max(44, Math.ceil((7 + label + hint + 7) * Math.max(1, fontScale))),
+  };
+}

@@ -32,6 +32,13 @@ export function interfaceScale(theme: Theme): number {
   return fontSizes(theme).base / DEFAULT_BASE;
 }
 
+/** Lets a live region register before its first message. */
+export const ANNOUNCE_DELAY_MS = 100;
+// Paseo's desktop web dialog stays mounted (aria-modal) through its exit animation
+// (`WEB_EXIT_DURATION_MS` in app/src/components/adaptive-modal-sheet.tsx), and the plugin SDK's
+// Modal reports no "closed" event, so wait past it before focusing or announcing behind it.
+export const DIALOG_EXIT_MS = 250;
+
 /** Clipped rather than hidden, so web screen readers and TalkBack still read it. */
 export const visuallyHidden = {
   position: "absolute",
