@@ -364,6 +364,12 @@ describe("parseCommandFile: presets", () => {
     ["paseo-provider: two words", "can't contain spaces"],
     ['paseo-provider: "tab\\there"', "can't contain spaces"],
     ['paseo-provider: "bell\\u0007"', "can't contain spaces"],
+    // trim() would drop these; YAML keeps them in the value.
+    ["paseo-provider: plan\u00a0", "can't contain spaces"],
+    ["paseo-provider: plan\u2028", "can't contain spaces"],
+    ["paseo-provider: \u00a0plan", "can't contain spaces"],
+    ["paseo-provider: plan\u00a0# note", "can't contain spaces"],
+    ["paseo-provider: 'plan'\u00a0", "must be a single ID"],
     ['paseo-provider: "\\mock"', "must use JSON escapes in double quotes"],
     ["paseo-provider: 'mock' extra", "must be a single ID"],
     ["paseo-provider: 'mock", "has no closing quote"],

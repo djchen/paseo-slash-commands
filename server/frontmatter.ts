@@ -199,6 +199,11 @@ const YAML_CORE_NUMBER =
   /^(?:[-+]?(?:\.[0-9]+|[0-9]+(?:\.[0-9]*)?)(?:[eE][-+]?[0-9]+)?|0o[0-7]+|0x[0-9a-fA-F]+|[-+]?\.(?:inf|Inf|INF)|\.(?:nan|NaN|NAN))$/;
 const YAML_INDICATOR = /^[!&*|>[\]{},%`@]|^[-:?](?:[ \t]|$)/;
 
+/** Strips the spaces and tabs YAML treats as separation, unlike `trim()`'s Unicode whitespace. */
+function trimYamlSpace(text: string): string {
+  return text.replace(/^[ \t]+|[ \t]+$/g, "");
+}
+
 /** Reads a preset value: one plain or quoted ID on the key's own line, or an error message. */
 function readPresetValue(
   header: string[],
@@ -209,7 +214,8 @@ function readPresetValue(
   const rest = PRESET_PATTERNS[field].exec(header[entry.start]!)![1]!;
   // YAML reads `key:value` as one plain scalar, not a key, so other readers would see no preset.
   if (/^[^ \t]/.test(rest)) return { error: `${key} needs a space after the colon` };
-  const raw = rest.trim();
+  // Only YAML's own padding: other whitespace is part of the value and fails PRESET_ID below.
+  const raw = trimYamlSpace(rest);
   if (entry.end !== entry.start + 1) return { error: `${key} must be a value on one line` };
   if (!raw || raw.startsWith("#")) return { error: `${key} is empty` };
   let value: string;
@@ -231,7 +237,7 @@ function readPresetValue(
   } else {
     if (YAML_INDICATOR.test(raw))
       return { error: `${key} must be a plain ID, not a list, block, tag, or anchor` };
-    value = stripComment(raw).trimEnd();
+    value = trimYamlSpace(stripComment(raw));
     // Every YAML version reads these as null or a boolean. The writer also quotes YAML 1.1's
     // yes/no/on/off/y/n, but those stay IDs here, as YAML 1.2 reads them.
     if (YAML_CORE_KEYWORD.test(value))
