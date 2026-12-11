@@ -12,7 +12,7 @@ keep RPC schemas in `shared/commands.ts`.
   E2E installs from `npm pack`; check new runtime files against `package.json` `files` with
   `npm pack --dry-run`.
 - A package in `devDependencies` is not an installed runtime dependency. Use Paseo's
-  [host modules](https://github.com/getpaseo/paseo/blob/v0.20.1/public-docs/plugins/reference.md#runtime-modules)
+  [host modules](https://github.com/getpaseo/paseo/blob/v0.21.0/public-docs/plugins/reference.md#runtime-modules)
   or declare `dependencies` and a `paseo-plugin.json` `build` step. Bundle boundaries apply to type
   imports too: no Node or server imports in `client/`, no React or client imports in `server/`,
   and only runtime-neutral imports in `shared/`.

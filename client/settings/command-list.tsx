@@ -63,8 +63,9 @@ import {
 
 const EMPTY: Snapshot = { commands: [], problems: [] };
 const ANNOUNCE_DELAY_MS = 100;
-// Paseo 0.20's desktop web dialog stays mounted (aria-modal) for a 160 ms exit animation, and the
-// plugin SDK's Modal reports no "closed" event, so wait past it before announcing behind it.
+// Paseo's desktop web dialog stays mounted (aria-modal) through its exit animation
+// (`WEB_EXIT_DURATION_MS` in app/src/components/adaptive-modal-sheet.tsx), and the plugin SDK's
+// Modal reports no "closed" event, so wait past it before announcing behind it.
 const DIALOG_EXIT_MS = 250;
 
 type PendingDelete = { label: string; fileName: string; revision: string };
