@@ -4,6 +4,7 @@
 //
 //   npm run screenshots                         # all; autocomplete and listing-run need Claude credentials
 //   npm run screenshots -- --skip-agent         # skip the Haiku turn, autocomplete, and listing-run
+//                                               # (editor still needs the Claude CLI; it's skipped without it)
 //   npm run screenshots -- --only settings      # one image (repeatable)
 //   npm run screenshots -- --keep               # leave the daemon running for debugging
 
@@ -98,6 +99,8 @@ const FIXTURE_LABELS = ["demo-app", "main", "demo"];
 
 interface Options {
   selected: ShotName[];
+  /** The shots named with `--only`: a missing Claude CLI fails these instead of skipping them. */
+  only: readonly ShotName[];
   provider: string;
   inheritAnthropicEnv: boolean;
   keep: boolean;
@@ -108,7 +111,9 @@ function usage(): string {
 
 Options:
   --only <name>             Capture only this screenshot (repeatable): ${SHOTS.join(" | ")}
-  --skip-agent              Skip the provider bootstrap turn, autocomplete, and listing-run
+  --skip-agent              Skip the provider bootstrap turn, autocomplete, and listing-run.
+                            editor still needs the Claude CLI installed (no credentials) to
+                            offer Claude and an Opus model; without it, editor is skipped
   --provider <claude/model> Claude model for the bootstrap agent (default: ${DEFAULT_PROVIDER})
   --inherit-anthropic-env   Forward ambient ANTHROPIC_* vars (e.g. custom API gateways)
   --keep                    Don't clean up; leave the throwaway daemon running
@@ -152,6 +157,7 @@ function parseCli(argv: string[]): Options {
     selected: values["skip-agent"]
       ? selected.filter((name) => !AGENT_SHOTS.includes(name))
       : selected,
+    only: only as ShotName[],
     provider: values.provider,
     inheritAnthropicEnv: values["inherit-anthropic-env"],
     keep: values.keep,
@@ -685,7 +691,14 @@ async function sharedPrep(page: Page): Promise<void> {
   assertNoPageErrors();
 }
 
-/** Picks Claude, an Opus model, Plan Mode, and High thinking through the editor's preset pills. */
+/** The editor's preset picker doesn't offer Claude or an Opus model: the Claude CLI is missing. */
+class ClaudeUnavailable extends Error {}
+
+/**
+ * Picks Claude, an Opus model, Plan Mode, and High thinking through the editor's preset pills.
+ * Throws `ClaudeUnavailable` when the daemon offers no Claude provider or Opus model, which
+ * needs the Claude CLI installed (credentials aren't needed).
+ */
 async function choosePreset(page: Page): Promise<void> {
   const pill = (field: string) =>
     page.getByRole("button", { name: new RegExp(`^Preset ${field}: `) });
@@ -699,11 +712,17 @@ async function choosePreset(page: Page): Promise<void> {
   await (
     await firstVisible(page.getByRole("button", { name: "Add preset", exact: true }), "Add preset")
   ).click();
+  const offered = async (name: RegExp, what: string, timeoutMs: number) => {
+    const option = picker.getByRole("radio", { name }).first();
+    if (!(await waitFor(() => option.isVisible(), { timeoutMs, signal: controller.signal })))
+      throw new ClaudeUnavailable(`the preset picker offers no ${what}`);
+  };
+  await offered(/^Claude$/, "Claude provider", 15_000);
   await pick("Provider", /^Claude$/);
   await (await firstVisible(pill("model"), "Model pill")).click();
   // Model labels come from the installed Claude CLI. Pick an Opus model, so the README's alt text
   // ("Opus …, Plan Mode, and High thinking") stays true and the Thinking pill appears.
-  await firstVisible(picker.getByRole("radio", { name: /Opus/ }), "an Opus model", 30_000);
+  await offered(/Opus/, "Opus model", 30_000);
   await picker.getByLabel("Filter models").fill("Opus");
   await page.keyboard.press("Enter");
   await waitHidden(picker, "Model picker");
@@ -712,6 +731,23 @@ async function choosePreset(page: Page): Promise<void> {
   await pick("Mode", /^Plan Mode(,|$)/);
   await (await firstVisible(pill("thinking"), "Thinking pill")).click();
   await pick("Thinking", /^High(,|$)/);
+}
+
+/** Closes the editor, discarding the unsaved preset, and restores the viewport. */
+async function closeEditor(page: Page, cancel: Locator): Promise<void> {
+  // A preset picker left open by `choosePreset` covers Cancel.
+  const picker = page.getByRole("dialog").filter({ has: page.getByRole("radiogroup") });
+  if (await picker.isVisible()) {
+    await page.keyboard.press("Escape");
+    await waitHidden(picker, "preset picker");
+  }
+  await cancel.click();
+  // The preset makes the draft dirty, so Cancel asks first.
+  const discard = page.getByRole("button", { name: "Discard", exact: true }).first();
+  if (await waitFor(() => discard.isVisible(), { timeoutMs: 5_000, signal: controller.signal }))
+    await discard.click();
+  await waitHidden(page.getByText("Edit /review-panel", { exact: true }), "editor");
+  await page.setViewportSize(VIEWPORT);
 }
 
 const captures: Record<ShotName, (page: Page) => Promise<void>> = {
@@ -750,19 +786,18 @@ const captures: Record<ShotName, (page: Page) => Promise<void>> = {
     if (clipped) throw new Error("Command description is clipped in the editor; widen the field");
     // Show a filled-in preset without saving it: the demo file stays preset-free, so the other
     // shots (Quick Expand, the typed command on the Claude agent) are unaffected. Cancel discards it.
-    await choosePreset(page);
+    try {
+      await choosePreset(page);
+    } catch (error) {
+      if (error instanceof ClaudeUnavailable) await closeEditor(page, cancel);
+      throw error;
+    }
     await save.scrollIntoViewIfNeeded();
     const saveBox = await save.boundingBox();
     if (!saveBox || saveBox.y + saveBox.height > (page.viewportSize()?.height ?? 0))
       throw new Error("The editor doesn't fit the viewport; make the editor capture taller");
     await shot(page, "editor", [title, cancel, save, SEL.editorBody(page)]);
-    await cancel.click();
-    // The preset makes the draft dirty, so Cancel asks first.
-    await (
-      await firstVisible(page.getByRole("button", { name: "Discard", exact: true }), "Discard")
-    ).click();
-    await waitHidden(page.getByText("Edit /review-panel", { exact: true }), "editor");
-    await page.setViewportSize(VIEWPORT);
+    await closeEditor(page, cancel);
   },
 
   async "new-agent"(page) {
@@ -901,12 +936,23 @@ const captures: Record<ShotName, (page: Page) => Promise<void>> = {
 async function capture(opts: Options): Promise<void> {
   const page = await launchBrowser();
   await sharedPrep(page);
+  const skipped: ShotName[] = [];
   for (const name of opts.selected) {
     if (interrupted) throw new AbortedError();
     run.step = name;
     console.log(`Capturing ${name}`);
-    await captures[name](page);
+    try {
+      await captures[name](page);
+    } catch (error) {
+      if (!(error instanceof ClaudeUnavailable)) throw error;
+      const reason = `${error.message}; the ${name} screenshot needs the Claude CLI installed (credentials aren't needed)`;
+      if (opts.only.includes(name)) throw new Error(`[${name}] ${reason}.`, { cause: error });
+      console.warn(`warning: ${reason}. Skipping ${name}; the existing image is kept.`);
+      skipped.push(name);
+    }
   }
+  // Publish only what was captured.
+  opts.selected = opts.selected.filter((name) => !skipped.includes(name));
 }
 
 // ---------------------------------------------------------------------------
