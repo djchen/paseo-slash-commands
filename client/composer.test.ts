@@ -1074,6 +1074,28 @@ describe("composer picker", () => {
       expect(p.setPrompt).not.toHaveBeenCalled();
     });
 
+    it("keeps a control outside the preset that the user changes while the catalog loads", async () => {
+      const p = picker();
+      p.setAgent({ provider: "mock", model: "five-minute-stream", thinking: "high" });
+      const gate = deferred<{ entries: (typeof MOCK_ENTRY)[] }>();
+      p.providers.waitForReady.mockImplementationOnce(() => gate.promise);
+      // Setting the model would reset thinking to the model's default.
+      const { expandButton } = p.render(
+        [withPreset({ provider: "mock", model: "ten-second-stream" })],
+        "/review x",
+      );
+      const { run } = await pressed(expandButton!);
+      p.setAgent({ thinking: "medium" });
+      p.renderCurrent("/review x");
+      gate.resolve({ entries: [MOCK_ENTRY] });
+      await expect(run).rejects.toThrow(
+        "/review wasn't applied because the thinking changed while its preset was being checked. Pick it again to apply it.",
+      );
+      expect(calls(p.setters)).toEqual([]);
+      expect(p.agent().thinking).toBe("medium");
+      expect(p.setPrompt).not.toHaveBeenCalled();
+    });
+
     it("disposes a host connection that arrives after the deadline and allows another try", async () => {
       const p = picker();
       const late = deferred<{ providers: typeof p.providers; dispose: typeof p.dispose }>();

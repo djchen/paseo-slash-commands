@@ -182,8 +182,7 @@ export type OwnedComposer = () => PluginComposer;
  * Checks `preset` against the host catalog, then sets provider → model → mode → thinking on the
  * draft, skipping values that already read back and re-reading after each await, since a setter
  * can reset later controls. `start` is the draft's agent when the user picked the command; if the
- * user changes one of the preset's controls while the catalog loads, their newer choice wins and
- * nothing is set. Never rolls back; the error says what may have changed.
+ * user changes any control while the catalog loads, their newer choice wins and nothing is set. Never rolls back; the error says what may have changed.
  */
 export async function applyPreset(
   name: string,
@@ -201,9 +200,8 @@ export async function applyPreset(
   if (catalog.status !== "ready") throw new Error(`/${name} wasn't applied. ${catalog.message}.`);
   const problem = presetProblem(catalog, preset);
   if (problem) throw new Error(`/${name} wasn't applied: ${problem}.`);
-  const moved = PRESET_FIELDS.filter(
-    (field) => preset[field] !== undefined && current[field] !== start[field],
-  );
+  // Every control, not just the preset's: a setter can reset a later one (a model resets thinking).
+  const moved = PRESET_FIELDS.filter((field) => current[field] !== start[field]);
   if (moved.length)
     throw new Error(
       `/${name} wasn't applied because the ${listFields(moved)} changed while its preset was being checked. Pick it again to apply it.`,
