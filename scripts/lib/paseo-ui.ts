@@ -42,6 +42,14 @@ export const SEL = {
     page.getByPlaceholder(/^Message the agent/).filter({ visible: true }),
   composerBox: (page: Page) =>
     page.getByTestId("message-input-root").filter({ visible: true }).first(),
+  /** The composer's attachment menu button ("Add attachment"). */
+  attachButton: (page: Page) =>
+    page.getByTestId("message-input-attach-button").filter({ visible: true }),
+  /** The attachment menu's "Add image" item, which opens a file chooser on web. */
+  attachImageItem: (page: Page) => page.getByRole("menuitem", { name: "Add image", exact: true }),
+  /** Image attachment pills in the visible composer. */
+  imageAttachments: (page: Page) =>
+    page.getByTestId("composer-image-attachment-pill").filter({ visible: true }),
   /** The composer toolbar's Commands button, which opens the slash command picker. */
   commandsButton: (page: Page) => page.getByRole("button", { name: "Commands", exact: true }),
   /** The slash command picker dialog, with or without commands (found by its title). */

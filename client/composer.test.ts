@@ -294,7 +294,7 @@ describe("composer picker", () => {
     vi.runAllTimers();
   };
 
-  it.each(["draft", "new-workspace"] as const)(
+  it.each(["draft", "new-workspace", "agent"] as const)(
     "renders controls in %s without a live prompt getter",
     (context) => {
       const { render } = picker();
@@ -316,19 +316,14 @@ describe("composer picker", () => {
     const { render, openFromButton, setPrompt, focus } = picker();
     const commands = [cmd("review", "Review $ARGUMENTS"), cmd("audit", "Audit $ARGUMENTS")];
 
-    const typed = render(commands, "/review the diff", "agent");
-    expect(typed.expandButton).toBeUndefined();
-    expect(typed.commandsButton?.props.title).toBe("Commands");
-    expect(typed.binding?.[2]?.enabled).toBe(true);
-
+    render(commands, "/review the diff", "agent");
     openFromButton("/review the diff", "agent").props.onPick("review");
     expect(setPrompt).toHaveBeenCalledExactlyOnceWith("Review the diff");
     expect(focus).toHaveBeenCalledExactlyOnceWith({ selection: { start: 15, end: 15 } });
 
     setPrompt.mockClear();
     focus.mockClear();
-    const plain = render(commands, "the diff", "agent");
-    expect(plain.expandButton).toBeUndefined();
+    render(commands, "the diff", "agent");
     openFromButton("the diff", "agent").props.onPick("audit");
     expect(setPrompt).toHaveBeenCalledExactlyOnceWith("Audit the diff");
     expect(focus).toHaveBeenCalledExactlyOnceWith({ selection: { start: 14, end: 14 } });
