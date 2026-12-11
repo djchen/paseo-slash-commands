@@ -1,15 +1,20 @@
 // Matched by shape rather than by importing Paseo's client internals into the plugin bundle.
 const CONNECTION_CODES = new Set(["DAEMON_CONNECTION_LOST", "DAEMON_REQUEST_TIMEOUT"]);
 const HOST_DISCONNECTED = "Paseo host is disconnected:";
+/**
+ * `DaemonClient.close()` (a host connection switch or teardown) rejects in-flight requests with a
+ * plain `Error`. Matched exactly so a reworded message fails safe (passed through unclassified).
+ */
+const CLIENT_CLOSED = "Daemon client closed";
 
 /**
  * True for errors meaning the host couldn't be reached or didn't answer in time: Paseo's
- * `DaemonConnectionError` (connection lost or request timeout) and the host runtime's
- * disconnected-channel error. A rejected request is not a connection error.
+ * `DaemonConnectionError` (connection lost or request timeout), the host runtime's
+ * disconnected-channel error, and a closed client. A rejected request is not a connection error.
  */
 export function isConnectionError(error: unknown): boolean {
   if (!(error instanceof Error)) return false;
-  if (error.message.startsWith(HOST_DISCONNECTED)) return true;
+  if (error.message.startsWith(HOST_DISCONNECTED) || error.message === CLIENT_CLOSED) return true;
   const code = (error as { code?: unknown }).code;
   return (
     error.name === "DaemonConnectionError" && typeof code === "string" && CONNECTION_CODES.has(code)
@@ -19,7 +24,8 @@ export function isConnectionError(error: unknown): boolean {
 /**
  * True for connection errors Paseo raises before writing anything: the host runtime's
  * disconnected-channel error and the client's `Transport not connected`. Other losses, including
- * those without `outcome: "unknown"` (e.g. `WebSocket closed while draining`), may follow a write.
+ * those without `outcome: "unknown"` (e.g. `WebSocket closed while draining`, or a client closed
+ * with the request in flight), may follow a write.
  */
 export function isUnsentError(error: unknown): boolean {
   if (!isConnectionError(error)) return false;

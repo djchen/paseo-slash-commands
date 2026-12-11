@@ -255,6 +255,12 @@ describe("registrar", () => {
       error: connectionError("WebSocket closed while draining", "DAEMON_CONNECTION_LOST"),
       unsent: false,
     },
+    {
+      // A host connection switch closes the client with the request in flight.
+      kind: "closed client",
+      error: new Error("Daemon client closed"),
+      unsent: false,
+    },
   ];
 
   it.each(
@@ -278,6 +284,7 @@ describe("registrar", () => {
 
   it.each([
     { stage: "lookup", error: new Error("Transport not connected") },
+    { stage: "send", error: new Error("Daemon client closed: reconnecting") },
     { stage: "lookup", error: connectionError("Bad request", "OTHER") },
     {
       stage: "send",
