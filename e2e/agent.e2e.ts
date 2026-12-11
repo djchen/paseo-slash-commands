@@ -144,7 +144,7 @@ test("Manage commands opens Settings from an existing agent without returning to
 });
 
 test.describe("keyboard picker in existing agents", () => {
-  test("the shortcut, Command Center, and Commands button insert without Expand or sending", async ({
+  test("the shortcut, Command Center, and Commands button insert without sending; a typed command expands", async ({
     page,
     daemon,
     commands,
@@ -161,8 +161,8 @@ test.describe("keyboard picker in existing agents", () => {
     const summarize = SEL.slashCommandRow(page, "summarize");
     await expect(SEL.commandsButton(page)).toBeVisible();
 
-    // The new-workspace composer would offer Expand for this draft; agents don't. The picker's
-    // helper text proves the plugin has the typed prompt before the absence is checked.
+    // A typed command in an agent offers Expand too, so it can be sent with attachments: expanding
+    // leaves the template text, which Paseo sends as a prompt unless it starts with a /command.
     await composer.fill("/review-change abc");
     await composer.press("ControlOrMeta+Alt+Slash");
     await expect(search).toHaveAccessibleDescription(
@@ -172,9 +172,8 @@ test.describe("keyboard picker in existing agents", () => {
     await expect(search).toBeHidden();
     await expect(composer).toHaveValue("/review-change abc");
     await expect(SEL.commandsButton(page)).toBeVisible();
-    await expect(
-      page.getByRole("button", { name: "Expand /review-change", exact: true }),
-    ).toHaveCount(0);
+    await page.getByRole("button", { name: "Expand /review-change", exact: true }).click();
+    await expect(composer).toHaveValue(reviewChangeExpanded("abc"));
 
     // Escape dismisses without touching the prompt; observe where focus lands.
     await composer.fill("kept as typed");

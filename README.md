@@ -75,7 +75,8 @@ For example, with `Check $1. Focus on $2.`, `/check src/auth.ts "error handling"
 ## Running commands
 
 - **Existing agents:** type `/name …` and send. A busy agent is steered on its current turn; a
-  closed one resumes. Commands don't run when the composer has attachments.
+  closed one resumes. Commands don't run when the composer has attachments: click **Expand /name**
+  (or pick the command in **Commands**) to fill in the template, then send it with the attachments.
 - **New agents and workspaces:** Enter sends `/name …` as plain text. To fill in the template,
   type one of your commands and click the wand icon (**Expand /name**) in the composer toolbar
   (or pick the command in **Commands**), then send.

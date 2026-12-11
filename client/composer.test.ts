@@ -294,7 +294,7 @@ describe("composer picker", () => {
     vi.runAllTimers();
   };
 
-  it.each(["draft", "new-workspace"] as const)(
+  it.each(["draft", "new-workspace", "agent"] as const)(
     "renders controls in %s without a live prompt getter",
     (context) => {
       const { render } = picker();
@@ -317,7 +317,7 @@ describe("composer picker", () => {
     const commands = [cmd("review", "Review $ARGUMENTS"), cmd("audit", "Audit $ARGUMENTS")];
 
     const typed = render(commands, "/review the diff", "agent");
-    expect(typed.expandButton).toBeUndefined();
+    expect(typed.expandButton?.props.title).toBe("Expand /review");
     expect(typed.commandsButton?.props.title).toBe("Commands");
     expect(typed.binding?.[2]?.enabled).toBe(true);
 

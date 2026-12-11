@@ -40,7 +40,6 @@ export function createComposerItem(
     const composer = useComposer();
     const toast = useToast();
     const state = useSyncExternalStore(store.listen, store.getState, store.getState);
-    const isAgent = composer.context === "agent";
     const commands = useMemo(
       () =>
         state.status === "ready"
@@ -120,7 +119,9 @@ export function createComposerItem(
     };
 
     const close = () => setOpened((current) => (current === opened ? null : current));
-    const invoked = isAgent ? null : parseInvocation(composer.prompt, commands);
+    // Also in agent composers: Paseo refuses to run a command with attachments, and expanding first
+    // leaves the template text, which Paseo sends with them unless it starts with a /command.
+    const invoked = parseInvocation(composer.prompt, commands);
     return (
       <>
         {invoked ? (
