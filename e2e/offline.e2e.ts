@@ -14,9 +14,16 @@ import {
 } from "./fixtures.ts";
 
 interface SocketBlocker {
-  /** Closes both sides of every live daemon socket and refuses new ones until `unblock`. */
-  block(): void;
+  /**
+   * Closes both sides of every live daemon socket. Until `unblock`, new ones are refused, or with
+   * `hang`, accepted but never connected to the daemon, so Paseo's client waits in its handshake
+   * (`connecting`) as on a dropped network, holding requests instead of failing them.
+   */
+  block(options?: { hang?: boolean }): void;
+  /** Lets new sockets through again, closing any left hanging so the page reconnects promptly. */
   unblock(): void;
+  /** Sockets currently left hanging: reconnect attempts Paseo is waiting on. */
+  hanging(): number;
 }
 
 // The web UI reaches the daemon as `localhost` even though the host was added as 127.0.0.1.
@@ -28,16 +35,24 @@ const LOOPBACK = new Set(["127.0.0.1", "localhost"]);
  * before the page navigates: sockets opened earlier aren't routed.
  */
 async function proxyDaemonSockets(page: Page, port: number): Promise<SocketBlocker> {
-  let blocked = false;
+  let blocked: false | "refuse" | "hang" = false;
   const live = new Set<{ client: WebSocketRoute; server: WebSocketRoute }>();
+  const hanging = new Set<WebSocketRoute>();
   await page.routeWebSocket(
     (url) =>
       (url.protocol === "ws:" || url.protocol === "wss:") &&
       LOOPBACK.has(url.hostname) &&
       url.port === String(port),
     (client) => {
-      if (blocked) {
+      if (blocked === "refuse") {
         void client.close();
+        return;
+      }
+      if (blocked === "hang") {
+        // Never connected to the daemon: the page's frames go nowhere and nothing answers.
+        hanging.add(client);
+        client.onMessage(() => {});
+        client.onClose(() => hanging.delete(client));
         return;
       }
       const server = client.connectToServer();
@@ -56,8 +71,8 @@ async function proxyDaemonSockets(page: Page, port: number): Promise<SocketBlock
     },
   );
   return {
-    block() {
-      blocked = true;
+    block({ hang = false } = {}) {
+      blocked = hang ? "hang" : "refuse";
       for (const { client, server } of live) {
         void client.close();
         void server.close();
@@ -66,7 +81,10 @@ async function proxyDaemonSockets(page: Page, port: number): Promise<SocketBlock
     },
     unblock() {
       blocked = false;
+      for (const client of hanging) void client.close();
+      hanging.clear();
     },
+    hanging: () => hanging.size,
   };
 }
 
@@ -85,6 +103,8 @@ const offlineNotice = (page: Page) =>
     .and(page.locator(':not([role="status"])'));
 // The host's own offline state is shown on its card in the sidebar; our notice is the signal here.
 const RECONNECT_MS = 60_000;
+// Well under the plugin's 10 s lookup deadline; covers Paseo noticing the closed socket.
+const FAIL_FAST_MS = 5_000;
 
 // Paseo backs off between reconnect attempts.
 test.describe.configure({ timeout: 3 * RECONNECT_MS });
@@ -148,16 +168,21 @@ test("typed /cmd during a host outage explains it didn't run, and runs once reco
   const before = await userMessages(daemon, demo.agentId);
 
   try {
-    sockets.block();
+    // Hanging, so the client waits in `connecting` and would hold the lookup rather than fail it.
+    sockets.block({ hang: true });
     await composer.pressSequentially("/review-change x");
     await expect(SEL.autocomplete(page)).toBeHidden();
+    // Mid-attempt: between attempts (backoff) Paseo fails requests at once anyway.
+    await expect.poll(() => sockets.hanging(), { timeout: RECONNECT_MS }).toBeGreaterThan(0);
     await composer.press("Enter");
+    // Refused up front rather than held until Paseo's 60 s request timeout, or the plugin's own
+    // lookup deadline (which says the host didn't answer in time).
     await expect(
       SEL.text(
         page,
         "/review-change didn't run because the host couldn't be reached. Try again once it reconnects.",
       ),
-    ).toBeVisible({ timeout: RECONNECT_MS });
+    ).toBeVisible({ timeout: FAIL_FAST_MS });
     // Changed while disconnected, so the new description proves a fresh snapshot arrived.
     await commands.write("review-change.md", commandMd(RECONNECTED, REVIEW_CHANGE_TEMPLATE));
   } finally {

@@ -1,9 +1,27 @@
 import type { PluginClientContext } from "@getpaseo/plugin/client";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi, type Mock } from "vitest";
 import { getCommand, type Command, type Snapshot } from "../shared/commands";
 import { createCommandStore, loadNotice, runnableCommands } from "./command-store";
-import { createRegistrar } from "./register";
+import { LOOKUP_TIMEOUT_MS, createRegistrar } from "./register";
 import { cmd, deferred } from "../test/fixtures";
+
+// Paseo supplies `getPaseoClient` at runtime: it throws unless the host is online. Each `submit`
+// gets its own host ID, so its `ref` and `send` stay its own.
+const host = vi.hoisted(() => ({
+  online: true,
+  error: null as Error | null,
+  refs: new Map<string, (agentId: string) => unknown>(),
+  next: 0,
+  getPaseoClient: null as unknown as Mock<(serverId: string) => unknown>,
+}));
+host.getPaseoClient = vi.fn((serverId: string) => {
+  if (host.error) throw host.error;
+  if (!host.online) throw new Error(`Paseo host is disconnected: ${serverId}`);
+  return { agents: { ref: host.refs.get(serverId)! } };
+});
+vi.mock("@getpaseo/plugin/client", () => ({
+  getPaseoClient: (serverId: string) => host.getPaseoClient(serverId),
+}));
 
 const snap = (...commands: Command[]): Snapshot => ({ commands, problems: [] });
 const UNAVAILABLE =
@@ -91,13 +109,21 @@ function submit(
 ) {
   if (contribution?.context !== "agent") throw new Error("expected a registered agent command");
   const ref = vi.fn(() => ({ send }));
-  const input = { args, agent: { id: agentId }, paseo: { agents: { ref } }, rpc };
+  const hostId = `srv_${++host.next}`;
+  host.refs.set(hostId, ref);
+  const input = { args, agent: { id: agentId }, workspace: { hostId }, rpc };
   const promise = contribution.onSubmit(input as unknown as AgentSubmitInput);
   return { promise, send, ref, rpc };
 }
 
 describe("registrar", () => {
-  afterEach(() => vi.useRealTimers());
+  afterEach(() => {
+    vi.useRealTimers();
+    host.online = true;
+    host.error = null;
+    host.getPaseoClient.mockClear();
+    host.refs.clear();
+  });
 
   it("registers agent commands with the name as fallback description", () => {
     const { client, publish } = setupRegistrar();
@@ -319,6 +345,123 @@ describe("registrar", () => {
     );
     expect(send).not.toHaveBeenCalled();
     store.dispose();
+  });
+
+  describe("host outage", () => {
+    const TIMED_OUT =
+      "/review didn't run because the host didn't answer in time. Try again in a moment.";
+
+    it("refuses at once while the host is offline", async () => {
+      const { client, publish } = setupRegistrar();
+      publish(cmd("review"));
+      host.online = false;
+      const { promise, rpc, send } = submit(client.active.get("review"), "");
+      await expect(promise).rejects.toThrow(UNREACHABLE);
+      expect(rpc).not.toHaveBeenCalled();
+      expect(send).not.toHaveBeenCalled();
+    });
+
+    it("doesn't queue a command sent during an outage behind a stalled one", async () => {
+      const { client, publish } = setupRegistrar();
+      publish(cmd("review"));
+      const lookup = deferred<{ command: Command }>();
+      const stalled = submit(
+        client.active.get("review"),
+        "",
+        vi.fn().mockReturnValue(lookup.promise),
+      );
+      await Promise.resolve();
+      host.online = false;
+      const next = submit(client.active.get("review"), "");
+      await expect(next.promise).rejects.toThrow(UNREACHABLE);
+      expect(next.rpc).not.toHaveBeenCalled();
+      // The stalled one finds the host offline when it's time to send.
+      lookup.resolve({ command: cmd("review") });
+      await expect(stalled.promise).rejects.toThrow(UNREACHABLE);
+      expect(stalled.send).not.toHaveBeenCalled();
+    });
+
+    it("checks again when a queued command's turn comes", async () => {
+      const { client, publish } = setupRegistrar();
+      publish(cmd("review"));
+      const sending = deferred();
+      const first = submit(
+        client.active.get("review"),
+        "",
+        vi.fn().mockResolvedValue({ command: cmd("review") }),
+        { send: vi.fn(() => sending.promise) },
+      );
+      const queued = submit(client.active.get("review"), "");
+      await vi.waitFor(() => expect(first.send).toHaveBeenCalledTimes(1));
+      host.online = false;
+      sending.resolve();
+      await first.promise;
+      await expect(queued.promise).rejects.toThrow(UNREACHABLE);
+      expect(queued.rpc).not.toHaveBeenCalled();
+      expect(queued.send).not.toHaveBeenCalled();
+    });
+
+    it("gives up on a stalled lookup, and a late answer doesn't send", async () => {
+      vi.useFakeTimers();
+      const { client, publish } = setupRegistrar();
+      publish(cmd("review"));
+      const lookup = deferred<{ command: Command }>();
+      const { promise, send } = submit(
+        client.active.get("review"),
+        "",
+        vi.fn().mockReturnValue(lookup.promise),
+      );
+      const settled = expect(promise).rejects.toThrow(TIMED_OUT);
+      await vi.advanceTimersByTimeAsync(LOOKUP_TIMEOUT_MS - 1);
+      expect(vi.getTimerCount()).toBe(1);
+      await vi.advanceTimersByTimeAsync(1);
+      await settled;
+      lookup.resolve({ command: cmd("review") });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(send).not.toHaveBeenCalled();
+    });
+
+    it("clears the lookup deadline once the lookup answers", async () => {
+      vi.useFakeTimers();
+      const { client, publish } = setupRegistrar();
+      publish(cmd("review"));
+      const { promise, send } = submit(
+        client.active.get("review"),
+        "",
+        vi.fn().mockResolvedValue({ command: cmd("review") }),
+      );
+      await promise;
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it("prefers the disposal error when the host drops during the send", async () => {
+      const { client, publish, remove } = setupRegistrar();
+      publish(cmd("review"));
+      const sending = deferred();
+      const { promise, send } = submit(
+        client.active.get("review"),
+        "",
+        vi.fn().mockResolvedValue({ command: cmd("review") }),
+        { send: vi.fn(() => sending.promise) },
+      );
+      await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+      remove();
+      sending.reject(new Error("Paseo host is disconnected: srv_1"));
+      await expect(promise).rejects.toThrow(
+        "/review didn't run because Slash Commands was reloaded or turned off. If Slash Commands is on, try again.",
+      );
+    });
+
+    it("passes through a refusal that isn't an outage", async () => {
+      const { client, publish } = setupRegistrar();
+      publish(cmd("review"));
+      const error = new Error("Unknown Paseo host: srv_x");
+      host.error = error;
+      const { promise, rpc } = submit(client.active.get("review"), "");
+      await expect(promise).rejects.toBe(error);
+      expect(rpc).not.toHaveBeenCalled();
+    });
   });
 
   it("queues lookups and sends across command names on the same agent and continues after failure", async () => {

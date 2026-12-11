@@ -23,6 +23,12 @@ import * as commandWatch from "./watch";
 import { createCommandsWatcher, type CommandsWatcher } from "./watch";
 import { deferred } from "../test/deferred";
 
+// Paseo supplies `getPaseoClient` to the client bundle at runtime; the host stays online here.
+const agentApi = vi.hoisted(() => ({ ref: (_agentId: string): unknown => undefined }));
+vi.mock("@getpaseo/plugin/client", () => ({
+  getPaseoClient: () => ({ agents: { ref: (agentId: string) => agentApi.ref(agentId) } }),
+}));
+
 vi.mock("node:fs", async (importOriginal) => {
   const actual = await importOriginal<typeof nodeFs>();
   return { ...actual, watch: vi.fn(actual.watch) };
@@ -476,11 +482,12 @@ describe("watcher with controlled polls", () => {
         expect(contract).toBe(getCommand);
         return getHandler(input);
       });
+      agentApi.ref = () => ({ send });
       const submit = () =>
         contribution.onSubmit({
           args: "the diff",
           agent: { id: "agent-1" },
-          paseo: { agents: { ref: () => ({ send }) } },
+          workspace: { hostId: "srv_1" },
           rpc,
         } as unknown as Parameters<AgentCommand["onSubmit"]>[0]);
       // The stale poll differs from the previous snapshot, so deduplication can't hide a bad push.

@@ -1,5 +1,5 @@
-import type { PluginClientContext } from "@getpaseo/plugin/client";
-import { displayDescription, getCommand } from "../shared/commands";
+import { getPaseoClient, type PluginClientContext } from "@getpaseo/plugin/client";
+import { displayDescription, getCommand, type Command } from "../shared/commands";
 import { expand } from "../shared/template";
 import {
   lastGoodSnapshot,
@@ -22,6 +22,18 @@ function unreachableError(name: string): Error {
     `/${name} didn't run because the host couldn't be reached. Try again once it reconnects.`,
   );
 }
+
+function timedOutError(name: string): Error {
+  return new Error(
+    `/${name} didn't run because the host didn't answer in time. Try again in a moment.`,
+  );
+}
+
+/**
+ * Paseo holds a request for up to 60 s while the host reconnects. The lookup only reads the file,
+ * so a stalled one is safe to abandon; sends never are.
+ */
+export const LOOKUP_TIMEOUT_MS = 10_000;
 
 function unconfirmedError(name: string): Error {
   // The daemon may have accepted the message before the connection dropped, so never retry.
@@ -60,31 +72,69 @@ export function createRegistrar(
       description,
       argumentHint: "",
       context: "agent",
-      async onSubmit({ args, agent, paseo, rpc }) {
+      async onSubmit({ args, agent, workspace, rpc }) {
         if (disposed) throw disposedError(name);
         const agentId = agent.id;
+        const hostId = workspace.hostId;
+        // Unlike `rpc` and `paseo`, the host's own API refuses calls while it isn't online instead
+        // of holding them until it reconnects.
+        const onlineHost = () => getPaseoClient(hostId);
+        /** Why the command didn't run when the host failed it: disposal, then the catalog, wins. */
+        function unavailable(error: Error): Error {
+          if (disposed) return disposedError(name);
+          // If the subscription closed meanwhile (e.g. a graceful stop), the store's catalog
+          // error wins.
+          requireCommand(store, name);
+          return error;
+        }
+        function requireOnline(): void {
+          try {
+            onlineHost();
+          } catch (error) {
+            // Not every refusal is an outage (e.g. an unknown host); those pass through.
+            throw isUnsentError(error) ? unavailable(unreachableError(name)) : error;
+          }
+        }
+        async function lookup(): Promise<Command | null> {
+          const request = rpc(getCommand, { name }).catch((error: unknown) => {
+            throw isConnectionError(error) ? unavailable(unreachableError(name)) : error;
+          });
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          const deadline = new Promise<never>((_resolve, reject) => {
+            timer = setTimeout(() => {
+              try {
+                reject(unavailable(timedOutError(name)));
+              } catch (error) {
+                reject(error);
+              }
+            }, LOOKUP_TIMEOUT_MS);
+          });
+          try {
+            return (await Promise.race([request, deadline])).command;
+          } finally {
+            clearTimeout(timer);
+          }
+        }
         async function submit(): Promise<void> {
           if (disposed) throw disposedError(name);
           requireCommand(store, name);
-          const { command } = await rpc(getCommand, { name }).catch((error: unknown) => {
-            if (!isConnectionError(error)) throw error;
-            if (disposed) throw disposedError(name);
-            // If the subscription closed during the lookup (e.g. a graceful stop), the store's
-            // catalog error wins.
-            requireCommand(store, name);
-            throw unreachableError(name);
-          });
+          // Again here: the host can drop while this waits behind an earlier send.
+          requireOnline();
+          const command = await lookup();
           if (disposed) throw disposedError(name);
           requireCommand(store, name);
           if (!command) throw missingCommandError(name);
           const text = expand(name, command.template, args);
           try {
-            await paseo.agents.ref(agentId).send(text, { activeTurnBehavior: "steer" });
+            await onlineHost().agents.ref(agentId).send(text, { activeTurnBehavior: "steer" });
           } catch (error) {
-            if (isUnsentError(error)) throw unreachableError(name);
+            if (isUnsentError(error)) throw unavailable(unreachableError(name));
             throw isConnectionError(error) ? unconfirmedError(name) : error;
           }
         }
+        // Before queueing, so a command sent during an outage fails at once instead of waiting
+        // behind a stalled one.
+        requireOnline();
         const run = (submitTails.get(agentId) ?? Promise.resolve()).then(submit);
         const tail = run
           .catch(() => {})
