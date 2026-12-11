@@ -103,6 +103,8 @@ export function createRegistrar(
           const deadline = new Promise<never>((_resolve, reject) => {
             timer = setTimeout(() => {
               try {
+                // The host can drop after `requireOnline()`; `rpc` then waits for it to reconnect.
+                requireOnline();
                 reject(unavailable(timedOutError(name)));
               } catch (error) {
                 reject(error);

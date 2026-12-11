@@ -1521,6 +1521,17 @@ describe("host connection", () => {
     expect(announce).toHaveBeenCalledTimes(2);
   });
 
+  it.each(["offline", "error"])("announces recovery when opened while the host is %s", (status) => {
+    platform.OS = "ios";
+    const render = () => renderSettings({ status: "ready", snapshot: catalog });
+    hosts.value = [{ ...offline, status }];
+    render();
+    expect(announce).not.toHaveBeenCalled();
+    hosts.value = [online];
+    render();
+    expect(announce).toHaveBeenCalledExactlyOnceWith("Reconnected to Laptop.");
+  });
+
   it("explains a blocked Delete in its dialog when the list stops being ready", () => {
     hosts.value = [online];
     controlIn(renderSettings({ status: "ready", snapshot: catalog }), "Delete /review").onPress!();

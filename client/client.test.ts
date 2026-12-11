@@ -421,6 +421,24 @@ describe("registrar", () => {
       expect(send).not.toHaveBeenCalled();
     });
 
+    it("explains an outage that starts during a stalled lookup", async () => {
+      vi.useFakeTimers();
+      const { client, publish } = setupRegistrar();
+      publish(cmd("review"));
+      const lookup = deferred<{ command: Command }>();
+      const { promise, send } = submit(
+        client.active.get("review"),
+        "",
+        vi.fn().mockReturnValue(lookup.promise),
+      );
+      const settled = expect(promise).rejects.toThrow(UNREACHABLE);
+      await vi.advanceTimersByTimeAsync(0);
+      host.online = false;
+      await vi.advanceTimersByTimeAsync(LOOKUP_TIMEOUT_MS);
+      await settled;
+      expect(send).not.toHaveBeenCalled();
+    });
+
     it("clears the lookup deadline once the lookup answers", async () => {
       vi.useFakeTimers();
       const { client, publish } = setupRegistrar();

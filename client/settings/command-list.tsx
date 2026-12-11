@@ -106,7 +106,8 @@ export function SlashCommandsSettings({
   // without reporting a close, so the store can stay `ready` while requests fail. A missing entry
   // means the host's status is unavailable, not that it's offline.
   const hostEntry = useHosts().find((entry) => entry.serverId === host.id);
-  const hostOnline = !hostEntry || hostEntry.status === "online";
+  const hostStatus = hostEntry?.status ?? "online";
+  const hostOnline = hostStatus === "online";
   const hostLabel = hostEntry?.label || host.label;
   // The server's revision and collision checks stay the authority: `ready` doesn't prove a fresh
   // scan after a silent reattach.
@@ -158,7 +159,8 @@ export function SlashCommandsSettings({
   }
   const lastOnline = useRef(hostOnline);
   // Settings can open while the host is still connecting; its first time online isn't a reconnect.
-  const wasOnline = useRef(hostOnline);
+  // Opened during an outage (offline or error), coming back is.
+  const wasOnline = useRef(hostStatus !== "idle" && hostStatus !== "connecting");
 
   useEffect(() => {
     mounted.current = true;
