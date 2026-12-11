@@ -21,7 +21,6 @@ import {
   listFields,
   loadProviderCatalog,
   mismatchMessage,
-  needsDefaults,
   openHostClient,
   presetMismatch,
   withTimeout,
@@ -264,7 +263,8 @@ async function requireMatchingPreset(
     };
   }
   let catalog: ProviderCatalog | null = null;
-  if (needsDefaults(preset, await readSettings())) {
+  // Only a default (null) setting needs the catalog to compare.
+  if (presetMismatch(preset, await readSettings(), null).unresolved.length) {
     try {
       const api = await openHostClient(paseo, agent.hostId);
       try {

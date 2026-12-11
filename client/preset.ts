@@ -372,16 +372,6 @@ export function presetMismatch(
   return { mismatches, unresolved };
 }
 
-/** Whether comparing `agent` with `preset` needs the catalog to resolve a default. */
-export function needsDefaults(preset: PresetValues, agent: AgentSettings): boolean {
-  return (
-    agent.provider === preset.provider &&
-    ((preset.model !== undefined && agent.model === null) ||
-      (preset.mode !== undefined && agent.mode === null) ||
-      (preset.thinking !== undefined && agent.thinking === null))
-  );
-}
-
 /** The error for a typed `/name` whose preset doesn't match the agent. */
 export function mismatchMessage(
   name: string,

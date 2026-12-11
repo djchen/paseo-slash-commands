@@ -25,7 +25,6 @@ import {
   applyPreset,
   disposeHostClient,
   loadProviderCatalog,
-  needsDefaults,
   openHostClient,
   presetMismatch,
   type ProviderCatalog,
@@ -173,8 +172,9 @@ export function createComposerItem(
           { variant: "warning" },
         );
       // A setting that already differs needs no catalog; only defaults are resolved from it.
-      if (presetMismatch(preset, agent, null).mismatches.length || !needsDefaults(preset, agent)) {
-        if (differs(null)) warn();
+      const known = presetMismatch(preset, agent, null);
+      if (known.mismatches.length || !known.unresolved.length) {
+        if (known.mismatches.length) warn();
         return;
       }
       const pickScope = active.current?.scope;
