@@ -1,11 +1,13 @@
-// Regenerates the README screenshots in docs/images/ against a throwaway Paseo daemon.
+// Regenerates the README screenshots in docs/images/ and the registry listing images in
+// docs/listing/ against a throwaway Paseo daemon.
 // Dev-only (Node 24+): see the "update-screenshots" project skill and README → Development.
 //
-//   npm run screenshots                         # all five; autocomplete needs Claude credentials
-//   npm run screenshots -- --skip-agent         # skip the Haiku turn and autocomplete.png
+//   npm run screenshots                         # all; autocomplete and listing-run need Claude credentials
+//   npm run screenshots -- --skip-agent         # skip the Haiku turn, autocomplete, and listing-run
 //   npm run screenshots -- --only settings      # one image (repeatable)
 //   npm run screenshots -- --keep               # leave the daemon running for debugging
 
+import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
@@ -24,6 +26,13 @@ import {
   waitFor,
   type Daemon,
 } from "./lib/paseo-daemon.ts";
+import {
+  LISTING_CANVAS,
+  compositionHtml,
+  type CloseUp,
+  type Composition,
+  type Picture,
+} from "./lib/listing.ts";
 import {
   SEL,
   connectAuthenticatedHost,
@@ -45,11 +54,41 @@ const VIEWPORT = { width: 1440, height: 900 };
 /** For `autocomplete`, so its crop matches the proportions of `new-agent` beside it in the README. */
 const NARROW_VIEWPORT = { width: 960, height: 720 };
 const REDACTED_HOST = "localhost";
-const AGENT_TITLE = "Demo";
+const AGENT_TITLE = "Empty-array average";
+/**
+ * The bootstrap turn. Full-window listing shots show it, so it reads like real work. It names the
+ * code instead of asking the agent to open it: default mode would stop for permission to read.
+ */
+const AGENT_PROMPT =
+  "average([]) in math.js divides by zero and returns NaN. Should it throw or return a default? Answer in two sentences, without opening files.";
 
-/** Capture manifest, in capture order. */
-const SHOTS = ["settings", "editor", "new-agent", "expand", "autocomplete"] as const;
+/**
+ * Registry listing images: 16:10, composed around full-window captures. Not in the npm package;
+ * `media` in paseo-plugin.json links them on raw.githubusercontent.com from `main`.
+ */
+const LISTING_DIR = path.join(REPO_ROOT, "docs", "listing");
+const LISTING_VIEWPORT = { width: 1280, height: 800 };
+
+/** Capture manifest, in capture order. `listing-*` shots publish to docs/listing/. */
+const SHOTS = [
+  "settings",
+  "editor",
+  "listing-write",
+  // Before any shot that opens a draft agent tab, so the cover's tab strip shows only the agent.
+  "listing-run",
+  "new-agent",
+  "expand",
+  "autocomplete",
+] as const;
 type ShotName = (typeof SHOTS)[number];
+/** Shots that need the bootstrap agent turn. */
+const AGENT_SHOTS: readonly ShotName[] = ["autocomplete", "listing-run"];
+
+function outputPath(name: ShotName): string {
+  return name.startsWith("listing-")
+    ? path.join(LISTING_DIR, `${name.slice("listing-".length)}.png`)
+    : path.join(IMAGES_DIR, `${name}.png`);
+}
 
 /** Seeded labels that may be visible in shots: the repo folder, its branch/workspace title, and the git author. */
 const FIXTURE_LABELS = ["demo-app", "main", "demo"];
@@ -69,7 +108,7 @@ function usage(): string {
 
 Options:
   --only <name>             Capture only this screenshot (repeatable): ${SHOTS.join(" | ")}
-  --skip-agent              Skip the provider bootstrap turn and autocomplete.png
+  --skip-agent              Skip the provider bootstrap turn, autocomplete, and listing-run
   --provider <claude/model> Claude model for the bootstrap agent (default: ${DEFAULT_PROVIDER})
   --inherit-anthropic-env   Forward ambient ANTHROPIC_* vars (e.g. custom API gateways)
   --keep                    Don't clean up; leave the throwaway daemon running
@@ -99,8 +138,9 @@ function parseCli(argv: string[]): Options {
       throw new Error(`Unknown --only value "${name}". Expected one of: ${SHOTS.join(", ")}`);
     }
   }
-  if (values["skip-agent"] && only.includes("autocomplete")) {
-    throw new Error("--only autocomplete needs the agent; drop --skip-agent.");
+  const needsAgent = only.filter((name) => AGENT_SHOTS.includes(name as ShotName));
+  if (values["skip-agent"] && needsAgent.length) {
+    throw new Error(`--only ${needsAgent.join(", ")} needs the agent; drop --skip-agent.`);
   }
   if (!/^claude\/[\w.:[\]-]+$/.test(values.provider)) {
     throw new Error(
@@ -109,7 +149,9 @@ function parseCli(argv: string[]): Options {
   }
   const selected = SHOTS.filter((name) => only.length === 0 || only.includes(name));
   return {
-    selected: values["skip-agent"] ? selected.filter((name) => name !== "autocomplete") : selected,
+    selected: values["skip-agent"]
+      ? selected.filter((name) => !AGENT_SHOTS.includes(name))
+      : selected,
     provider: values.provider,
     inheritAnthropicEnv: values["inherit-anthropic-env"],
     keep: values.keep,
@@ -179,7 +221,7 @@ async function setup(opts: Options): Promise<void> {
   console.log(`Using Paseo ${paseo.version} (${paseo.bin})`);
   run.outDir = await fsp.mkdtemp(path.join(os.tmpdir(), "paseo-screens-out-"));
 
-  let wantAgent = opts.selected.includes("autocomplete");
+  let wantAgent = opts.selected.some((name) => AGENT_SHOTS.includes(name));
   const passEnv = wantAgent
     ? [
         "CLAUDE_CODE_OAUTH_TOKEN",
@@ -199,15 +241,16 @@ async function setup(opts: Options): Promise<void> {
     signal: controller.signal,
     passEnv,
     commands: { "review-panel.md": REVIEW_PANEL_MD },
+    usage: false,
     log: (msg) => console.log(msg),
     async prepare({ home }) {
       if (!wantAgent) return;
       run.step = "credentials";
       if (!(await copyClaudeCredentials(home, { inheritAnthropicEnv: opts.inheritAnthropicEnv }))) {
-        opts.selected = opts.selected.filter((name) => name !== "autocomplete");
+        opts.selected = opts.selected.filter((name) => !AGENT_SHOTS.includes(name));
         if (opts.selected.length === 0) {
           throw new Error(
-            "autocomplete requires CLAUDE_CODE_OAUTH_TOKEN, ANTHROPIC_API_KEY, or a local Claude Code login.",
+            `${AGENT_SHOTS.join(" and ")} require CLAUDE_CODE_OAUTH_TOKEN, ANTHROPIC_API_KEY, or a local Claude Code login.`,
           );
         }
         console.warn(
@@ -239,7 +282,7 @@ async function setup(opts: Options): Promise<void> {
         mode: "default",
         title: AGENT_TITLE,
         waitTimeoutSec: 120,
-        prompt: "Reply with one word: ready. Do not use tools.",
+        prompt: AGENT_PROMPT,
       });
     } catch (error) {
       throw new Error(
@@ -269,21 +312,51 @@ function daemonState() {
   return run.daemon.state;
 }
 
-/** Replaces the daemon host name in rendered text nodes. */
+/**
+ * Shown instead of the working tree's path in the plugin's Details → Source row: what a GitHub
+ * install (the README's `paseo plugin add git:…`) shows, the remote and the 12-character commit.
+ * The commit is the local HEAD, which may not reach `main`; no current shot shows this row.
+ */
+function githubSourceLabel(): string {
+  const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "package.json"), "utf8")) as {
+    repository?: { url?: string };
+  };
+  const remote = pkg.repository?.url?.replace(/^git\+/, "");
+  if (!remote?.startsWith("https://github.com/")) {
+    throw new Error("package.json repository.url must be a https://github.com/ URL");
+  }
+  const head = execFileSync("git", ["rev-parse", "--short=12", "HEAD"], { cwd: REPO_ROOT })
+    .toString()
+    .trim();
+  return `git:${remote} · ${head}`;
+}
+
+let sourceLabel: string | undefined;
+
+/**
+ * Replaces the daemon host name in rendered text nodes, and a text node that is exactly the
+ * plugin's source path. Other paths under it stay as they are, for assertNoPersonalText to catch.
+ */
 async function redactHost(page: Page): Promise<void> {
   const { hostname } = daemonState();
-  if (hostname === REDACTED_HOST) return;
+  sourceLabel ??= githubSourceLabel();
   await page.evaluate(
-    ({ host, replacement }) => {
+    ({ paths, label, host }) => {
       const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-      const hits: Node[] = [];
-      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-        if (node.nodeValue && node.nodeValue.includes(host)) hits.push(node);
+      const nodes: Node[] = [];
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) nodes.push(node);
+      for (const node of nodes) {
+        let text = node.nodeValue ?? "";
+        if (paths.includes(text.trim())) text = label;
+        if (host) text = text.split(host.from).join(host.to);
+        if (text !== node.nodeValue) node.nodeValue = text;
       }
-      for (const node of hits)
-        node.nodeValue = (node.nodeValue ?? "").split(host).join(replacement);
     },
-    { host: hostname, replacement: REDACTED_HOST },
+    {
+      paths: [REPO_ROOT, fs.realpathSync(REPO_ROOT)],
+      label: sourceLabel,
+      host: hostname === REDACTED_HOST ? null : { from: hostname, to: REDACTED_HOST },
+    },
   );
 }
 
@@ -300,7 +373,12 @@ async function assertNoPersonalText(page: Page, clip: Clip): Promise<void> {
   // like "demo" or "main" doesn't trip on them. Paths, hostname, and password still see the full text.
   const forbidden = [
     { kind: "hostname", value: REDACTED_HOST.includes(hostname) ? null : hostname },
-    { kind: "username", value: os.userInfo().username, exempt: FIXTURE_LABELS },
+    {
+      kind: "username",
+      value: os.userInfo().username,
+      // The Source row's public GitHub URL may contain the repo owner, who can match the username.
+      exempt: [...FIXTURE_LABELS, (sourceLabel ??= githubSourceLabel())],
+    },
     { kind: "home directory", value: os.homedir() },
     { kind: "daemon password", value: password },
   ].filter((entry): entry is { kind: string; value: string; exempt?: string[] } =>
@@ -436,6 +514,87 @@ async function shot(page: Page, name: ShotName, locators: Locator[], pad: Pad = 
     animations: "disabled",
   });
   console.log(`  captured ${name} (${clip.width}x${clip.height} CSS px)`);
+}
+
+/**
+ * Dismisses the sidebar's worktree-scripts tip, and fails if the sidebar shows provider usage (the
+ * account's real plan usage).
+ */
+async function tidyWindow(page: Page): Promise<void> {
+  const tip = page.getByText("Set up worktree scripts", { exact: true });
+  if (await tip.isVisible()) {
+    const callout = page.getByRole("alert").filter({ has: tip });
+    await callout.getByRole("button", { name: "Dismiss", exact: true }).click();
+    await waitHidden(tip, "worktree scripts tip", 5_000);
+  }
+  // The daemon runs with usage reporting off; fail rather than publish real account usage.
+  if (await page.getByTestId("sidebar-usage").filter({ visible: true }).count()) {
+    throw new Error(`[${run.step}] the sidebar usage meter is visible`);
+  }
+}
+
+/** Captures the whole viewport: the full Paseo window, for a listing composition. */
+async function windowShot(page: Page): Promise<Picture> {
+  await tidyWindow(page);
+  await moveMouseAway(page);
+  await prepareShot(page);
+  const { width, height } = page.viewportSize() ?? LISTING_VIEWPORT;
+  await assertNoPersonalText(page, { x: 0, y: 0, width, height });
+  assertNoPageErrors();
+  const png = await page.screenshot({ animations: "disabled" });
+  return { png, width, height };
+}
+
+/** Captures the padded union of `locators`' boxes as a close-up for a listing composition. */
+async function detailShot(page: Page, locators: Locator[], pad = 12): Promise<CloseUp> {
+  await tidyWindow(page);
+  await moveMouseAway(page);
+  await prepareShot(page);
+  const boxes = [];
+  for (const locator of locators) {
+    const box = await locator.boundingBox();
+    if (!box) throw new Error(`[${run.step}] no bounding box for ${locator}`);
+    boxes.push(box);
+  }
+  const viewport = page.viewportSize() ?? LISTING_VIEWPORT;
+  const x0 = Math.max(0, Math.min(...boxes.map((b) => b.x)) - pad);
+  const y0 = Math.max(0, Math.min(...boxes.map((b) => b.y)) - pad);
+  const x1 = Math.min(viewport.width, Math.max(...boxes.map((b) => b.x + b.width)) + pad);
+  const y1 = Math.min(viewport.height, Math.max(...boxes.map((b) => b.y + b.height)) + pad);
+  const clip = {
+    x: Math.round(x0),
+    y: Math.round(y0),
+    width: Math.round(x1 - x0),
+    height: Math.round(y1 - y0),
+  };
+  await assertNoPersonalText(page, clip);
+  assertNoPageErrors();
+  const png = await page.screenshot({ clip, animations: "disabled" });
+  return { png, width: clip.width, height: clip.height, origin: { x: clip.x, y: clip.y } };
+}
+
+/** Renders a listing composition at 2x into the staging dir. */
+async function compose(name: ShotName, composition: Omit<Composition, "icon">): Promise<void> {
+  const context = await run.browser!.newContext({
+    viewport: LISTING_CANVAS,
+    deviceScaleFactor: 2,
+    colorScheme: "dark",
+  });
+  try {
+    // Data URLs only: block every request so the page can't reach the network.
+    await context.route("**/*", (route) => route.abort());
+    const page = await context.newPage();
+    const icon = await fsp.readFile(path.join(REPO_ROOT, "assets", "icon.png"));
+    await page.setContent(compositionHtml({ ...composition, icon }));
+    await page.evaluate(async () => {
+      await document.fonts.ready;
+      await Promise.all([...document.images].map((img) => img.decode()));
+    });
+    await page.screenshot({ path: path.join(run.outDir!, `${name}.png`), animations: "disabled" });
+    console.log(`  composed ${name}`);
+  } finally {
+    await context.close();
+  }
 }
 
 async function launchBrowser(): Promise<Page> {
@@ -594,7 +753,78 @@ const captures: Record<ShotName, (page: Page) => Promise<void>> = {
     await firstVisible(popup.getByText("Skill", { exact: true }), "Skill-tagged option", 30_000);
     await moveMouseAway(page);
     await firstVisible(popup, "autocomplete popup after mouse reset", 2_000);
-    await shot(page, "autocomplete", [popup, SEL.composerBox(page)]);
+    // No top padding: the agent's reply sits just above the popup.
+    await shot(page, "autocomplete", [popup, SEL.composerBox(page)], {
+      top: 0,
+      right: 16,
+      bottom: 16,
+      left: 16,
+    });
+    await page.setViewportSize(VIEWPORT);
+  },
+
+  async "listing-run"(page) {
+    await page.setViewportSize(LISTING_VIEWPORT);
+    const composer = await openAgent(page, {
+      baseUrl: daemonState().baseUrl,
+      workspace: "main",
+      title: AGENT_TITLE,
+    });
+    // The window before typing: the magnified close-up covers its composer, so nothing peeks out.
+    const window = await windowShot(page);
+    await composer.click();
+    await composer.pressSequentially("/review");
+    const popup = await firstVisible(SEL.autocomplete(page), "autocomplete popup");
+    await firstVisible(popup.getByText("/review-panel"), "/review-panel option");
+    await firstVisible(popup.getByText("Skill", { exact: true }), "Skill-tagged option", 30_000);
+    const detail = await detailShot(page, [popup, SEL.composerBox(page)], 0);
+    // Leave the composer empty for later shots of this agent.
+    await composer.fill("");
+    await compose("listing-run", {
+      layout: "split",
+      eyebrow: "Slash Commands for Paseo",
+      titleHtml: "Your best prompts, one <code>/command</code> away.",
+      subtitle:
+        "Type / in any agent, on any provider. Your saved prompts show up beside its skills.",
+      steps: ["Save a prompt", "Type /name", "Send"],
+      window,
+      // The whole window fits beside the copy, so nothing peeks out around the close-up.
+      frame: { x: 510, y: 154, width: 740 },
+      callouts: [{ content: detail, magnify: 1.4 }],
+    });
+    await page.setViewportSize(VIEWPORT);
+  },
+
+  async "listing-write"(page) {
+    await page.setViewportSize(LISTING_VIEWPORT);
+    await openPluginSettings(page, daemonState());
+    await page.getByRole("button", { name: /^Edit \/review-panel(,|$)/ }).click();
+    const cancel = await firstVisible(
+      page.getByRole("button", { name: "Cancel", exact: true }),
+      "Cancel button",
+    );
+    const window = await windowShot(page);
+    await cancel.click();
+    await waitHidden(page.getByText("Edit /review-panel", { exact: true }), "editor");
+    await compose("listing-write", {
+      layout: "stacked",
+      eyebrow: "Slash Commands for Paseo",
+      titleHtml: "Commands are reusable prompts in Markdown.",
+      subtitle: "Like skills, but they run only when you type /name.",
+      window,
+      frame: { x: 56, y: 218, width: 800 },
+      callouts: [
+        {
+          content: {
+            path: "~/.config/paseo-commands/review-panel.md",
+            text: REVIEW_PANEL_MD,
+            highlight: ["$ARGUMENTS"],
+            maxLines: 14,
+          },
+          at: { x: 690, y: 308, width: 540 },
+        },
+      ],
+    });
     await page.setViewportSize(VIEWPORT);
   },
 };
@@ -619,14 +849,16 @@ async function publish(opts: Options): Promise<void> {
   for (const name of opts.selected) {
     if (interrupted) throw new AbortedError();
     // Stage next to the destination so the rename is atomic (os.tmpdir() may be another filesystem).
+    const dest = outputPath(name);
+    await fsp.mkdir(path.dirname(dest), { recursive: true });
     const tmp = path.join(
-      IMAGES_DIR,
-      `.${name}.${process.pid}.${randomBytes(6).toString("hex")}.png.tmp`,
+      path.dirname(dest),
+      `.${path.basename(dest, ".png")}.${process.pid}.${randomBytes(6).toString("hex")}.png.tmp`,
     );
     try {
       await fsp.copyFile(path.join(run.outDir!, `${name}.png`), tmp, fs.constants.COPYFILE_EXCL);
       if (interrupted) throw new AbortedError();
-      await fsp.rename(tmp, path.join(IMAGES_DIR, `${name}.png`));
+      await fsp.rename(tmp, dest);
     } catch (error) {
       await fsp.unlink(tmp).catch(() => {});
       throw error;
