@@ -601,11 +601,15 @@ describe("typed commands with presets", () => {
     currentModeId: "load-test",
     thinkingOptionId: "high",
   };
-  const catalog = (waitForReady: () => Promise<unknown>) => ({
-    client: vi.fn(async () => ({
-      providers: { waitForReady: vi.fn(waitForReady), listModels: vi.fn(), listModes: vi.fn() },
-    })),
-  });
+  const catalog = (read: () => Promise<unknown>) => {
+    const waitForReady = vi.fn(read);
+    return {
+      client: vi.fn(async () => ({
+        providers: { waitForReady, listModels: vi.fn(), listModes: vi.fn() },
+      })),
+      waitForReady,
+    };
+  };
   const MOCK_CATALOG = async () => ({
     entries: [
       {
@@ -690,6 +694,9 @@ describe("typed commands with presets", () => {
       "model ten-second-stream (this agent uses five-minute-stream)",
     );
     expect(hosts.client).toHaveBeenCalledExactlyOnceWith(run.hostId);
+    expect(hosts.waitForReady).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ cwd: "/repo" }),
+    );
 
     const thinkingOnly = submit(contribution, "x", rpc, {
       agent: { ...MATCHING, thinkingOptionId: null },

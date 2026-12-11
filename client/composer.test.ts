@@ -182,7 +182,8 @@ describe("composer picker", () => {
       listModels: vi.fn(),
       listModes: vi.fn(),
     };
-    const hostsClient = vi.fn(async () => ({ providers }));
+    const dispose = vi.fn();
+    const hostsClient = vi.fn(async (_hostId: string) => ({ providers, dispose }));
     const paseo = { hosts: { client: hostsClient } } as unknown as ReturnType<typeof usePaseo>;
     const setter =
       (field: string, update: (value: string) => Partial<PluginComposer["agent"]>) =>
@@ -372,6 +373,7 @@ describe("composer picker", () => {
       beforeSet,
       providers,
       hostsClient,
+      dispose,
       agent: () => agent,
       setAgent: (next: Partial<PluginComposer["agent"]>) => {
         agent = { ...agent, ...next };
@@ -938,6 +940,20 @@ describe("composer picker", () => {
     },
   );
   describe("presets", () => {
+    /**
+     * Presses Quick Expand, then runs Paseo's next paint and the timers after it, which a preset's
+     * Quick Expand waits for so typing just before the press publishes first. `run` settles when
+     * the press does.
+     */
+    async function pressed(button: ReactElement<ActionProps>) {
+      const run = Promise.resolve(button.props.onPress({}));
+      run.catch(() => {}); // The caller awaits it.
+      paint();
+      // A timer set during a tick runs a millisecond later.
+      await vi.advanceTimersByTimeAsync(1);
+      return { run };
+    }
+    const press = async (button: ReactElement<ActionProps>) => (await pressed(button)).run;
     const FULL = {
       provider: "mock",
       model: "ten-second-stream",
@@ -965,7 +981,7 @@ describe("composer picker", () => {
         expect(expandButton?.props.title).toBe(
           "Apply preset and expand /review (save defaults: mock/ten-second-stream, mode approval-test, thinking high)",
         );
-        await expandButton!.props.onPress({});
+        await press(expandButton!);
         expect(calls(p.setters)).toEqual([
           "setProvider(mock)",
           "setModel(ten-second-stream)",
@@ -976,8 +992,65 @@ describe("composer picker", () => {
         expect(p.agent()).toMatchObject(FULL);
         expect(p.setPrompt).toHaveBeenCalledExactlyOnceWith("Review the diff");
         expect(p.focus).toHaveBeenCalledOnce();
+        await flush();
+        expect(p.dispose).toHaveBeenCalledOnce();
       },
     );
+
+    it("refuses Quick Expand when text typed just before the press publishes late", async () => {
+      const p = picker();
+      const { expandButton } = p.render([withPreset()], "/review case0");
+      const run = Promise.resolve(expandButton!.props.onPress({}));
+      run.catch(() => {});
+      // Paseo publishes the typing after the next paint, after the press read the prompt.
+      p.renderCurrent("/review case0 NEW WORDS");
+      paint();
+      await vi.advanceTimersByTimeAsync(1);
+      await expect(run).rejects.toThrow("/review wasn't applied because the message changed.");
+      expect(p.hostsClient).not.toHaveBeenCalled();
+      expect(calls(p.setters)).toEqual([]);
+      expect(p.setPrompt).not.toHaveBeenCalled();
+    });
+
+    it("keeps a control the user changes while the catalog loads, and sets nothing", async () => {
+      const p = picker();
+      const gate = deferred<{ entries: (typeof MOCK_ENTRY)[] }>();
+      p.providers.waitForReady.mockImplementationOnce(() => gate.promise);
+      const { expandButton } = p.render([withPreset()], "/review x");
+      const { run } = await pressed(expandButton!);
+      p.setAgent({ mode: "load-test" });
+      p.renderCurrent("/review x");
+      gate.resolve({ entries: [MOCK_ENTRY] });
+      await expect(run).rejects.toThrow(
+        "/review wasn't applied because the mode changed while its preset was being checked. Pick it again to apply it.",
+      );
+      expect(calls(p.setters)).toEqual([]);
+      expect(p.agent().mode).toBe("load-test");
+      expect(p.setPrompt).not.toHaveBeenCalled();
+    });
+
+    it("disposes a host connection that arrives after the deadline and allows another try", async () => {
+      const p = picker();
+      const late = deferred<{ providers: typeof p.providers; dispose: typeof p.dispose }>();
+      p.hostsClient.mockImplementationOnce(() => late.promise);
+      const { expandButton } = p.render([withPreset()], "/review x");
+      const { run } = await pressed(expandButton!);
+      await vi.advanceTimersByTimeAsync(15_000);
+      await expect(run).rejects.toThrow(
+        "/review wasn't applied because this host's providers couldn't be reached: the host didn't respond in time",
+      );
+      expect(p.dispose).not.toHaveBeenCalled();
+      late.resolve({ providers: p.providers, dispose: p.dispose });
+      await flush();
+      expect(p.dispose).toHaveBeenCalledOnce();
+      expect(calls(p.setters)).toEqual([]);
+      expect(p.setPrompt).not.toHaveBeenCalled();
+
+      await press(p.renderCurrent("/review x").expandButton!);
+      expect(p.setPrompt).toHaveBeenCalledExactlyOnceWith("Review x");
+      await flush();
+      expect(p.dispose).toHaveBeenCalledTimes(2);
+    });
 
     it("applies from a picker pick and skips values that already read back", async () => {
       const p = picker();
@@ -1004,7 +1077,7 @@ describe("composer picker", () => {
         [withPreset({ provider: "mock", model: "ten-second-stream" })],
         "/review x",
       );
-      await expandButton!.props.onPress({});
+      await press(expandButton!);
       expect(calls(p.setters)).toEqual(["setProvider(mock)", "setModel(ten-second-stream)"]);
     });
 
@@ -1031,7 +1104,7 @@ describe("composer picker", () => {
       const p = picker();
       const { expandButton } = p.render([withPreset(values)], "/review x");
       expect(expandButton?.props.title).toMatch(/^Apply preset and expand \/review/);
-      await expect(expandButton!.props.onPress({})).rejects.toThrow(message);
+      await expect(press(expandButton!)).rejects.toThrow(message);
       expect(calls(p.setters)).toEqual([]);
       expect(p.setPrompt).not.toHaveBeenCalled();
     });
@@ -1046,9 +1119,7 @@ describe("composer picker", () => {
       const p = picker();
       p.providers.waitForReady.mockImplementationOnce(waitForReady as never);
       const { expandButton } = p.render([withPreset()], "/review x");
-      await expect(expandButton!.props.onPress({})).rejects.toThrow(
-        "Couldn't check the mock provider",
-      );
+      await expect(press(expandButton!)).rejects.toThrow("Couldn't check the mock provider");
       expect(calls(p.setters)).toEqual([]);
       expect(p.setPrompt).not.toHaveBeenCalled();
     });
@@ -1061,7 +1132,7 @@ describe("composer picker", () => {
       p.providers.listModels.mockResolvedValueOnce({ models: MOCK_ENTRY.models });
       p.providers.listModes.mockResolvedValueOnce({ modes: MOCK_ENTRY.modes });
       const { expandButton } = p.render([withPreset()], "/review x");
-      await expandButton!.props.onPress({});
+      await press(expandButton!);
       expect(p.providers.listModels).toHaveBeenCalledWith("mock", {});
       expect(p.setPrompt).toHaveBeenCalledOnce();
     });
@@ -1072,7 +1143,7 @@ describe("composer picker", () => {
         if (field === "mode") throw new Error("nope");
       });
       const { expandButton } = p.render([withPreset()], "/review x");
-      await expect(expandButton!.props.onPress({})).rejects.toThrow(
+      await expect(press(expandButton!)).rejects.toThrow(
         "/review's preset wasn't fully applied: Paseo refused mode approval-test (nope). Its provider, model and mode may already have changed.",
       );
       expect(p.setters.setThinking).not.toHaveBeenCalled();
@@ -1083,7 +1154,7 @@ describe("composer picker", () => {
       const p = picker();
       p.setters.setModel.mockImplementationOnce(async () => {});
       const { expandButton } = p.render([withPreset()], "/review x");
-      await expect(expandButton!.props.onPress({})).rejects.toThrow(
+      await expect(press(expandButton!)).rejects.toThrow(
         "model reads five-minute-stream, not ten-second-stream",
       );
       expect(p.setters.setMode).not.toHaveBeenCalled();
@@ -1095,7 +1166,7 @@ describe("composer picker", () => {
       const gate = deferred();
       p.beforeSet.mockImplementationOnce(() => gate.promise);
       const { expandButton } = p.render([withPreset()], "/review x");
-      const run = expandButton!.props.onPress({});
+      const { run } = await pressed(expandButton!);
       await flush();
       p.renderCurrent("/review y");
       gate.resolve();
@@ -1112,7 +1183,7 @@ describe("composer picker", () => {
       p.beforeSet.mockImplementationOnce(() => gate.promise);
       const command = withPreset();
       const { expandButton } = p.render([command], "/review x");
-      const run = expandButton!.props.onPress({});
+      const { run } = await pressed(expandButton!);
       await flush();
       p.setState({
         status: "ready",
@@ -1129,7 +1200,7 @@ describe("composer picker", () => {
       p.beforeSet.mockImplementationOnce(() => gate.promise);
       const command = withPreset();
       const { expandButton } = p.render([command], "/review x");
-      const run = expandButton!.props.onPress({});
+      const { run } = await pressed(expandButton!);
       await flush();
       p.setState({
         status: "reconnecting",
@@ -1147,7 +1218,7 @@ describe("composer picker", () => {
       const gate = deferred<{ entries: (typeof MOCK_ENTRY)[] }>();
       p.providers.waitForReady.mockImplementationOnce(() => gate.promise);
       const { expandButton } = p.render([withPreset()], "/review x");
-      const run = expandButton!.props.onPress({});
+      const { run } = await pressed(expandButton!);
       await flush();
       p.renderCurrent("/review x", "draft", { hostId: "other" });
       gate.resolve({ entries: [MOCK_ENTRY] });
@@ -1162,10 +1233,10 @@ describe("composer picker", () => {
       const gate = deferred();
       p.beforeSet.mockImplementationOnce(() => gate.promise);
       const { expandButton } = p.render([withPreset(), cmd("audit", "Audit")], "/review x");
-      const run = expandButton!.props.onPress({});
+      const { run } = await pressed(expandButton!);
       await flush();
       expect(p.renderCurrent("/review x").expandButton?.props.disabled).toBe(true);
-      await expandButton!.props.onPress({});
+      await press(expandButton!);
       // A plain command from the picker would replace the prompt too; the picker stays open.
       p.openFromButton("/review x").props.onPick("audit");
       expect(p.renderCurrent("/review x").modal).toBeDefined();
@@ -1204,7 +1275,7 @@ describe("composer picker", () => {
           p.renderCurrent(text);
         },
       });
-      await expandButton!.props.onPress({});
+      await press(expandButton!);
       gate.resolve();
       await flush();
       expect(other.setPrompt).not.toHaveBeenCalled();
@@ -1221,7 +1292,7 @@ describe("composer picker", () => {
         const p = picker();
         p.providers.waitForReady.mockImplementationOnce(() => new Promise(() => {}));
         const { expandButton } = p.render([withPreset()], "/review x");
-        const run = expect(expandButton!.props.onPress({})).rejects.toThrow(
+        const run = expect(press(expandButton!)).rejects.toThrow(
           "/review wasn't applied. Couldn't check the mock provider on this host: it didn't respond in time.",
         );
         await vi.advanceTimersByTimeAsync(10_000);
@@ -1237,7 +1308,7 @@ describe("composer picker", () => {
     it("calls no setters when expansion fails", async () => {
       const p = picker();
       const { expandButton } = p.render([withPreset(FULL, [], "Run !`ls`")], "/review x");
-      await expect(expandButton!.props.onPress({})).rejects.toThrow();
+      await expect(press(expandButton!)).rejects.toThrow();
       expect(p.hostsClient).not.toHaveBeenCalled();
       expect(calls(p.setters)).toEqual([]);
     });
@@ -1249,7 +1320,7 @@ describe("composer picker", () => {
       ]);
       const { expandButton } = p.render([invalid], "/review x");
       expect(expandButton?.props.title).toBe("Expand /review (preset has errors)");
-      await expect(expandButton!.props.onPress({})).rejects.toThrow(
+      await expect(press(expandButton!)).rejects.toThrow(
         "/review wasn't expanded because its preset has errors (paseo-provider is required for a preset)",
       );
       expect(p.hostsClient).not.toHaveBeenCalled();

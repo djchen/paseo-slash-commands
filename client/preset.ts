@@ -9,6 +9,7 @@ import {
   type PresetField,
   type PresetValues,
 } from "../shared/commands";
+import { errorMessage } from "../shared/errors";
 
 type Providers = Pick<PluginPaseoApi["providers"], "waitForReady" | "listModels" | "listModes">;
 type ProviderEntry = Awaited<ReturnType<Providers["waitForReady"]>>["entries"][number];
@@ -58,14 +59,6 @@ export function disposeHostClient(api: HostClient): void {
     .catch(() => {});
 }
 
-/** User-facing names for each field. */
-export const PRESET_LABELS: Readonly<Record<PresetField, string>> = {
-  provider: "provider",
-  model: "model",
-  mode: "mode",
-  thinking: "thinking",
-};
-
 /** A provider's catalog, or why it couldn't be read. */
 export type ProviderCatalog =
   | { status: "ready"; entry: ProviderEntry; models: readonly Model[]; modes: readonly Mode[] }
@@ -92,7 +85,7 @@ export async function loadProviderCatalog(
       "it didn't respond in time",
     );
   } catch (error) {
-    return unverifiableCatalog(provider, errorDetail(error));
+    return unverifiableCatalog(provider, errorMessage(error));
   }
 }
 
@@ -152,10 +145,6 @@ async function readProviderCatalog(
   return { status: "ready", entry, models, modes };
 }
 
-function errorDetail(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
 /** The model with this exact ID, if it can be selected. Aliases don't count. */
 export function findModel(models: readonly Model[], id: string): Model | undefined {
   return models.find((model) => model.id === id && model.isSelectable !== false);
@@ -180,9 +169,6 @@ export function presetProblem(
   return missing.length ? `${preset.provider} on this host has no ${missing.join(", ")}` : null;
 }
 
-/** Thrown when a preset can't be checked or applied; the message says what may have changed. */
-export class PresetError extends Error {}
-
 /** The draft stopped belonging to the pick; the message is the reason ("the message changed"). */
 export class OwnershipLost extends Error {}
 
@@ -195,26 +181,35 @@ export type OwnedComposer = () => PluginComposer;
 /**
  * Checks `preset` against the host catalog, then sets provider → model → mode → thinking on the
  * draft, skipping values that already read back and re-reading after each await, since a setter
- * can reset later controls. Never rolls back; a `PresetError` says what may have changed.
+ * can reset later controls. `start` is the draft's agent when the user picked the command; if the
+ * user changes one of the preset's controls while the catalog loads, their newer choice wins and
+ * nothing is set. Never rolls back; the error says what may have changed.
  */
 export async function applyPreset(
   name: string,
   preset: PresetValues,
   providers: Providers,
   owned: OwnedComposer,
+  start: PluginComposer["agent"],
 ): Promise<void> {
   // The host-default catalog: the SDK exposes no workspace cwd for a draft.
   const catalog = await loadProviderCatalog(providers, preset.provider);
-  owned();
-  if (catalog.status !== "ready")
-    throw new PresetError(`/${name} wasn't applied. ${catalog.message}.`);
+  const current = owned().agent;
+  if (catalog.status !== "ready") throw new Error(`/${name} wasn't applied. ${catalog.message}.`);
   const problem = presetProblem(catalog, preset);
-  if (problem) throw new PresetError(`/${name} wasn't applied: ${problem}.`);
+  if (problem) throw new Error(`/${name} wasn't applied: ${problem}.`);
+  const moved = PRESET_FIELDS.filter(
+    (field) => preset[field] !== undefined && current[field] !== start[field],
+  );
+  if (moved.length)
+    throw new Error(
+      `/${name} wasn't applied because the ${listFields(moved)} changed while its preset was being checked. Pick it again to apply it.`,
+    );
 
   const changed: PresetField[] = [];
   const fail = (detail: string) => {
     const touched = changed.length ? ` Its ${listFields(changed)} may already have changed.` : "";
-    return new PresetError(`/${name}'s preset wasn't fully applied: ${detail}.${touched}`);
+    return new Error(`/${name}'s preset wasn't fully applied: ${detail}.${touched}`);
   };
   for (const field of PRESET_FIELDS) {
     const value = preset[field];
@@ -226,11 +221,10 @@ export async function applyPreset(
     try {
       await setField(composer, field, value);
     } catch (error) {
-      throw fail(`Paseo refused ${PRESET_LABELS[field]} ${value} (${errorDetail(error)})`);
+      throw fail(`Paseo refused ${field} ${value} (${errorMessage(error)})`);
     }
     const actual = ownedOrFail(owned, fail).agent[field];
-    if (actual !== value)
-      throw fail(`${PRESET_LABELS[field]} reads ${actual ?? "the default"}, not ${value}`);
+    if (actual !== value) throw fail(`${field} reads ${actual ?? "the default"}, not ${value}`);
   }
   const final = ownedOrFail(owned, fail).agent;
   const reset = PRESET_FIELDS.filter((field) => {
@@ -240,11 +234,11 @@ export async function applyPreset(
   if (reset.length) throw fail(`${listFields(reset)} changed while applying`);
 }
 
-function ownedOrFail(owned: OwnedComposer, fail: (detail: string) => PresetError): PluginComposer {
+function ownedOrFail(owned: OwnedComposer, fail: (detail: string) => Error): PluginComposer {
   try {
     return owned();
   } catch (error) {
-    throw fail(errorDetail(error));
+    throw fail(errorMessage(error));
   }
 }
 
@@ -263,10 +257,9 @@ function setField(composer: PluginComposer, field: PresetField, value: string): 
 
 /** `model`, `model and mode`, `provider, model and mode`. */
 export function listFields(fields: readonly PresetField[]): string {
-  const names = fields.map((field) => PRESET_LABELS[field]);
-  return names.length <= 1
-    ? (names[0] ?? "")
-    : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+  return fields.length <= 1
+    ? (fields[0] ?? "")
+    : `${fields.slice(0, -1).join(", ")} and ${fields.at(-1)}`;
 }
 
 /** What the picker and Quick Expand say about a command's preset, or null when it has none. */
@@ -344,8 +337,7 @@ export function mismatchMessage(
   mismatches: readonly { field: PresetField; actual: string | null }[],
 ): string {
   const parts = mismatches.map(
-    ({ field, actual }) =>
-      `${PRESET_LABELS[field]} ${preset[field]} (this agent uses ${actual ?? "the default"})`,
+    ({ field, actual }) => `${field} ${preset[field]} (this agent uses ${actual ?? "the default"})`,
   );
   return `/${name} needs ${parts.join(", ")}. Start a new agent and pick /${name}, or change the agent's settings.`;
 }

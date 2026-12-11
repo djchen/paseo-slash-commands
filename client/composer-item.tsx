@@ -135,7 +135,8 @@ export function createComposerItem(
       if (text === null) return;
       if (command.preset && target.context === "agent") warnPresetSkipped(command, target);
       else if (command.preset) {
-        await applyPresetToDraft(command, target, text);
+        // Quick Expand read the prompt at the press; picker picks already waited for typing.
+        await applyPresetToDraft(command, target, text, onlyIfInvoked);
         return;
       }
       await insert(target, text);
@@ -196,9 +197,16 @@ export function createComposerItem(
     /**
      * Sets the draft's agent controls, then expands. The draft must stay this pick's: the same
      * mounted scope, the prompt as it was, and the command unchanged in the store. The plugin can't
-     * lock Send, so a send mid-way launches with whatever is set by then.
+     * lock Send, so a send mid-way launches with whatever is set by then. With `waitForTyping`,
+     * text typed just before the press must publish first: unlike the synchronous plain Expand,
+     * this path awaits the host, and a late publication could otherwise be overwritten.
      */
-    const applyPresetToDraft = async (command: Command, target: PluginComposer, text: string) => {
+    const applyPresetToDraft = async (
+      command: Command,
+      target: PluginComposer,
+      text: string,
+      waitForTyping: boolean,
+    ) => {
       const name = command.name;
       const preset = validPreset(command);
       if (!preset) {
@@ -227,6 +235,10 @@ export function createComposerItem(
       setApplying(scope);
       let api: Awaited<ReturnType<typeof openHostClient>> | undefined;
       try {
+        if (waitForTyping) {
+          await new Promise<void>((resolve) => afterTypingPublishes(resolve));
+          owned();
+        }
         try {
           api = await openHostClient(paseo, host.id);
         } catch (error) {
@@ -236,7 +248,7 @@ export function createComposerItem(
           );
         }
         owned();
-        await applyPreset(name, preset, api.providers, owned);
+        await applyPreset(name, preset, api.providers, owned, target.agent);
         let latest: PluginComposer;
         try {
           latest = owned();

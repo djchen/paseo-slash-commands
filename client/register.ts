@@ -5,6 +5,7 @@ import {
   type PluginPaseoApi,
 } from "@getpaseo/plugin/client";
 import { displayDescription, getCommand, validPreset, type Command } from "../shared/commands";
+import { errorMessage } from "../shared/errors";
 import { expand } from "../shared/template";
 import {
   lastGoodSnapshot,
@@ -250,7 +251,7 @@ async function requireMatchingPreset(
       )?.agent;
     } catch (error) {
       throw new Error(
-        `/${name} couldn't read this agent's settings to check its preset, so nothing was sent: ${error instanceof Error ? error.message : String(error)}`,
+        `/${name} couldn't read this agent's settings to check its preset, so nothing was sent: ${errorMessage(error)}`,
         { cause: error },
       );
     }
@@ -272,10 +273,7 @@ async function requireMatchingPreset(
         disposeHostClient(api);
       }
     } catch (error) {
-      catalog = {
-        status: "unverifiable",
-        message: error instanceof Error ? error.message : String(error),
-      };
+      catalog = { status: "unverifiable", message: errorMessage(error) };
     }
   }
   // shortcut: the file or settings can change after their checks; upgrade when both can be checked on send.
