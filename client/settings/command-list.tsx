@@ -668,9 +668,12 @@ function ProviderChecks({
   const styles = useStyles(theme);
   const { providers, headline, projectNote } = report;
   const expanded = providers.find((check) => check.provider === expandedProvider);
+  const padding = compact ? 8 : styles.panel.padding;
+  // Keeps the dismiss button's hover fill 4px inside the panel's border and rounded corner.
+  const buttonMargin = 4 - padding;
   return (
     <View
-      style={[styles.panel, compact ? { padding: 8 } : null, checking ? { opacity: 0.6 } : null]}
+      style={[styles.panel, { padding }, checking ? { opacity: 0.6 } : null]}
       aria-busy={checking}
     >
       {/* Negative margins on the row, not the button, pull it into the panel's padding while keeping
@@ -680,8 +683,8 @@ function ProviderChecks({
           flexDirection: "row",
           alignItems: "center",
           gap: 8,
-          marginTop: -8,
-          marginRight: -8,
+          marginTop: buttonMargin,
+          marginRight: buttonMargin,
         }}
       >
         <Text style={[styles[headline.tone], styles.heading, { flex: 1, minWidth: 0 }]}>

@@ -722,16 +722,31 @@ describe("conflict report", () => {
     expect(chipParts(chipIn(render(), detail)!).expanded).toBe(true);
   });
 
-  it("tightens the report's padding on compact layouts", async () => {
-    mockPaseo(async () => ({ entries: [{ provider: "a", label: "A" }] }), { a: { commands: [] } });
-    const ready: CommandStoreState = {
-      status: "ready",
-      snapshot: { commands: [cmd("review")], problems: [] },
-    };
-    const render = () => renderSettings(ready, colors, true);
-    await checkConflicts(render);
-    expect(flat(busyContainer(render())!.props.style)).toMatchObject({ padding: 8 });
-  });
+  it.each([
+    { layout: "compact", compact: true, padding: 8 },
+    { layout: "wide", compact: false, padding: 12 },
+  ])(
+    "keeps the dismiss button 4px inside the report's border on $layout layouts",
+    async ({ compact, padding }) => {
+      mockPaseo(async () => ({ entries: [{ provider: "a", label: "A" }] }), {
+        a: { commands: [] },
+      });
+      const ready: CommandStoreState = {
+        status: "ready",
+        snapshot: { commands: [cmd("review")], problems: [] },
+      };
+      const render = () => renderSettings(ready, colors, compact);
+      await checkConflicts(render);
+      const panel = busyContainer(render())!;
+      expect(flat(panel.props.style)).toMatchObject({ padding });
+      const header = Children.toArray(renderChildren(panel.props.children)).find(
+        isValidElement,
+      ) as ReactElement<UiProps>;
+      const { marginTop, marginRight } = flat(header.props.style);
+      expect(padding + Number(marginTop)).toBe(4);
+      expect(padding + Number(marginRight)).toBe(4);
+    },
+  );
 
   it("renders the zero-provider headline in the stacked heading style", async () => {
     mockPaseo(async () => ({ entries: [] }), {});
