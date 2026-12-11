@@ -76,8 +76,9 @@ For example, with `Check $1. Focus on $2.`, `/check src/auth.ts "error handling"
 
 - **Existing agents:** type `/name …` and send. A busy agent is steered on its current turn rather
   than queued, even with Ctrl+Enter or a queue send preference (the plugin isn't told which key
-  was pressed), so the command goes ahead of messages already in the queue. A closed agent
-  resumes. Commands don't run when the composer has attachments: click **Expand /name**
+  was pressed), so the command goes ahead of messages already in the queue. If the agent's
+  provider can't steer, Paseo interrupts the current turn and starts a new one with the command
+  instead. A closed agent resumes. Commands don't run when the composer has attachments: click **Expand /name**
   (or pick the command in **Commands**) to fill in the template, then send it with the attachments.
   If the expanded text starts with one of your command names (`/name`), Paseo runs that command,
   or refuses to send it with attachments; add some plain text before it to send it as a prompt.
