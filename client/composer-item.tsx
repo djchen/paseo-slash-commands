@@ -248,7 +248,12 @@ export function createComposerItem(
           );
         }
         owned();
-        await applyPreset(name, preset, api.providers, owned, target.agent);
+        // Text typed just before the lookup or the last setter finishes hasn't published yet, so
+        // wait for it before each ownership check that guards a change. The plugin can't lock the
+        // input, so keystrokes in the final frame can still be replaced.
+        const typing = () => new Promise<void>((resolve) => afterTypingPublishes(resolve));
+        await applyPreset(name, preset, api.providers, owned, target.agent, typing);
+        await typing();
         let latest: PluginComposer;
         try {
           latest = owned();

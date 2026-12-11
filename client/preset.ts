@@ -191,9 +191,12 @@ export async function applyPreset(
   providers: Providers,
   owned: OwnedComposer,
   start: PluginComposer["agent"],
+  /** Resolves once input made during the lookup has reached `owned()`'s composer. */
+  settle: () => Promise<void> = async () => {},
 ): Promise<void> {
   // The host-default catalog: the SDK exposes no workspace cwd for a draft.
   const catalog = await loadProviderCatalog(providers, preset.provider);
+  await settle();
   const current = owned().agent;
   if (catalog.status !== "ready") throw new Error(`/${name} wasn't applied. ${catalog.message}.`);
   const problem = presetProblem(catalog, preset);

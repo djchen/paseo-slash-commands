@@ -940,6 +940,21 @@ describe("composer picker", () => {
     },
   );
   describe("presets", () => {
+    // Applying a preset waits for typing to publish around the catalog lookup and before inserting,
+    // so paint on the next timer turn and let the fake clock follow real time; tests that need a
+    // publication between the press and the paint still call `paint()` themselves first.
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+      vi.stubGlobal("requestAnimationFrame", (callback: (time: number) => void) => {
+        frames.push(callback);
+        setTimeout(paint, 0);
+        return frames.length;
+      });
+    });
+    /** Lets an application run through its paints and host reads. */
+    const flush = async () => {
+      for (let i = 0; i < 5; i++) await vi.advanceTimersByTimeAsync(1);
+    };
     /**
      * Presses Quick Expand, then runs Paseo's next paint and the timers after it, which a preset's
      * Quick Expand waits for so typing just before the press publishes first. `run` settles when
@@ -1009,6 +1024,36 @@ describe("composer picker", () => {
       await expect(run).rejects.toThrow("/review wasn't applied because the message changed.");
       expect(p.hostsClient).not.toHaveBeenCalled();
       expect(calls(p.setters)).toEqual([]);
+      expect(p.setPrompt).not.toHaveBeenCalled();
+    });
+
+    /** Text typed now, which Paseo publishes after its next paint, as it does on web. */
+    const typeLate = (p: ReturnType<typeof picker>, prompt: string) =>
+      requestAnimationFrame(() => setTimeout(() => p.renderCurrent(prompt), 0));
+
+    it("refuses before any setter when text typed as the catalog arrives publishes late", async () => {
+      const p = picker();
+      const gate = deferred<{ entries: (typeof MOCK_ENTRY)[] }>();
+      p.providers.waitForReady.mockImplementationOnce(() => gate.promise);
+      const { expandButton } = p.render([withPreset()], "/review x");
+      const { run } = await pressed(expandButton!);
+      typeLate(p, "/review x NEW WORDS");
+      gate.resolve({ entries: [MOCK_ENTRY] });
+      await expect(run).rejects.toThrow("/review wasn't applied because the message changed.");
+      expect(calls(p.setters)).toEqual([]);
+      expect(p.setPrompt).not.toHaveBeenCalled();
+    });
+
+    it("doesn't expand over text typed during the last setter that publishes late", async () => {
+      const p = picker();
+      p.beforeSet.mockImplementation((field) => {
+        if (field === "thinking") typeLate(p, "/review x NEW WORDS");
+      });
+      const { expandButton } = p.render([withPreset()], "/review x");
+      await expect(press(expandButton!)).rejects.toThrow(
+        "/review's preset was applied, but the prompt wasn't expanded because the message changed.",
+      );
+      expect(p.agent()).toMatchObject(FULL);
       expect(p.setPrompt).not.toHaveBeenCalled();
     });
 
@@ -1287,22 +1332,17 @@ describe("composer picker", () => {
     });
 
     it("gives up on a catalog that never answers and re-enables Quick Expand", async () => {
-      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-      try {
-        const p = picker();
-        p.providers.waitForReady.mockImplementationOnce(() => new Promise(() => {}));
-        const { expandButton } = p.render([withPreset()], "/review x");
-        const run = expect(press(expandButton!)).rejects.toThrow(
-          "/review wasn't applied. Couldn't check the mock provider on this host: it didn't respond in time.",
-        );
-        await vi.advanceTimersByTimeAsync(10_000);
-        await run;
-        expect(calls(p.setters)).toEqual([]);
-        expect(p.setPrompt).not.toHaveBeenCalled();
-        expect(p.renderCurrent("/review x").expandButton?.props.disabled).toBe(false);
-      } finally {
-        vi.useRealTimers();
-      }
+      const p = picker();
+      p.providers.waitForReady.mockImplementationOnce(() => new Promise(() => {}));
+      const { expandButton } = p.render([withPreset()], "/review x");
+      const run = expect(press(expandButton!)).rejects.toThrow(
+        "/review wasn't applied. Couldn't check the mock provider on this host: it didn't respond in time.",
+      );
+      await vi.advanceTimersByTimeAsync(10_000);
+      await run;
+      expect(calls(p.setters)).toEqual([]);
+      expect(p.setPrompt).not.toHaveBeenCalled();
+      expect(p.renderCurrent("/review x").expandButton?.props.disabled).toBe(false);
     });
 
     it("calls no setters when expansion fails", async () => {
