@@ -354,7 +354,7 @@ describe("conflict check catalog", () => {
     const initial = text();
     expect(initial).toContain("⚠︎");
     expect(initial).toContain(
-      "1 command hides a provider command or skill: /review (2 of 4 providers checked)",
+      "1 of your commands hides a provider command or skill: /review (2 of 4 providers checked).",
     );
     expect(initial).toContain("Checked in Alpha.");
     expect(chips()[0]).toBe("A: conflicts with /review. Checked 3 commands in Alpha.");
@@ -367,7 +367,9 @@ describe("conflict check catalog", () => {
     setCommands([review, audit, clear, deploy]);
     search("audit");
     const filtered = text();
-    expect(filtered).toContain("2 commands hide provider commands or skills: /review, /audit");
+    expect(filtered).toContain(
+      "2 of your commands hide provider commands or skills: /review, /audit",
+    );
     expect(filtered).toContain("Hides A's /audit command");
     expect(filtered).toContain("Keep this note");
     expect(filtered).not.toContain("Hides A's /review command");
@@ -378,16 +380,16 @@ describe("conflict check catalog", () => {
     await check();
 
     setCommands([audit, deploy]);
-    expect(text()).toContain("1 command hides a provider command or skill: /audit");
+    expect(text()).toContain("1 of your commands hides a provider command or skill: /audit");
     expect(text()).toContain("Hides A's /audit command");
     expect(text()).not.toContain("/review");
 
     setCommands([clear]);
-    expect(text()).toContain("No commands to check.");
+    expect(text()).toContain("You have no slash commands to compare.");
     expect(text()).not.toContain("Hides A's");
 
     setCommands([clear, deploy]);
-    expect(text()).toContain("No conflicts in checked providers; couldn't check 1 provider");
+    expect(text()).toContain("No conflicts in checked providers; couldn't check 1 provider.");
     expect(snapshot).toHaveBeenCalledOnce();
   });
 
@@ -401,7 +403,7 @@ describe("conflict check catalog", () => {
     expect(failed).toContain(
       "Couldn't refresh: offline — showing results from the previous check.",
     );
-    expect(failed).toContain("1 command hides a provider command or skill: /review");
+    expect(failed).toContain("1 of your commands hides a provider command or skill: /review");
     expect(chips()[0]).toBe(
       "A: conflicts with /review. Checked 3 commands in Alpha. From the previous check.",
     );
@@ -447,7 +449,7 @@ describe("conflict report", () => {
     const stale = textOf(staleNodes);
     const staleDetail = "A: conflicts with /review. Checked 1 command. From the previous check.";
     expect(stale).toContain("Couldn't refresh: offline — showing results from the previous check.");
-    expect(stale).toContain("1 command hides a provider command or skill: /review");
+    expect(stale).toContain("1 of your commands hides a provider command or skill: /review.");
     expect(chipIn(staleNodes, staleDetail)!.props["aria-expanded"]).toBe(true);
     expect(stale).toContain(staleDetail);
     expect(stale).toContain("Hides A's /review command");
@@ -556,7 +558,7 @@ describe("conflict report", () => {
     mockPaseo(async () => ({ entries }), inventories);
     const render = () => readySettings([cmd("review")], colors);
     const alpha = "Alpha: conflicts with /review. Checked 1 command.";
-    const beta = "Beta: no conflicts. Checked 0 commands and skills.";
+    const beta = "Beta: no conflicts. Found no commands or skills.";
     const expanded = (nodes: ReturnType<typeof render>, title: string) => {
       const chip = chipIn(nodes, title);
       return chip && chipParts(chip).expanded;
@@ -629,7 +631,7 @@ describe("conflict report", () => {
     const nodes = render();
     const text = textOf(nodes);
     expect(text).toContain("✓");
-    expect(text).toContain("No conflicts");
+    expect(text).toContain("No conflicts.");
     expect(text).not.toContain("Hides A's /review command");
     const detail = "A: no conflicts. Checked 1 command.";
     expect(chipParts(chipIn(nodes, detail)!).expanded).toBe(true);
@@ -643,7 +645,7 @@ describe("conflict report", () => {
       { a: "Alpha" },
     );
     const render = () => readySettings([cmd("review"), cmd("deploy")]);
-    const headline = "1 command hides a provider command or skill: /review";
+    const headline = "1 of your commands hides a provider command or skill: /review.";
     const detail = "A: conflicts with /review. Checked 1 command in Alpha.";
 
     await checkConflicts(render);
@@ -704,9 +706,9 @@ describe("conflict report", () => {
     expect(controlIn(busy, "Dismiss conflict results").disabled).toBe(true);
     // A handler from before the recheck started can't dismiss the result it would bring back.
     staleDismiss.onPress!();
-    expect(textOf(render())).toContain("No conflicts");
+    expect(textOf(render())).toContain("No conflicts.");
 
-    const detail = "A: no conflicts. Checked 0 commands and skills.";
+    const detail = "A: no conflicts. Found no commands or skills.";
     chipIn(busy, detail)!.props.onPress!();
     expect(chipParts(chipIn(render(), detail)!).expanded).toBe(true);
 
@@ -769,7 +771,7 @@ describe("check announcements", () => {
     expect(status().text).toBe("");
     expect(toast.error).toHaveBeenCalledExactlyOnceWith("Couldn't check conflicts: not ready");
 
-    const headline = "1 command hides a provider command or skill: /review";
+    const headline = "1 of your commands hides a provider command or skill: /review.";
     await checkConflicts(render);
     expect(status().text).toBe("");
     vi.advanceTimersByTime(99);
@@ -818,13 +820,13 @@ describe("check announcements", () => {
     render();
     expect(announce.mock.calls).toEqual([
       ["Couldn't check conflicts: not ready"],
-      ["No conflicts"],
+      ["No conflicts."],
       ["Couldn't check conflicts: offline"],
     ]);
 
     // Dismissing has no focus target on native, so it's confirmed aloud.
     controlIn(render(), "Dismiss conflict results").onPress!();
-    expect(textOf(render())).not.toContain("No conflicts");
+    expect(textOf(render())).not.toContain("No conflicts.");
     expect(announce).toHaveBeenLastCalledWith("Conflict results dismissed");
     expect(toast.error.mock.calls).toEqual([
       ["Couldn't check conflicts: not ready"],
@@ -846,7 +848,7 @@ describe("check announcements", () => {
     state = { status: "ready", snapshot: { commands: [cmd("review")], problems: [] } };
     pending.resolve({ entries: [{ provider: "a", label: "A" }] });
     await checking;
-    const headline = "1 command hides a provider command or skill: /review";
+    const headline = "1 of your commands hides a provider command or skill: /review.";
     expect(textOf(render())).toContain(headline);
     expect(announce.mock.calls).toEqual([[headline]]);
   });
@@ -869,7 +871,7 @@ describe("check announcements", () => {
     state = { status: "ready", snapshot };
     render();
     render();
-    expect(announce.mock.calls).toEqual([["No conflicts"]]);
+    expect(announce.mock.calls).toEqual([["No conflicts."]]);
   });
 
   it("announces a check that settles while the editor is open once it closes, then not again", async () => {
@@ -888,7 +890,7 @@ describe("check announcements", () => {
     expect(status()).toBe("");
 
     editor.props.onClose!();
-    const headline = "1 command hides a provider command or skill: /review";
+    const headline = "1 of your commands hides a provider command or skill: /review.";
     const nodes = render();
     expect(ownText(statusRegion(nodes)!)).toBe("");
     expect(textOf(nodes)).toContain(headline);
@@ -908,7 +910,7 @@ describe("check announcements", () => {
 
     // A catalog change that alters the headline clears the status without announcing.
     commands = [cmd("review-2"), cmd("deploy")];
-    expect(textOf(render())).toContain("No conflicts");
+    expect(textOf(render())).toContain("No conflicts.");
     vi.advanceTimersByTime(100);
     expect(status()).toBe("");
   });
@@ -936,7 +938,7 @@ describe("check announcements", () => {
     vi.advanceTimersByTime(99);
     expect(status()).toBe("");
     vi.advanceTimersByTime(1);
-    const headline = "1 command hides a provider command or skill: /review";
+    const headline = "1 of your commands hides a provider command or skill: /review.";
     expect(status()).toBe(headline);
 
     // Reopening and closing the dialog doesn't announce it again.
@@ -979,7 +981,7 @@ describe("check announcements", () => {
     vi.advanceTimersByTime(1);
     expect(status()).toBe("");
     vi.advanceTimersByTime(100);
-    expect(status()).toBe("No conflicts");
+    expect(status()).toBe("No conflicts.");
   });
 
   it("defers the native announcement until the Delete dialog closes", async () => {
@@ -997,7 +999,7 @@ describe("check announcements", () => {
     controlIn(render(), "Cancel").onPress!();
     render();
     render();
-    expect(announce.mock.calls).toEqual([["No conflicts"]]);
+    expect(announce.mock.calls).toEqual([["No conflicts."]]);
   });
 
   it("doesn't announce a check again when the catalog recovers to the same report", async () => {
@@ -1012,7 +1014,7 @@ describe("check announcements", () => {
     await checkConflicts(render);
     expect(status()).toBe("");
     vi.advanceTimersByTime(100);
-    const headline = "1 command hides a provider command or skill: /review";
+    const headline = "1 of your commands hides a provider command or skill: /review.";
     expect(status()).toBe(headline);
 
     state = { status: "error", error: "offline", lastGood: snapshot };
@@ -1191,33 +1193,36 @@ describe("load state and problems", () => {
     {
       case: "reconnecting",
       state: { status: "reconnecting", lastGood: staleCatalog },
-      message: "Reconnecting… Showing the last list until it's back.",
+      message: "Reconnecting… Showing the last list; slash commands won't run until it's back.",
       color: "muted",
-      absent: ["Couldn't load", "Last error:", "Showing the last successful scan."],
+      absent: ["Couldn't load", "Last error:", "until the folder can be read"],
     },
     {
       case: "error",
       state: { status: "error", error: "unavailable", lastGood: staleCatalog },
-      message:
-        "Reconnecting… Showing the last list; slash commands are unavailable until it's back.",
+      message: "Reconnecting… Showing the last list; slash commands won't run until it's back.",
       detail: "Last error: unavailable",
       color: "warn",
-      absent: ["Couldn't load", "Showing the last successful scan."],
+      absent: ["Couldn't load", "until the folder can be read"],
     },
     {
       case: "unreadable",
-      state: { status: "unreadable", error: "unavailable", lastGood: staleCatalog },
+      state: { status: "unreadable", error: "permission denied", lastGood: staleCatalog },
       message:
-        "Couldn't read the commands folder: unavailable. Showing the last successful scan. Slash commands are unavailable.",
+        "Couldn't read the commands folder: permission denied. Showing the last list; slash commands won't run until the folder can be read.",
       color: "danger",
       absent: ["Last error:"],
     },
     {
       case: "unreadable without a last scan",
-      state: { status: "unreadable", error: "ENOTDIR: not a directory", lastGood: null },
-      message: "Couldn't read the commands folder: ENOTDIR: not a directory.",
+      state: {
+        status: "unreadable",
+        error: "the folder or one of its parents is a file",
+        lastGood: null,
+      },
+      message: "Couldn't read the commands folder: the folder or one of its parents is a file.",
       color: "danger",
-      absent: ["Last error:", "No commands yet.", "Showing the last successful scan."],
+      absent: ["Last error:", "No commands yet.", "Showing the last list"],
     },
   ] as const)(
     "shows the load notice and the last successful list, with row actions disabled, when $case",
@@ -1286,6 +1291,7 @@ describe("command rows", () => {
     controlIn(listView, "Duplicate /review").onPress!();
     const duplicateEditor = render().find(({ type }) => type === "CommandEditor")!;
     expect(duplicateEditor.props.target).toEqual({
+      source: "review",
       draft: {
         name: "review-copy-2",
         description: review.description,
@@ -1527,7 +1533,7 @@ describe("example commands", () => {
         { name: "ponytail-review", status: "exists" },
         { name: "ponytail-audit", status: "exists" },
       ] satisfies ExampleResult[],
-      show: ["Examples already present", { variant: "info" }],
+      show: ["Example commands already added", { variant: "info" }],
     },
     {
       label: "already present and failed",
@@ -1570,7 +1576,7 @@ describe("example commands", () => {
     },
   );
 
-  it("keeps example failures inline until a later attempt returns results", async () => {
+  it("shows only the latest attempt's example failures", async () => {
     const render = () => readySettings([]);
     addExampleCommands.mockResolvedValueOnce({
       results: [
@@ -1595,10 +1601,11 @@ describe("example commands", () => {
       results: [{ name: "ponytail-audit", status: "failed", error: "EACCES" }],
     });
     await controlIn(render(), "Add example commands").onPress!();
+    expect(textOf(render())).toContain("Couldn't add /ponytail-audit: EACCES");
     addExampleCommands.mockRejectedValueOnce(new Error("offline"));
     await controlIn(render(), "Add example commands").onPress!();
     expect(toast.error).toHaveBeenLastCalledWith("offline");
-    expect(textOf(render())).toContain("Couldn't add /ponytail-audit: EACCES");
+    expect(textOf(render())).not.toContain("Couldn't add");
   });
 });
 

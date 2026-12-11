@@ -35,13 +35,17 @@ describe("expand", () => {
   });
 
   it("throws when the result is blank", () => {
-    expect(() => expand("empty", "$ARGUMENTS", "")).toThrow("/empty has no prompt");
-    expect(() => expand("empty", "  \n ", "")).toThrow("/empty has no prompt");
+    expect(() => expand("empty", "$ARGUMENTS", "")).toThrow(
+      "/empty needs arguments: its template is empty without them.",
+    );
+    expect(() => expand("empty", "  \n ", "")).toThrow(
+      "/empty needs arguments: its template is empty without them.",
+    );
   });
 
   it("refuses templates with shell blocks", () => {
     expect(() => expand("sh", "Diff: !`git diff`", "")).toThrow(
-      "/sh uses shell blocks, which Paseo doesn't run yet.",
+      "/sh has a shell block (!`cmd`), which Paseo doesn't run. Remove it in Settings → Plugins → Slash Commands.",
     );
   });
 
@@ -94,10 +98,18 @@ describe("expand with positional arguments", () => {
   });
 
   it.each([
-    ["$1", "", "/x has no prompt"],
-    ["$1", '""', "/x has no prompt"],
-    ["Diff !`git diff` $1", "x", "/x uses shell blocks, which Paseo doesn't run yet."],
-    ["Diff !`git diff` $ARGUMENTS", "x", "/x uses shell blocks, which Paseo doesn't run yet."],
+    ["$1", "", "/x needs arguments: its template is empty without them."],
+    ["$1", '""', "/x expanded to an empty prompt."],
+    [
+      "Diff !`git diff` $1",
+      "x",
+      "/x has a shell block (!`cmd`), which Paseo doesn't run. Remove it in Settings → Plugins → Slash Commands.",
+    ],
+    [
+      "Diff !`git diff` $ARGUMENTS",
+      "x",
+      "/x has a shell block (!`cmd`), which Paseo doesn't run. Remove it in Settings → Plugins → Slash Commands.",
+    ],
   ])("refuses %j with %j", (template, args, message) => {
     expect(() => expand("x", template, args)).toThrow(message);
   });

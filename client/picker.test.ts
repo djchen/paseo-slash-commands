@@ -126,10 +126,10 @@ describe("picker", () => {
       "/review is no longer available. 1 command. Use the arrow keys to choose one.",
     );
     expect(pickerAnnouncement(search([], ""), { name: null, lost: "review" }, [])).toBe(
-      "/review is no longer available. No matching commands",
+      "/review is no longer available. No matching commands.",
     );
     expect(pickerAnnouncement(search([], ""), { name: null, lost: null }, [])).toBe(
-      "No matching commands",
+      "No matching commands.",
     );
     // Without arrow keys (iOS and Android), don't tell people to use them.
     expect(
@@ -152,13 +152,13 @@ describe("picker", () => {
     const review = pickerCmd("review");
     expect(
       pickerAnnouncement(search([review], "no such"), { name: null, lost: null }, [review]),
-    ).toBe("No matching commands. To add arguments, type /name first.");
+    ).toBe("No matching commands. To add arguments, type the full name first, like /review src.");
     expect(
       pickerAnnouncement(search([review], "nosuch"), { name: null, lost: null }, [review]),
-    ).toBe("No matching commands");
+    ).toBe("No matching commands.");
     // Deleting `/review` while typing `/review foo`: the user did type `/name` first.
     expect(pickerAnnouncement(search([], "/review foo"), { name: null, lost: "review" }, [])).toBe(
-      "/review is no longer available. No matching commands",
+      "/review is no longer available. No matching commands.",
     );
   });
 

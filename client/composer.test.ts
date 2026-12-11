@@ -502,7 +502,9 @@ describe("composer picker", () => {
     render([cmd("only", "$ARGUMENTS")], "the diff");
     openFromButton("the diff").props.onPick("only", "");
     await flush();
-    expect(toast.error).toHaveBeenCalledExactlyOnceWith("/only has no prompt");
+    expect(toast.error).toHaveBeenCalledExactlyOnceWith(
+      "/only needs arguments: its template is empty without them.",
+    );
     expect(setPrompt).not.toHaveBeenCalled();
     expect(renderCurrent("the diff").modal).toBeUndefined();
   });
@@ -544,7 +546,7 @@ describe("composer picker", () => {
         "a newer prompt",
       );
       expect(toast.show).toHaveBeenCalledExactlyOnceWith(
-        "Nothing was inserted because the composer changed. Pick again to insert.",
+        "Your message changed, so nothing was inserted. Pick again to insert.",
         { variant: "warning" },
       );
       expect(latestSetPrompt).not.toHaveBeenCalled();
@@ -627,7 +629,7 @@ describe("composer picker", () => {
     await flush();
 
     expect(toast.error).toHaveBeenCalledExactlyOnceWith(
-      expect.stringContaining("/review was removed"),
+      "/review was removed or can't be read. See Settings → Plugins → Slash Commands.",
     );
     expect(setPrompt).not.toHaveBeenCalled();
     expect(focus).not.toHaveBeenCalled();
@@ -702,11 +704,13 @@ describe("composer picker", () => {
     const { render, openFromButton, renderCurrent, setPrompt, focus, toast } = picker();
     const { expandButton } = render([cmd("sh", "Run !`ls`")], "/sh args");
 
-    await expect(expandButton!.props.onPress({})).rejects.toThrow(/shell blocks/);
+    await expect(expandButton!.props.onPress({})).rejects.toThrow(
+      "/sh has a shell block (!`cmd`), which Paseo doesn't run.",
+    );
     openFromButton("/sh args").props.onPick("sh");
     await flush();
     expect(toast.error).toHaveBeenCalledExactlyOnceWith(
-      "/sh uses shell blocks, which Paseo doesn't run yet.",
+      "/sh has a shell block (!`cmd`), which Paseo doesn't run. Remove it in Settings → Plugins → Slash Commands.",
     );
     expect(renderCurrent("/sh args").modal).toBeUndefined();
     expect(setPrompt).not.toHaveBeenCalled();
@@ -807,11 +811,9 @@ describe("composer picker", () => {
       modal.props.onPick("review");
       await flush();
       expect(toast.error).toHaveBeenCalledExactlyOnceWith(
-        expect.stringContaining("Slash commands are unavailable"),
+        expect.stringContaining("Slash commands won't run"),
       );
-      await expect(expandButton!.props.onPress({})).rejects.toThrow(
-        "Slash commands are unavailable",
-      );
+      await expect(expandButton!.props.onPress({})).rejects.toThrow("Slash commands won't run");
       expect(setPrompt).not.toHaveBeenCalled();
       expect(focus).not.toHaveBeenCalled();
 

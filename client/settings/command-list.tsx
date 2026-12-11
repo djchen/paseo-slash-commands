@@ -40,6 +40,7 @@ import {
   runnableCommands,
   type CommandStore,
 } from "../command-store";
+import { NO_MATCHES } from "../picker";
 import { CommandEditor, type EditorTarget } from "./command-editor";
 import {
   analyzeChecks,
@@ -352,6 +353,8 @@ function CommandList({
       setExampleFailures(results.filter((result) => result.status === "failed"));
       notifyExampleResults(toast, results);
     } catch (error) {
+      // The failures shown belong to the latest attempt, which returned none.
+      setExampleFailures([]);
       toast.error(errorText(error));
     } finally {
       addExamplesPending.current = false;
@@ -362,6 +365,7 @@ function CommandList({
   const newCommand = () => onEdit({ draft: { name: "", description: "", template: "" } });
   const duplicate = (command: Command) =>
     onEdit({
+      source: command.name,
       draft: {
         name: copyName(command.name, snapshot),
         description: command.description,
@@ -376,7 +380,8 @@ function CommandList({
         info={
           <Text style={styles.muted}>
             Markdown files in ~/.config/paseo-commands/ on this host, in an OpenCode-based format.
-            Type /name in an agent&apos;s composer to send the template.
+            Type /name in an existing agent and send to run it, or use Commands in the message
+            toolbar to insert one.
           </Text>
         }
       >
@@ -410,7 +415,7 @@ function CommandList({
           <Notes
             theme={theme}
             errors={exampleFailures.map(
-              (item) => `Couldn't add /${item.name}: ${item.error?.trim() || "unknown error"}`,
+              (item) => `Couldn't add /${item.name}: ${inlineReason(item.error)}`,
             )}
           />
         ) : null}
@@ -420,7 +425,7 @@ function CommandList({
             <Text style={styles.muted}>
               {snapshot.commands.length + snapshot.problems.length === 0
                 ? "No commands yet."
-                : "No commands match."}
+                : NO_MATCHES}
             </Text>
           )
         ) : (
@@ -463,7 +468,7 @@ function CommandList({
         <Modal.Content>
           <Text style={styles.text}>
             This deletes {deleteTarget?.fileName} from the commands folder. If it&apos;s a symlink,
-            only the link is removed, not what it points to.
+            only the link is removed, not what it points to. This can&apos;t be undone.
           </Text>
           <Row>
             <Button
@@ -502,7 +507,7 @@ function CommandRow({
   const description = displayDescription(command.name, command.description);
   const hasDescription = command.description.trim().length > 0;
   const errors = isReserved(command.name)
-    ? [`/${command.name} is reserved by Paseo, so this command never runs. Rename it.`]
+    ? [`/${command.name} is reserved by Paseo, so this command won't run. Rename it.`]
     : [];
   const warnings = [...command.warnings, ...conflicts];
   const hasNotes = errors.length > 0 || warnings.length > 0;
@@ -616,7 +621,7 @@ function notifyExampleResults(toast: ToastApi, results: readonly ExampleResult[]
   if (added) {
     toast.show(`Added ${added}`, { variant: "success" });
   } else if (results.length > 0 && results.every((result) => result.status === "exists")) {
-    toast.show("Examples already present", { variant: "info" });
+    toast.show("Example commands already added", { variant: "info" });
   }
   // Failures without additions are reported inline only.
 }

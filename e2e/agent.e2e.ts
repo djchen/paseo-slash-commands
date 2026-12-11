@@ -102,7 +102,7 @@ test.describe("unreadable commands folder", () => {
         expect(
           SEL.text(
             page,
-            "Slash commands are unavailable because the commands folder couldn't be read. See Slash Commands in Settings.",
+            "Slash commands won't run because the commands folder couldn't be read. See Settings → Plugins → Slash Commands.",
           ),
         ).toBeVisible(),
         composer.press("Enter"),

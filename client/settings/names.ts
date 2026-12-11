@@ -19,7 +19,7 @@ export function nameError(name: string, snapshot: Snapshot | null, self?: string
   const taken =
     snapshot.commands.some((command) => command.fileName === fileName) ||
     snapshot.problems.some((problem) => problem.fileName === fileName);
-  return taken ? "Name exists" : null;
+  return taken ? "Name already in use" : null;
 }
 
 /** `<name>-copy`, then `-copy-2`, … */

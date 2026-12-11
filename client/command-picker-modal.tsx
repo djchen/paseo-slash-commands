@@ -147,8 +147,8 @@ export function CommandPickerModal({
   const rowHeight = Math.ceil(ROW_HEIGHT * Math.max(1, fontScale));
   const styles = useStyles(theme);
   const emptyText = catalogEmpty
-    ? "No commands yet."
-    : "No usable commands. Manage commands to see why.";
+    ? "No commands yet. Create one in Manage commands."
+    : "None of your commands can run. Open Manage commands to see why.";
   useEffect(() => {
     if (isEmpty && showedCommands.current) {
       // On web, focus a non-action immediately, before the focus trap can move focus to Close.
@@ -237,7 +237,7 @@ export function CommandPickerModal({
 
   return (
     <Modal
-      title="Slash commands"
+      title="Slash Commands"
       open
       onOpenChange={(next) =>
         // On web, Paseo also closes the modal when its panel is hidden (switching tabs, navigating),
@@ -495,7 +495,7 @@ function helperText(parsed: PickerQuery, hasMessage: boolean, web: boolean): str
       : "Arguments are optional.";
   }
   if (hasMessage) return "Picking a command uses your message as its arguments.";
-  return web ? "Press Tab to add arguments." : "Tap → to add arguments.";
+  return web ? "Press Tab to add arguments." : "Tap the arrow next to a command to add arguments.";
 }
 
 /** The row's second line: the arguments while typing them, otherwise the description. */

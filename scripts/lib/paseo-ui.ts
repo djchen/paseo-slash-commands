@@ -46,7 +46,7 @@ export const SEL = {
   commandsButton: (page: Page) => page.getByRole("button", { name: "Commands", exact: true }),
   /** The slash command picker dialog, with or without commands (found by its title). */
   slashCommandPicker: (page: Page) =>
-    page.getByRole("dialog").filter({ has: page.getByText("Slash commands", { exact: true }) }),
+    page.getByRole("dialog").filter({ has: page.getByText("Slash Commands", { exact: true }) }),
   /** Present below 600px wide, where composer items move into a sheet and modals become sheets. */
   compactShell: (page: Page) => page.getByTestId("compact-shell"),
   /** The compact composer's model button, which opens the sheet holding its toolbar items. */
@@ -59,7 +59,7 @@ export const SEL = {
   slashCommandSheet: (page: Page) =>
     page
       .getByRole("slider", { name: "Bottom Sheet", exact: true })
-      .filter({ has: page.getByText("Slash commands", { exact: true }) }),
+      .filter({ has: page.getByText("Slash Commands", { exact: true }) }),
   slashCommandSearch: (page: Page) => page.getByLabel("Search slash commands", { exact: true }),
   /** The picker's live status: the highlighted command, or why nothing is highlighted. */
   slashCommandStatus: (page: Page) =>

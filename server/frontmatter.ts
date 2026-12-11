@@ -165,8 +165,10 @@ export function parseCommandFile(text: string): ParsedFile {
   const header = split.header ?? [];
   const entries = findEntries(header);
   const warnings: string[] = [];
-  if (split.unclosed) warnings.push("Header has no closing --- line, so it is read as template");
-  if (entries.length > 1) warnings.push("Duplicate description; the last one is used");
+  if (split.unclosed)
+    warnings.push("Header has no closing --- line, so it is read as part of the template");
+  if (entries.length > 1)
+    warnings.push("More than one description in the header; the last one is used");
   return {
     description: collapseWhitespace(entries.at(-1)?.value ?? ""),
     descriptionEditable: editableDescriptionComment(header, entries) !== null,

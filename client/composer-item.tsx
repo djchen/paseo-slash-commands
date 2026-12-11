@@ -166,12 +166,9 @@ export function createComposerItem(
               // composer to another draft, switch to an SDK composer id.
               if (opened.settled && opened.composer.prompt !== current.composer.prompt) {
                 // Keep the picker and its query open against the new composer, so picking again inserts.
-                toast.show(
-                  "Nothing was inserted because the composer changed. Pick again to insert.",
-                  {
-                    variant: "warning",
-                  },
-                );
+                toast.show("Your message changed, so nothing was inserted. Pick again to insert.", {
+                  variant: "warning",
+                });
                 setOpened((prev) =>
                   prev === opened
                     ? { scope: current.scope, composer: current.composer, settled: true }

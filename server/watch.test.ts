@@ -156,7 +156,7 @@ describe("watcher", () => {
         expect(latest()).toEqual({
           commands: [],
           problems: [],
-          error: expect.stringContaining("EACCES"),
+          error: "permission denied",
         });
       } finally {
         await fs.chmod(dir, mode);
@@ -174,7 +174,7 @@ describe("watcher", () => {
     expect(latest()).toEqual({
       commands: [],
       problems: [],
-      error: expect.stringContaining("ENOTDIR"),
+      error: "the folder or one of its parents is a file",
     });
     expect(logs).toEqual([expect.stringContaining("scan failed: ENOTDIR")]);
 

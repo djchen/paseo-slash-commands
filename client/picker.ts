@@ -122,11 +122,13 @@ export function parsedMatches(parsed: PickerQuery): readonly Command[] {
   return parsed.mode === "args" ? [parsed.command] : parsed.matches;
 }
 
+export const NO_MATCHES = "No matching commands.";
+
 /** The empty list's text; a query with a space may have been meant as `/name arguments`. */
 export function emptyCommandsMessage(hasWhitespace: boolean): string {
   return hasWhitespace
-    ? "No matching commands. To add arguments, type /name first."
-    : "No matching commands";
+    ? `${NO_MATCHES} To add arguments, type the full name first, like /review src.`
+    : NO_MATCHES;
 }
 
 /**
@@ -160,7 +162,7 @@ export function pickerAnnouncement(
       ? `/${lost} is no longer available. `
       : "";
   if (matches.length === 0) {
-    if (removed) return `${removed}No matching commands`;
+    if (removed) return `${removed}${NO_MATCHES}`;
     return emptyCommandsMessage(parsed.mode === "search" && parsed.hasWhitespace);
   }
   const count = matches.length === 1 ? "1 command" : `${matches.length} commands`;

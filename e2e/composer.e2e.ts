@@ -95,13 +95,14 @@ test("keyboard picker expands in new workspace without sending", async ({
   await expect(search).toBeFocused();
   const dialog = page.getByRole("dialog").filter({ has: search });
   await search.fill("nosuchcommand");
-  await expect(status).toHaveText("No matching commands");
+  await expect(status).toHaveText("No matching commands.");
   // The empty list, not the status region that repeats it.
   const emptyList = (text: string) =>
     dialog.getByText(text, { exact: true }).and(page.locator(":not([role=status])"));
-  await expect(emptyList("No matching commands")).toBeVisible();
+  await expect(emptyList("No matching commands.")).toBeVisible();
   await search.fill("no such command");
-  const hint = "No matching commands. To add arguments, type /name first.";
+  const hint =
+    "No matching commands. To add arguments, type the full name first, like /review src.";
   await expect(status).toHaveText(hint);
   await expect(emptyList(hint)).toBeVisible();
   await page.keyboard.press("Enter");
@@ -161,7 +162,8 @@ test("keyboard picker expands in a workspace draft without sending", async ({
   await expect(search).toBeFocused();
   // The draft composer handles the empty list, Escape, and refocus on its own path.
   await search.fill("no such command");
-  const hint = "No matching commands. To add arguments, type /name first.";
+  const hint =
+    "No matching commands. To add arguments, type the full name first, like /review src.";
   await expect(status).toHaveText(hint);
   await page.keyboard.press("Enter");
   await expect(status).toHaveText(hint);
@@ -206,7 +208,7 @@ for (const surface of ["new workspace", "workspace draft"] as const) {
     await expect(search).toBeHidden();
     await expect(composer).toHaveValue(reviewChangeExpanded("the last commit"));
     await expect(
-      SEL.text(page, "Nothing was inserted because the composer changed. Pick again to insert."),
+      SEL.text(page, "Your message changed, so nothing was inserted. Pick again to insert."),
     ).toBeHidden();
     expect(await agentCount(daemon)).toBe(agentsBefore);
   });
@@ -258,7 +260,7 @@ test("keyboard picker keeps its highlight across catalog updates and drops it wh
   await expect(search).toBeHidden();
   await expect(composer).toHaveValue(reviewChangeExpanded("the last commit"));
   await expect(
-    SEL.text(page, "Nothing was inserted because the composer changed. Pick again to insert."),
+    SEL.text(page, "Your message changed, so nothing was inserted. Pick again to insert."),
   ).toBeHidden();
 });
 
@@ -311,7 +313,9 @@ test.describe("picker arguments", () => {
     await composer.fill("");
     await open();
     await search.fill("review bugs");
-    await expect(status).toHaveText("No matching commands. To add arguments, type /name first.");
+    await expect(status).toHaveText(
+      "No matching commands. To add arguments, type the full name first, like /review src.",
+    );
     await page.keyboard.press("Enter");
     await expect(search).toBeFocused();
 
@@ -411,10 +415,14 @@ test("an empty picker opens Settings with Manage commands", async ({
   const manage = SEL.manageCommandsButton(page);
 
   await composer.press("ControlOrMeta+Alt+Slash");
-  await expect(page.getByText("No commands yet.", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText("No commands yet. Create one in Manage commands.", { exact: true }),
+  ).toBeVisible();
   await expect(manage).toBeVisible();
   await expect(manage).toBeFocused();
-  await expect(manage).toHaveAccessibleDescription("No commands yet.");
+  await expect(manage).toHaveAccessibleDescription(
+    "No commands yet. Create one in Manage commands.",
+  );
   await expect(SEL.slashCommandSearch(page)).toBeHidden();
 
   // Dismissing the empty picker returns focus to the composer.
@@ -455,7 +463,9 @@ test("the picker focuses the empty message when the last command disappears whil
   const composer = await openNewWorkspace();
   const manage = SEL.manageCommandsButton(page);
   const search = SEL.slashCommandSearch(page);
-  const message = page.getByText("No commands yet.", { exact: true });
+  const message = page.getByText("No commands yet. Create one in Manage commands.", {
+    exact: true,
+  });
 
   await composer.fill("the last commit");
   await composer.press("ControlOrMeta+Alt+Slash");
@@ -494,7 +504,9 @@ test("a compact-layout picker focuses the empty message when the last command di
 
   // The sheet commits its new content after the picker's effects run.
   await commands.remove("review-change.md");
-  await expect(sheet.getByText("No commands yet.", { exact: true })).toBeFocused();
+  await expect(
+    sheet.getByText("No commands yet. Create one in Manage commands.", { exact: true }),
+  ).toBeFocused();
 });
 
 test("Manage commands in a populated picker opens Settings without sending", async ({

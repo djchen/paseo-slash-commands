@@ -9,7 +9,7 @@ See [Coming from OpenCode?](#coming-from-opencode) for details.
 <table>
   <tr>
     <td width="50%" valign="top">
-      <img src="docs/images/new-agent.png" alt="Slash commands picker on a new agent, searching &quot;review&quot;, listing /review-panel and /ponytail-review with their descriptions">
+      <img src="docs/images/new-agent.png" alt="Slash Commands picker on a new agent, searching &quot;review&quot;, listing /review-panel and /ponytail-review with their descriptions">
       <br><b>New agent:</b> pick a command from <b>Commands</b> to expand it into the composer.
     </td>
     <td width="50%" valign="top">
@@ -28,6 +28,10 @@ daemon:
 ```sh
 paseo plugin add git:djchen/paseo-slash-commands --ref main
 ```
+
+Update with `paseo plugin update slash-commands`, or uninstall with
+`paseo plugin remove slash-commands`; your commands folder (`~/.config/paseo-commands/`) is kept.
+Command missing? Check **Settings → Plugins → Slash Commands**.
 
 ## Quick start
 
@@ -51,12 +55,12 @@ screenshots. Put your prompt in the Markdown body.
 
 ### Template syntax
 
-| Syntax          | Meaning                                                                                             |
-| --------------- | --------------------------------------------------------------------------------------------------- |
-| `$ARGUMENTS`    | Everything typed after the command.                                                                 |
-| `$1`, `$2`, …   | Single words or quoted phrases; the highest-numbered one takes the rest. Missing ones become empty. |
-| No placeholders | Your text is appended after a blank line.                                                           |
-| `description`   | Optional; shown in autocomplete.                                                                    |
+| Syntax          | Meaning                                                                                                                                                                             |
+| --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `$ARGUMENTS`    | Everything typed after the command.                                                                                                                                                 |
+| `$1`, `$2`, …   | Single words or quoted phrases; the highest-numbered one takes the rest. Missing ones become empty. Unquoted line breaks separate words like spaces; use `$ARGUMENTS` to keep them. |
+| No placeholders | Your text is appended after a blank line.                                                                                                                                           |
+| `description`   | Optional; shown in autocomplete and the picker. Defaults to the name.                                                                                                               |
 
 For example, with `Check $1. Focus on $2.`, `/check src/auth.ts "error handling"` sends
 `Check src/auth.ts. Focus on error handling.` Any `$` followed by a digit 1–9 is a placeholder
@@ -83,9 +87,9 @@ sending. Open it with **Commands** in the composer toolbar, **Mod+Alt+/** (⌘�
 elsewhere; rebind in **Settings → Shortcuts**), or **Insert slash command** in the Command Center.
 
 - **Search** by name or description and press Enter. Your composer message becomes the
-  arguments; `$1`, `$2`, … get it on one line, so use `$ARGUMENTS` to keep line breaks.
-- **Type `/name arguments`** (Tab fills in `/name `) to use those arguments instead of your
-  message.
+  arguments.
+- **Type `/name arguments`** (Tab, or the arrow on touch, fills in `/name `) to use those arguments
+  instead of your message.
 - **Manage commands** opens Settings.
 
 ## Manage in Settings
@@ -110,16 +114,17 @@ Differences:
 - Only the prompt and `description` are used; other header fields (`agent`, `model`, …) are
   ignored but preserved.
 - `@file` references are sent as plain text.
-- Commands containing shell blocks (`` !`cmd` ``) refuse to run.
+- Commands containing shell blocks (`` !`cmd` ``) won't run.
 - `.opencode/commands/` and `opencode.json` aren't read.
 
 ## Limitations
 
-- **Narrow composers:** Under about 800px (running agents), the shortcut is unavailable; use
-  **Commands** in the overflow menu. **Manage commands** opens Settings behind that menu; close it
-  to see Settings. Shrinking a wide window may hide the toolbar controls until you reload. With two
-  composers active, the shortcut may target the other one. New workspace has no **Insert slash
-  command** in the Command Center.
+- **Narrow composers:** Under about 800px (running agents), the shortcut is unavailable; open
+  **Commands** from the composer's agent features button (the model button's **Agent settings**
+  sheet on phone-width windows). **Manage commands** opens Settings behind that dialog or sheet;
+  close it to see Settings. Shrinking a wide window may hide the toolbar controls until you
+  reload. With two composers active, the shortcut may target the other one. New workspace has no
+  **Insert slash command** in the Command Center.
 - **Reconnects:** Autocomplete may briefly be stale, and commands won't run while the list refreshes
   or the folder is unreadable.
 - **Failed commands:** Paseo clears the composer before running; on failure a toast explains why,
@@ -137,7 +142,7 @@ Differences:
 ## Development
 
 Tests require Node.js 22.13+, 24.3+, or 26+. `npm run screenshots` and `npm run test:e2e` need
-Node.js 24+, Linux or macOS, Paseo on PATH (the version in Install), and
+Node.js 24+, Linux or macOS, Paseo on PATH (the version in Install) or set `PASEO_BIN`, and
 `npx playwright install chromium` once.
 
 ```sh

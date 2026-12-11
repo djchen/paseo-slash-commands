@@ -153,7 +153,9 @@ describe("registrar", () => {
     publish();
     expect(client.active.size).toBe(0);
     const { promise, rpc, send } = submit(stale, "");
-    await expect(promise).rejects.toThrow("/a was removed");
+    await expect(promise).rejects.toThrow(
+      "/a was removed or can't be read. See Settings → Plugins → Slash Commands.",
+    );
     expect(rpc).not.toHaveBeenCalled();
     expect(send).not.toHaveBeenCalled();
   });
@@ -178,8 +180,8 @@ describe("registrar", () => {
       const blocked = submit(contribution, "the diff");
       await expect(blocked.promise).rejects.toThrow(
         failure === "close"
-          ? "Slash commands are unavailable. Wait for the command list to refresh and try again."
-          : "Slash commands are unavailable because the commands folder couldn't be read.",
+          ? "Slash commands won't run until the command list is back. Try again in a moment."
+          : "Slash commands won't run because the commands folder couldn't be read. See Settings → Plugins → Slash Commands.",
       );
       expect(blocked.rpc).not.toHaveBeenCalled();
       expect(blocked.ref).not.toHaveBeenCalled();
@@ -203,7 +205,9 @@ describe("registrar", () => {
     publish(cmd("sh"));
     const rpc = vi.fn().mockResolvedValue({ command: cmd("sh", "!`ls`") });
     const { promise, send } = submit(client.active.get("sh"), "", rpc);
-    await expect(promise).rejects.toThrow("shell blocks");
+    await expect(promise).rejects.toThrow(
+      "/sh has a shell block (!`cmd`), which Paseo doesn't run.",
+    );
     expect(send).not.toHaveBeenCalled();
   });
 
@@ -255,9 +259,20 @@ describe("registrar", () => {
   });
 
   it.each([
-    { change: "scan error", message: "Slash commands are unavailable" },
-    { change: "removal", message: "/review was removed" },
-    { change: "disposal", message: "/review was removed" },
+    {
+      change: "scan error",
+      message:
+        "Slash commands won't run because the commands folder couldn't be read. See Settings → Plugins → Slash Commands.",
+    },
+    {
+      change: "removal",
+      message: "/review was removed or can't be read. See Settings → Plugins → Slash Commands.",
+    },
+    {
+      change: "disposal",
+      message:
+        "/review didn't run because Slash Commands was reloaded or turned off. If Slash Commands is on, try again.",
+    },
   ])("rechecks the registrar after $change during the disk lookup", async ({ change, message }) => {
     const { client, calls, publish, remove } = setupRegistrar();
     publish(cmd("review"));
@@ -603,14 +618,14 @@ describe("loadNotice", () => {
   it("is muted while reconnecting", () => {
     expect(loadNotice({ status: "reconnecting", lastGood: snap() })).toEqual({
       tone: "muted",
-      text: "Reconnecting… Showing the last list until it's back.",
+      text: "Reconnecting… Showing the last list; slash commands won't run until it's back.",
     });
   });
 
   it("warns with the last error after the grace", () => {
     expect(loadNotice({ status: "error", error: "offline", lastGood: snap() })).toEqual({
       tone: "warning",
-      text: "Reconnecting… Showing the last list; slash commands are unavailable until it's back.",
+      text: "Reconnecting… Showing the last list; slash commands won't run until it's back.",
       detail: "Last error: offline",
     });
   });
@@ -633,12 +648,15 @@ describe("loadNotice", () => {
   it("reports a folder error from a snapshot", () => {
     expect(
       loadNotice({ status: "unreadable", error: "permission denied", lastGood: null }),
-    ).toEqual({ tone: "danger", text: "Couldn't read the commands folder: permission denied." });
+    ).toEqual({
+      tone: "danger",
+      text: "Couldn't read the commands folder: permission denied.",
+    });
     expect(
       loadNotice({ status: "unreadable", error: "permission denied", lastGood: snap() }),
     ).toEqual({
       tone: "danger",
-      text: "Couldn't read the commands folder: permission denied. Showing the last successful scan. Slash commands are unavailable.",
+      text: "Couldn't read the commands folder: permission denied. Showing the last list; slash commands won't run until the folder can be read.",
     });
   });
 

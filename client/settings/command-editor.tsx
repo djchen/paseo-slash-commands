@@ -15,8 +15,8 @@ import {
   type Problem,
   type Snapshot,
 } from "../../shared/commands";
-import { usesShellBlocks } from "../../shared/template";
-import { errorText, nameError, normalizeNameInput } from "./names";
+import { SHELL_BLOCK_WARNING, usesShellBlocks } from "../../shared/template";
+import { errorText, inlineReason, nameError, normalizeNameInput } from "./names";
 import { Button, Notes, Row, useStyles, type Theme } from "./ui";
 
 export interface Draft {
@@ -29,13 +29,15 @@ export interface EditorTarget {
   draft: Draft;
   /** Set when editing an existing command; absent for New and Duplicate. */
   original?: Command;
+  /** The duplicated command's name, for Duplicate. */
+  source?: string;
 }
 
 const HINTS = [
   "$ARGUMENTS is replaced with what you type after the command.",
   "$1, $2, … are replaced with single words or quoted phrases; the highest one takes the rest.",
   "Without $ARGUMENTS or $1, $2, …, what you type is appended after a blank line.",
-  "Shell blocks (!`cmd`) aren't run, and a command that has one refuses to run.",
+  "Shell blocks (!`cmd`) aren't run; a command that has one won't run.",
   "@file is sent as plain text.",
 ];
 
@@ -64,6 +66,8 @@ export function CommandEditor({
   const save = useRpc(saveCommand);
   const [original, setOriginal] = useState(target.original);
   const [draft, setDraft] = useState(target.draft);
+  // A blank New form hides "required" errors until the user edits that field.
+  const [edited, setEdited] = useState<Partial<Record<keyof Draft, true>>>({});
   const [saving, setSaving] = useState(false);
   // Events can still reach the previous render's handlers before the controls update.
   const savePending = useRef(false);
@@ -92,6 +96,10 @@ export function CommandEditor({
   const update = useCallback((patch: Partial<Draft>) => {
     if (savePending.current) return;
     setDraft((current) => ({ ...current, ...patch }));
+    setEdited((current) => ({
+      ...current,
+      ...Object.fromEntries(Object.keys(patch).map((key) => [key, true])),
+    }));
     setError(null);
   }, []);
 
@@ -99,6 +107,7 @@ export function CommandEditor({
     if (savePending.current || !onDisk) return;
     setOriginal(onDisk);
     setDraft(draftOf(onDisk));
+    setEdited({});
     setError(null);
   }, [onDisk]);
 
@@ -124,15 +133,15 @@ export function CommandEditor({
     toast.show(`Saved /${draft.name}`, { variant: "success" });
   }, [canSave, draft, original, save, toast, onClose]);
 
-  const title = original ? `Edit /${original.name}` : "New command";
-  const templateWarnings = usesShellBlocks(draft.template)
-    ? ["Contains a shell block (!`cmd`): this command will refuse to run."]
-    : [];
+  let title = "New command";
+  if (original) title = `Edit /${original.name}`;
+  else if (target.source) title = `Duplicate /${target.source}`;
+  const templateWarnings = usesShellBlocks(draft.template) ? [SHELL_BLOCK_WARNING] : [];
 
   return (
     <SettingsSection title={title}>
       <SettingsCard>
-        <SettingsRow label="Name" error={draft.name ? nameProblem : null}>
+        <SettingsRow label="Name" error={draft.name || edited.name ? nameProblem : null}>
           <TextInput
             accessibilityLabel="Command name"
             editable={!saving}
@@ -149,8 +158,8 @@ export function CommandEditor({
           label="Description"
           hint={
             descriptionEditable
-              ? "Shown in autocomplete. Empty uses the name."
-              : "Edit the description in the Markdown file."
+              ? "Shown in autocomplete and the picker. Leave empty to use the name."
+              : "This description is multiline or uses advanced YAML. Edit it in the Markdown file."
           }
         >
           {descriptionEditable ? (
@@ -193,7 +202,7 @@ export function CommandEditor({
         />
         <Notes
           theme={theme}
-          errors={templateProblem ? [templateProblem] : []}
+          errors={(draft.template || edited.template) && templateProblem ? [templateProblem] : []}
           warnings={templateWarnings}
         />
         {HINTS.map((hint) => (
@@ -209,7 +218,7 @@ export function CommandEditor({
             <Row>
               <Button
                 theme={theme}
-                label="Load the version on disk"
+                label="Discard changes and reload"
                 disabled={saving}
                 onPress={reload}
               />
@@ -241,8 +250,11 @@ export function CommandEditor({
 }
 
 function diskWarning(onDisk: Command | undefined, problem: Problem | undefined): string {
-  if (onDisk) return "This command changed on disk since you opened it. Saving will be refused.";
-  if (problem)
-    return `This command can't be loaded from disk (${problem.error}). Saving will be refused.`;
-  return "This command was deleted on disk.";
+  if (onDisk) {
+    return "This command's file changed since you opened it, so saving will fail. Copy any changes you want to keep, then reload.";
+  }
+  if (problem) {
+    return `This command's file can't be loaded (${inlineReason(problem.error)}), so saving will fail.`;
+  }
+  return "This command's file was deleted, so saving will fail. Copy your template, then create a new command.";
 }
