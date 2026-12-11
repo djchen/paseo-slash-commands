@@ -1458,6 +1458,77 @@ describe("host connection", () => {
     expect(nodes.some(({ type }) => type === "Loading")).toBe(false);
     expect(textOf(nodes)).toContain(NOTICE);
   });
+
+  // The page's second status region; the first announces conflict checks.
+  const connectionRegion = (nodes: Nodes) =>
+    ownText(nodes.filter(({ props }) => props.role === "status")[1]!);
+  const dialogRegion = () =>
+    ownText(elements(modal.lastProps?.children).find(({ props }) => props.role === "status")!);
+  const online = { ...offline, status: "online" };
+
+  it("announces connection changes on web, in the Delete dialog while it's open", () => {
+    vi.useFakeTimers();
+    const render = () => renderSettings({ status: "ready", snapshot: catalog });
+    hosts.value = [online];
+    render();
+    vi.advanceTimersByTime(100);
+    expect(connectionRegion(render())).toBe("");
+
+    hosts.value = [offline];
+    render();
+    vi.advanceTimersByTime(99);
+    expect(connectionRegion(render())).toBe("");
+    vi.advanceTimersByTime(1);
+    expect(connectionRegion(render())).toBe(NOTICE);
+
+    hosts.value = [online];
+    render();
+    expect(connectionRegion(render())).toBe("");
+    vi.advanceTimersByTime(100);
+    expect(connectionRegion(render())).toBe("Reconnected to Laptop.");
+    expect(announce).not.toHaveBeenCalled();
+
+    // The dialog hides the page from web screen readers, so it announces instead, starting empty.
+    controlIn(render(), "Delete /review").onPress!();
+    render();
+    expect(dialogRegion()).toBe("");
+    hosts.value = [offline];
+    render();
+    vi.advanceTimersByTime(100);
+    expect(connectionRegion(render())).toBe("");
+    expect(dialogRegion()).toBe(NOTICE);
+    // Closing it doesn't repeat the message on the page.
+    modal.lastProps!.onOpenChange!(false);
+    render();
+    expect(connectionRegion(render())).toBe("");
+  });
+
+  it("announces connection changes on native, but not the initial state", () => {
+    platform.OS = "ios";
+    const render = () => renderSettings({ status: "ready", snapshot: catalog });
+    hosts.value = [offline];
+    render();
+    expect(announce).not.toHaveBeenCalled();
+    hosts.value = [online];
+    render();
+    expect(announce).toHaveBeenLastCalledWith("Reconnected to Laptop.");
+    hosts.value = [offline];
+    render();
+    expect(announce).toHaveBeenLastCalledWith(NOTICE);
+    expect(announce).toHaveBeenCalledTimes(2);
+  });
+
+  it("explains a blocked Delete in its dialog when the list stops being ready", () => {
+    hosts.value = [online];
+    controlIn(renderSettings({ status: "ready", snapshot: catalog }), "Delete /review").onPress!();
+    expect(textOf(elements(modal.lastProps?.children))).not.toContain("Reconnecting");
+    renderSettings({ status: "reconnecting", lastGood: catalog });
+    const dialog = elements(modal.lastProps?.children);
+    expect(textOf(dialog)).toContain(
+      "Reconnecting… Showing the last list; slash commands won't run until it's back.",
+    );
+    expect(controlIn(dialog, "Delete").disabled).toBe(true);
+  });
 });
 
 describe("command rows", () => {

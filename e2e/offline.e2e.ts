@@ -79,10 +79,13 @@ async function proxyDaemonSockets(page: Page, port: number): Promise<SocketBlock
 }
 
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
+// The visible notice, not the hidden live region that announces the same text.
 const offlineNotice = (page: Page) =>
-  page.getByText(
-    /^Not connected to .+\. Changes can't be saved and typed slash commands can't run until it reconnects\.$/,
-  );
+  page
+    .getByText(
+      /^Not connected to .+\. Changes can't be saved and typed slash commands can't run until it reconnects\.$/,
+    )
+    .and(page.locator(':not([role="status"])'));
 // The host's own offline state is shown on its card in the sidebar; our notice is the signal here.
 const RECONNECT_MS = 60_000;
 

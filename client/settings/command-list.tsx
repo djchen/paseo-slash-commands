@@ -145,6 +145,18 @@ export function SlashCommandsSettings({
   const checkButtonRef = useRef<View>(null);
   // The fallback focus target when Check conflicts is disabled: it stays enabled offline.
   const searchRef = useRef<NativeTextInput>(null);
+  // Web text for the connection's live regions (see the effect below). The Delete dialog hides the
+  // page from web screen readers, so it has its own region; each starts empty when it takes over,
+  // cleared during render so an old message is never mounted into the other one.
+  const [connectionStatus, setConnectionStatus] = useState("");
+  const [statusInDialog, setStatusInDialog] = useState(deleteOpen);
+  let shownConnectionStatus = connectionStatus;
+  if (statusInDialog !== deleteOpen) {
+    setStatusInDialog(deleteOpen);
+    setConnectionStatus("");
+    shownConnectionStatus = "";
+  }
+  const lastOnline = useRef(hostOnline);
 
   useEffect(() => {
     mounted.current = true;
@@ -152,6 +164,22 @@ export function SlashCommandsSettings({
       mounted.current = false;
     };
   }, []);
+
+  // Save, Delete, and the list's buttons turn off and back on with the connection without moving
+  // focus, and the notice explaining it isn't a live region, so announce each change.
+  useEffect(() => {
+    if (lastOnline.current === hostOnline) return;
+    lastOnline.current = hostOnline;
+    const message = hostOnline ? `Reconnected to ${hostLabel}.` : offlineNotice(hostLabel).text;
+    if (Platform.OS !== "web") {
+      AccessibilityInfo.announceForAccessibility(message);
+      return;
+    }
+    // Emptied first, so a repeated message after a quick drop and reconnect is announced again.
+    setConnectionStatus("");
+    const timer = setTimeout(() => setConnectionStatus(message), ANNOUNCE_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [hostOnline, hostLabel]);
 
   const report = useMemo(
     () =>
@@ -256,6 +284,11 @@ export function SlashCommandsSettings({
     ) : null;
 
   const notice = hostOnline ? loadNotice(state) : offlineNotice(hostLabel);
+  // The Delete dialog covers the notice, so it says why its confirmation is blocked.
+  let unavailableReason: string | null = null;
+  if (!hostOnline)
+    unavailableReason = `Not connected to ${hostLabel}. Try again once it reconnects.`;
+  else if (current === null) unavailableReason = notice?.text ?? null;
   let content: ReactNode;
   if (editor) {
     content = (
@@ -280,9 +313,8 @@ export function SlashCommandsSettings({
         ready={current !== null}
         canWrite={canWrite}
         hostOnline={hostOnline}
-        offlineReason={
-          hostOnline ? null : `Not connected to ${hostLabel}. Try again once it reconnects.`
-        }
+        unavailableReason={unavailableReason}
+        dialogStatus={deleteOpen ? shownConnectionStatus : ""}
         checking={checking}
         onCheck={runCheck}
         checkButtonRef={checkButtonRef}
@@ -302,6 +334,11 @@ export function SlashCommandsSettings({
           {status}
         </Text>
       ) : null}
+      {Platform.OS === "web" ? (
+        <Text role="status" aria-live="polite" style={visuallyHidden}>
+          {deleteOpen ? "" : shownConnectionStatus}
+        </Text>
+      ) : null}
       {notice !== null ? (
         <View style={{ gap: 4 }}>
           <Text style={styles[notice.tone]}>{notice.text}</Text>
@@ -319,7 +356,8 @@ function CommandList({
   ready,
   canWrite,
   hostOnline,
-  offlineReason,
+  unavailableReason,
+  dialogStatus,
   checking,
   onCheck,
   checkButtonRef,
@@ -338,8 +376,10 @@ function CommandList({
   canWrite: boolean;
   /** New command and Add example commands, which don't need the list. */
   hostOnline: boolean;
-  /** Shown in the Delete dialog, which covers the Settings notice; null while online. */
-  offlineReason: string | null;
+  /** Why Delete can't be confirmed, shown in its dialog; null while changes can be saved. */
+  unavailableReason: string | null;
+  /** Web live-region text for connection changes while the Delete dialog is open. */
+  dialogStatus: string;
   checking: boolean;
   onCheck(): void;
   checkButtonRef: Ref<View>;
@@ -543,7 +583,14 @@ function CommandList({
             This deletes {deleteTarget?.fileName} from the commands folder. If it&apos;s a symlink,
             only the link is removed, not what it points to. This can&apos;t be undone.
           </Text>
-          {offlineReason !== null ? <Text style={styles.muted}>{offlineReason}</Text> : null}
+          {unavailableReason !== null ? (
+            <Text style={styles.muted}>{unavailableReason}</Text>
+          ) : null}
+          {Platform.OS === "web" ? (
+            <Text role="status" aria-live="polite" style={visuallyHidden}>
+              {dialogStatus}
+            </Text>
+          ) : null}
           <Row>
             <Button
               theme={theme}
