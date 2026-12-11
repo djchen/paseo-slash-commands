@@ -763,6 +763,68 @@ describe("typed commands with presets", () => {
     expect(run.send).not.toHaveBeenCalled();
   });
 
+  it("reports a command deleted during the preset check as missing", async () => {
+    const command = withPreset();
+    const { contribution, rpc } = setup(command);
+    rpc.mockResolvedValueOnce({ command }).mockResolvedValueOnce({ command: null });
+    const run = submit(contribution, "x", rpc, { agent: MATCHING });
+    await expect(run.promise).rejects.toThrow("/review was removed or can't be read.");
+    expect(run.send).not.toHaveBeenCalled();
+  });
+
+  it("refuses when the agent changes mode during the final file read", async () => {
+    const command = withPreset({ ...PRESET, mode: "load-test" });
+    const { contribution, rpc } = setup(command);
+    const finalRead = deferred<{ command: Command }>();
+    rpc.mockResolvedValueOnce({ command }).mockImplementationOnce(() => finalRead.promise);
+    const run = submit(contribution, "x", rpc, { agent: MATCHING });
+    await vi.waitFor(() => expect(rpc).toHaveBeenCalledTimes(2));
+    run.refresh.mockResolvedValueOnce({ agent: { ...MATCHING, currentModeId: "approval-test" } });
+    finalRead.resolve({ command });
+    await expect(run.promise).rejects.toThrow(
+      "needs mode load-test (this agent uses approval-test)",
+    );
+    expect(run.send).not.toHaveBeenCalled();
+  });
+
+  it("asks for a retry when the agent switches to a matching default during the file read", async () => {
+    const model = "five-minute-stream";
+    const command = withPreset({ provider: "mock", model });
+    const { contribution, rpc } = setup(command);
+    const finalRead = deferred<{ command: Command }>();
+    rpc.mockResolvedValueOnce({ command }).mockImplementationOnce(() => finalRead.promise);
+    const hosts = catalog(MOCK_CATALOG);
+    const run = submit(contribution, "x", rpc, { agent: { ...MATCHING, model }, hosts });
+    await vi.waitFor(() => expect(rpc).toHaveBeenCalledTimes(2));
+    const agent = { ...MATCHING, model: null };
+    run.refresh.mockResolvedValueOnce({ agent });
+    finalRead.resolve({ command });
+    await expect(run.promise).rejects.toThrow(
+      "/review didn't run because this agent's settings changed during the preset check. Try again.",
+    );
+    expect(run.send).not.toHaveBeenCalled();
+    expect(hosts.client).not.toHaveBeenCalled();
+
+    const retry = submit(contribution, "x", rpc, { agent, hosts });
+    await retry.promise;
+    expect(retry.send).toHaveBeenCalledOnce();
+  });
+
+  it("refuses when the watch sees a file edit during the final agent refresh", async () => {
+    const command = withPreset();
+    const { contribution, rpc, publish } = setup(command);
+    const settings = deferred<{ agent: typeof MATCHING }>();
+    const run = submit(contribution, "x", rpc, { agent: MATCHING });
+    run.refresh
+      .mockResolvedValueOnce({ agent: MATCHING })
+      .mockImplementationOnce(() => settings.promise);
+    await vi.waitFor(() => expect(run.refresh).toHaveBeenCalledTimes(2));
+    publish({ ...command, revision: "r2" });
+    settings.resolve({ agent: MATCHING });
+    await expect(run.promise).rejects.toThrow("/review changed while its preset was checked");
+    expect(run.send).not.toHaveBeenCalled();
+  });
+
   it("sends when the store catches up to the checked file while the catalog loads", async () => {
     const { contribution, publish } = setup(withPreset());
     const saved = { ...withPreset(), template: "Saved $ARGUMENTS", revision: "r2" };

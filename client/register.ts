@@ -141,20 +141,28 @@ export function createRegistrar(
           requireOnline();
           const command = await lookup();
           if (disposed) throw disposedError(name);
-          requireCommand(store, name);
+          const watched = requireCommand(store, name);
           if (!command) throw missingCommandError(name);
           const text = expand(name, command.template, args);
           if (command.preset) {
-            await requireMatchingPreset(name, command, agent, paseo);
-            // Reading the agent and the catalog can take seconds; refuse if the file changed
-            // meanwhile. Compare disk reads, since the watched store can lag a save either way.
-            const latest = await lookup();
+            const requireSameRevision = (revision: string) => {
+              if (revision !== command.revision)
+                throw new Error(
+                  `/${name} changed while its preset was checked, so nothing was sent.`,
+                );
+            };
+            await requireMatchingPreset(name, command, agent, paseo, async () => {
+              // The watched store can lag a save, so compare the file itself after loading defaults.
+              const latest = await lookup();
+              if (disposed) throw disposedError(name);
+              if (!latest) throw missingCommandError(name);
+              requireSameRevision(latest.revision);
+              requireCommand(store, name);
+            });
             if (disposed) throw disposedError(name);
-            if (latest?.revision !== command.revision)
-              throw new Error(
-                `/${name} changed while its preset was checked, so nothing was sent.`,
-              );
-            requireCommand(store, name);
+            const latest = requireCommand(store, name);
+            // The watch may still lag the checked file, but don't send if it saw another revision.
+            if (latest.revision !== watched.revision) requireSameRevision(latest.revision);
           }
           try {
             await onlineHost().agents.ref(agentId).send(text, { activeTurnBehavior: "steer" });
@@ -220,6 +228,7 @@ async function requireMatchingPreset(
   command: Command,
   agent: PluginAgentSnapshot,
   paseo: Pick<PluginPaseoApi, "agents" | "hosts">,
+  verifyFile: () => Promise<void>,
 ): Promise<void> {
   if (!command.preset) return;
   const preset = validPreset(command);
@@ -229,30 +238,32 @@ async function requireMatchingPreset(
       `/${name} has preset errors (${errors}), so it doesn't run as a typed command. Fix it in Settings or the Markdown file.`,
     );
   }
-  let current;
-  try {
-    current = (
-      await withTimeout(
-        paseo.agents.ref(agent.id).refresh(),
-        AGENT_TIMEOUT_MS,
-        "Paseo didn't return them in time",
-      )
-    )?.agent;
-  } catch (error) {
-    throw new Error(
-      `/${name} couldn't read this agent's settings to check its preset, so nothing was sent: ${error instanceof Error ? error.message : String(error)}`,
-      { cause: error },
-    );
+  async function readSettings() {
+    let current;
+    try {
+      current = (
+        await withTimeout(
+          paseo.agents.ref(agent.id).refresh(),
+          AGENT_TIMEOUT_MS,
+          "Paseo didn't return them in time",
+        )
+      )?.agent;
+    } catch (error) {
+      throw new Error(
+        `/${name} couldn't read this agent's settings to check its preset, so nothing was sent: ${error instanceof Error ? error.message : String(error)}`,
+        { cause: error },
+      );
+    }
+    if (!current) throw new Error(`/${name} couldn't find this agent, so nothing was sent.`);
+    return {
+      provider: current.provider,
+      model: current.model ?? null,
+      mode: current.currentModeId ?? null,
+      thinking: current.thinkingOptionId ?? null,
+    };
   }
-  if (!current) throw new Error(`/${name} couldn't find this agent, so nothing was sent.`);
-  const settings = {
-    provider: current.provider,
-    model: current.model ?? null,
-    mode: current.currentModeId ?? null,
-    thinking: current.thinkingOptionId ?? null,
-  };
   let catalog: ProviderCatalog | null = null;
-  if (needsDefaults(preset, settings)) {
+  if (needsDefaults(preset, await readSettings())) {
     try {
       const api = await openHostClient(paseo, agent.hostId);
       try {
@@ -267,11 +278,17 @@ async function requireMatchingPreset(
       };
     }
   }
-  const { mismatches, unresolved } = presetMismatch(preset, settings, catalog);
+  // shortcut: the file or settings can change after their checks; upgrade when both can be checked on send.
+  await verifyFile();
+  const { mismatches, unresolved } = presetMismatch(preset, await readSettings(), catalog);
   if (mismatches.length) throw new Error(mismatchMessage(name, preset, mismatches));
   if (unresolved.length) {
+    if (!catalog)
+      throw new Error(
+        `/${name} didn't run because this agent's settings changed during the preset check. Try again.`,
+      );
     const reason =
-      catalog && catalog.status !== "ready"
+      catalog.status !== "ready"
         ? ` ${catalog.message}.`
         : ` The provider catalog couldn't confirm the default. Set the agent's ${listFields(unresolved)} to match, or start a new agent and pick /${name}.`;
     const verb = unresolved.length === 1 ? "matches" : "match";

@@ -184,8 +184,9 @@ Differences:
   Settings fail; edit files directly.
 - **Presets:** Applying one sets each control in turn. If a step fails, the controls set so far
   stay changed (a toast lists them) and the prompt isn't expanded. Paseo's Send button stays active
-  meanwhile, so sending mid-way launches with whatever is set by then. Running agents are never
-  reconfigured.
+  meanwhile, so sending mid-way launches with whatever is set by then. For a typed command in a
+  running agent, the plugin checks the file and agent settings before sending. A last-moment edit
+  or deletion can still send the old prompt, and a last-moment settings change can affect the turn.
 - **Duplicate command names:** If two plugins use the same name, the one listed first in Paseo's
   catalog wins.
 
