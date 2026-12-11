@@ -9,6 +9,7 @@ import {
   parsePickerQuery,
   pickerAnnouncement,
   reconcileHighlight,
+  rowMetrics,
   stepHighlight,
   type PickerQuery,
 } from "./picker";
@@ -226,5 +227,19 @@ describe("picker", () => {
       expect(args(query), JSON.stringify(query)).toEqual(expected);
     expect(parsedMatches(args("/review x"))).toEqual([review]);
     expect(parsedMatches(args("revi"))).toEqual([review, ponytail]);
+  });
+});
+
+describe("rowMetrics", () => {
+  it.each([
+    { size: 10, fontScale: 1, expected: { title: 13, detail: 11, row: 49 } },
+    { size: 14, fontScale: 1, expected: { title: 18, detail: 16, row: 64 } },
+    { size: 21, fontScale: 1, expected: { title: 27, detail: 24, row: 89 } },
+    // The OS font scale grows the row, never shrinks it.
+    { size: 14, fontScale: 1.3, expected: { title: 18, detail: 16, row: 84 } },
+    { size: 21, fontScale: 1.5, expected: { title: 27, detail: 24, row: 134 } },
+    { size: 14, fontScale: 0.85, expected: { title: 18, detail: 16, row: 64 } },
+  ])("at Interface size $size and OS font scale $fontScale", ({ size, fontScale, expected }) => {
+    expect(rowMetrics(size / 14, fontScale)).toEqual(expected);
   });
 });

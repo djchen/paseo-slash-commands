@@ -1,10 +1,14 @@
 import type { ReactElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { Button, type Theme } from "./ui";
+import { Button, fontSizes, interfaceScale, useStyles, type Theme } from "./ui";
 
 const { platform } = vi.hoisted(() => ({ platform: { OS: "web" } }));
 
 vi.mock("@getpaseo/plugin/client/ui", () => ({ Icon: "Icon" }));
+vi.mock("react", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("react")>()),
+  useMemo: (factory: () => unknown) => factory(),
+}));
 vi.mock("react-native", () => ({
   Platform: platform,
   Pressable: "Pressable",
@@ -52,5 +56,64 @@ describe("Button", () => {
   it.each(["ios", "android"])("omits aria-describedby on %s", (os) => {
     platform.OS = os;
     expect(pressable({ describedBy: ":desc:" })).not.toHaveProperty("aria-describedby");
+  });
+});
+
+describe("Interface size", () => {
+  const sized = { colors: {}, fontSize: { base: 18, sm: 15 } } as Theme;
+  const flat = (style: unknown): Record<string, unknown> =>
+    Array.isArray(style)
+      ? Object.assign({}, ...style.map(flat))
+      : (style as Record<string, unknown>);
+  // useMemo is mocked, so the hook can run outside a component.
+  const useTextSizes = (host: Theme) => {
+    const styles = useStyles(host);
+    const label = (
+      Button({ theme: host, label: "Save", onPress: () => {} }) as ReactElement<{
+        children: ReactElement<{ style: unknown }>;
+      }>
+    ).props.children;
+    return {
+      text: styles.text.fontSize,
+      title: styles.title.fontSize,
+      heading: styles.heading.fontSize,
+      input: flat(styles.input).fontSize,
+      muted: styles.muted.fontSize,
+      danger: styles.danger.fontSize,
+      warning: styles.warning.fontSize,
+      success: styles.success.fontSize,
+      button: flat(label.props.style).fontSize,
+    };
+  };
+
+  it("uses the host's base and secondary sizes", () => {
+    expect(useTextSizes(sized)).toEqual({
+      text: 18,
+      title: 18,
+      heading: 18,
+      input: 18,
+      muted: 15,
+      danger: 15,
+      warning: 15,
+      success: 15,
+      button: 15,
+    });
+    expect(interfaceScale(sized)).toBe(18 / 14);
+  });
+
+  it("falls back to 14 and 13 without theme.fontSize", () => {
+    expect(fontSizes(theme)).toEqual({ base: 14, sm: 13 });
+    expect(useTextSizes(theme)).toEqual({
+      text: 14,
+      title: 14,
+      heading: 14,
+      input: 14,
+      muted: 13,
+      danger: 13,
+      warning: 13,
+      success: 13,
+      button: 13,
+    });
+    expect(interfaceScale(theme)).toBe(1);
   });
 });

@@ -486,3 +486,33 @@ it("disables Save in the editor alone when it can't write", () => {
   hookStates.length = 0;
   expect(controlIn(renderEditor(null, { draft }, vi.fn(), false), "Save").disabled).toBe(true);
 });
+
+it.each([
+  { fontSize: undefined, height: 280 },
+  { fontSize: { base: 10, sm: 9 }, height: 200 },
+  { fontSize: { base: 21, sm: 18 }, height: 420 },
+])(
+  "scales the template editor's height with the Interface size ($height)",
+  ({ fontSize, height }) => {
+    stateIndex = 0;
+    const nodes = elements(
+      CommandEditor({
+        theme: { colors: {}, fontSize } as Theme,
+        snapshot: null,
+        canWrite: true,
+        target: { draft: original },
+        onClose: vi.fn(),
+      }),
+    );
+    const template = controlIn(nodes, "Command template") as UiProps & { style?: unknown };
+    const flat = (style: unknown): Record<string, unknown> =>
+      Array.isArray(style)
+        ? Object.assign({}, ...style.map(flat))
+        : ((style ?? {}) as Record<string, unknown>);
+    expect(flat(template.style)).toMatchObject({
+      height,
+      fontFamily: "monospace",
+      fontSize: fontSize?.base ?? 14,
+    });
+  },
+);

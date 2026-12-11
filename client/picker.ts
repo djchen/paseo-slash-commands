@@ -168,3 +168,17 @@ export function pickerAnnouncement(
   const count = matches.length === 1 ? "1 command" : `${matches.length} commands`;
   return `${removed}${count}. ${arrowKeys ? "Use the arrow keys to choose one." : "Tap one to choose it."}`;
 }
+
+/**
+ * Picker row geometry for an Interface size `scale` (`theme.fontSize.base / 14`) and the OS font
+ * scale: explicit line heights, so a name and a two-line description fit the fixed row on every
+ * font. Rendering, `getItemLayout`, scroll offsets, and the footer fit all use `row`.
+ */
+export function rowMetrics(
+  scale: number,
+  fontScale: number,
+): { title: number; detail: number; row: number } {
+  const title = Math.round(18 * scale);
+  const detail = Math.round(16 * scale);
+  return { title, detail, row: Math.ceil((7 + title + 2 * detail + 7) * Math.max(1, fontScale)) };
+}

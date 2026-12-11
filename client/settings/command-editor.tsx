@@ -17,7 +17,7 @@ import {
 } from "../../shared/commands";
 import { SHELL_BLOCK_WARNING, usesShellBlocks } from "../../shared/template";
 import { errorText, inlineReason, nameError, normalizeNameInput } from "./names";
-import { Button, Notes, Row, useStyles, type Theme } from "./ui";
+import { Button, Notes, Row, interfaceScale, useStyles, type Theme } from "./ui";
 
 export interface Draft {
   name: string;
@@ -40,6 +40,9 @@ const HINTS = [
   "Shell blocks (!`cmd`) aren't run; a command that has one won't run.",
   "@file is sent as plain text.",
 ];
+
+/** At Paseo's default Interface size; scaled with it to keep about the same number of lines. */
+const TEMPLATE_HEIGHT = 280;
 
 // Paseo's SettingsRow sizes the control slot to its child, so give both fields a fixed width that
 // fits a typical description; maxWidth keeps compact rows (control wrapped under the label) in the card.
@@ -200,7 +203,11 @@ export function CommandEditor({
           textAlignVertical="top"
           placeholder="Review $ARGUMENTS for bugs."
           placeholderTextColor={theme.colors.foregroundMuted}
-          style={[styles.input, styles.mono, { height: 280 }]}
+          style={[
+            styles.input,
+            styles.mono,
+            { height: Math.round(TEMPLATE_HEIGHT * interfaceScale(theme)) },
+          ]}
           value={draft.template}
           onChangeText={(template) => update({ template })}
         />

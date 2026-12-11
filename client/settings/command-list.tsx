@@ -57,6 +57,7 @@ import {
   IconButton,
   Notes,
   Row,
+  fontSizes,
   useStyles,
   visuallyHidden,
   type Theme,
@@ -695,10 +696,10 @@ const chipStyles = StyleSheet.create({
     borderWidth: 1,
     borderRadius: 6,
   },
-  label: { fontSize: 13, fontWeight: "500", flexShrink: 1, minWidth: 0 },
+  label: { fontWeight: "500", flexShrink: 1, minWidth: 0 },
   fixed: { flexShrink: 0 },
   status: { flexDirection: "row", alignItems: "center", gap: 2, flexShrink: 0 },
-  count: { fontSize: 13, fontWeight: "500" },
+  count: { fontWeight: "500" },
 });
 
 function ProviderChecks({
@@ -799,6 +800,7 @@ function ProviderChip({
 }) {
   const styles = useStyles(theme);
   const { colors } = theme;
+  const fontSize = fontSizes(theme).sm;
   return (
     <HoverPressable
       theme={theme}
@@ -822,7 +824,7 @@ function ProviderChip({
           <Text
             style={[
               chipStyles.label,
-              { color: check.skipped ? colors.foregroundMuted : colors.foreground },
+              { color: check.skipped ? colors.foregroundMuted : colors.foreground, fontSize },
             ]}
           >
             {check.label}
@@ -830,7 +832,7 @@ function ProviderChip({
           <View style={chipStyles.status}>
             <Icon name={check.status.icon} size={14} color={styles[check.status.tone].color} />
             {check.status.count !== undefined ? (
-              <Text style={[styles[check.status.tone], chipStyles.count]}>
+              <Text style={[styles[check.status.tone], chipStyles.count, { fontSize }]}>
                 {check.status.count}
               </Text>
             ) : null}
