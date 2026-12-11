@@ -120,14 +120,8 @@ async function readProviderCatalog(
   { snapshot: known, ...options }: { cwd?: string; snapshot?: ProvidersSnapshot },
 ): Promise<ProviderCatalog> {
   const unverifiable = (detail: string) => unverifiableCatalog(provider, detail);
-  let snapshot = known;
-  if (!snapshot) {
-    try {
-      snapshot = await providers.waitForReady({ ...options, timeoutMs: CATALOG_TIMEOUT_MS });
-    } catch (error) {
-      return unverifiable(errorDetail(error));
-    }
-  }
+  const snapshot =
+    known ?? (await providers.waitForReady({ ...options, timeoutMs: CATALOG_TIMEOUT_MS }));
   const entry = snapshot.entries.find((candidate) => candidate.provider === provider);
   if (!entry)
     return { status: "unavailable", message: `The ${provider} provider isn't on this host` };
@@ -145,19 +139,15 @@ async function readProviderCatalog(
 
   let models = entry.models;
   let modes = entry.modes;
-  try {
-    if (!models) {
-      const listed = await providers.listModels(provider, options);
-      if (listed.error) return unverifiable(listed.error);
-      models = listed.models ?? [];
-    }
-    if (!modes) {
-      const listed = await providers.listModes(provider, options);
-      if (listed.error) return unverifiable(listed.error);
-      modes = listed.modes ?? [];
-    }
-  } catch (error) {
-    return unverifiable(errorDetail(error));
+  if (!models) {
+    const listed = await providers.listModels(provider, options);
+    if (listed.error) return unverifiable(listed.error);
+    models = listed.models ?? [];
+  }
+  if (!modes) {
+    const listed = await providers.listModes(provider, options);
+    if (listed.error) return unverifiable(listed.error);
+    modes = listed.modes ?? [];
   }
   return { status: "ready", entry, models, modes };
 }
