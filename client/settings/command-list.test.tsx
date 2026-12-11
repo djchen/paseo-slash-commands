@@ -7,8 +7,9 @@ import { SlashCommandsSettings } from "./command-list";
 import type { Theme } from "./ui";
 import { cmd, controlIn, deferred, elements as walkElements } from "../../test/fixtures";
 
-const { usePaseo, remove, addExampleCommands, toast, modal, platform, announce } = vi.hoisted(
-  () => ({
+const { usePaseo, remove, addExampleCommands, toast, modal, platform, announce, hosts } =
+  vi.hoisted(() => ({
+    hosts: { value: [] as { serverId: string; label: string; status: string }[] },
     platform: { OS: "web" },
     announce: vi.fn(),
     modal: {
@@ -23,8 +24,7 @@ const { usePaseo, remove, addExampleCommands, toast, modal, platform, announce }
     remove: vi.fn(),
     addExampleCommands: vi.fn(),
     toast: { show: vi.fn(), error: vi.fn() },
-  }),
-);
+  }));
 const hookStates: unknown[] = [];
 const refs: { current: unknown }[] = [];
 // Mounted effects by hook index. Only SlashCommandsSettings uses effects, and it calls its hooks
@@ -59,6 +59,7 @@ beforeEach(() => {
   modal.lastProps = null;
   platform.OS = "web";
   announce.mockReset();
+  hosts.value = [];
 });
 
 afterEach(() => {
@@ -97,6 +98,7 @@ vi.mock("react", async (importOriginal) => ({
   useSyncExternalStore: (_subscribe: unknown, getSnapshot: () => unknown) => getSnapshot(),
 }));
 vi.mock("@getpaseo/plugin/client", () => ({
+  useHosts: () => hosts.value,
   usePaseo,
   useRpc: (contract: { name?: string }) =>
     contract?.name === "commands.delete" ? remove : addExampleCommands,
@@ -1302,6 +1304,106 @@ describe("load state and problems", () => {
       .filter(({ type }) => type === "SettingsSection")
       .map(({ props }) => props.title);
     expect(sections).toEqual(["Commands"]);
+  });
+});
+
+describe("host connection", () => {
+  const catalog = {
+    commands: [cmd("review", "Run it")],
+    problems: [
+      { name: "broken", fileName: "broken.md", revision: "r", error: "Empty", deletable: true },
+    ],
+  };
+  const NOTICE =
+    "Not connected to Laptop. Changes can't be saved and typed slash commands can't run until it reconnects.";
+  const WRITE_CONTROLS = [
+    "Edit /review",
+    "Duplicate /review",
+    "Delete /review",
+    "Delete broken.md",
+    "Check conflicts",
+  ];
+  const HOST_CONTROLS = ["New command", "Add example commands"];
+  const disabledOf = (nodes: Nodes, labels: string[]) =>
+    Object.fromEntries(labels.map((label) => [label, controlIn(nodes, label).disabled ?? false]));
+  const offline = { serverId: "host", label: "Laptop", status: "connecting" };
+
+  it("blocks changes while this host is connecting, even with a ready list, and recovers", async () => {
+    const providers = vi.fn(async () => ({ entries: [] }));
+    mockPaseo(providers, {});
+    const render = () => renderSettings({ status: "ready", snapshot: catalog }, colors);
+    // Another host being offline doesn't matter.
+    hosts.value = [{ ...offline, serverId: "other" }];
+    controlIn(render(), "Delete /review").onPress!();
+    const online = render();
+    expect(textOf(online)).not.toContain("Not connected");
+    expect(controlIn(online, "Delete").disabled).toBe(false);
+
+    hosts.value = [{ ...offline, serverId: "other", status: "online" }, offline];
+    const nodes = render();
+    expect(flat(textNode(nodes, NOTICE)?.props.style).color).toBe("muted");
+    expect(disabledOf(nodes, [...WRITE_CONTROLS, ...HOST_CONTROLS])).toEqual(
+      Object.fromEntries([...WRITE_CONTROLS, ...HOST_CONTROLS].map((label) => [label, true])),
+    );
+    // The open dialog covers the notice, so it explains itself; its confirmation is blocked.
+    expect(modal.lastProps?.open).toBe(true);
+    const dialog = elements(modal.lastProps?.children);
+    expect(textOf(dialog)).toContain("Not connected to Laptop. Try again once it reconnects.");
+    expect(controlIn(dialog, "Delete").disabled).toBe(true);
+    expect(controlIn(dialog, "Cancel").disabled).toBe(false);
+    await controlIn(dialog, "Delete").onPress!();
+    expect(remove).not.toHaveBeenCalled();
+    // Handlers check too, in case an event reaches them before the controls update.
+    for (const label of ["Check conflicts", "Add example commands"]) {
+      await controlIn(nodes, label).onPress!();
+    }
+    expect(providers).not.toHaveBeenCalled();
+    expect(addExampleCommands).not.toHaveBeenCalled();
+    for (const label of ["New command", "Edit /review", "Duplicate /review"]) {
+      controlIn(nodes, label).onPress!();
+    }
+    expect(render().some(({ type }) => type === "CommandEditor")).toBe(false);
+    // Rows stay searchable.
+    controlIn(nodes, "Search commands").onChangeText!("broken");
+    expect(textOf(render())).not.toContain("/review");
+    expect(textOf(render())).toContain("broken.md");
+
+    hosts.value = [{ ...offline, status: "online" }];
+    const recovered = render();
+    expect(textOf(recovered)).not.toContain("Not connected");
+    expect(controlIn(elements(modal.lastProps?.children), "Delete").disabled).toBe(false);
+    controlIn(recovered, "Search commands").onChangeText!("");
+    expect(disabledOf(render(), [...WRITE_CONTROLS, ...HOST_CONTROLS])).toEqual(
+      Object.fromEntries([...WRITE_CONTROLS, ...HOST_CONTROLS].map((label) => [label, false])),
+    );
+  });
+
+  it("keeps New command and Add example commands for an online host whose folder can't be read", () => {
+    hosts.value = [{ ...offline, status: "online" }];
+    const nodes = renderSettings({ status: "unreadable", error: "denied", lastGood: catalog });
+    expect(disabledOf(nodes, HOST_CONTROLS)).toEqual({
+      "New command": false,
+      "Add example commands": false,
+    });
+    expect(disabledOf(nodes, WRITE_CONTROLS)).toEqual(
+      Object.fromEntries(WRITE_CONTROLS.map((label) => [label, true])),
+    );
+  });
+
+  it("treats a host missing from useHosts as online", () => {
+    hosts.value = [{ ...offline, serverId: "other" }];
+    const nodes = renderSettings({ status: "ready", snapshot: catalog });
+    expect(textOf(nodes)).not.toContain("Not connected");
+    expect(disabledOf(nodes, [...WRITE_CONTROLS, ...HOST_CONTROLS])).toEqual(
+      Object.fromEntries([...WRITE_CONTROLS, ...HOST_CONTROLS].map((label) => [label, false])),
+    );
+  });
+
+  it("shows the offline notice instead of the initial spinner", () => {
+    hosts.value = [offline];
+    const nodes = renderSettings({ status: "loading" });
+    expect(nodes.some(({ type }) => type === "Loading")).toBe(false);
+    expect(textOf(nodes)).toContain(NOTICE);
   });
 });
 

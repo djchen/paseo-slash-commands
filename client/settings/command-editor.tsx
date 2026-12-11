@@ -53,11 +53,15 @@ function draftOf(command: Command): Draft {
 export function CommandEditor({
   theme,
   snapshot,
+  canWrite,
   target,
   onClose,
 }: {
   theme: Theme;
+  /** For collision and on-disk checks; null while the list isn't ready. */
   snapshot: Snapshot | null;
+  /** The host is online and the list is ready. Editing the draft stays available either way. */
+  canWrite: boolean;
   target: EditorTarget;
   onClose(): void;
 }) {
@@ -91,7 +95,7 @@ export function CommandEditor({
     draft.name !== original.name ||
     draft.description !== original.description ||
     draft.template !== original.template;
-  const canSave = changed && !nameProblem && !templateProblem && !saving;
+  const canSave = canWrite && changed && !nameProblem && !templateProblem && !saving;
 
   const update = useCallback((patch: Partial<Draft>) => {
     if (savePending.current) return;

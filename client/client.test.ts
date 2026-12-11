@@ -220,6 +220,86 @@ describe("registrar", () => {
     expect(send).not.toHaveBeenCalled();
   });
 
+  const connectionError = (message: string, code: string) =>
+    Object.assign(new Error(message), { name: "DaemonConnectionError", code });
+  const CONNECTION_ERRORS = [
+    {
+      kind: "lost connection",
+      error: connectionError("Transport not connected", "DAEMON_CONNECTION_LOST"),
+    },
+    { kind: "timeout", error: connectionError("Request timed out", "DAEMON_REQUEST_TIMEOUT") },
+    { kind: "disconnected host", error: new Error("Paseo host is disconnected: srv_1") },
+  ];
+
+  it.each(
+    CONNECTION_ERRORS.flatMap(({ kind, error }) => [
+      {
+        stage: "lookup",
+        kind,
+        error,
+        message:
+          "/review didn't run because the host couldn't be reached. Try again once it reconnects.",
+      },
+      {
+        stage: "send",
+        kind,
+        error,
+        message:
+          "Couldn't confirm whether /review ran. Check the agent conversation before trying again.",
+      },
+    ]),
+  )("explains a $kind during the $stage", async ({ stage, error, message }) => {
+    const { client, publish } = setupRegistrar();
+    publish(cmd("review"));
+    const rpc =
+      stage === "lookup"
+        ? vi.fn().mockRejectedValue(error)
+        : vi.fn().mockResolvedValue({ command: cmd("review") });
+    const send = stage === "send" ? vi.fn().mockRejectedValue(error) : vi.fn(async () => {});
+    const { promise } = submit(client.active.get("review"), "", rpc, { send });
+    await expect(promise).rejects.toThrow(message);
+    expect(rpc).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledTimes(stage === "send" ? 1 : 0);
+  });
+
+  it.each([
+    { stage: "lookup", error: new Error("Transport not connected") },
+    { stage: "lookup", error: connectionError("Bad request", "OTHER") },
+    {
+      stage: "send",
+      error: Object.assign(new Error("Agent is archived"), { code: "DAEMON_CONNECTION_LOST" }),
+    },
+  ])("passes an unrelated $stage error through: $error.message", async ({ stage, error }) => {
+    const { client, publish } = setupRegistrar();
+    publish(cmd("review"));
+    const rpc =
+      stage === "lookup"
+        ? vi.fn().mockRejectedValue(error)
+        : vi.fn().mockResolvedValue({ command: cmd("review") });
+    const send = vi.fn().mockRejectedValue(error);
+    const { promise } = submit(client.active.get("review"), "", rpc, { send });
+    await expect(promise).rejects.toBe(error);
+  });
+
+  it("prefers the catalog error when the lookup fails after a graceful stop", async () => {
+    const { client, calls, publish, store } = setupRegistrar();
+    publish(cmd("review"));
+    const lookup = deferred<{ command: Command }>();
+    const { promise, send } = submit(
+      client.active.get("review"),
+      "",
+      vi.fn().mockReturnValue(lookup.promise),
+    );
+    await Promise.resolve();
+    calls[0]!.onClosed({ error: new Error("Plugin stopped") });
+    lookup.reject(connectionError("Transport not connected", "DAEMON_CONNECTION_LOST"));
+    await expect(promise).rejects.toThrow(
+      "Slash commands won't run until the command list is back. Try again in a moment.",
+    );
+    expect(send).not.toHaveBeenCalled();
+    store.dispose();
+  });
+
   it("queues lookups and sends across command names on the same agent and continues after failure", async () => {
     const { client, publish } = setupRegistrar();
     publish(cmd("review"), cmd("fix"));

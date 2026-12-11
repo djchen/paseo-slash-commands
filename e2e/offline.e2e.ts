@@ -1,0 +1,175 @@
+// Host outages that Paseo 0.21 rides out without closing the plugin's subscription: Settings and
+// typed commands have to notice through `useHosts()` and connection errors instead.
+
+import type { Page, WebSocketRoute } from "@playwright/test";
+import { openPluginSettings } from "../scripts/lib/paseo-ui.ts";
+import {
+  REVIEW_CHANGE_MD,
+  SEL,
+  commandMd,
+  expect,
+  reviewChangeExpanded,
+  test,
+  userMessages,
+} from "./fixtures.ts";
+
+interface SocketBlocker {
+  /** Closes both sides of every live daemon socket and refuses new ones until `unblock`. */
+  block(): void;
+  unblock(): void;
+  /** Daemon messages delivered through a socket opened since the last `unblock`. */
+  received(): number;
+}
+
+// The web UI reaches the daemon as `localhost` even though the host was added as 127.0.0.1.
+const LOOPBACK = new Set(["127.0.0.1", "localhost"]);
+
+/**
+ * Proxies the page's WebSockets to the daemon so the test can cut them. Only `ws:`/`wss:` on the
+ * daemon's loopback host and exact port; everything else stays with the context guard. Install it
+ * before the page navigates: sockets opened earlier aren't routed.
+ */
+async function proxyDaemonSockets(page: Page, port: number): Promise<SocketBlocker> {
+  let blocked = false;
+  let received = 0;
+  const live = new Set<{ client: WebSocketRoute; server: WebSocketRoute }>();
+  await page.routeWebSocket(
+    (url) =>
+      (url.protocol === "ws:" || url.protocol === "wss:") &&
+      LOOPBACK.has(url.hostname) &&
+      url.port === String(port),
+    (client) => {
+      if (blocked) {
+        void client.close();
+        return;
+      }
+      const server = client.connectToServer();
+      const pair = { client, server };
+      live.add(pair);
+      client.onMessage((message) => server.send(message));
+      server.onMessage((message) => {
+        received++;
+        client.send(message);
+      });
+      client.onClose((code, reason) => {
+        live.delete(pair);
+        void server.close({ code, reason });
+      });
+      server.onClose((code, reason) => {
+        live.delete(pair);
+        void client.close({ code, reason });
+      });
+    },
+  );
+  return {
+    block() {
+      blocked = true;
+      for (const { client, server } of live) {
+        void client.close();
+        void server.close();
+      }
+      live.clear();
+    },
+    unblock() {
+      blocked = false;
+      received = 0;
+    },
+    received: () => received,
+  };
+}
+
+const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
+const offlineNotice = (page: Page) =>
+  page.getByText(
+    /^Not connected to .+\. Changes can't be saved and typed slash commands can't run until it reconnects\.$/,
+  );
+// The host's own offline state is shown on its card in the sidebar; our notice is the signal here.
+const RECONNECT_MS = 60_000;
+
+// Paseo backs off between reconnect attempts.
+test.describe.configure({ timeout: 3 * RECONNECT_MS });
+
+test("a host outage blocks Settings changes and keeps the editor's draft until it reconnects", async ({
+  page,
+  daemon,
+  commands,
+}) => {
+  await commands.write("e2e-draft.md", commandMd("Draft", "Original $ARGUMENTS"));
+  await commands.write("e2e-other.md", commandMd("Other before", "Other"));
+  const sockets = await proxyDaemonSockets(page, daemon.state.port);
+  await openPluginSettings(page, daemon.state);
+
+  await page.getByRole("button", { name: /^Edit \/e2e-draft(,|$)/ }).click();
+  const template = page.getByLabel("Command template");
+  await template.fill("Edited $ARGUMENTS");
+  await expect(button(page, "Save")).toBeEnabled();
+
+  try {
+    sockets.block();
+    await expect(offlineNotice(page)).toBeVisible({ timeout: RECONNECT_MS });
+    await expect(button(page, "Save")).toBeDisabled();
+    await expect(template).toHaveValue("Edited $ARGUMENTS");
+    await expect(button(page, "Cancel")).toBeEnabled();
+    // Changed elsewhere while disconnected; the list catches up after reconnecting.
+    await commands.write("e2e-other.md", commandMd("Other after", "Other"));
+  } finally {
+    sockets.unblock();
+  }
+
+  await expect(offlineNotice(page)).toBeHidden({ timeout: RECONNECT_MS });
+  await expect(button(page, "Save")).toBeEnabled({ timeout: RECONNECT_MS });
+  await expect(template).toHaveValue("Edited $ARGUMENTS");
+  await button(page, "Save").click();
+  await expect(page.getByText("Saved /e2e-draft", { exact: true })).toBeVisible();
+  await expect.poll(() => commands.read("e2e-draft.md")).toContain("Edited $ARGUMENTS");
+  await expect(
+    page.getByRole("button", { name: "Edit /e2e-other, Other after", exact: true }),
+  ).toBeVisible({ timeout: RECONNECT_MS });
+});
+
+test("typed /cmd during a host outage explains it didn't run, and runs once reconnected", async ({
+  page,
+  daemon,
+  commands,
+  agent,
+  openAgent,
+}) => {
+  await commands.write("review-change.md", REVIEW_CHANGE_MD);
+  const demo = await agent("Offline");
+  const sockets = await proxyDaemonSockets(page, daemon.state.port);
+  const composer = await openAgent(demo);
+
+  // Registered: autocomplete offers it.
+  await expect(SEL.commandsButton(page)).toBeVisible();
+  await composer.click();
+  await composer.pressSequentially("/review-change");
+  await expect(SEL.autocomplete(page).getByText("/review-change", { exact: true })).toBeVisible();
+  await composer.fill("");
+  const before = await userMessages(daemon, demo.agentId);
+
+  try {
+    sockets.block();
+    await composer.pressSequentially("/review-change x");
+    await expect(SEL.autocomplete(page)).toBeHidden();
+    await composer.press("Enter");
+    await expect(
+      SEL.text(
+        page,
+        "/review-change didn't run because the host couldn't be reached. Try again once it reconnects.",
+      ),
+    ).toBeVisible({ timeout: RECONNECT_MS });
+  } finally {
+    sockets.unblock();
+  }
+  expect(await userMessages(daemon, demo.agentId)).toEqual(before);
+
+  // Wait for a reconnected socket to carry the daemon's traffic, then send once (never retry: a
+  // retry could duplicate the message).
+  await expect.poll(() => sockets.received(), { timeout: RECONNECT_MS }).toBeGreaterThan(0);
+  await expect(SEL.commandsButton(page)).toBeVisible();
+  await composer.fill("/review-change y");
+  await composer.press("Enter");
+  await expect
+    .poll(async () => (await userMessages(daemon, demo.agentId)).slice(before.length))
+    .toEqual([reviewChangeExpanded("y")]);
+});

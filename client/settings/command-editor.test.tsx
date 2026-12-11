@@ -7,7 +7,10 @@ import { SlashCommandsSettings } from "./command-list";
 import type { Theme } from "./ui";
 import { controlIn, deferred, elements as walkElements } from "../../test/fixtures";
 
-const { save } = vi.hoisted(() => ({ save: vi.fn() }));
+const { save, hosts } = vi.hoisted(() => ({
+  save: vi.fn(),
+  hosts: { value: [] as { serverId: string; label: string; status: string }[] },
+}));
 const hookStates: unknown[] = [];
 let stateIndex = 0;
 
@@ -29,7 +32,11 @@ vi.mock("react", async (importOriginal) => ({
   }),
   useSyncExternalStore: (_subscribe: unknown, getSnapshot: () => unknown) => getSnapshot(),
 }));
-vi.mock("@getpaseo/plugin/client", () => ({ usePaseo: () => ({}), useRpc: () => save }));
+vi.mock("@getpaseo/plugin/client", () => ({
+  useHosts: () => hosts.value,
+  usePaseo: () => ({}),
+  useRpc: () => save,
+}));
 vi.mock("@getpaseo/plugin/client/ui", () => ({
   Icon: "Icon",
   ProviderIcon: "ProviderIcon",
@@ -93,6 +100,7 @@ function descriptionIn(nodes: ReactElement<UiProps>[]) {
 beforeEach(() => {
   hookStates.length = 0;
   save.mockReset();
+  hosts.value = [];
 });
 
 const original: Command = {
@@ -106,9 +114,27 @@ const original: Command = {
 const theme = { colors: {} } as Theme;
 
 /** Renders the editor, resetting the hook mocks' call order as a React render would. */
-function renderEditor(snapshot: Snapshot | null, target: EditorTarget, onClose = vi.fn()) {
+function renderEditor(
+  snapshot: Snapshot | null,
+  target: EditorTarget,
+  onClose = vi.fn(),
+  canWrite = true,
+) {
   stateIndex = 0;
-  return elements(CommandEditor({ theme, snapshot, target, onClose }));
+  return elements(CommandEditor({ theme, snapshot, canWrite, target, onClose }));
+}
+
+/** Renders Settings; seed `hookStates[0]` (its editor state) to open the editor. */
+function renderSettingsEditor(storeState: CommandStoreState) {
+  stateIndex = 0;
+  return elements(
+    SlashCommandsSettings({
+      theme,
+      host: { id: "host", label: "Host" },
+      layout: { compact: false, platform: "web" },
+      store: { getState: () => storeState, listen: () => () => {}, dispose: () => {} },
+    }),
+  );
 }
 
 const staleList = { commands: [{ ...original, revision: "new" }], problems: [] };
@@ -417,4 +443,46 @@ it("titles the editor for New, Edit, and Duplicate", () => {
   expect(titleOf({ draft: { ...original, name: "review-copy" }, source: "review" })).toBe(
     "Duplicate /review",
   );
+});
+
+it("disables Save while offline or without a ready list, keeping the draft for when it recovers", async () => {
+  const snapshot = { commands: [original], problems: [] };
+  const ready: CommandStoreState = { status: "ready", snapshot };
+  const target = { draft: original, original };
+  // The editor state is the first useState; keep it open across renders.
+  hookStates.push(target);
+  const render = (state: CommandStoreState = ready) => renderSettingsEditor(state);
+  controlIn(render(), "Command template").onChangeText!("Edited offline");
+  expect(controlIn(render(), "Save").disabled).toBe(false);
+
+  hosts.value = [{ serverId: "host", label: "Laptop", status: "connecting" }];
+  const offline = render();
+  expect(textIn(offline)).toContain(
+    "Not connected to Laptop. Changes can't be saved and typed slash commands can't run until it reconnects.",
+  );
+  expect(controlIn(offline, "Save").disabled).toBe(true);
+  await controlIn(offline, "Save").onPress!();
+  expect(save).not.toHaveBeenCalled();
+  expect(controlIn(offline, "Cancel").disabled).toBe(false);
+  controlIn(offline, "Command template").onChangeText!("Edited while offline");
+  expect(controlIn(render(), "Command template").value).toBe("Edited while offline");
+
+  hosts.value = [{ serverId: "host", label: "Laptop", status: "online" }];
+  const reconnecting = render({ status: "reconnecting", lastGood: snapshot });
+  expect(controlIn(reconnecting, "Save").disabled).toBe(true);
+  expect(textIn(reconnecting)).not.toContain("Not connected");
+
+  const recovered = render();
+  expect(controlIn(recovered, "Command template").value).toBe("Edited while offline");
+  expect(controlIn(recovered, "Save").disabled).toBe(false);
+  save.mockResolvedValueOnce({ revision: "saved" });
+  await controlIn(recovered, "Save").onPress!();
+  expect(save).toHaveBeenCalledWith(expect.objectContaining({ template: "Edited while offline" }));
+});
+
+it("disables Save in the editor alone when it can't write", () => {
+  const draft = { name: "fresh", description: "", template: "Review" };
+  expect(controlIn(renderEditor(null, { draft }), "Save").disabled).toBe(false);
+  hookStates.length = 0;
+  expect(controlIn(renderEditor(null, { draft }, vi.fn(), false), "Save").disabled).toBe(true);
 });

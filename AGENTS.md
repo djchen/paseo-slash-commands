@@ -62,11 +62,11 @@ keep RPC schemas in `shared/commands.ts`.
   web bundle; if it fails, re-read the host's client commands and update `shared/reserved.ts`.
 - `client/command-store.ts`: a failure from `ready` enters `reconnecting` (last-good list, not
   ready) and escalates to `error` after 5 s with no snapshot, even with a retry in flight (it may
-  never settle). Reloads and daemon restarts close subscriptions; Paseo holds retries while
-  disconnected, when its own Settings shows an offline message.
-  Other failures report at once. Arm timers before `setState` (listeners may dispose). Settings
-  shows `loadNotice`: muted while reconnecting, a stable warning with a `Last error:` line,
-  and red only when the folder is unreadable.
+  never settle). Graceful stops and plugin reloads close subscriptions; network drops and worker
+  crashes can reattach silently, so Settings uses `useHosts()` to detect outages independently of
+  the store. Other failures report at once. Arm timers before `setState` (listeners may dispose).
+  Settings shows `loadNotice`: muted while reconnecting, a stable warning with a `Last error:`
+  line, and red only when the folder is unreadable.
 - Drafts and New workspace can't intercept submit; `client/composer-item.tsx` expands into the
   composer synchronously from the watched snapshot to avoid typing/draft races. Agents offer
   Expand too, so a command can be sent with attachments (Paseo refuses commands with them); keep
