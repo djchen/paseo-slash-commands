@@ -623,6 +623,9 @@ for (const surface of ["new workspace", "workspace draft"] as const) {
     await composer.fill("the last commit");
     await SEL.commandsButton(page).click();
     const row = SEL.slashCommandRow(page, "preset-review");
+    await expect(
+      page.getByText(/Applying a preset also saves settings as defaults for future drafts\./),
+    ).toBeVisible();
     await expect(row).toHaveAccessibleName(
       "/preset-review, Review with a preset, preset: mock/ten-second-stream, mode approval-test, thinking high",
     );

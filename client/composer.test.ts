@@ -963,7 +963,7 @@ describe("composer picker", () => {
         const p = picker();
         const { expandButton } = p.render([withPreset()], "/review the diff", context);
         expect(expandButton?.props.title).toBe(
-          "Apply preset and expand /review (mock/ten-second-stream, mode approval-test, thinking high)",
+          "Apply preset and expand /review (save defaults: mock/ten-second-stream, mode approval-test, thinking high)",
         );
         await expandButton!.props.onPress({});
         expect(calls(p.setters)).toEqual([
@@ -1184,6 +1184,35 @@ describe("composer picker", () => {
       expect(p.setters.setProvider).toHaveBeenCalledOnce();
       expect(p.setPrompt).toHaveBeenCalledOnce();
       expect(p.renderCurrent("/review x").expandButton?.props.disabled).toBe(false);
+    });
+
+    it("blocks plain Quick Expand in another item while a preset is applying", async () => {
+      const p = picker();
+      const other = picker();
+      const gate = deferred();
+      p.beforeSet.mockImplementation((field) => (field === "model" ? gate.promise : undefined));
+      const commands = [withPreset(), cmd("plain", "Plain $ARGUMENTS")];
+      const prompt = "/plain notes";
+      p.render(commands, prompt);
+      p.openFromButton(prompt).props.onPick("review");
+      await flush();
+      expect(p.setters.setModel).toHaveBeenCalledOnce();
+
+      const { expandButton } = other.render(commands, prompt, "draft", {
+        setPrompt: (text) => {
+          other.setPrompt(text);
+          p.renderCurrent(text);
+        },
+      });
+      await expandButton!.props.onPress({});
+      gate.resolve();
+      await flush();
+      expect(other.setPrompt).not.toHaveBeenCalled();
+      expect(other.toast.show).toHaveBeenCalledWith(
+        "A preset is still being applied. Wait for it to finish.",
+        { variant: "warning" },
+      );
+      expect(p.setPrompt).toHaveBeenCalledExactlyOnceWith("Review /plain notes");
     });
 
     it("gives up on a catalog that never answers and re-enables Quick Expand", async () => {

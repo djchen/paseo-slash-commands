@@ -116,10 +116,11 @@ errors is shown in Settings and isn't applied anywhere.
   (or pick the command in **Commands**), then send.
 - **Presets:** In a new agent or the New workspace screen, picking a command with a preset (or
   **Apply preset and expand /name**) first sets the composer's provider, model, mode, and thinking,
-  then expands the prompt; you still send. Nothing changes if an ID isn't available on the host. A
-  running agent keeps its settings: a typed `/name` runs only if the agent already matches the
-  values the preset sets, and otherwise a toast says what differs. Picking it in **Commands** there expands only
-  the prompt, with a warning.
+  then expands the prompt; you still send. Applying a preset also saves changed settings as Paseo
+  defaults for future drafts, even if you never send the prompt. Nothing changes if an ID isn't
+  available on the host. For a running agent, a typed `/name` checks that its settings match
+  before sending; if they differ, a toast says why. Picking it in **Commands** there expands only
+  the prompt, with a warning if settings differ.
 
 ![New workspace composer with "/review-panel uncommitted" typed and the Expand /review-panel action with a wand icon, ringed in green](docs/images/expand.png)
 

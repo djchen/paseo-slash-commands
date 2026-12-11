@@ -111,6 +111,7 @@ export function createComposerItem(
     if (opened && (opened.scope !== scope || !enabled)) setOpened(null);
     if (!enabled) return null;
 
+    const lock = `${host.id}\n${composer.context}`;
     // Expand synchronously from the watched store snapshot rather than calling commands.get:
     // the snapshot already carries each command's template, and avoiding an RPC round-trip
     // prevents newer typing or draft switches from racing with expansion. Errors propagate on
@@ -121,6 +122,10 @@ export function createComposerItem(
     const apply = async (name: string, onlyIfInvoked: boolean, args?: string) => {
       const current = active.current;
       if (!current || current.scope !== scope) return;
+      if (inFlight.has(lock)) {
+        toast.show(PRESET_BUSY, { variant: "warning" });
+        return;
+      }
       const target = current.composer;
       const command = requireCommand(store, name);
       const text =
@@ -202,11 +207,6 @@ export function createComposerItem(
           `/${name} wasn't expanded because its preset has errors (${errors}). Fix it in Settings or the Markdown file.`,
         );
       }
-      const lock = `${host.id}\n${composer.context}`;
-      if (inFlight.has(lock)) {
-        toast.show(PRESET_BUSY, { variant: "warning" });
-        return;
-      }
       const prompt = target.prompt;
       const owned = () => {
         const latest = active.current;
@@ -267,7 +267,7 @@ export function createComposerItem(
       <>
         {invoked ? (
           <Action
-            title={expandTitle(invoked.command)}
+            title={expandTitle(invoked.command, composer.context)}
             icon="WandSparkles"
             disabled={applying === scope}
             onPress={() => apply(invoked.command.name, true)}
@@ -288,6 +288,7 @@ export function createComposerItem(
               state.snapshot.commands.length === 0 && state.snapshot.problems.length === 0
             }
             message={composer.prompt}
+            appliesPresets={composer.context !== "agent"}
             onOpenChange={(open, { restoreFocus }) => {
               if (open) return;
               close();
@@ -320,7 +321,7 @@ export function createComposerItem(
                 return;
               }
               // Any insert would change the prompt under the preset being applied; keep the query.
-              if (inFlight.has(`${host.id}\n${composer.context}`)) {
+              if (inFlight.has(lock)) {
                 toast.show(PRESET_BUSY, { variant: "warning" });
                 return;
               }
@@ -348,9 +349,12 @@ export function createComposerItem(
 }
 
 /** Quick Expand's label: a valid preset's IDs are part of it, since pressing it applies them. */
-function expandTitle(command: Command): string {
+function expandTitle(command: Command, context: PluginComposer["context"]): string {
   const preset = validPreset(command);
-  if (preset) return `Apply preset and expand /${command.name} (${presetSummary(preset)})`;
+  if (preset)
+    return context === "agent"
+      ? `Expand /${command.name}`
+      : `Apply preset and expand /${command.name} (save defaults: ${presetSummary(preset)})`;
   return command.preset ? `Expand /${command.name} (preset has errors)` : `Expand /${command.name}`;
 }
 

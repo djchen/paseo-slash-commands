@@ -14,6 +14,7 @@ import {
   collapseWhitespace,
   displayDescription,
   previewLabel,
+  validPreset,
   type Command,
 } from "../shared/commands";
 import {
@@ -66,6 +67,7 @@ export function CommandPickerModal({
   commands,
   catalogEmpty,
   message,
+  appliesPresets = false,
   onPick,
   onManageCommands,
   theme,
@@ -80,6 +82,8 @@ export function CommandPickerModal({
   catalogEmpty: boolean;
   /** The composer's text, which a pick replaces (and, without typed arguments, uses as arguments). */
   message: string;
+  /** Draft picks apply presets and can update Paseo's defaults for future drafts. */
+  appliesPresets?: boolean;
   /** `args` is undefined for a plain pick, and the typed arguments (maybe empty) in arguments mode. */
   onPick(name: string, args?: string): void;
   /** Opens the plugin's settings; the caller closes the picker. */
@@ -114,7 +118,11 @@ export function CommandPickerModal({
   // Every query change highlights its first result, so a stale highlight isn't reported as lost.
   const updateQuery = (next: string) => setSearch(searchFor(commands, next));
   const pick = (name: string) => onPick(name, parsed.mode === "args" ? parsed.args : undefined);
-  const helper = helperText(parsed, hasMessage, web);
+  const hint = helperText(parsed, hasMessage, web);
+  const helper =
+    appliesPresets && commands.some(validPreset)
+      ? `${hint} Applying a preset also saves settings as defaults for future drafts.`
+      : hint;
   const descriptionId = useId();
   const extraData = useMemo(() => ({ highlighted, parsed }), [highlighted, parsed]);
 
