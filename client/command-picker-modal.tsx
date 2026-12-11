@@ -25,6 +25,7 @@ import {
   parsedMatches,
   parsePickerQuery,
   pickerAnnouncement,
+  presetLabel,
   reconcileHighlight,
   rowMetrics,
   stepHighlight,
@@ -401,7 +402,7 @@ export function CommandPickerModal({
                       <Pressable
                         accessibilityRole="button"
                         accessibilityLabel={
-                          rowLabel(name, description, parsed) + presetLabel(command, note)
+                          rowLabel(name, description, parsed) + presetLabel(command)
                         }
                         onPress={() => pick(name)}
                         style={{
@@ -536,10 +537,4 @@ function rowLabel(name: string, description: string, parsed: PickerQuery): strin
   }
   const shown = displayDescription(name, description);
   return shown === name ? `/${name}` : `/${name}, ${shown}`;
-}
-
-/** The row label's preset part: a summary's IDs need context, but an error note says "Preset". */
-function presetLabel(command: Command, note: string | null): string {
-  if (!note) return "";
-  return command.preset?.errors.length ? `, ${note}` : `, preset: ${note}`;
 }

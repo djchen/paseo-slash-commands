@@ -1,4 +1,5 @@
 import { displayDescription, type Command } from "../shared/commands";
+import { presetNote } from "./preset";
 
 export const PICKER_ACTION = "picker.open";
 
@@ -135,9 +136,20 @@ export function emptyCommandsMessage(hasWhitespace: boolean): string {
  * A short status message for assistive tech: the highlighted command, or why there is none.
  * `arrowKeys` says whether the search field reports arrow keys and Enter (only on web; React
  * Native's `onKeyPress` doesn't report them on iOS or Android). `hasMessage` says whether a pick
- * replaces text in the composer. In arguments mode the message never includes the arguments,
+ * replaces text in the composer. The highlighted command's preset is included, as in its row
+ * label, since picking it changes the draft's agent settings. In arguments mode the message never includes the arguments,
  * since the live region would re-announce it on every keystroke.
  */
+/**
+ * The spoken preset part of a command's picker row and announcement: a summary's IDs need
+ * context, but an error note already says "Preset". Empty when the command has no preset.
+ */
+export function presetLabel(command: Pick<Command, "preset">): string {
+  const note = presetNote(command);
+  if (!note) return "";
+  return command.preset?.errors.length ? `, ${note}` : `, preset: ${note}`;
+}
+
 export function pickerAnnouncement(
   parsed: PickerQuery,
   highlight: Highlight,
@@ -149,12 +161,12 @@ export function pickerAnnouncement(
   const command = matches[index];
   if (command && parsed.mode === "args") {
     const submit = arrowKeys ? "press Enter" : `tap /${command.name}`;
-    return `/${command.name} selected. Type arguments, then ${submit}.${hasMessage ? " Your message will be replaced." : ""}`;
+    return `/${command.name} selected${presetLabel(command)}. Type arguments, then ${submit}.${hasMessage ? " Your message will be replaced." : ""}`;
   }
   if (command) {
     const description = displayDescription(command.name, command.description);
     const detail = description === command.name ? "" : `, ${description}`;
-    return `/${command.name}${detail}, ${index + 1} of ${matches.length}`;
+    return `/${command.name}${detail}${presetLabel(command)}, ${index + 1} of ${matches.length}`;
   }
   const lost = highlight.lost;
   const removed =
