@@ -78,6 +78,7 @@ vi.mock("./settings/ui", () => ({
     platform.OS === "web" && id ? { "aria-describedby": id } : {},
   HoverPressable: "HoverPressable",
   IconButton: "IconButton",
+  interfaceScale: (theme: Theme) => (theme.fontSize?.base ?? 14) / 14,
   useStyles: () => ({}),
   visuallyHidden: {},
 }));
@@ -139,6 +140,8 @@ function flatStyle(style: unknown): Style {
 const onPick = vi.fn();
 const onOpenChange = vi.fn();
 const onManageCommands = vi.fn();
+/** The host theme; a test that changes it restores it. */
+let pickerTheme = { colors: {} } as Theme;
 
 /** Renders the modal's tree, resetting the hook mocks' call order as a React render would. */
 function renderTree(commands: readonly Command[], message: string, catalogEmpty: boolean) {
@@ -154,7 +157,7 @@ function renderTree(commands: readonly Command[], message: string, catalogEmpty:
     message,
     onPick,
     onManageCommands,
-    theme: { colors: {} } as Theme,
+    theme: pickerTheme,
   }) as ReactElement<Props>;
   return { tree, content: elements(tree.props.children) };
 }
@@ -818,6 +821,27 @@ describe("command picker modal", () => {
       const none = render(commands);
       expect(none.empty).toBe("No matching commands.");
       expect(none.emptyStyle!.paddingHorizontal).toBe(12);
+    });
+
+    it("sizes rows and line heights from the Interface size and re-checks the highlight", () => {
+      const defaults = pickerTheme;
+      try {
+        open(commands);
+        const keepVisible = () => layoutEffects.at(-1)!.deps;
+        const before = keepVisible();
+        pickerTheme = { colors: {}, fontSize: { base: 21, sm: 18 } } as Theme;
+        const large = render(commands);
+        expect(large.rows.map((row) => row.lineHeights)).toEqual([
+          [27, 24],
+          [27, 24],
+        ]);
+        expect(large.rows[0]!.style.height).toBe(89);
+        expect(large.itemLayout(1)).toEqual({ length: 89, offset: 89, index: 1 });
+        // The web keep-visible effect runs again for a live size change.
+        expect(keepVisible()).not.toEqual(before);
+      } finally {
+        pickerTheme = defaults;
+      }
     });
 
     describe("footer room", () => {

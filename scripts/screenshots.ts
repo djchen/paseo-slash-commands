@@ -527,8 +527,34 @@ async function tidyWindow(page: Page): Promise<void> {
     await callout.getByRole("button", { name: "Dismiss", exact: true }).click();
     await waitHidden(tip, "worktree scripts tip", 5_000);
   }
-  // The daemon runs with usage reporting off; fail rather than publish real account usage.
-  if (await page.getByTestId("sidebar-usage").filter({ visible: true }).count()) {
+  await assertNoUsage(page);
+}
+
+/**
+ * Fails if the sidebar shows provider usage. Run it again right before a capture: a meter that
+ * resolves after the first check would otherwise be photographed.
+ */
+async function assertNoUsage(page: Page): Promise<void> {
+  // The daemon runs with usage reporting off; fail rather than publish real account usage. Since
+  // Paseo 0.21 `sidebar-usage` is also the plain "Usage" nav entry, and a loading meter carries
+  // the same label (with `aria-busy`), so let loading settle, then fail on any usage values (their
+  // own test IDs, or an entry named with more than its label).
+  const entries = page.getByTestId("sidebar-usage").filter({ visible: true });
+  const busy = entries.and(page.locator('[aria-busy="true"]'));
+  const deadline = Date.now() + 15_000;
+  while ((await busy.count()) > 0) {
+    if (Date.now() > deadline)
+      throw new Error(`[${run.step}] the sidebar usage meter kept loading`);
+    await page.waitForTimeout(100);
+  }
+  const values = page.getByTestId(/^sidebar-usage-(source|pinned-value|error)$/);
+  const names = await Promise.all(
+    (await entries.all()).map(async (entry) => (await entry.getAttribute("aria-label")) ?? ""),
+  );
+  if (
+    (await values.filter({ visible: true }).count()) > 0 ||
+    names.some((name) => name !== "" && name !== "Usage")
+  ) {
     throw new Error(`[${run.step}] the sidebar usage meter is visible`);
   }
 }
@@ -538,6 +564,7 @@ async function windowShot(page: Page): Promise<Picture> {
   await tidyWindow(page);
   await moveMouseAway(page);
   await prepareShot(page);
+  await assertNoUsage(page);
   const { width, height } = page.viewportSize() ?? LISTING_VIEWPORT;
   await assertNoPersonalText(page, { x: 0, y: 0, width, height });
   assertNoPageErrors();
@@ -550,6 +577,7 @@ async function detailShot(page: Page, locators: Locator[], pad = 12): Promise<Cl
   await tidyWindow(page);
   await moveMouseAway(page);
   await prepareShot(page);
+  await assertNoUsage(page);
   const boxes = [];
   for (const locator of locators) {
     const box = await locator.boundingBox();

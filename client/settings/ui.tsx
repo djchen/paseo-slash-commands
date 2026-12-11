@@ -13,6 +13,25 @@ import {
 
 export type Theme = PluginSurfaceProps["theme"];
 
+/** `theme.fontSize.base` at Paseo's default Interface size. */
+const DEFAULT_BASE = 14;
+/** Without `theme.fontSize`, keep this plugin's own sizes (not the host's 12 px secondary text). */
+const FALLBACK_SIZES = { base: DEFAULT_BASE, sm: 13 } as const;
+
+/** Body and secondary text sizes, following Paseo's Interface size when the host reports it. */
+export function fontSizes(theme: Theme): { base: number; sm: number } {
+  const { fontSize } = theme;
+  return fontSize ? { base: fontSize.base, sm: fontSize.sm } : FALLBACK_SIZES;
+}
+
+/**
+ * The Interface size relative to Paseo's default, for line and field heights that should keep
+ * their proportions. Control minimums, icons, padding, and gaps stay fixed, as in Paseo.
+ */
+export function interfaceScale(theme: Theme): number {
+  return fontSizes(theme).base / DEFAULT_BASE;
+}
+
 /** Clipped rather than hidden, so web screen readers and TalkBack still read it. */
 export const visuallyHidden = {
   position: "absolute",
@@ -32,7 +51,7 @@ export function describedByProps(id: string | undefined): object {
 
 const base = StyleSheet.create({
   button: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 6, borderWidth: 1 },
-  buttonText: { fontSize: 13, fontWeight: "500" },
+  buttonText: { fontWeight: "500" },
   iconButton: {
     minWidth: 44,
     minHeight: 44,
@@ -46,7 +65,6 @@ const base = StyleSheet.create({
     borderRadius: 6,
     paddingHorizontal: 10,
     paddingVertical: 8,
-    fontSize: 14,
   },
   compactItem: { paddingVertical: 2, paddingHorizontal: 4 },
   compactRow: { flexDirection: "row", alignItems: "center" },
@@ -70,21 +88,27 @@ const base = StyleSheet.create({
 export function useStyles(theme: Theme) {
   return useMemo(() => {
     const { colors } = theme;
+    const size = fontSizes(theme);
     return {
       ...base,
-      text: { color: colors.foreground, fontSize: 14 },
-      title: { color: colors.foreground, fontSize: 14, fontWeight: "600" as const },
-      muted: { color: colors.foregroundMuted, fontSize: 13 },
-      danger: { color: colors.statusDanger, fontSize: 13 },
-      warning: { color: colors.statusWarning, fontSize: 13 },
-      success: { color: colors.statusSuccess, fontSize: 13 },
-      heading: { fontSize: 14, fontWeight: "600" as const },
+      text: { color: colors.foreground, fontSize: size.base },
+      title: { color: colors.foreground, fontSize: size.base, fontWeight: "600" as const },
+      muted: { color: colors.foregroundMuted, fontSize: size.sm },
+      danger: { color: colors.statusDanger, fontSize: size.sm },
+      warning: { color: colors.statusWarning, fontSize: size.sm },
+      success: { color: colors.statusSuccess, fontSize: size.sm },
+      heading: { fontSize: size.base, fontWeight: "600" as const },
       mono: { fontFamily: "monospace" },
       /** An empty value shown as its fallback, like a placeholder. */
       placeholder: { color: colors.foregroundMuted, fontStyle: "italic" as const },
       input: [
         base.input,
-        { backgroundColor: colors.surface2, borderColor: colors.border, color: colors.foreground },
+        {
+          backgroundColor: colors.surface2,
+          borderColor: colors.border,
+          color: colors.foreground,
+          fontSize: size.base,
+        },
       ],
       stack: { gap: 6 },
       panel: {
@@ -153,7 +177,9 @@ export function Button({
         minHeight === undefined ? undefined : { minHeight, justifyContent: "center" },
       ]}
     >
-      <Text style={[base.buttonText, { color: foreground }]}>{label}</Text>
+      <Text style={[base.buttonText, { color: foreground, fontSize: fontSizes(theme).sm }]}>
+        {label}
+      </Text>
     </Pressable>
   );
 }

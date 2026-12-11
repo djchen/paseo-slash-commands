@@ -25,6 +25,7 @@ import {
   parsePickerQuery,
   pickerAnnouncement,
   reconcileHighlight,
+  rowMetrics,
   stepHighlight,
   type Highlight,
   type PickerQuery,
@@ -34,6 +35,7 @@ import {
   HoverPressable,
   IconButton,
   describedByProps,
+  interfaceScale,
   useStyles,
   visuallyHidden,
   type Theme,
@@ -47,10 +49,6 @@ const LIST_FOOTER_GAP = 16;
  * it, so text lines up with the title while highlights extend past it.
  */
 const ROW_INSET = 12;
-/** Explicit line heights, so a name and a two-line description fit the fixed row on every font. */
-const TITLE_LINE_HEIGHT = 18;
-const DETAIL_LINE_HEIGHT = 16;
-const ROW_HEIGHT = 7 + TITLE_LINE_HEIGHT + 2 * DETAIL_LINE_HEIGHT + 7;
 
 type KeyEvent = {
   key: string;
@@ -144,7 +142,9 @@ export function CommandPickerModal({
   }, []);
   const showedCommands = useRef(!isEmpty);
   const { fontScale } = useWindowDimensions();
-  const rowHeight = Math.ceil(ROW_HEIGHT * Math.max(1, fontScale));
+  // Assumes the OS font scale multiplies the host's already-scaled sizes (unverified on native).
+  const metrics = rowMetrics(interfaceScale(theme), fontScale);
+  const rowHeight = metrics.row;
   const styles = useStyles(theme);
   const emptyText = catalogEmpty
     ? "No commands yet. Create one in Manage commands."
@@ -231,9 +231,10 @@ export function CommandPickerModal({
     const offset = node.scrollTop;
     const target = Math.min(top, Math.max(offset, top + rowHeight - listHeight));
     if (target !== offset) list.current?.scrollToOffset({ offset: target, animated: false });
-    // Only a resize: a new highlight or matches already re-centered above.
+    // Only a resize or a new row height (Interface size): a new highlight or matches already
+    // re-centered above.
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- deliberately resize-only (see above)
-  }, [listHeight]);
+  }, [listHeight, rowHeight]);
 
   return (
     <Modal
@@ -398,15 +399,12 @@ export function CommandPickerModal({
                       }}
                     >
                       {/* oxlint-disable-next-line react/jsx-max-depth -- row markup carries the a11y the element-tree tests cover */}
-                      <Text
-                        style={[styles.title, { lineHeight: TITLE_LINE_HEIGHT }]}
-                        numberOfLines={1}
-                      >
+                      <Text style={[styles.title, { lineHeight: metrics.title }]} numberOfLines={1}>
                         /{name}
                       </Text>
                       {/* oxlint-disable-next-line react/jsx-max-depth -- see above */}
                       <Text
-                        style={[styles.muted, { lineHeight: DETAIL_LINE_HEIGHT }]}
+                        style={[styles.muted, { lineHeight: metrics.detail }]}
                         numberOfLines={2}
                       >
                         {rowDetail(name, description, parsed)}

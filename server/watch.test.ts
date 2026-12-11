@@ -23,6 +23,12 @@ import * as commandWatch from "./watch";
 import { createCommandsWatcher, type CommandsWatcher } from "./watch";
 import { deferred } from "../test/deferred";
 
+// Paseo supplies `getPaseoClient` to the client bundle at runtime; the host stays online here.
+const agentApi = vi.hoisted(() => ({ ref: (_agentId: string): unknown => undefined }));
+vi.mock("@getpaseo/plugin/client", () => ({
+  getPaseoClient: () => ({ agents: { ref: (agentId: string) => agentApi.ref(agentId) } }),
+}));
+
 vi.mock("node:fs", async (importOriginal) => {
   const actual = await importOriginal<typeof nodeFs>();
   return { ...actual, watch: vi.fn(actual.watch) };
@@ -406,8 +412,8 @@ describe("watcher with controlled polls", () => {
     const liveWatcher = watcherFactory.mock.results[0]!.value as CommandsWatcher;
     const watchHandler = handlers.get(watchCommands) as (
       input: Record<string, never>,
-      ctx: { push: (snapshot: Snapshot) => Promise<void>; signal: AbortSignal },
-    ) => void;
+      ctx: { push: (snapshot: Snapshot) => Promise<void> },
+    ) => unknown;
     const saveHandler = handlers.get(saveCommand) as (
       input: SaveInput,
     ) => Promise<{ revision: string }>;
@@ -418,13 +424,13 @@ describe("watcher with controlled polls", () => {
     const getHandler = handlers.get(getCommand) as (input: {
       name: string;
     }) => Promise<{ command: Command | null }>;
-    const controller = new AbortController();
+    // Paseo runs the handler's returned cleanup when the subscription ends.
+    let cleanup: unknown;
     const clientStore = createClientCommandStore({
       subscribe: vi.fn((_contract, _input, onEvent) => {
-        watchHandler(
+        cleanup = watchHandler(
           {},
           {
-            signal: controller.signal,
             async push(snapshot) {
               snapshots.push(snapshot);
               onEvent(snapshot);
@@ -433,10 +439,13 @@ describe("watcher with controlled polls", () => {
         );
         return Object.assign(() => {}, {
           ready: Promise.resolve(),
-          release: async () => controller.abort(),
+          release: async () => {
+            if (typeof cleanup === "function") cleanup();
+          },
         });
       }),
     });
+    let pushedAfterRelease = -1;
     type AgentCommand = Extract<
       Parameters<PluginClientContext["addSlashCommand"]>[0],
       { context: "agent" }
@@ -473,11 +482,12 @@ describe("watcher with controlled polls", () => {
         expect(contract).toBe(getCommand);
         return getHandler(input);
       });
+      agentApi.ref = () => ({ send });
       const submit = () =>
         contribution.onSubmit({
           args: "the diff",
           agent: { id: "agent-1" },
-          paseo: { agents: { ref: () => ({ send }) } },
+          workspace: { hostId: "srv_1" },
           rpc,
         } as unknown as Parameters<AgentCommand["onSubmit"]>[0]);
       // The stale poll differs from the previous snapshot, so deduplication can't hide a bad push.
@@ -523,11 +533,18 @@ describe("watcher with controlled polls", () => {
         await liveWatcher.refresh();
       } finally {
         disposeRegistrar();
+        // Releases the subscription. Probe before dispose(): closing the watcher would hide a leak.
         clientStore.dispose();
-        controller.abort();
+        await Promise.resolve();
+        const before = snapshots.length;
+        await fs.writeFile(slowTarget, "After release");
+        await liveWatcher.refresh();
+        pushedAfterRelease = snapshots.length - before;
         dispose();
       }
     }
+    expect(cleanup).toBeTypeOf("function");
+    expect(pushedAfterRelease).toBe(0);
     expect(
       snapshots.map(({ commands }) => commands.map(({ name, template }) => `${name}:${template}`)),
     ).toEqual([["linked:Old", "slow:Before poll"], ["slow:During poll"]]);

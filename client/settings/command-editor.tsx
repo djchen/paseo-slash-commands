@@ -17,7 +17,7 @@ import {
 } from "../../shared/commands";
 import { SHELL_BLOCK_WARNING, usesShellBlocks } from "../../shared/template";
 import { errorText, inlineReason, nameError, normalizeNameInput } from "./names";
-import { Button, Notes, Row, useStyles, type Theme } from "./ui";
+import { Button, Notes, Row, interfaceScale, useStyles, type Theme } from "./ui";
 
 export interface Draft {
   name: string;
@@ -41,6 +41,9 @@ const HINTS = [
   "@file is sent as plain text.",
 ];
 
+/** At Paseo's default Interface size; scaled with it to keep about the same number of lines. */
+const TEMPLATE_HEIGHT = 280;
+
 // Paseo's SettingsRow sizes the control slot to its child, so give both fields a fixed width that
 // fits a typical description; maxWidth keeps compact rows (control wrapped under the label) in the card.
 const FIELD = { width: 400, maxWidth: "100%" } as const;
@@ -53,11 +56,18 @@ function draftOf(command: Command): Draft {
 export function CommandEditor({
   theme,
   snapshot,
+  canWrite,
   target,
   onClose,
 }: {
   theme: Theme;
+  /** For collision and on-disk checks; null while the list isn't ready. */
   snapshot: Snapshot | null;
+  /**
+   * The host is online and, when editing an existing file, the list is ready. Editing the draft
+   * stays available either way.
+   */
+  canWrite: boolean;
   target: EditorTarget;
   onClose(): void;
 }) {
@@ -91,7 +101,7 @@ export function CommandEditor({
     draft.name !== original.name ||
     draft.description !== original.description ||
     draft.template !== original.template;
-  const canSave = changed && !nameProblem && !templateProblem && !saving;
+  const canSave = canWrite && changed && !nameProblem && !templateProblem && !saving;
 
   const update = useCallback((patch: Partial<Draft>) => {
     if (savePending.current) return;
@@ -196,7 +206,11 @@ export function CommandEditor({
           textAlignVertical="top"
           placeholder="Review $ARGUMENTS for bugs."
           placeholderTextColor={theme.colors.foregroundMuted}
-          style={[styles.input, styles.mono, { height: 280 }]}
+          style={[
+            styles.input,
+            styles.mono,
+            { height: Math.round(TEMPLATE_HEIGHT * interfaceScale(theme)) },
+          ]}
           value={draft.template}
           onChangeText={(template) => update({ template })}
         />

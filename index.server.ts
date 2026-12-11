@@ -29,12 +29,10 @@ export default function contribute(server: PluginServerContext) {
     if (errorCode(error) !== undefined) log(`couldn't create ${dir}: ${errorMessage(error)}`);
   });
 
-  server.handle(watchCommands, (_input, { push, signal }) => {
-    if (signal.aborted) return;
-    const release = watcher.subscribe((snapshot) => push(snapshot));
-    // Returning without a promise keeps the subscription open until `signal` aborts.
-    signal.addEventListener("abort", release, { once: true });
-  });
+  // Paseo keeps the subscription open and runs the returned cleanup once when it ends.
+  server.handle(watchCommands, (_input, { push }) =>
+    watcher.subscribe((snapshot) => push(snapshot)),
+  );
   server.handle(getCommand, async ({ name }) => ({ command: await store.get(name) }));
   server.handle(saveCommand, (input) => store.save(input));
   server.handle(deleteCommand, async (input) => {

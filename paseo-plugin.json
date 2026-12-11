@@ -8,6 +8,6 @@
     "https://raw.githubusercontent.com/djchen/paseo-slash-commands/main/docs/listing/write.png"
   ],
   "requirements": {
-    "paseo": ">=0.20.1"
+    "paseo": ">=0.21.0"
   }
 }

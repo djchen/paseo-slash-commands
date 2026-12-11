@@ -31,7 +31,7 @@
     "screenshots": "node scripts/screenshots.ts"
   },
   "devDependencies": {
-    "@getpaseo/plugin": "0.20.1",
+    "@getpaseo/plugin": "0.21.0",
     "@playwright/test": "^1.65.2",
     "@types/node": "^22.0.0",
     "@types/react": "~19.2.0",

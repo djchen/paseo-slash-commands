@@ -1,4 +1,4 @@
-import { usePaseo, useRpc, type PluginSurfaceProps } from "@getpaseo/plugin/client";
+import { useHosts, usePaseo, useRpc, type PluginSurfaceProps } from "@getpaseo/plugin/client";
 import {
   Icon,
   Loading,
@@ -21,7 +21,14 @@ import {
   type ReactNode,
   type Ref,
 } from "react";
-import { AccessibilityInfo, Platform, StyleSheet, Text, View } from "react-native";
+import {
+  AccessibilityInfo,
+  Platform,
+  StyleSheet,
+  Text,
+  View,
+  type TextInput as NativeTextInput,
+} from "react-native";
 import {
   addExamples,
   collapseWhitespace,
@@ -39,6 +46,7 @@ import {
   loadNotice,
   runnableCommands,
   type CommandStore,
+  type LoadNotice,
 } from "../command-store";
 import { NO_MATCHES } from "../picker";
 import { CommandEditor, type EditorTarget } from "./command-editor";
@@ -56,6 +64,7 @@ import {
   IconButton,
   Notes,
   Row,
+  fontSizes,
   useStyles,
   visuallyHidden,
   type Theme,
@@ -63,8 +72,9 @@ import {
 
 const EMPTY: Snapshot = { commands: [], problems: [] };
 const ANNOUNCE_DELAY_MS = 100;
-// Paseo 0.20's desktop web dialog stays mounted (aria-modal) for a 160 ms exit animation, and the
-// plugin SDK's Modal reports no "closed" event, so wait past it before announcing behind it.
+// Paseo's desktop web dialog stays mounted (aria-modal) through its exit animation
+// (`WEB_EXIT_DURATION_MS` in app/src/components/adaptive-modal-sheet.tsx), and the plugin SDK's
+// Modal reports no "closed" event, so wait past it before announcing behind it.
 const DIALOG_EXIT_MS = 250;
 
 type PendingDelete = { label: string; fileName: string; revision: string };
@@ -74,9 +84,17 @@ const closeDialog = (prev: DeleteDialog | null) => prev && { ...prev, open: fals
 /** `failure`: why the latest refresh failed, while `checks` are the previous check's. */
 type CheckResult = { checks: ProviderCheck[]; failure: string | null };
 
+function offlineNotice(label: string): LoadNotice {
+  return {
+    tone: "muted",
+    text: `Not connected to ${label}. Changes can't be saved and typed slash commands can't run until it reconnects.`,
+  };
+}
+
 // oxlint-disable-next-line complexity -- the settings screen wires store state, checks, the editor, and dialogs
 export function SlashCommandsSettings({
   theme,
+  host,
   layout,
   store,
 }: PluginSurfaceProps & { store: CommandStore }) {
@@ -84,6 +102,16 @@ export function SlashCommandsSettings({
   const state = useSyncExternalStore(store.listen, store.getState, store.getState);
   const current = state.status === "ready" ? state.snapshot : null;
   const listed = lastGoodSnapshot(state);
+  // Paseo 0.21 keeps a plugin mounted across connection drops, and its subscriptions can reattach
+  // without reporting a close, so the store can stay `ready` while requests fail. A missing entry
+  // means the host's status is unavailable, not that it's offline.
+  const hostEntry = useHosts().find((entry) => entry.serverId === host.id);
+  const hostStatus = hostEntry?.status ?? "online";
+  const hostOnline = hostStatus === "online";
+  const hostLabel = hostEntry?.label || host.label;
+  // The server's revision and collision checks stay the authority: `ready` doesn't prove a fresh
+  // scan after a silent reattach.
+  const canWrite = hostOnline && current !== null;
   const [editor, setEditor] = useState<EditorTarget | null>(null);
   // Here rather than in CommandList so a report that settles behind the Delete dialog (which hides
   // the page from web screen readers) is announced once it closes. One state, so the dialog can't be
@@ -116,6 +144,23 @@ export function SlashCommandsSettings({
   // user moved to.
   const mounted = useRef(true);
   const checkButtonRef = useRef<View>(null);
+  // The fallback focus target when Check conflicts is disabled: it stays enabled offline.
+  const searchRef = useRef<NativeTextInput>(null);
+  // Web text for the connection's live regions (see the effect below). The Delete dialog hides the
+  // page from web screen readers, so it has its own region; each starts empty when it takes over,
+  // cleared during render so an old message is never mounted into the other one.
+  const [connectionStatus, setConnectionStatus] = useState("");
+  const [statusInDialog, setStatusInDialog] = useState(deleteOpen);
+  let shownConnectionStatus = connectionStatus;
+  if (statusInDialog !== deleteOpen) {
+    setStatusInDialog(deleteOpen);
+    setConnectionStatus("");
+    shownConnectionStatus = "";
+  }
+  const lastOnline = useRef(hostOnline);
+  // Settings can open while the host is still connecting; its first time online isn't a reconnect.
+  // Opened during an outage (offline or error), coming back is.
+  const wasOnline = useRef(hostStatus !== "idle" && hostStatus !== "connecting");
 
   useEffect(() => {
     mounted.current = true;
@@ -123,6 +168,26 @@ export function SlashCommandsSettings({
       mounted.current = false;
     };
   }, []);
+
+  // Save, Delete, and the list's buttons turn off and back on with the connection without moving
+  // focus, and the notice explaining it isn't a live region, so announce each change.
+  useEffect(() => {
+    if (lastOnline.current === hostOnline) return;
+    lastOnline.current = hostOnline;
+    if (hostOnline && !wasOnline.current) {
+      wasOnline.current = true;
+      return;
+    }
+    const message = hostOnline ? `Reconnected to ${hostLabel}.` : offlineNotice(hostLabel).text;
+    if (Platform.OS !== "web") {
+      AccessibilityInfo.announceForAccessibility(message);
+      return;
+    }
+    // Emptied first, so a repeated message after a quick drop and reconnect is announced again.
+    setConnectionStatus("");
+    const timer = setTimeout(() => setConnectionStatus(message), ANNOUNCE_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [hostOnline, hostLabel]);
 
   const report = useMemo(
     () =>
@@ -166,7 +231,7 @@ export function SlashCommandsSettings({
   }, [freshChecks, visibleHeadline]);
 
   const runCheck = useCallback(async () => {
-    if (current === null || checkPending.current) return;
+    if (!canWrite || current === null || checkPending.current) return;
     checkPending.current = true;
     setChecking(true);
     try {
@@ -193,7 +258,7 @@ export function SlashCommandsSettings({
       checkPending.current = false;
       setChecking(false);
     }
-  }, [current, paseo, toast]);
+  }, [canWrite, current, paseo, toast]);
 
   // Forgets the check, including the per-row notes; Check conflicts brings it back.
   const dismissCheck = useCallback(() => {
@@ -201,12 +266,13 @@ export function SlashCommandsSettings({
     if (checkPending.current) return;
     setResult(null);
     setExpandedProvider(null);
-    // The dismiss button unmounts; Check conflicts is enabled here (the report needs a ready
-    // catalog and dismissing is disabled while checking). Native has no reliable focus target, so
+    // The dismiss button unmounts. Check conflicts is enabled here unless the host is offline (the
+    // report needs a ready catalog and dismissing is disabled while checking); a natively disabled
+    // web button can't take focus, so fall back to Search. Native has no reliable focus target, so
     // confirm it aloud instead.
-    if (Platform.OS === "web") checkButtonRef.current?.focus?.();
+    if (Platform.OS === "web") (canWrite ? checkButtonRef : searchRef).current?.focus?.();
     else AccessibilityInfo.announceForAccessibility("Conflict results dismissed");
-  }, []);
+  }, [canWrite]);
 
   // Built here, above the editor/list switch, so results survive the editor.
   const checkResults =
@@ -225,23 +291,42 @@ export function SlashCommandsSettings({
       />
     ) : null;
 
-  const notice = loadNotice(state);
+  const notice = hostOnline ? loadNotice(state) : offlineNotice(hostLabel);
+  // The Delete dialog covers the notice, so it says why its confirmation is blocked.
+  let unavailableReason: string | null = null;
+  if (!hostOnline)
+    unavailableReason = `Not connected to ${hostLabel}. Try again once it reconnects.`;
+  else if (current === null) unavailableReason = notice?.text ?? null;
   let content: ReactNode;
   if (editor) {
     content = (
-      <CommandEditor theme={theme} snapshot={current} target={editor} onClose={closeEditor} />
+      <CommandEditor
+        theme={theme}
+        snapshot={current}
+        // New and Duplicate create a file, and the server rejects collisions, so only an edit
+        // needs the list.
+        canWrite={hostOnline && (current !== null || !editor.original)}
+        target={editor}
+        onClose={closeEditor}
+      />
     );
   } else if (state.status === "loading") {
-    content = <Loading />;
+    // Offline, the notice replaces the spinner.
+    content = hostOnline ? <Loading /> : null;
   } else {
     content = (
       <CommandList
         theme={theme}
         snapshot={listed ?? EMPTY}
         ready={current !== null}
+        canWrite={canWrite}
+        hostOnline={hostOnline}
+        unavailableReason={unavailableReason}
+        dialogStatus={deleteOpen ? shownConnectionStatus : ""}
         checking={checking}
         onCheck={runCheck}
         checkButtonRef={checkButtonRef}
+        searchRef={searchRef}
         warningsByName={report?.warningsByName}
         checkResults={checkResults}
         deleteDialog={deleteDialog}
@@ -255,6 +340,11 @@ export function SlashCommandsSettings({
       {Platform.OS === "web" ? (
         <Text role="status" aria-live="polite" style={visuallyHidden}>
           {status}
+        </Text>
+      ) : null}
+      {Platform.OS === "web" ? (
+        <Text role="status" aria-live="polite" style={visuallyHidden}>
+          {deleteOpen ? "" : shownConnectionStatus}
         </Text>
       ) : null}
       {notice !== null ? (
@@ -272,9 +362,14 @@ function CommandList({
   theme,
   snapshot,
   ready,
+  canWrite,
+  hostOnline,
+  unavailableReason,
+  dialogStatus,
   checking,
   onCheck,
   checkButtonRef,
+  searchRef,
   warningsByName,
   checkResults,
   deleteDialog,
@@ -285,9 +380,18 @@ function CommandList({
   snapshot: Snapshot;
   /** False when the list is unavailable or stale. */
   ready: boolean;
+  /** Ready and the host is online: Edit, Duplicate, Delete, and Check conflicts. */
+  canWrite: boolean;
+  /** New command and Add example commands, which don't need the list. */
+  hostOnline: boolean;
+  /** Why Delete can't be confirmed, shown in its dialog; null while changes can be saved. */
+  unavailableReason: string | null;
+  /** Web live-region text for connection changes while the Delete dialog is open. */
+  dialogStatus: string;
   checking: boolean;
   onCheck(): void;
   checkButtonRef: Ref<View>;
+  searchRef: Ref<NativeTextInput>;
   /** Undefined while there's no report. */
   warningsByName: Map<string, string[]> | undefined;
   checkResults: ReactNode;
@@ -324,6 +428,7 @@ function CommandList({
   const problems = snapshot.problems.filter((problem) => matches(problem.fileName, problem.name));
 
   const askDelete = (label: string, { fileName, revision }: Command | Problem) => {
+    if (!canWrite) return;
     setDeleteDialog(() => ({ open: true, target: { label, fileName, revision } }));
   };
   const closeDelete = useCallback(() => {
@@ -331,7 +436,7 @@ function CommandList({
   }, [setDeleteDialog]);
 
   const confirmDelete = useCallback(async () => {
-    if (!ready || !deleteOpen || !deleteTarget || deletePending.current) return;
+    if (!canWrite || !deleteOpen || !deleteTarget || deletePending.current) return;
     deletePending.current = true;
     setDeleting(true);
     try {
@@ -344,10 +449,10 @@ function CommandList({
       deletePending.current = false;
       setDeleting(false);
     }
-  }, [ready, deleteOpen, deleteTarget, remove, toast, setDeleteDialog]);
+  }, [canWrite, deleteOpen, deleteTarget, remove, toast, setDeleteDialog]);
 
   const runAddExamples = useCallback(async () => {
-    if (addExamplesPending.current) return;
+    if (!hostOnline || addExamplesPending.current) return;
     addExamplesPending.current = true;
     setAddingExamples(true);
     try {
@@ -362,10 +467,16 @@ function CommandList({
       addExamplesPending.current = false;
       setAddingExamples(false);
     }
-  }, [addExampleCommands, toast]);
+  }, [hostOnline, addExampleCommands, toast]);
 
-  const newCommand = () => onEdit({ draft: { name: "", description: "", template: "" } });
-  const duplicate = (command: Command) =>
+  const newCommand = () => {
+    if (hostOnline) onEdit({ draft: { name: "", description: "", template: "" } });
+  };
+  const edit = (command: Command) => {
+    if (canWrite) onEdit({ draft: { ...command }, original: command });
+  };
+  const duplicate = (command: Command) => {
+    if (!canWrite) return;
     onEdit({
       source: command.name,
       draft: {
@@ -374,6 +485,7 @@ function CommandList({
         template: command.template,
       },
     });
+  };
 
   return (
     <Fragment>
@@ -388,21 +500,28 @@ function CommandList({
         }
       >
         <Row>
-          <Button theme={theme} primary label="New command" onPress={newCommand} />
+          <Button
+            theme={theme}
+            primary
+            label="New command"
+            disabled={!hostOnline}
+            onPress={newCommand}
+          />
           <Button
             theme={theme}
             label={addingExamples ? "Adding…" : "Add example commands"}
-            disabled={addingExamples}
+            disabled={addingExamples || !hostOnline}
             onPress={runAddExamples}
           />
           <Button
             ref={checkButtonRef}
             theme={theme}
             label={checking ? "Checking…" : "Check conflicts"}
-            disabled={checking || !ready}
+            disabled={checking || !canWrite}
             onPress={onCheck}
           />
           <TextInput
+            ref={searchRef}
             accessibilityLabel="Search commands"
             placeholder="Search"
             placeholderTextColor={theme.colors.foregroundMuted}
@@ -438,9 +557,9 @@ function CommandList({
                 <CommandRow
                   theme={theme}
                   command={command}
-                  disabled={!ready}
+                  disabled={!canWrite}
                   conflicts={warningsByName?.get(command.name) ?? []}
-                  onEdit={() => onEdit({ draft: { ...command }, original: command })}
+                  onEdit={() => edit(command)}
                   onDuplicate={() => duplicate(command)}
                   onDelete={() => askDelete(`/${command.name}`, command)}
                 />
@@ -452,7 +571,7 @@ function CommandList({
                 <ProblemRow
                   theme={theme}
                   problem={problem}
-                  disabled={!ready}
+                  disabled={!canWrite}
                   onDelete={() => askDelete(problem.fileName, problem)}
                 />
               </Fragment>
@@ -472,12 +591,20 @@ function CommandList({
             This deletes {deleteTarget?.fileName} from the commands folder. If it&apos;s a symlink,
             only the link is removed, not what it points to. This can&apos;t be undone.
           </Text>
+          {unavailableReason !== null ? (
+            <Text style={styles.muted}>{unavailableReason}</Text>
+          ) : null}
+          {Platform.OS === "web" ? (
+            <Text role="status" aria-live="polite" style={visuallyHidden}>
+              {dialogStatus}
+            </Text>
+          ) : null}
           <Row>
             <Button
               theme={theme}
               danger
               label={deleting ? "Deleting…" : "Delete"}
-              disabled={deleting || !ready}
+              disabled={deleting || !canWrite}
               onPress={confirmDelete}
             />
             <Button theme={theme} label="Cancel" disabled={deleting} onPress={closeDelete} />
@@ -640,10 +767,10 @@ const chipStyles = StyleSheet.create({
     borderWidth: 1,
     borderRadius: 6,
   },
-  label: { fontSize: 13, fontWeight: "500", flexShrink: 1, minWidth: 0 },
+  label: { fontWeight: "500", flexShrink: 1, minWidth: 0 },
   fixed: { flexShrink: 0 },
   status: { flexDirection: "row", alignItems: "center", gap: 2, flexShrink: 0 },
-  count: { fontSize: 13, fontWeight: "500" },
+  count: { fontWeight: "500" },
 });
 
 function ProviderChecks({
@@ -744,6 +871,7 @@ function ProviderChip({
 }) {
   const styles = useStyles(theme);
   const { colors } = theme;
+  const fontSize = fontSizes(theme).sm;
   return (
     <HoverPressable
       theme={theme}
@@ -767,7 +895,7 @@ function ProviderChip({
           <Text
             style={[
               chipStyles.label,
-              { color: check.skipped ? colors.foregroundMuted : colors.foreground },
+              { color: check.skipped ? colors.foregroundMuted : colors.foreground, fontSize },
             ]}
           >
             {check.label}
@@ -775,7 +903,7 @@ function ProviderChip({
           <View style={chipStyles.status}>
             <Icon name={check.status.icon} size={14} color={styles[check.status.tone].color} />
             {check.status.count !== undefined ? (
-              <Text style={[styles[check.status.tone], chipStyles.count]}>
+              <Text style={[styles[check.status.tone], chipStyles.count, { fontSize }]}>
                 {check.status.count}
               </Text>
             ) : null}

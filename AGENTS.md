@@ -12,7 +12,7 @@ keep RPC schemas in `shared/commands.ts`.
   E2E installs from `npm pack`; check new runtime files against `package.json` `files` with
   `npm pack --dry-run`.
 - A package in `devDependencies` is not an installed runtime dependency. Use Paseo's
-  [host modules](https://github.com/getpaseo/paseo/blob/v0.20.1/public-docs/plugins/reference.md#runtime-modules)
+  [host modules](https://github.com/getpaseo/paseo/blob/v0.21.0/public-docs/plugins/reference.md#runtime-modules)
   or declare `dependencies` and a `paseo-plugin.json` `build` step. Bundle boundaries apply to type
   imports too: no Node or server imports in `client/`, no React or client imports in `server/`,
   and only runtime-neutral imports in `shared/`.
@@ -62,11 +62,11 @@ keep RPC schemas in `shared/commands.ts`.
   web bundle; if it fails, re-read the host's client commands and update `shared/reserved.ts`.
 - `client/command-store.ts`: a failure from `ready` enters `reconnecting` (last-good list, not
   ready) and escalates to `error` after 5 s with no snapshot, even with a retry in flight (it may
-  never settle). Reloads and daemon restarts close subscriptions; Paseo holds retries while
-  disconnected, when its own Settings shows an offline message.
-  Other failures report at once. Arm timers before `setState` (listeners may dispose). Settings
-  shows `loadNotice`: muted while reconnecting, a stable warning with a `Last error:` line,
-  and red only when the folder is unreadable.
+  never settle). Graceful stops and plugin reloads close subscriptions; network drops and worker
+  crashes can reattach silently, so Settings uses `useHosts()` to detect outages independently of
+  the store. Other failures report at once. Arm timers before `setState` (listeners may dispose).
+  Settings shows `loadNotice`: muted while reconnecting, a stable warning with a `Last error:`
+  line, and red only when the folder is unreadable.
 - Drafts and New workspace can't intercept submit; `client/composer-item.tsx` expands into the
   composer synchronously from the watched snapshot to avoid typing/draft races. Agents offer
   Expand too, so a command can be sent with attachments (Paseo refuses commands with them); keep
