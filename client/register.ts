@@ -12,7 +12,7 @@ import {
 function disposedError(name: string): Error {
   // Dispose also runs when the plugin is turned off or removed, not only on reload.
   return new Error(
-    `/${name} didn't run because Slash Commands was reloaded or turned off. Try again.`,
+    `/${name} didn't run because Slash Commands was reloaded or turned off. If Slash Commands is on, try again.`,
   );
 }
 

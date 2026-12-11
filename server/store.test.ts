@@ -555,21 +555,21 @@ describe("save", () => {
   });
 
   it.each([
-    { code: "EPERM", platform: "linux" },
-    { code: "ENOTSUP", platform: "linux" },
-    { code: "EOPNOTSUPP", platform: "linux" },
-    { code: "ENOSYS", platform: "linux" },
-    { code: "EISDIR", platform: "win32" },
+    { code: "EPERM", platform: "linux", detail: " (EPERM)" },
+    { code: "ENOTSUP", platform: "linux", detail: "" },
+    { code: "EOPNOTSUPP", platform: "linux", detail: "" },
+    { code: "ENOSYS", platform: "linux", detail: "" },
+    { code: "EISDIR", platform: "win32", detail: "" },
   ] as const)(
     "leaves the destination free when linking gives $code on $platform",
-    async ({ code, platform }) => {
+    async ({ code, platform, detail }) => {
       vi.spyOn(os, "platform").mockReturnValue(platform);
       vi.spyOn(fs, "link").mockRejectedValueOnce(errno(code));
       const open = vi.spyOn(fs, "open");
 
       await expect(store.save({ name: "fix", description: "", template: "New" })).rejects.toThrow(
         "Couldn't save /fix: this file system doesn't support the hard links used to avoid " +
-          `overwriting files. Create or rename the file in ${displayDir(dir)} instead.`,
+          `overwriting files${detail}. Create or rename the file in ${displayDir(dir)} instead.`,
       );
       expect(open).toHaveBeenCalledExactlyOnceWith(
         expect.stringMatching(/\.paseo-.*\.tmp$/),
@@ -842,7 +842,7 @@ describe("save", () => {
 
     await expect(edit("fix", revision, "Mine")).rejects.toThrow("deleted since you opened it");
     await expect(store.remove({ fileName: "fix.md", revision })).rejects.toThrow(
-      "deleted since you opened it",
+      "fix.md was already deleted.",
     );
     await expect(fs.stat(dir)).rejects.toMatchObject({ code: "ENOENT" });
     expect(mutations).toBe(2);
@@ -903,7 +903,7 @@ describe("save", () => {
     await fs.symlink(second, alias);
 
     await expect(store.remove({ fileName: "linked.md", revision })).rejects.toThrow(
-      "changed since you opened it",
+      "changed before it could be deleted",
     );
     await expect(edit("linked", revision, "New")).rejects.toThrow("changed since you opened it");
     expect(await fs.realpath(link)).toBe(await fs.realpath(second));
@@ -1638,7 +1638,7 @@ describe("remove", () => {
     });
 
     await expect(store.remove({ fileName, revision })).rejects.toThrow(
-      "changed since you opened it",
+      "changed before it could be deleted",
     );
     expect(await read(fileName)).toBe("Repaired elsewhere");
     expect((await fs.lstat(source)).isSymbolicLink()).toBe(linked);
@@ -1653,7 +1653,7 @@ describe("remove", () => {
     await fs.writeFile(file, replacement);
 
     await expect(store.remove({ fileName, revision })).rejects.toThrow(
-      "/gone changed since you opened it. Reload and try again.",
+      "/gone changed before it could be deleted. Cancel, check the updated list, and delete again.",
     );
     expect(await fs.readFile(file)).toEqual(replacement);
 
@@ -1668,7 +1668,10 @@ describe("remove", () => {
     const { revision } = await command("gone");
     const edited = edit("gone", revision, "Edited");
     const remove = store.remove({ fileName: "gone.md", revision });
-    await Promise.all([edited, expect(remove).rejects.toThrow("changed since you opened it")]);
+    await Promise.all([
+      edited,
+      expect(remove).rejects.toThrow("changed before it could be deleted"),
+    ]);
     expect(await read("gone.md")).toBe("Edited\n");
   });
 
@@ -1765,7 +1768,7 @@ describe("remove", () => {
     await expect(store.remove({ fileName: "../outside.md", revision: "x" })).rejects.toThrow();
     await expect(store.remove({ fileName: ".md", revision })).rejects.toThrow("Invalid file name");
     await expect(store.remove({ fileName: "gone.md", revision })).rejects.toThrow(
-      "gone.md was deleted since you opened it.",
+      "gone.md was already deleted.",
     );
     expect((await fs.readdir(dir)).sort()).toEqual([".md", "Gone.md"]);
   });
@@ -1775,7 +1778,7 @@ describe("remove", () => {
     const { revision } = await problem("Bad_Name.md");
     await write("Bad_Name.md", "Changed");
     await expect(store.remove({ fileName: "Bad_Name.md", revision })).rejects.toThrow(
-      "Bad_Name.md changed since you opened it. Reload and try again.",
+      "Bad_Name.md changed before it could be deleted. Cancel, check the updated list, and delete again.",
     );
   });
 });

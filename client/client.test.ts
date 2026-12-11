@@ -270,7 +270,8 @@ describe("registrar", () => {
     },
     {
       change: "disposal",
-      message: "/review didn't run because Slash Commands was reloaded or turned off. Try again.",
+      message:
+        "/review didn't run because Slash Commands was reloaded or turned off. If Slash Commands is on, try again.",
     },
   ])("rechecks the registrar after $change during the disk lookup", async ({ change, message }) => {
     const { client, calls, publish, remove } = setupRegistrar();

@@ -83,6 +83,18 @@ function deletedError(label: string): ConflictError {
   return new ConflictError(`${label} was deleted since you opened it`);
 }
 
+/** Delete starts from the list's confirmation, which keeps the revision it opened with. */
+function deleteChangedError(label: string): ConflictError {
+  return new ConflictError(
+    `${label} changed before it could be deleted`,
+    "Cancel, check the updated list, and delete again.",
+  );
+}
+
+function deleteDeletedError(label: string): ConflictError {
+  return new ConflictError(`${label} was already deleted`);
+}
+
 /** The destination of a rename, which the user never opened. */
 function renameTargetError(label: string): ConflictError {
   return new ConflictError(`${label} changed while renaming`, "Check both names before retrying.");
@@ -495,8 +507,10 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
         (windows && code === "EISDIR")
       ) {
         options.log?.(`hard link failed for ${filePath}: ${errorMessage(error)}`);
+        // EPERM has rarer causes too, so the message keeps the code as a clue.
+        const detail = code === "EPERM" ? " (EPERM)" : "";
         failure = new FsFailure(
-          "this file system doesn't support the hard links used to avoid overwriting files. " +
+          `this file system doesn't support the hard links used to avoid overwriting files${detail}. ` +
             `Create or rename the file in ${displayDir(dir)} instead.`,
           { cause: error },
         );
@@ -741,12 +755,15 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
         if (path.basename(fileName) !== fileName || !FileNameSchema.safeParse(fileName).success) {
           throw new Error("Invalid file name");
         }
-        const entry = await requireCurrent(fileName, input.revision, labelFor);
+        const entry = await requireCurrent(fileName, input.revision, labelFor, {
+          changed: deleteChangedError,
+          deleted: deleteDeletedError,
+        });
         labelFor(entry);
         if (entry.kind === "problem" && !entry.problem.deletable)
           throw new Error(`${fileName} can't be deleted: ${entry.problem.error}`);
         const filePath = path.join(dir, fileName);
-        await checkMetadata(filePath, entry, () => changedError(label));
+        await checkMetadata(filePath, entry, () => deleteChangedError(label));
         // Removes a symlink itself, not its target.
         await fs.unlink(filePath);
       },

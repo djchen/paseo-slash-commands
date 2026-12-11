@@ -55,12 +55,12 @@ screenshots. Put your prompt in the Markdown body.
 
 ### Template syntax
 
-| Syntax          | Meaning                                                                                                                                                          |
-| --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `$ARGUMENTS`    | Everything typed after the command.                                                                                                                              |
-| `$1`, `$2`, …   | Single words or quoted phrases; the highest-numbered one takes the rest. Missing ones become empty. Line breaks become spaces, so use `$ARGUMENTS` to keep them. |
-| No placeholders | Your text is appended after a blank line.                                                                                                                        |
-| `description`   | Optional; shown in autocomplete and the picker. Defaults to the name.                                                                                            |
+| Syntax          | Meaning                                                                                                                                                                             |
+| --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `$ARGUMENTS`    | Everything typed after the command.                                                                                                                                                 |
+| `$1`, `$2`, …   | Single words or quoted phrases; the highest-numbered one takes the rest. Missing ones become empty. Unquoted line breaks separate words like spaces; use `$ARGUMENTS` to keep them. |
+| No placeholders | Your text is appended after a blank line.                                                                                                                                           |
+| `description`   | Optional; shown in autocomplete and the picker. Defaults to the name.                                                                                                               |
 
 For example, with `Check $1. Focus on $2.`, `/check src/auth.ts "error handling"` sends
 `Check src/auth.ts. Focus on error handling.` Any `$` followed by a digit 1–9 is a placeholder
