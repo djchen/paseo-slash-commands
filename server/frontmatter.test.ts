@@ -335,6 +335,10 @@ describe("parseCommandFile: presets", () => {
     ],
     ["paseo-provider :  mock#x # note", { provider: "mock#x" }],
     [`paseo-provider: "1e3"\npaseo-model: 'mock:'`, { provider: "1e3", model: "mock:" }],
+    [
+      `paseo-provider: mock\n"paseo-mode": "pl\\u0061n"\n'paseo-model': ten-second-stream`,
+      { provider: "mock", mode: "plan", model: "ten-second-stream" },
+    ],
   ])("reads %j", (header, values) => {
     expect(preset(header)).toEqual({ values, errors: [] });
   });
@@ -353,12 +357,14 @@ describe("parseCommandFile: presets", () => {
 
   it.each([
     ["paseo-provider: mock\npaseo-provider: other", "paseo-provider appears more than once"],
+    ['paseo-provider: mock\n"paseo-provider": other', "paseo-provider appears more than once"],
     ["paseo-provider:", "paseo-provider is empty"],
     ["paseo-provider: # note", "paseo-provider is empty"],
     ["paseo-provider: ''", "paseo-provider is empty"],
     ["paseo-provider: two words", "can't contain spaces"],
     ['paseo-provider: "tab\\there"', "can't contain spaces"],
     ['paseo-provider: "bell\\u0007"', "can't contain spaces"],
+    ['paseo-provider: "\\mock"', "must use JSON escapes in double quotes"],
     ["paseo-provider: 'mock' extra", "must be a single ID"],
     ["paseo-provider: 'mock", "has no closing quote"],
     ["paseo-provider: [mock]", "must be a plain ID"],
@@ -492,6 +498,18 @@ describe("writeCommandFile: presets", () => {
   it("appends at the end of a header without a description", () => {
     expect(writeCommandFile("---\nagent: build\n---\nB", "", "B", { provider: "mock" })).toBe(
       "---\nagent: build\npaseo-provider: mock\n---\nB\n",
+    );
+  });
+
+  it.each([
+    ["|+", "agent: build\n"],
+    [">+", "# Next key\nagent: build\n"],
+    ["|2+", ""],
+  ])("inserts a preset after the trailing lines of a %s description", (style, remainingHeader) => {
+    const description = `---\ndescription: ${style}\n  hi\n\n`;
+    const tail = `${remainingHeader}---\nB\n`;
+    expect(writeCommandFile(description + tail, "hi", "B", { provider: "mock" })).toBe(
+      `${description}paseo-provider: mock\n${tail}`,
     );
   });
 

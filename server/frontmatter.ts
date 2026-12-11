@@ -46,13 +46,15 @@ function splitFile(text: string): Split {
   return { header: lines.slice(1, end), bodyLines: lines.slice(end + 1), unclosed: false, crlf };
 }
 
-function keyPattern(key: string): RegExp {
-  return new RegExp(`^${key.replace(/[.-]/g, "\\$&")}[ \\t]*:(.*)$`);
+function keyPattern(key: string, quoted = false): RegExp {
+  const plain = key.replace(/[.-]/g, "\\$&");
+  const name = quoted ? `(?:${plain}|"${plain}"|'${plain}')` : plain;
+  return new RegExp(`^${name}[ \\t]*:(.*)$`);
 }
 
 const KEY = keyPattern("description");
 const PRESET_PATTERNS = Object.fromEntries(
-  PRESET_FIELDS.map((field) => [field, keyPattern(PRESET_KEYS[field])]),
+  PRESET_FIELDS.map((field) => [field, keyPattern(PRESET_KEYS[field], true)]),
 ) as Record<PresetField, RegExp>;
 const BLOCK = /^[|>][+-]?([1-9])?[+-]?(?:[ \t]+#.*)?[ \t]*$/;
 
@@ -216,6 +218,14 @@ function readPresetValue(
     if (!/^(?:[ \t]+#.*)?$/.test(raw.slice(quoted.close + 1)))
       return { error: `${key} must be a single ID` };
     value = quoted.value;
+    if (quote === '"') {
+      // The writer uses JSON escapes; the description reader tolerates unknown escapes.
+      try {
+        value = JSON.parse(raw.slice(0, quoted.close + 1));
+      } catch {
+        return { error: `${key} must use JSON escapes in double quotes` };
+      }
+    }
   } else {
     if (YAML_INDICATOR.test(raw))
       return { error: `${key} must be a plain ID, not a list, block, tag, or anchor` };
@@ -290,7 +300,7 @@ function inlineComment(raw: string): string | null {
     const tail = raw.slice(quoted.close + 1);
     return /^[ \t]*$|^[ \t]+#/.test(tail) ? tail.trimEnd() : null;
   }
-  if (/^[!&*|>[\]{},%`@]|^[-:?](?:[ \t]|$)/.test(raw)) return null;
+  if (YAML_INDICATOR.test(raw)) return null;
   return raw.slice(stripComment(raw).length).trimEnd();
 }
 
@@ -423,8 +433,11 @@ export function writeCommandFile(
   const inserted = new Map<number, string[]>();
   const descriptionEntry = entries.at(-1);
   let anchor = rows.length - 1;
-  if (descriptionEntry) anchor = descriptionEntry.end + 1;
-  else if (value) anchor = 1;
+  if (descriptionEntry) {
+    anchor = descriptionEntry.end + 1;
+    // Blank lines can still be part of a block description with `|+` or `>+`.
+    while (anchor < rows.length - 1 && rows[anchor]!.trim() === "") anchor++;
+  } else if (value) anchor = 1;
   for (const edit of edits) {
     if (!edit.entry) {
       if (edit.text === null) continue;

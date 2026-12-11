@@ -96,8 +96,10 @@ Review $ARGUMENTS.
 | `paseo-thinking` | Optional; needs `paseo-model`, since thinking levels depend on the model. |
 
 Values are exact, case-sensitive Paseo IDs (as `paseo inspect` shows them), not labels, each on
-one line. Pick them from the Preset pills in Settings to avoid typos. A preset with errors is shown in
-Settings and isn't applied anywhere.
+one line. Double-quoted values use JSON escapes. Quoted keys must spell the name literally (for
+example, `"paseo-mode"`); keys with escapes aren't recognized. Edit presets with quoted keys in
+their Markdown files. Pick IDs from the Preset pills in Settings to avoid typos. A preset with
+errors is shown in Settings and isn't applied anywhere.
 
 ## Running commands
 
