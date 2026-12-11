@@ -64,6 +64,26 @@ export function disposeHostClient(api: HostClient): void {
     .catch(() => {});
 }
 
+/** `provider`'s catalog on `hostId`; a host that can't be reached is reported as unverifiable. */
+export async function loadHostCatalog(
+  paseo: Pick<PluginPaseoApi, "hosts">,
+  hostId: string,
+  provider: string,
+  options: { cwd?: string } = {},
+): Promise<ProviderCatalog> {
+  let api: HostClient;
+  try {
+    api = await openHostClient(paseo, hostId);
+  } catch (error) {
+    return { status: "unverifiable", message: errorMessage(error) };
+  }
+  try {
+    return await loadProviderCatalog(api.providers, provider, options);
+  } finally {
+    disposeHostClient(api);
+  }
+}
+
 /** A provider's catalog, or why it couldn't be read. */
 export type ProviderCatalog =
   | { status: "ready"; entry: ProviderEntry; models: readonly Model[]; modes: readonly Mode[] }

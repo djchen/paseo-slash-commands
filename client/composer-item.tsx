@@ -24,10 +24,9 @@ import {
   OwnershipLost,
   applyPreset,
   disposeHostClient,
-  loadProviderCatalog,
+  loadHostCatalog,
   openHostClient,
   presetMismatch,
-  type ProviderCatalog,
 } from "./preset";
 import { errorText } from "./settings/names";
 
@@ -162,10 +161,6 @@ export function createComposerItem(
         return;
       }
       const agent = { ...target.agent, provider: target.agent.provider ?? "" };
-      const differs = (catalog: ProviderCatalog | null) => {
-        const { mismatches, unresolved } = presetMismatch(preset, agent, catalog);
-        return mismatches.length > 0 || unresolved.length > 0;
-      };
       const warn = () =>
         toast.show(
           `/${command.name}'s preset (${presetSummary(preset)}) wasn't applied. This agent keeps its settings.`,
@@ -179,18 +174,11 @@ export function createComposerItem(
       }
       const pickScope = active.current?.scope;
       void (async () => {
-        let catalog: ProviderCatalog | null = null;
-        try {
-          const api = await openHostClient(paseo, host.id);
-          try {
-            catalog = await loadProviderCatalog(api.providers, preset.provider);
-          } finally {
-            disposeHostClient(api);
-          }
-        } catch {}
+        const catalog = await loadHostCatalog(paseo, host.id, preset.provider);
         // The item unmounted or moved to another host or context; the warning would be out of place.
         if (!pickScope || active.current?.scope !== pickScope) return;
-        if (differs(catalog)) warn();
+        const { mismatches, unresolved } = presetMismatch(preset, agent, catalog);
+        if (mismatches.length || unresolved.length) warn();
       })();
     };
 
@@ -234,9 +222,13 @@ export function createComposerItem(
       inFlight.add(lock);
       setApplying(scope);
       let api: Awaited<ReturnType<typeof openHostClient>> | undefined;
+      // Text typed just before the lookup or the last setter finishes hasn't published yet, so
+      // wait for it before each ownership check that guards a change. The plugin can't lock the
+      // input, so keystrokes in the final frame can still be replaced.
+      const typing = () => new Promise<void>((resolve) => afterTypingPublishes(resolve));
       try {
         if (waitForTyping) {
-          await new Promise<void>((resolve) => afterTypingPublishes(resolve));
+          await typing();
           owned();
         }
         try {
@@ -248,10 +240,6 @@ export function createComposerItem(
           );
         }
         owned();
-        // Text typed just before the lookup or the last setter finishes hasn't published yet, so
-        // wait for it before each ownership check that guards a change. The plugin can't lock the
-        // input, so keystrokes in the final frame can still be replaced.
-        const typing = () => new Promise<void>((resolve) => afterTypingPublishes(resolve));
         await applyPreset(name, preset, api.providers, owned, target.agent, typing);
         await typing();
         let latest: PluginComposer;

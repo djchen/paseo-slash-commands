@@ -17,11 +17,9 @@ import {
 import { isConnectionError, isUnsentError } from "./connection";
 import {
   AGENT_TIMEOUT_MS,
-  disposeHostClient,
   listFields,
-  loadProviderCatalog,
+  loadHostCatalog,
   mismatchMessage,
-  openHostClient,
   presetMismatch,
   withTimeout,
   type ProviderCatalog,
@@ -265,16 +263,7 @@ async function requireMatchingPreset(
   let catalog: ProviderCatalog | null = null;
   // Only a default (null) setting needs the catalog to compare.
   if (presetMismatch(preset, await readSettings(), null).unresolved.length) {
-    try {
-      const api = await openHostClient(paseo, agent.hostId);
-      try {
-        catalog = await loadProviderCatalog(api.providers, preset.provider, { cwd: agent.cwd });
-      } finally {
-        disposeHostClient(api);
-      }
-    } catch (error) {
-      catalog = { status: "unverifiable", message: errorMessage(error) };
-    }
+    catalog = await loadHostCatalog(paseo, agent.hostId, preset.provider, { cwd: agent.cwd });
   }
   // shortcut: the file or settings can change after their checks; upgrade when both can be checked on send.
   await verifyFile();
