@@ -8,7 +8,7 @@ import {
   runnableCommands,
   type CommandStore,
 } from "./command-store";
-import { isConnectionError } from "./connection";
+import { isConnectionError, isUnsentError } from "./connection";
 
 function disposedError(name: string): Error {
   // Dispose also runs when the plugin is turned off or removed, not only on reload.
@@ -69,7 +69,8 @@ export function createRegistrar(
           const { command } = await rpc(getCommand, { name }).catch((error: unknown) => {
             if (!isConnectionError(error)) throw error;
             if (disposed) throw disposedError(name);
-            // A graceful stop already moved the store out of `ready`: its catalog error wins.
+            // If the subscription closed during the lookup (e.g. a graceful stop), the store's
+            // catalog error wins.
             requireCommand(store, name);
             throw unreachableError(name);
           });
@@ -80,6 +81,7 @@ export function createRegistrar(
           try {
             await paseo.agents.ref(agentId).send(text, { activeTurnBehavior: "steer" });
           } catch (error) {
+            if (isUnsentError(error)) throw unreachableError(name);
             throw isConnectionError(error) ? unconfirmedError(name) : error;
           }
         }

@@ -63,7 +63,10 @@ export function CommandEditor({
   theme: Theme;
   /** For collision and on-disk checks; null while the list isn't ready. */
   snapshot: Snapshot | null;
-  /** The host is online and the list is ready. Editing the draft stays available either way. */
+  /**
+   * The host is online and, when editing an existing file, the list is ready. Editing the draft
+   * stays available either way.
+   */
   canWrite: boolean;
   target: EditorTarget;
   onClose(): void;

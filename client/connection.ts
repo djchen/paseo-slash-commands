@@ -15,3 +15,18 @@ export function isConnectionError(error: unknown): boolean {
     error.name === "DaemonConnectionError" && typeof code === "string" && CONNECTION_CODES.has(code)
   );
 }
+
+/**
+ * True for connection errors Paseo raises before writing anything: the host runtime's
+ * disconnected-channel error and the client's `Transport not connected`. Other losses, including
+ * those without `outcome: "unknown"` (e.g. `WebSocket closed while draining`), may follow a write.
+ */
+export function isUnsentError(error: unknown): boolean {
+  if (!isConnectionError(error)) return false;
+  const { message, code, outcome } = error as Error & { code?: unknown; outcome?: unknown };
+  if (outcome === "unknown") return false;
+  return (
+    message.startsWith(HOST_DISCONNECTED) ||
+    (code === "DAEMON_CONNECTION_LOST" && message === "Transport not connected")
+  );
+}

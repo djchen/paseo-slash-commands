@@ -220,33 +220,47 @@ describe("registrar", () => {
     expect(send).not.toHaveBeenCalled();
   });
 
-  const connectionError = (message: string, code: string) =>
-    Object.assign(new Error(message), { name: "DaemonConnectionError", code });
+  const connectionError = (message: string, code: string, extra: object = {}) =>
+    Object.assign(new Error(message), { name: "DaemonConnectionError", code, ...extra });
+  const UNREACHABLE =
+    "/review didn't run because the host couldn't be reached. Try again once it reconnects.";
+  const UNCONFIRMED =
+    "Couldn't confirm whether /review ran. Check the agent conversation before trying again.";
+  // `unsent`: Paseo raises it before writing anything, so a send that fails with it didn't run.
   const CONNECTION_ERRORS = [
     {
       kind: "lost connection",
       error: connectionError("Transport not connected", "DAEMON_CONNECTION_LOST"),
+      unsent: true,
     },
-    { kind: "timeout", error: connectionError("Request timed out", "DAEMON_REQUEST_TIMEOUT") },
-    { kind: "disconnected host", error: new Error("Paseo host is disconnected: srv_1") },
+    {
+      kind: "disconnected host",
+      error: new Error("Paseo host is disconnected: srv_1"),
+      unsent: true,
+    },
+    {
+      kind: "timeout",
+      error: connectionError("Request timed out", "DAEMON_REQUEST_TIMEOUT"),
+      unsent: false,
+    },
+    {
+      kind: "loss after submitting",
+      error: connectionError("Transport not connected", "DAEMON_CONNECTION_LOST", {
+        outcome: "unknown",
+      }),
+      unsent: false,
+    },
+    {
+      kind: "loss while draining",
+      error: connectionError("WebSocket closed while draining", "DAEMON_CONNECTION_LOST"),
+      unsent: false,
+    },
   ];
 
   it.each(
-    CONNECTION_ERRORS.flatMap(({ kind, error }) => [
-      {
-        stage: "lookup",
-        kind,
-        error,
-        message:
-          "/review didn't run because the host couldn't be reached. Try again once it reconnects.",
-      },
-      {
-        stage: "send",
-        kind,
-        error,
-        message:
-          "Couldn't confirm whether /review ran. Check the agent conversation before trying again.",
-      },
+    CONNECTION_ERRORS.flatMap(({ kind, error, unsent }) => [
+      { stage: "lookup", kind, error, message: UNREACHABLE },
+      { stage: "send", kind, error, message: unsent ? UNREACHABLE : UNCONFIRMED },
     ]),
   )("explains a $kind during the $stage", async ({ stage, error, message }) => {
     const { client, publish } = setupRegistrar();

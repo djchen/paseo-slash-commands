@@ -156,6 +156,7 @@ type UiProps = {
   disabled?: boolean;
   open?: boolean;
   target?: EditorTarget;
+  canWrite?: boolean;
   onClose?: () => void;
   onOpenChange?: (open: boolean) => void;
   onPress?: () => Promise<void> | void;
@@ -681,6 +682,31 @@ describe("conflict report", () => {
     nodes = render();
     expect(textOf(nodes)).toContain(headline);
     expect(chipParts(chipIn(nodes, detail)!).expanded).toBe(false);
+  });
+
+  it.each([
+    { host: "online", status: "online", target: "Check conflicts" },
+    { host: "offline", status: "connecting", target: "Search commands" },
+  ])("moves web focus to $target after dismissing while $host", async ({ status, target }) => {
+    mockPaseo(async () => ({ entries: [{ provider: "a", label: "A" }] }), { a: { commands: [] } });
+    const render = () => readySettings([cmd("review")]);
+    await checkConflicts(render);
+    hosts.value = [{ serverId: "host", label: "Laptop", status }];
+    const nodes = render();
+    const focus = Object.fromEntries(
+      ["Check conflicts", "Search commands"].map((label) => {
+        const spy = vi.fn();
+        (controlIn(nodes, label).ref as unknown as { current: unknown }).current = { focus: spy };
+        return [label, spy];
+      }),
+    );
+    // A natively disabled web button can't take focus.
+    expect(controlIn(nodes, "Check conflicts").disabled).toBe(status !== "online");
+    controlIn(nodes, "Dismiss conflict results").onPress!();
+    expect(textOf(render())).not.toContain("No conflicts.");
+    expect(focus[target]).toHaveBeenCalledOnce();
+    expect(Object.values(focus).flatMap((spy) => spy.mock.calls)).toHaveLength(1);
+    expect(announce).not.toHaveBeenCalledWith("Conflict results dismissed");
   });
 
   it("dims the report and marks it busy while rechecking, keeping chips interactive", async () => {
@@ -1388,6 +1414,33 @@ describe("host connection", () => {
     expect(disabledOf(nodes, WRITE_CONTROLS)).toEqual(
       Object.fromEntries(WRITE_CONTROLS.map((label) => [label, true])),
     );
+    // A new file doesn't need the list (the server rejects collisions), so it can be saved.
+    controlIn(nodes, "New command").onPress!();
+    const editor = renderSettings({
+      status: "unreadable",
+      error: "denied",
+      lastGood: catalog,
+    }).find(({ type }) => type === "CommandEditor")!;
+    expect(editor.props).toMatchObject({ snapshot: null, canWrite: true });
+  });
+
+  it("blocks saving an edit, but not a duplicate, once the list stops being ready", () => {
+    hosts.value = [{ ...offline, status: "online" }];
+    const unreadable: CommandStoreState = {
+      status: "unreadable",
+      error: "denied",
+      lastGood: catalog,
+    };
+    const editorIn = (nodes: Nodes) => nodes.find(({ type }) => type === "CommandEditor")!;
+    controlIn(renderSettings({ status: "ready", snapshot: catalog }), "Edit /review").onPress!();
+    expect(editorIn(renderSettings(unreadable)).props.canWrite).toBe(false);
+    editorIn(renderSettings(unreadable)).props.onClose!();
+
+    controlIn(renderSettings({ status: "ready", snapshot: catalog }), "Duplicate /review")
+      .onPress!();
+    expect(editorIn(renderSettings(unreadable)).props.canWrite).toBe(true);
+    hosts.value = [offline];
+    expect(editorIn(renderSettings(unreadable)).props.canWrite).toBe(false);
   });
 
   it("treats a host missing from useHosts as online", () => {

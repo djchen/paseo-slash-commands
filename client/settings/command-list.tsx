@@ -21,7 +21,14 @@ import {
   type ReactNode,
   type Ref,
 } from "react";
-import { AccessibilityInfo, Platform, StyleSheet, Text, View } from "react-native";
+import {
+  AccessibilityInfo,
+  Platform,
+  StyleSheet,
+  Text,
+  View,
+  type TextInput as NativeTextInput,
+} from "react-native";
 import {
   addExamples,
   collapseWhitespace,
@@ -136,6 +143,8 @@ export function SlashCommandsSettings({
   // user moved to.
   const mounted = useRef(true);
   const checkButtonRef = useRef<View>(null);
+  // The fallback focus target when Check conflicts is disabled: it stays enabled offline.
+  const searchRef = useRef<NativeTextInput>(null);
 
   useEffect(() => {
     mounted.current = true;
@@ -221,12 +230,13 @@ export function SlashCommandsSettings({
     if (checkPending.current) return;
     setResult(null);
     setExpandedProvider(null);
-    // The dismiss button unmounts; Check conflicts is enabled here unless the host is offline (the
-    // report needs a ready catalog and dismissing is disabled while checking). Native has no
-    // reliable focus target, so confirm it aloud instead.
-    if (Platform.OS === "web") checkButtonRef.current?.focus?.();
+    // The dismiss button unmounts. Check conflicts is enabled here unless the host is offline (the
+    // report needs a ready catalog and dismissing is disabled while checking); a natively disabled
+    // web button can't take focus, so fall back to Search. Native has no reliable focus target, so
+    // confirm it aloud instead.
+    if (Platform.OS === "web") (canWrite ? checkButtonRef : searchRef).current?.focus?.();
     else AccessibilityInfo.announceForAccessibility("Conflict results dismissed");
-  }, []);
+  }, [canWrite]);
 
   // Built here, above the editor/list switch, so results survive the editor.
   const checkResults =
@@ -252,7 +262,9 @@ export function SlashCommandsSettings({
       <CommandEditor
         theme={theme}
         snapshot={current}
-        canWrite={canWrite}
+        // New and Duplicate create a file, and the server rejects collisions, so only an edit
+        // needs the list.
+        canWrite={hostOnline && (current !== null || !editor.original)}
         target={editor}
         onClose={closeEditor}
       />
@@ -274,6 +286,7 @@ export function SlashCommandsSettings({
         checking={checking}
         onCheck={runCheck}
         checkButtonRef={checkButtonRef}
+        searchRef={searchRef}
         warningsByName={report?.warningsByName}
         checkResults={checkResults}
         deleteDialog={deleteDialog}
@@ -310,6 +323,7 @@ function CommandList({
   checking,
   onCheck,
   checkButtonRef,
+  searchRef,
   warningsByName,
   checkResults,
   deleteDialog,
@@ -329,6 +343,7 @@ function CommandList({
   checking: boolean;
   onCheck(): void;
   checkButtonRef: Ref<View>;
+  searchRef: Ref<NativeTextInput>;
   /** Undefined while there's no report. */
   warningsByName: Map<string, string[]> | undefined;
   checkResults: ReactNode;
@@ -458,6 +473,7 @@ function CommandList({
             onPress={onCheck}
           />
           <TextInput
+            ref={searchRef}
             accessibilityLabel="Search commands"
             placeholder="Search"
             placeholderTextColor={theme.colors.foregroundMuted}
