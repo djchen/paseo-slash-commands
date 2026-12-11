@@ -157,6 +157,8 @@ export function SlashCommandsSettings({
     shownConnectionStatus = "";
   }
   const lastOnline = useRef(hostOnline);
+  // Settings can open while the host is still connecting; its first time online isn't a reconnect.
+  const wasOnline = useRef(hostOnline);
 
   useEffect(() => {
     mounted.current = true;
@@ -170,6 +172,10 @@ export function SlashCommandsSettings({
   useEffect(() => {
     if (lastOnline.current === hostOnline) return;
     lastOnline.current = hostOnline;
+    if (hostOnline && !wasOnline.current) {
+      wasOnline.current = true;
+      return;
+    }
     const message = hostOnline ? `Reconnected to ${hostLabel}.` : offlineNotice(hostLabel).text;
     if (Platform.OS !== "web") {
       AccessibilityInfo.announceForAccessibility(message);

@@ -1503,18 +1503,21 @@ describe("host connection", () => {
     expect(connectionRegion(render())).toBe("");
   });
 
-  it("announces connection changes on native, but not the initial state", () => {
+  it("announces connection changes on native, but not the first connection", () => {
     platform.OS = "ios";
     const render = () => renderSettings({ status: "ready", snapshot: catalog });
+    // Opened while the host is still connecting: coming online isn't a reconnect.
     hosts.value = [offline];
     render();
-    expect(announce).not.toHaveBeenCalled();
     hosts.value = [online];
     render();
-    expect(announce).toHaveBeenLastCalledWith("Reconnected to Laptop.");
+    expect(announce).not.toHaveBeenCalled();
     hosts.value = [offline];
     render();
     expect(announce).toHaveBeenLastCalledWith(NOTICE);
+    hosts.value = [online];
+    render();
+    expect(announce).toHaveBeenLastCalledWith("Reconnected to Laptop.");
     expect(announce).toHaveBeenCalledTimes(2);
   });
 
