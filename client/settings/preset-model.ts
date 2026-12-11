@@ -186,7 +186,7 @@ export function pickerOptions(
   if (field === "provider") {
     first = { value: undefined, label: NO_PRESET };
     available = catalog.providers
-      .filter((entry) => entry.enabled !== false)
+      .filter((entry) => entry.enabled !== false && entry.status !== "unavailable")
       .map((entry) => named({ id: entry.provider, label: entry.label }));
     checkable = true;
   } else {

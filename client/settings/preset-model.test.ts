@@ -185,11 +185,24 @@ describe("pillState", () => {
 });
 
 describe("pickerOptions", () => {
-  it("offers No preset and the enabled providers", () => {
-    expect(pickerOptions("provider", {}, catalogs.none)).toEqual([
+  it("offers installed, enabled providers and preserves an unavailable saved ID", () => {
+    const catalog: ReadyCatalog = {
+      ...catalogs.none,
+      providers: [
+        MOCK,
+        OFF,
+        { provider: "missing", label: "Missing", enabled: true, status: "unavailable" },
+      ],
+    };
+    expect(pickerOptions("provider", {}, catalog)).toEqual([
       { value: undefined, label: "No preset" },
       { value: "mock", label: "Mock" },
     ]);
+    expect(pickerOptions("provider", { provider: "missing" }, catalog)).toContainEqual({
+      value: "missing",
+      label: "missing",
+      missing: true,
+    });
   });
 
   it("keeps a catalog Default apart from Don't change", () => {

@@ -763,7 +763,7 @@ describe("preset", () => {
     useHost();
     const command: Command = {
       ...original,
-      preset: { values: { provider: "mock" }, errors: [] },
+      preset: { values: { provider: "mock", model: "five-minute-stream" }, errors: [] },
       presetEditable: true,
     };
     const target = { draft: draftOf(command), original: command };
@@ -776,6 +776,10 @@ describe("preset", () => {
     nodes = render();
     expect(optionLabels(nodes)).toEqual(["Don't change, Keep the new agent's model"]);
     expect(textIn(nodes)).toContain("No models match zzz.");
+    (controlIn(nodes, "Filter models") as PickerProps).onSubmitEditing!({ nativeEvent: {} });
+    nodes = render();
+    expect(modal(nodes)?.title).toBe("Model");
+    expect(pills(nodes).model!.value).toBe("5m");
     controlIn(nodes, "Filter models").onChangeText!("10");
     (controlIn(render(), "Filter models") as PickerProps).onSubmitEditing!({ nativeEvent: {} });
     expect(pills(render()).model!.value).toBe("10s");

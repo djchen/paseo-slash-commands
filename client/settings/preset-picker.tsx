@@ -222,7 +222,7 @@ function ModelOptions({
   const input = useRef<NativeTextInput>(null);
   const list = useRef<NativeFlatList<PresetOption>>(null);
 
-  // Each query highlights its first match (or Don't change when there's none, or no query).
+  // Each query highlights its first match; Don't change is first in the unfiltered list.
   const updateQuery = (next: string) => {
     const matches = filterOptions(options, next);
     const first = next.trim() && matches.length > 1 ? matches[1]! : matches[0];
@@ -296,7 +296,7 @@ function ModelOptions({
           const { isComposing } = event.nativeEvent as typeof event.nativeEvent & {
             isComposing?: boolean;
           };
-          if (!isComposing && highlightedOption) onPick(highlightedOption.value);
+          if (!isComposing && !noMatches && highlightedOption) onPick(highlightedOption.value);
         }}
       />
       <Text
@@ -330,7 +330,7 @@ function ModelOptions({
               field="model"
               option={option}
               checked={option.value === value}
-              highlighted={index === highlighted}
+              highlighted={!noMatches && index === highlighted}
               height={metrics.row}
               lineHeights={metrics}
               onPress={() => onPick(option.value)}
