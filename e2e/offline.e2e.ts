@@ -17,8 +17,6 @@ interface SocketBlocker {
   /** Closes both sides of every live daemon socket and refuses new ones until `unblock`. */
   block(): void;
   unblock(): void;
-  /** Daemon messages delivered through a socket opened since the last `unblock`. */
-  received(): number;
 }
 
 // The web UI reaches the daemon as `localhost` even though the host was added as 127.0.0.1.
@@ -31,7 +29,6 @@ const LOOPBACK = new Set(["127.0.0.1", "localhost"]);
  */
 async function proxyDaemonSockets(page: Page, port: number): Promise<SocketBlocker> {
   let blocked = false;
-  let received = 0;
   const live = new Set<{ client: WebSocketRoute; server: WebSocketRoute }>();
   await page.routeWebSocket(
     (url) =>
@@ -47,10 +44,7 @@ async function proxyDaemonSockets(page: Page, port: number): Promise<SocketBlock
       const pair = { client, server };
       live.add(pair);
       client.onMessage((message) => server.send(message));
-      server.onMessage((message) => {
-        received++;
-        client.send(message);
-      });
+      server.onMessage((message) => client.send(message));
       client.onClose((code, reason) => {
         live.delete(pair);
         void server.close({ code, reason });
@@ -72,11 +66,14 @@ async function proxyDaemonSockets(page: Page, port: number): Promise<SocketBlock
     },
     unblock() {
       blocked = false;
-      received = 0;
     },
-    received: () => received,
   };
 }
+
+// REVIEW_CHANGE_MD's template, so `reviewChangeExpanded` still describes it after a rewrite.
+const REVIEW_CHANGE_TEMPLATE =
+  "Review $ARGUMENTS for bugs and suggest the smallest fix for each finding.";
+const RECONNECTED = "Review a change, after reconnecting";
 
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 // The visible notice, not the hidden live region that announces the same text.
@@ -161,15 +158,21 @@ test("typed /cmd during a host outage explains it didn't run, and runs once reco
         "/review-change didn't run because the host couldn't be reached. Try again once it reconnects.",
       ),
     ).toBeVisible({ timeout: RECONNECT_MS });
+    // Changed while disconnected, so the new description proves a fresh snapshot arrived.
+    await commands.write("review-change.md", commandMd(RECONNECTED, REVIEW_CHANGE_TEMPLATE));
   } finally {
     sockets.unblock();
   }
   expect(await userMessages(daemon, demo.agentId)).toEqual(before);
 
-  // Wait for a reconnected socket to carry the daemon's traffic, then send once (never retry: a
-  // retry could duplicate the message).
-  await expect.poll(() => sockets.received(), { timeout: RECONNECT_MS }).toBeGreaterThan(0);
-  await expect(SEL.commandsButton(page)).toBeVisible();
+  // Wait for the list to be back (the command won't run until it is), then send once (never retry:
+  // a retry could duplicate the message). Daemon traffic and the Commands button don't prove it:
+  // the button stays visible throughout, and a hello can arrive before a fresh snapshot.
+  await composer.fill("");
+  await composer.pressSequentially("/review-change");
+  await expect(SEL.autocomplete(page).getByText(RECONNECTED, { exact: true })).toBeVisible({
+    timeout: RECONNECT_MS,
+  });
   await composer.fill("/review-change y");
   await composer.press("Enter");
   await expect
