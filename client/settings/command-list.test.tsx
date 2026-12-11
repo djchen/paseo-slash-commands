@@ -168,7 +168,11 @@ function renderChildren(children: UiProps["children"]) {
 
 const elements = (node: ReactNode) => walkElements<UiProps>(node, renderChildren);
 
-function renderSettings(state: CommandStoreState, colors: Partial<Theme["colors"]> = {}) {
+function renderSettings(
+  state: CommandStoreState,
+  colors: Partial<Theme["colors"]> = {},
+  compact = false,
+) {
   stateIndex = 0;
   refIndex = 0;
   effectIndex = 0;
@@ -177,7 +181,7 @@ function renderSettings(state: CommandStoreState, colors: Partial<Theme["colors"
     SlashCommandsSettings({
       theme: { colors } as Theme,
       host: { id: "host", label: "Host" },
-      layout: { compact: false, platform: "web" },
+      layout: { compact, platform: "web" },
       store: {
         getState: () => state,
         listen: () => () => {},
@@ -717,6 +721,38 @@ describe("conflict report", () => {
     expect(busyContainer(render())!.props["aria-busy"]).toBe(false);
     expect(chipParts(chipIn(render(), detail)!).expanded).toBe(true);
   });
+
+  it.each([
+    { layout: "compact", compact: true, padding: 8 },
+    { layout: "wide", compact: false, padding: 12 },
+  ])(
+    // A headline taller than the button centers it lower, so 4px is the top inset's minimum.
+    "keeps the dismiss button at least 4px inside the report's border on $layout layouts",
+    async ({ compact, padding }) => {
+      mockPaseo(async () => ({ entries: [{ provider: "a", label: "A" }] }), {
+        a: { commands: [] },
+      });
+      const ready: CommandStoreState = {
+        status: "ready",
+        snapshot: { commands: [cmd("review")], problems: [] },
+      };
+      const render = () => renderSettings(ready, colors, compact);
+      await checkConflicts(render);
+      const panel = busyContainer(render())!;
+      expect(flat(panel.props.style)).toMatchObject({ padding });
+      // The panel's row that holds the dismiss button carries the negative margins.
+      const header = Children.toArray(renderChildren(panel.props.children))
+        .filter(isValidElement<UiProps>)
+        .find((row) =>
+          elements(row).some(
+            ({ props }) => props.accessibilityLabel === "Dismiss conflict results",
+          ),
+        )!;
+      const { marginTop, marginRight } = flat(header.props.style);
+      expect(padding + Number(marginTop)).toBe(4);
+      expect(padding + Number(marginRight)).toBe(4);
+    },
+  );
 
   it("renders the zero-provider headline in the stacked heading style", async () => {
     mockPaseo(async () => ({ entries: [] }), {});

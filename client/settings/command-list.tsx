@@ -77,6 +77,7 @@ type CheckResult = { checks: ProviderCheck[]; failure: string | null };
 // oxlint-disable-next-line complexity -- the settings screen wires store state, checks, the editor, and dialogs
 export function SlashCommandsSettings({
   theme,
+  layout,
   store,
 }: PluginSurfaceProps & { store: CommandStore }) {
   const styles = useStyles(theme);
@@ -212,6 +213,7 @@ export function SlashCommandsSettings({
     result && report ? (
       <ProviderChecks
         theme={theme}
+        compact={layout.compact}
         report={report}
         failure={result.failure}
         checking={checking}
@@ -646,6 +648,7 @@ const chipStyles = StyleSheet.create({
 
 function ProviderChecks({
   theme,
+  compact,
   report,
   failure,
   checking,
@@ -654,6 +657,7 @@ function ProviderChecks({
   onDismiss,
 }: {
   theme: Theme;
+  compact: boolean;
   report: CheckReport;
   failure: string | null;
   checking: boolean;
@@ -664,8 +668,14 @@ function ProviderChecks({
   const styles = useStyles(theme);
   const { providers, headline, projectNote } = report;
   const expanded = providers.find((check) => check.provider === expandedProvider);
+  const padding = compact ? 8 : styles.panel.padding;
+  // Keeps the dismiss button's hover fill 4px inside the panel's border and rounded corner.
+  const buttonMargin = 4 - padding;
   return (
-    <View style={[styles.panel, checking ? { opacity: 0.6 } : null]} aria-busy={checking}>
+    <View
+      style={[styles.panel, { padding }, checking ? { opacity: 0.6 } : null]}
+      aria-busy={checking}
+    >
       {/* Negative margins on the row, not the button, pull it into the panel's padding while keeping
           the whole 44×44 hit area inside its parent (native drops touches outside it). */}
       <View
@@ -673,8 +683,8 @@ function ProviderChecks({
           flexDirection: "row",
           alignItems: "center",
           gap: 8,
-          marginTop: -8,
-          marginRight: -8,
+          marginTop: buttonMargin,
+          marginRight: buttonMargin,
         }}
       >
         <Text style={[styles[headline.tone], styles.heading, { flex: 1, minWidth: 0 }]}>
