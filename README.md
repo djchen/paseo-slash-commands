@@ -171,30 +171,34 @@ the prompt and warns if the settings differ.
 - **Switch providers:** Pick the command in a new agent. A typed command uses the current
   provider even if you've selected another for your next message.
 
-### Busy or closed agents
+### Busy agents
 
-**Busy:** A typed command steers the current turn ahead of queued messages, even with Ctrl+Enter
+A typed command steers the current turn ahead of queued messages, even with Ctrl+Enter
 or a queue preference. If the provider can't steer, Paseo interrupts the turn and starts a new
 one with the command.
 
-**Closed:** Sending a command resumes the agent.
-
 ## Manage in Settings
 
-**Settings → Plugins → Slash Commands** lists your commands, flags invalid files, and lets you
-create, edit, duplicate, rename, and delete them. Only single-line `description` fields are editable
-there; other header fields are preserved on save. The **Preset** pills (Provider, Model, Mode,
-Thinking) each open a picker of the host's providers, models, modes, or thinking levels; the Model
-picker has a filter field. A saved ID the host lacks stays, marked with ⚠ and a note.
-**Don't change** omits the key. It differs from a provider's own **Default** option (such as
-OpenCode's `default` thinking), which the preset sets. **Remove preset** (or **No preset** in the
-Provider picker) removes it on save; **Undo** brings back what an edit reset.
+Open **Settings → Plugins → Slash Commands** to create, edit, duplicate, rename, or delete
+commands. The list flags invalid files. You can edit the prompt, a single-line `description`,
+and the [agent preset](#agent-presets). Saving preserves other header fields.
+
+Under **Preset**, click **Provider**, **Model**, **Mode**, or **Thinking** to see the options
+available on your host. You can filter the model list by typing. If a saved option is unavailable,
+the editor keeps its ID and shows a ⚠ with an explanation.
+
+- **Don't change** leaves the field out of the preset, so the agent keeps its current setting.
+- **Default** explicitly selects the provider's default for that field.
+- **Remove preset** or **No preset** in the **Provider** picker clears the preset when you save.
+- **Undo** restores settings that an edit reset.
 
 <img src="docs/images/settings.png" width="90%" alt="Settings listing /ponytail-audit, /ponytail-review, and /review-panel with its saved model and thinking level">
 
-**Check conflicts** finds commands that hide a provider's command or skill (yours wins). It asks one
-open agent per enabled provider, so open an agent for each provider you want checked. Results can
-differ between projects.
+Click **Check conflicts** to see which of your commands share a name with a provider's command
+or skill. When names match, your command runs instead.
+
+Make sure you have an agent open for each provider you want to check. Paseo checks one open
+agent per enabled provider, so results reflect that agent's project.
 
 ## Coming from OpenCode?
 
