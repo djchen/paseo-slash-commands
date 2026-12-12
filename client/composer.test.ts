@@ -1449,9 +1449,13 @@ describe("composer picker", () => {
       [
         "a different",
         { provider: "mock", model: "five-minute-stream" },
-        "wasn't applied. This agent keeps its settings.",
+        "Inserted /review without its preset. This agent keeps its own settings; start a new agent to use the preset.",
       ],
-      ["an invalid", undefined, "has errors and wasn't applied"],
+      [
+        "an invalid",
+        undefined,
+        "Inserted /review without its preset, which has errors. Fix it in Settings or the Markdown file.",
+      ],
     ])(
       "in an agent, expands %s preset without setters and warns",
       async (_label, agent, warning) => {
@@ -1466,8 +1470,9 @@ describe("composer picker", () => {
         expect(p.setPrompt).toHaveBeenCalledExactlyOnceWith("Review the diff");
         expect(calls(p.setters)).toEqual([]);
         expect(p.hostsClient).not.toHaveBeenCalled();
-        expect(p.toast.show).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(warning), {
+        expect(p.toast.show).toHaveBeenCalledExactlyOnceWith(warning, {
           variant: "warning",
+          durationMs: 6000,
         });
       },
     );

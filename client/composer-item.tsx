@@ -155,16 +155,17 @@ export function createComposerItem(
     const warnPresetSkipped = (command: Command, target: PluginComposer) => {
       const preset = validPreset(command);
       if (!preset) {
-        toast.show(`/${command.name}'s preset has errors and wasn't applied.`, {
-          variant: "warning",
-        });
+        toast.show(
+          `Inserted /${command.name} without its preset, which has errors. Fix it in Settings or the Markdown file.`,
+          { variant: "warning", durationMs: PRESET_SKIPPED_MS },
+        );
         return;
       }
       const agent = { ...target.agent, provider: target.agent.provider ?? "" };
       const warn = () =>
         toast.show(
-          `/${command.name}'s preset (${presetSummary(preset)}) wasn't applied. This agent keeps its settings.`,
-          { variant: "warning" },
+          `Inserted /${command.name} without its preset. This agent keeps its own settings; start a new agent to use the preset.`,
+          { variant: "warning", durationMs: PRESET_SKIPPED_MS },
         );
       // A setting that already differs needs no catalog; only defaults are resolved from it.
       const known = presetMismatch(preset, agent, null);
@@ -365,6 +366,8 @@ function expandTitle(command: Command, context: PluginComposer["context"]): stri
   return command.preset ? `Expand /${command.name} (preset has errors)` : `Expand /${command.name}`;
 }
 
+/** Paseo's 2.2 s default is too short to read a skipped-preset warning before sending. */
+const PRESET_SKIPPED_MS = 6000;
 const PRESET_BUSY = "A preset is still being applied. Wait for it to finish.";
 
 /**
