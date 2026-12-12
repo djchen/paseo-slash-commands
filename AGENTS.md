@@ -1,151 +1,89 @@
 # Paseo slash commands
 
-This is a Paseo plugin. `index.server.ts` serves Markdown from the daemon user's
-`~/.config/paseo-commands/`. `index.client.tsx` wires agent commands, settings, and the picker to
-one `CommandStore` subscription (`client/command-store.ts`). `commands.watch` sends full snapshots;
-keep RPC schemas in `shared/commands.ts`.
+`index.server.ts` serves the **daemon user's** `~/.config/paseo-commands/`. `index.client.tsx`
+shares one `CommandStore` across the registrar, picker, preset pill, and Settings. `commands.watch`
+sends full snapshots. Define RPC schemas in `shared/commands.ts`.
 
-## Build and checks
+## Local checks and packaging
 
-- Local checkout: `paseo plugin install .`, then `paseo plugin reload slash-commands` after code
-  changes. The daemon bundles both entrypoints from source; Markdown changes are watched separately.
-  E2E installs from `npm pack`; check new runtime files against `package.json` `files` with
-  `npm pack --dry-run`.
-- A package in `devDependencies` is not an installed runtime dependency. Use Paseo's
+- After `npm ci`: `npm test`, `npm run typecheck`, `npm run format:check`, `npm run lint`,
+  `npm run knip`. One suite: `npm test -- server/store.test.ts`. Vitest doesn't type-check tests.
+- Plugin and unit tests (including harness tests) must run on Node 22.13. UI tests mock hooks and
+  inspect element trees without a DOM. In `scripts/` and `e2e/` use erasable TS, `import type` and
+  explicit `.ts` relative imports. Only `scripts/screenshots.ts` gets a separate DOM typecheck.
+- `paseo plugin install .` once, then `paseo plugin reload slash-commands` after code changes.
+  The daemon bundles source and watches command Markdown. E2E installs the packed plugin instead:
+  verify new runtime files against `package.json`'s `files` with `npm pack --dry-run`.
+- Even for type imports: no Node/server in `client/`, no React/client in `server/`, only
+  runtime-neutral code in `shared/`. Lint doesn't enforce this. Use Paseo's
   [host modules](https://github.com/getpaseo/paseo/blob/v0.21.0/public-docs/plugins/reference.md#runtime-modules)
-  or declare `dependencies` and a `paseo-plugin.json` `build` step. Bundle boundaries apply to type
-  imports too: no Node or server imports in `client/`, no React or client imports in `server/`,
-  and only runtime-neutral imports in `shared/`.
-- After `npm ci`, run `npm test`, `npm run typecheck`, `npm run format:check` (`npm run format`
-  fixes formatting), `npm run lint`, and `npm run knip`. Vitest doesn't type-check tests. Single suite:
-  `npm test -- server/store.test.ts`.
-  Plugin code and Vitest suites, including harness tests, must work on Node 22.13 (CI minimum).
-- Delete unused code; use only narrow, commented Knip exceptions. Run in default mode so Paseo
-  host modules (`@getpaseo/plugin`, `react`, `react-native`, `zod`) can stay in `devDependencies`.
-- Knip scans `playwright.config.ts` as source because executing it requires the E2E wrapper.
-- UI unit tests mock React hooks and Paseo surfaces and inspect element trees without a DOM.
-  `scripts/` and `e2e/` use erasable TypeScript, `import type`, and explicit `.ts` relative imports.
-  Only `scripts/screenshots.ts` is type-checked with DOM globals.
-- On `@getpaseo/plugin` bumps, match its `@types/react`, `react`, `react-native`, and `zod`
-  declarations and update the manifest minimum and README install version (`paseo-sdk.test.ts`).
-  Match upstream Paseo's `oxfmt`, and its `oxlint` version and generic rules (deviations are
-  commented in `.oxlintrc.json`). Fix lint findings, or use narrow, commented overrides or inline
-  disables; no directory-wide exceptions. Keep the `tinypool` override until it uses 2.1.2+.
-  Keep the `i18next` → `typescript: "$typescript"` override for `npm ci` on Node 22's npm 10.
-- Commits follow Conventional Commits. PR bodies fill in `.github/PULL_REQUEST_TEMPLATE.md`;
-  `gh pr create --body` replaces the template rather than filling it.
+  or declare runtime `dependencies` and a `paseo-plugin.json` build step.
+- SDK bumps: `paseo-sdk.test.ts` checks the manifest minimum, README install version and SDK ranges
+  for React, React Native, React types and Zod. Keep the `i18next` TypeScript override for npm 10
+  and `tinypool` until upstream uses 2.1.2+. Keep lint/Knip exceptions narrow and documented.
+- Use Conventional Commits and fill in [.github/PULL_REQUEST_TEMPLATE.md](.github/PULL_REQUEST_TEMPLATE.md)
+  even when supplying the PR body on the command line.
 
 ## Browser tests and screenshots
 
-- `npm run test:e2e -- e2e/composer.e2e.ts` runs one file; omit the path for the full suite. The
-  wrapper starts the daemon that bare `playwright test` expects; add `--list` to skip startup.
-  Use `*.e2e.ts` so Vitest won't collect it. Title tests by the behavior they check, not numbered
-  IDs, and refer to them by title (`describe › test`). Restart `npm run test:e2e:ui` after edits;
-  it packs the plugin only at startup.
-- Use Node 24+ on Linux/macOS, `npx playwright install chromium`, and the Paseo version from
-  `requirements.paseo` on PATH or via `PASEO_BIN`. PR CI uses the minimum; weekly E2E uses latest.
-- `e2e/fixtures.ts` shares one throwaway daemon. Keep one worker and the daemon's sandboxed env
-  allowlist; use the `agent` fixture's `mock` provider. Commands reset before each test; agents and
-  logs accumulate, so assert relative counts. Check `test-results/daemon/` and
-  `npx playwright show-trace <trace.zip>` on failure. `E2E_KEEP=1` leaves the daemon running.
-- Check `e2e/` before changing settings or composer accessibility labels, picker helper text, or
-  status announcements. Paseo-owned locators live in `SEL` (`scripts/lib/paseo-ui.ts`).
-- Follow the [`update-screenshots` skill](.agents/skills/update-screenshots/SKILL.md) for README
-  images and the registry listing images in `docs/listing/` (`media` in `paseo-plugin.json` links
-  them on `raw.githubusercontent.com` from `main`; they aren't in the npm package).
-  `npm run screenshots -- --skip-agent` skips the real Claude turn, `autocomplete`, and `listing-run`.
+- Linux/macOS, Node 24+, `npx playwright install chromium`, `paseo` on PATH or `PASEO_BIN`.
+  Match `requirements.paseo` for PR CI; weekly E2E runs against latest.
+- Use `npm run test:e2e` or `npm run test:e2e -- e2e/composer.e2e.ts`. The wrapper supplies
+  `PASEO_E2E_STATE`; `--list` skips daemon startup. Restart `npm run test:e2e:ui` after plugin
+  edits: it packs only at startup. Failure logs: `test-results/daemon/`.
+- Use `*.e2e.ts` and `e2e/fixtures.ts`'s mock `agent`. Keep one worker and the daemon's environment
+  allowlist. Only command files reset between tests; assert relative counts for agents and logs.
+- Check `e2e/` before changing labels, helper text or announcements. Paseo-owned selectors live in
+  `SEL` in `scripts/lib/paseo-ui.ts`. The `reserved names` test in `e2e/settings.e2e.ts` compares
+  `shared/reserved.ts` with Paseo's web bundle; built-in collisions silently drop commands.
+- For README and registry images follow [update-screenshots](.agents/skills/update-screenshots/SKILL.md).
+  `npm run screenshots -- --skip-agent` skips the real Claude turn, `autocomplete` and `listing-run`.
 
-## Submit and picker
+## Sending vs. expanding
 
-- `client/register.ts` intercepts typed commands only for existing agents: fetch the latest file
-  via `commands.get` and serialize sends per agent. Keep last-good names registered during
-  reconnect/read failure so a known `/cmd` still reaches the handler and fails visibly. Paseo
-  silently drops built-in name collisions; keep `shared/reserved.ts` aligned with the host.
-  The E2E test `reserved names › match Paseo's built-in commands` checks it against the daemon's
-  web bundle; if it fails, re-read the host's client commands and update `shared/reserved.ts`.
-- `client/command-store.ts`: a failure from `ready` enters `reconnecting` (last-good list, not
-  ready) and escalates to `error` after 5 s with no snapshot, even with a retry in flight (it may
-  never settle). Graceful stops and plugin reloads close subscriptions; network drops and worker
-  crashes can reattach silently, so Settings uses `useHosts()` to detect outages independently of
-  the store. Other failures report at once. Arm timers before `setState` (listeners may dispose).
-  Settings shows `loadNotice`: muted while reconnecting, a stable warning with a `Last error:`
-  line, and red only when the folder is unreadable.
-- Drafts and New workspace can't intercept submit; `client/composer-item.tsx` expands into the
-  composer synchronously from the watched snapshot to avoid typing/draft races. Agents offer
-  Expand too, so a command can be sent with attachments (Paseo refuses commands with them); keep
-  it synchronous there as well, even though typed sends read the latest file via `commands.get`.
-  Explicit picker args, including empty args, bypass `expandPrompt` so `/name` within them stays
-  literal.
-- In `shared/template.ts`, reject shell blocks in the template before substituting. Keep
-  `$ARGUMENTS` and `$N` in one callback-based replacement pass so arguments aren't rescanned and
-  `$&`/`$$` stay literal. Preserve OpenCode-style tokenization and highest-`$N`-takes-the-rest.
-- Keep the **Commands** button even with an empty ready catalog: a zero-width toolbar slot won't
-  activate the `paseo/composer` action handler. The global picker action has no `run`; an obsolete
-  handler returns `{ handled: false }`. In the compact layout, open **Commands** from the composer
-  settings sheet; **Manage commands** leaves that sheet open over Settings (accepted limitation).
-  New workspace has no plugin Command Center items. Native iOS/Android are unverified.
-- Web typing publishes after an animation frame and a timer; `afterTypingPublishes` waits an
-  extra timer. Picks compare prompt text within the active scope in every context. Paseo
-  re-snapshots drafts on unrelated re-renders (width breakpoints, post-load), and each mounted item
-  stays pinned to one composer; a real prompt change (e.g. another browser tab sharing the draft)
-  still refuses. A stale pick keeps the modal open, preserves the text, and adopts the latest
-  snapshot for the next pick. Refocusing after **Manage commands** would reopen the agent tab.
-- Presets (`client/preset.ts`) configure drafts when a command is picked, and a running agent only
-  from the preset pill's **Use preset settings**. Bound every catalog, host, and agent read
-  and dispose `hosts.client` results; never time out a setter or send. Read providers with
-  `snapshot()` and wait only for the requested one: `waitForReady` waits for every provider. Check IDs against `hosts.client(host.id)`'s
-  catalog first: `setThinking` accepts and reads back an unknown ID, and `setModel` silently falls
-  back to the default. Then await provider → model → mode → thinking, skipping values that already
-  read back (`setProvider` resets the model even for the same provider) and re-reading
-  `composer.agent` after each await. Recheck earlier preset fields before setting later ones.
-  Before each draft step and the insert, require the same `scope`, an
-  unchanged prompt, and the same command revision; never roll back. Allow one preset application
-  in flight per host and composer context, not per `scope`: Paseo can mount two items for one
-  draft (a hidden toolbar slot beside the composer settings sheet), and closing the compact sheet
-  unmounts the item that started it.
-- Typed `/cmd` never refuses over a preset or calls setters: it sends with the agent's settings.
-  Before that, the composer pill (`client/preset-notice-pill.tsx`, logic in `preset-notice.ts`)
-  watches the agent's live prompt and settings via `useComposers` and warns while the prompt
-  invokes a preset command the agent doesn't match; it resolves defaults from the catalog for the
-  agent's `cwd` (read through `getPaseoClient`), keeping only a ready catalog for that `cwd` for
-  30 s and retrying anything else after 5 s, including while the warning stays up. A failed `cwd`
-  lookup leaves defaults unknown and stops application. A send with a known `cwd` only reuses
-  a catalog for that directory. Dismissal covers only the fields shown. **Use preset
-  settings** runs in the pill factory, not the popover: an outside click or Escape unmounts the
-  popover, so it reads the composer every mounted pill or popover publishes, allows one
-  application per host and agent, and always reports failures in a toast. Before
-  each step it requires a mounted composer whose prompt still invokes the command (argument edits
-  are fine; a send clears the prompt) and the same command revision. After a send, the
-  registrar's `onPresetSent` passes the file it sent, the submitted settings, and `cwd`; the
-  mounted pill toasts from those and the live settings, never from what it last rendered (a quick
-  Enter can send before typed text reaches it). No pill mounted, no toast. `emit` must not throw:
-  it runs after a successful send. The agent picker warns with a toast. Drafts,
-  Settings, and the agent picker's warning use the host default catalog, since the SDK exposes no
-  draft workspace and composers expose no agent id or `cwd`.
-- Keep the picker's status region empty on mount before announcing its highlight (iOS announces
-  directly). If the last usable command disappears while open, web focus moves to the message so
-  Enter/Space won't trigger an action; native announces the empty state.
-- The Settings preset editor (`client/settings/preset-*.tsx`, logic in `preset-model.ts`) opens a
-  host `Modal` picker per pill: Settings surfaces have no `openPopover`, and `SettingsSelect` takes
-  no custom trigger. "Don't change" is `undefined`, never a sentinel string, so a real `default` ID
-  can't collide. `Draft.preset` `null` means remove the file's preset (even an all-errors one);
-  it's dirty, and Save sends `preset: null`. `Modal` reports no closed event, so focus return and
-  announcements wait `DIALOG_EXIT_MS`.
+- Only existing agents intercept typed `/cmd`. `client/register.ts` serializes per agent, reads
+  `commands.get` at submit and sends with current settings regardless of presets. Never time out
+  or retry a send: the daemon may already have accepted it.
+- Keep last-good names registered through outages so submissions fail visibly. In `client/command-store.ts`
+  arm timers before notifying listeners (they may dispose). After losing `ready`, escalate a stalled
+  reconnect after 5 s even mid-retry. Settings also needs `useHosts()` for silent reattachments.
+- Picker and Expand use the watched template synchronously to avoid overwriting newer typing.
+  Explicit picker arguments (even empty) bypass `expandPrompt` so a leading `/name` stays literal.
+  In `shared/template.ts` reject shell blocks **before** one callback replacement pass for both
+  `$ARGUMENTS` and `$N`. The highest `$N` takes the rest; never rescan arguments.
+- In `client/composer-item.tsx`, compare prompt text within the active scope after
+  `afterTypingPublishes`; unrelated renders replace snapshot objects. A stale pick preserves the
+  prompt and keeps the picker open against the latest snapshot.
+- Keep **Commands** visible for an empty ready catalog: zero-width slots lose the shortcut handler.
+  Refocusing after **Manage commands** reopens the agent tab. Mount live regions empty and wait
+  `DIALOG_EXIT_MS` before returning focus from Settings modals.
 
-## Server store and watcher
+## Presets
 
-- Keep revision checks and writes together in `server/store.ts`'s `serialize()` queue. Reads retry
-  on overlap; watcher refreshes stay outside the queue to avoid deadlock. Refresh even on failure:
-  a rename can publish the destination before failing to unlink the source.
-- `server/watch.ts` keys command changes by `(fileName, revision)`; any changed `Command` field
-  must change the pair. Keep the poll beside `fs.watch` for symlink-target edits and replaced folders.
+- Drafts apply presets before insertion. Lock by host + composer context, not mounted item (toolbar
+  and compact sheet can coexist). Recheck scope, prompt and command revision before each step and insert.
+- Running agents apply only via **Use preset settings**. Lock by host + agent in the pill factory:
+  the popover can unmount mid-apply. Require a live invocation of the same revision; argument edits
+  are fine. Post-send warnings use `onPresetSent` and live settings, not the pill's last render
+  (Enter can beat it). `emit` must never throw after a successful send.
+- The pill needs the agent's `cwd` for catalog defaults; failed lookup stops application. Drafts,
+  Settings and picker warnings use host defaults. In `client/preset.ts` bound reads, dispose host
+  clients and wait only for the requested provider via `snapshot()`.
+- Validate IDs against that catalog first: setters can accept unknown IDs or silently fall back.
+  Await provider → model → mode → thinking, skipping matches (even resetting the same provider
+  resets the model). Re-read `composer.agent` and verify earlier fields after each setter.
+  Never time out setters or roll back partial changes.
+
+## Command files
+
+- In `server/store.ts` serialize revision checks with writes. Retry overlapping reads. Refresh
+  outside the queue to avoid deadlock, even on failure: a rename may publish before unlink fails.
 - In-place saves atomically replace the resolved symlink target; delete unlinks only the entry.
-  Exclusive writes stage to `.paseo-*.tmp` and publish with `fs.link`; symlink renames create a new
-  link. Neither may overwrite the destination.
-- Preserve unknown frontmatter, comments, BOM, and CRLF in `server/frontmatter.ts`. Only a simple
-  single-line root `description` is editable; leave complex, multiline, or duplicate entries alone.
-  `paseo-*` preset keys are stricter: one single-line plain or quoted ID each, else a field error
-  (including no space after the colon, or an unquoted YAML 1.2 null/boolean).
-  If any present preset key isn't a simple single-line entry, the whole preset is read-only. A
-  `preset` of `undefined` on save leaves those bytes alone. Revisions hash raw bytes, so preset-only
-  edits publish without watcher changes.
+  Create and rename must never overwrite: publish staged files with `fs.link`, links with `fs.symlink`.
+- `server/watch.ts` compares `(fileName, revision)`; every command change must affect that pair.
+  Revisions hash raw bytes and resolved link targets. Keep polling alongside `fs.watch` for
+  symlink-target edits and replaced directories.
+- `server/frontmatter.ts` preserves unknown keys, comments, BOM and CRLF. Only rewrite simple,
+  single-line root entries. One unsafe `paseo-*` field locks the whole preset. On save, omitted
+  `preset` preserves its bytes, `null` removes it and an object replaces it. In Settings, use
+  `undefined` for “Don't change” — `default` can be a real ID.
