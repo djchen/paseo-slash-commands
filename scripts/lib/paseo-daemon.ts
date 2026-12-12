@@ -117,12 +117,12 @@ export interface DaemonState {
   workspaceId?: string;
 }
 
-export interface RunResult {
+interface RunResult {
   stdout: string;
   stderr: string;
 }
 
-export interface Turn {
+interface Turn {
   agentId: string;
   status: string;
 }
@@ -134,7 +134,7 @@ export interface TimelineItem {
   [key: string]: unknown;
 }
 
-export interface PluginEntry {
+interface PluginEntry {
   id: string;
   status: string;
   [key: string]: unknown;

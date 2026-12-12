@@ -156,6 +156,8 @@ npm ci
 npm test
 npm run typecheck
 npm run format:check   # npm run format to fix
+npm run lint
+npm run knip
 paseo plugin install . # then `paseo plugin reload slash-commands` after code changes
 npm run test:e2e       # throwaway daemon, mock provider, no credentials
 npm run screenshots    # regenerates docs/images/ and docs/listing/; -- --only <name>, -- --skip-agent

@@ -106,7 +106,7 @@ export const SEL = {
 };
 
 /** Console errors that are expected noise from the web UI probing other endpoints. */
-export const IGNORED_CONSOLE: readonly RegExp[] = [
+const IGNORED_CONSOLE: readonly RegExp[] = [
   /:6767\b/,
   /ERR_FAILED/,
   /WebSocket/i,

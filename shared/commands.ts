@@ -2,7 +2,7 @@ import { defineRpc, defineSubscription } from "@getpaseo/plugin";
 import { z } from "zod";
 
 /** Paseo's slash command name rule (`evaluate.ts` CONTRIBUTION_ID). */
-export const COMMAND_NAME = /^[a-z][a-z0-9-]*$/;
+const COMMAND_NAME = /^[a-z][a-z0-9-]*$/;
 
 export function isUsableName(name: string): boolean {
   return COMMAND_NAME.test(name);
@@ -20,7 +20,7 @@ export const FileNameSchema = z
   )
   .refine((value) => !value.startsWith("."), "Must not start with a dot");
 
-export const CommandSchema = z.object({
+const CommandSchema = z.object({
   name: z.string(),
   fileName: z.string(),
   revision: z.string(),
@@ -34,7 +34,7 @@ export const CommandSchema = z.object({
 });
 export type Command = z.infer<typeof CommandSchema>;
 
-export const ProblemSchema = z.object({
+const ProblemSchema = z.object({
   fileName: z.string(),
   revision: z.string(),
   /** File name without `.md`; may not be a usable command name. */
@@ -67,7 +67,7 @@ export const getCommand = defineRpc({
   output: z.object({ command: CommandSchema.nullable() }),
 });
 
-export const SaveInputSchema = z.object({
+const SaveInputSchema = z.object({
   name: NameSchema,
   previousName: NameSchema.optional(),
   revision: z.string().optional(),
@@ -88,7 +88,7 @@ export const deleteCommand = defineRpc({
   output: z.object({ ok: z.literal(true) }),
 });
 
-export const ExampleResultSchema = z.object({
+const ExampleResultSchema = z.object({
   name: z.string(),
   status: z.enum(["added", "exists", "failed"]),
   error: z.string().optional(),
