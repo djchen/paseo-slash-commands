@@ -8,8 +8,8 @@ See [Coming from OpenCode?](#coming-from-opencode) for details.
 
 <table>
   <tr>
-    <th width="50%">Existing agent</th>
-    <th width="50%">New agent</th>
+    <th width="50%">Autocomplete (existing agents)</th>
+    <th width="50%">Commands picker (new and existing agents)</th>
   </tr>
   <tr>
     <td width="50%" valign="middle">
@@ -26,7 +26,8 @@ See [Coming from OpenCode?](#coming-from-opencode) for details.
     </td>
     <td valign="top">
       Pick a command from <b>Commands</b> to fill in your prompt.
-      Any saved settings, like the model and thinking level, apply automatically.
+      New agents automatically use the command's saved settings.
+      Existing agents keep their current settings.
     </td>
   </tr>
 </table>
@@ -49,10 +50,10 @@ Command missing? Check **Settings → Plugins → Slash Commands**.
 1. Open **Settings → Plugins → Slash Commands** and click **Add example commands** to add
    `/ponytail-review` and `/ponytail-audit` (existing files aren't overwritten).
 2. Try a command:
-   - **Existing agent:** Type `/ponytail` in the composer to see both commands in autocomplete,
+   - **Autocomplete (existing agents):** Type `/ponytail` in the composer to see both commands,
      then enter `/ponytail-review the last commit`.
-   - **New agent:** Click **Commands** (the square with a slash) in the composer toolbar.
-     If you don’t see it, look in the toolbar’s overflow menu. Type
+   - **Picker (new and existing agents):** Click **Commands** (the square with a slash) in the
+     composer toolbar. If you don’t see it, look in the toolbar’s overflow menu. Type
      `/ponytail-review the last commit` in the search box and select the result to expand it.
 3. Send the message.
 
