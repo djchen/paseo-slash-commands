@@ -809,7 +809,9 @@ describe("command picker modal", () => {
     ])("shows the footer in %s mode and opens settings from it", (_mode, query) => {
       render(commands).type(query);
       const shown = render(commands);
-      expect(shown.footer?.title).toBe("Manage commands");
+      expect(shown.footer?.accessibilityLabel).toBe("Manage commands");
+      // The visible text already says it, so hovering shows no tooltip.
+      expect(shown.footer?.title).toBeUndefined();
       shown.footer!.onPress();
       expect(onManageCommands).toHaveBeenCalledOnce();
       expect(onPick).not.toHaveBeenCalled();

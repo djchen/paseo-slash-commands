@@ -104,6 +104,31 @@ test("Cancel asks before discarding unsaved changes", async ({ settingsPage: pag
   expect(await commands.read("e2e-keep.md")).toBe(keepMd);
 });
 
+test("Back to commands returns to the list and asks before discarding", async ({
+  settingsPage: page,
+  commands,
+}) => {
+  const backMd = commandMd("Back", "Back $ARGUMENTS");
+  await commands.write("e2e-back.md", backMd);
+  const template = page.getByLabel("Command template");
+  const back = button(page, "Back to commands");
+
+  await editButton(page, "e2e-back").click();
+  await expect(template).toHaveValue("Back $ARGUMENTS");
+  await back.click();
+  await expect(template).toHaveCount(0);
+  await expect(editButton(page, "e2e-back", "Back")).toBeVisible();
+
+  await editButton(page, "e2e-back").click();
+  await template.fill("Draft $ARGUMENTS");
+  await back.click();
+  await expect(page.getByText("Discard changes?", { exact: true })).toBeVisible();
+  await button(page, "Discard").click();
+  await expect(template).toHaveCount(0);
+  await expect(editButton(page, "e2e-back", "Back")).toBeVisible();
+  expect(await commands.read("e2e-back.md")).toBe(backMd);
+});
+
 test.describe("reserved names", () => {
   // Drift guard, separate from the UI test so a Paseo update that adds a built-in doesn't skip it.
   test("match Paseo's built-in commands", async ({ daemon }) => {

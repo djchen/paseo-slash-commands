@@ -449,7 +449,7 @@ export function CommandPickerModal({
                   <View style={[styles.divider, { marginHorizontal: ROW_INSET }]} />
                   <HoverPressable
                     theme={theme}
-                    title={MANAGE_COMMANDS_LABEL}
+                    accessibilityLabel={MANAGE_COMMANDS_LABEL}
                     onPress={onManageCommands}
                     style={{
                       flexDirection: "row",

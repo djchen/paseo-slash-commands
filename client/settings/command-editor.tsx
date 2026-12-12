@@ -1,5 +1,6 @@
 import { useRpc } from "@getpaseo/plugin/client";
 import {
+  Icon,
   Modal,
   SettingsCard,
   SettingsRow,
@@ -21,7 +22,7 @@ import {
 import { SHELL_BLOCK_WARNING, usesShellBlocks } from "../../shared/template";
 import { errorText, inlineReason, nameError, normalizeNameInput } from "./names";
 import { PresetEditor, presetDraftProblem, type PresetDraft } from "./preset-editor";
-import { Button, Notes, Row, interfaceScale, useStyles, type Theme } from "./ui";
+import { Button, HoverPressable, Notes, Row, interfaceScale, useStyles, type Theme } from "./ui";
 
 export interface Draft {
   name: string;
@@ -243,8 +244,36 @@ export function CommandEditor({
   else if (target.source) title = `Duplicate /${target.source}`;
   const templateWarnings = usesShellBlocks(draft.template) ? [SHELL_BLOCK_WARNING] : [];
 
+  // Paseo's own "Back to plugins" leaves the plugin; this returns to the list, like Cancel.
+  const backLink = (
+    <HoverPressable
+      theme={theme}
+      accessibilityLabel="Back to commands"
+      disabled={saving}
+      onPress={cancel}
+      style={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 6,
+        paddingVertical: 4,
+        paddingHorizontal: 6,
+        borderRadius: 6,
+      }}
+    >
+      {(active) => {
+        const color = active ? theme.colors.foreground : theme.colors.foregroundMuted;
+        return (
+          <>
+            <Icon name="ArrowLeft" size={14} color={color} />
+            <Text style={[styles.muted, { color }]}>Back to commands</Text>
+          </>
+        );
+      }}
+    </HoverPressable>
+  );
+
   return (
-    <SettingsSection title={title}>
+    <SettingsSection title={title} trailing={backLink}>
       {target.notice ? <Text style={styles.muted}>{target.notice}</Text> : null}
       <SettingsCard>
         <SettingsRow label="Name" error={draft.name || edited.name ? nameProblem : null}>

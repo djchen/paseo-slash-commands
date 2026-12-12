@@ -117,6 +117,19 @@ function deepTextIn(nodes: ReactElement<UiProps>[]) {
     .join("\n");
 }
 
+/**
+ * The heading's "Back to commands" link, read from SettingsSection's `trailing` prop, which the
+ * walker doesn't descend into. Its props, not a render: rendering it would add a useState call.
+ */
+function backIn(nodes: ReactElement<UiProps>[]) {
+  const section = nodes.find(({ type }) => type === "SettingsSection")!;
+  const link = (section.props as { trailing: ReactElement<UiProps & { title?: string }> }).trailing;
+  expect(link.props.accessibilityLabel).toBe("Back to commands");
+  // The visible text already says it, so hovering shows no tooltip.
+  expect(link.props.title).toBeUndefined();
+  return link.props;
+}
+
 function textIn(nodes: ReactElement<UiProps>[]) {
   return nodes
     .filter(({ type }) => type === "Text")
@@ -262,6 +275,7 @@ it("locks a pending save, keeps the draft on failure, and closes once on success
   // A save, cancel, reload, or text event can already be queued on the previous render.
   void submit();
   control("Cancel", beforeSave).onPress!();
+  backIn(beforeSave).onPress!();
   control("Discard changes and reload", beforeSave).onPress!();
   control("Command template", beforeSave).onChangeText!("Queued change");
 
@@ -276,6 +290,7 @@ it("locks a pending save, keeps the draft on failure, and closes once on success
   for (const label of ["Saving…", "Cancel", "Discard changes and reload"]) {
     expect(control(label, pending).disabled).toBe(true);
   }
+  expect(backIn(pending).disabled).toBe(true);
   for (const [label] of inputs) expect(control(label, pending).editable).toBe(false);
 
   failedSave.reject(new Error("Command changed on disk"));
@@ -286,6 +301,7 @@ it("locks a pending save, keeps the draft on failure, and closes once on success
   for (const label of ["Save", "Cancel", "Discard changes and reload"]) {
     expect(control(label, rejected).disabled).toBe(false);
   }
+  expect(backIn(rejected).disabled).toBe(false);
   for (const [label, value] of inputs) {
     expect(control(label, rejected)).toMatchObject({ editable: true, value });
   }
@@ -520,6 +536,21 @@ describe("leaving with unsaved changes", () => {
     controlIn(nodes, "Cancel").onPress!();
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(dialogIn(renderEditor(null, target, onClose))).toBeUndefined();
+    backIn(nodes).onPress!();
+    expect(onClose).toHaveBeenCalledTimes(2);
+  });
+
+  it("asks before Back to commands discards an edit", () => {
+    const target = { draft: draftOf(original), original };
+    const onClose = vi.fn();
+    const render = () => renderEditor(null, target, onClose);
+    controlIn(render(), "Command template").onChangeText!("Review that");
+    backIn(render()).onPress!();
+    const asking = render();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(dialogIn(asking)?.title).toBe("Discard changes?");
+    controlIn(asking, "Discard").onPress!();
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   it("asks before Cancel discards an edit, and Keep editing keeps the draft", () => {
@@ -1330,6 +1361,7 @@ it("disables Save while offline or without a ready list, keeping the draft for w
   await controlIn(offline, "Save").onPress!();
   expect(save).not.toHaveBeenCalled();
   expect(controlIn(offline, "Cancel").disabled).toBe(false);
+  expect(backIn(offline).disabled).toBe(false);
   controlIn(offline, "Command template").onChangeText!("Edited while offline");
   expect(controlIn(render(), "Command template").value).toBe("Edited while offline");
 
