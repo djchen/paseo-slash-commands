@@ -1,8 +1,15 @@
 // The Settings preset editor's pure logic: which pills show, what they say, the picker options,
 // and the notes after an edit. React-free, so it's unit-tested without element trees. The runtime's
-// checks live in ../preset.ts; host notes here follow the same rules as its `presetProblem`.
+// checks live in ../preset.ts; pillState and presetProblem share its missingFields verdict and
+// differ only in wording.
 import { PRESET_FIELDS, type PresetField } from "../../shared/commands";
-import { findModel, listFields, type ProviderCatalog } from "../preset";
+import {
+  findModel,
+  listFields,
+  missingFields,
+  type CheckedField,
+  type ProviderCatalog,
+} from "../preset";
 
 /** The preset as the editor holds it; an omitted field keeps the new agent's value. */
 export type PresetDraft = Partial<Record<PresetField, string>>;
@@ -158,23 +165,26 @@ export function pillState(
     warning: `${owner} on this host has no ${value} ${what}, ${CHANGES_NOTHING}. Pick another ${another} or remove the preset.`,
     problemLabel: "not on this host",
   });
-  if (field === "model") {
-    const model = findModel(ready.models, value);
-    return model
-      ? { valueLabel: modelLabel(ready.models, model), unset: false, disabled }
-      : missing("model");
+  if (missingFields(ready, draft).includes(field)) {
+    if (field !== "thinking") return missing(field);
+    // Thinking is reported missing only against a model the host has, as the runtime does.
+    const model = findModel(ready.models, draft.model!)!;
+    return missing("thinking", model.label || model.id, "thinking level");
   }
-  if (field === "mode") {
-    const mode = ready.modes.find((candidate) => candidate.id === value);
-    return mode ? { valueLabel: mode.label || value, unset: false, disabled } : missing("mode");
-  }
-  // Thinking is checked only against a model the host has, as the runtime does.
-  const model = selectedModel(draft, catalog);
-  if (!model) return { valueLabel: value, unset: false, disabled };
-  const option = model.thinkingOptions?.find((candidate) => candidate.id === value);
-  return option
-    ? { valueLabel: option.label || value, unset: false, disabled }
-    : missing("thinking", model.label || model.id, "thinking level");
+  return { valueLabel: foundLabel(field, value, ready, draft), unset: false, disabled };
+}
+
+/** A pill's label for an ID that isn't missing from `ready`; the raw ID when it has none. */
+function foundLabel(
+  field: CheckedField,
+  value: string,
+  ready: ReadyProvider,
+  draft: PresetDraft,
+): string {
+  if (field === "mode") return ready.modes.find((mode) => mode.id === value)?.label || value;
+  const model = draft.model === undefined ? undefined : findModel(ready.models, draft.model);
+  if (field === "model") return model ? modelLabel(ready.models, model) : value;
+  return model?.thinkingOptions?.find((option) => option.id === value)?.label || value;
 }
 
 export interface PresetOption {

@@ -221,22 +221,38 @@ export function findModel(models: readonly Model[], id: string): Model | undefin
   return models.find((model) => model.id === id && model.isSelectable !== false);
 }
 
+/** A preset field that names an ID; provider is the catalog itself, so it's never missing here. */
+export type CheckedField = Exclude<PresetField, "provider">;
+
+/**
+ * The fields whose IDs `catalog` lacks, in apply order. A model must be listed and selectable
+ * (`findModel`). Thinking is checked only against a model the host has. Provider isn't checked:
+ * the caller already has that provider's ready catalog.
+ */
+export function missingFields(
+  catalog: Extract<ProviderCatalog, { status: "ready" }>,
+  values: Partial<Record<PresetField, string>>,
+): CheckedField[] {
+  const missing: CheckedField[] = [];
+  const model = values.model === undefined ? undefined : findModel(catalog.models, values.model);
+  if (values.model !== undefined && !model) missing.push("model");
+  if (values.mode !== undefined && !catalog.modes.some((mode) => mode.id === values.mode))
+    missing.push("mode");
+  if (
+    values.thinking !== undefined &&
+    model &&
+    !model.thinkingOptions?.some((option) => option.id === values.thinking)
+  )
+    missing.push("thinking");
+  return missing;
+}
+
 /** Why `preset` can't run against `catalog`, or null when every ID is in it. */
 export function presetProblem(
   catalog: Extract<ProviderCatalog, { status: "ready" }>,
   preset: PresetValues,
 ): string | null {
-  const missing: string[] = [];
-  const model = preset.model === undefined ? undefined : findModel(catalog.models, preset.model);
-  if (preset.model !== undefined && !model) missing.push(`model ${preset.model}`);
-  if (preset.mode !== undefined && !catalog.modes.some((mode) => mode.id === preset.mode))
-    missing.push(`mode ${preset.mode}`);
-  if (
-    preset.thinking !== undefined &&
-    model &&
-    !model.thinkingOptions?.some((option) => option.id === preset.thinking)
-  )
-    missing.push(`thinking ${preset.thinking}`);
+  const missing = missingFields(catalog, preset).map((field) => `${field} ${preset[field]!}`);
   return missing.length ? `${preset.provider} on this host has no ${missing.join(", ")}` : null;
 }
 

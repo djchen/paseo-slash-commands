@@ -163,19 +163,6 @@ describe("pillState", () => {
     expect(presetProblem(ready, unknownModel)).toBe("mock on this host has no model gone");
   });
 
-  it("matches the runtime's verdict on every field", () => {
-    const drafts = [
-      { provider: "mock", model: "ten", mode: "default", thinking: "default" },
-      { provider: "mock", model: "hidden" },
-      { provider: "mock", mode: "plan" },
-      { provider: "mock", model: "five", thinking: "high" },
-    ];
-    for (const draft of drafts) {
-      const warned = hostNotes(draft, catalogs.ready).some((note) => note.tone === "warning");
-      expect(warned).toBe(presetProblem(ready, draft) !== null);
-    }
-  });
-
   it("warns about an unavailable provider", () => {
     expect(pillState("provider", { provider: "mock" }, catalogs.unavailable).warning).toBe(
       "The mock provider isn't installed on this host, so picking this command in a new agent here changes nothing.",
