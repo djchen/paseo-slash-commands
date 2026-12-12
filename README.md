@@ -103,7 +103,7 @@ A **preset** saves agent settings with a command. For example, picking `/review-
 new agent fills in the prompt and selects Claude Opus 5.5 with high thinking. Changed settings
 also become the defaults for future drafts, even if you never send.
 
-[![Settings editor for /review-panel with a Markdown template and preset controls for Claude, Opus 5.5, Auto mode, and high thinking](docs/images/editor.png)](docs/listing/write.png)
+<a href="docs/listing/write.png"><img src="docs/images/editor.png" width="90%" alt="Settings editor for /review-panel with a Markdown template and preset controls for Claude, Opus 5.5, Auto mode, and high thinking"></a>
 
 To give `/explain` a preset, add a header above the prompt in `explain.md`.
 Choose IDs available on your host:
@@ -190,7 +190,7 @@ picker has a filter field. A saved ID the host lacks stays, marked with ⚠ and 
 OpenCode's `default` thinking), which the preset sets. **Remove preset** (or **No preset** in the
 Provider picker) removes it on save; **Undo** brings back what an edit reset.
 
-![Settings listing /ponytail-audit, /ponytail-review, and /review-panel with its saved model and thinking level](docs/images/settings.png)
+<img src="docs/images/settings.png" width="90%" alt="Settings listing /ponytail-audit, /ponytail-review, and /review-panel with its saved model and thinking level">
 
 **Check conflicts** finds commands that hide a provider's command or skill (yours wins). It asks one
 open agent per enabled provider, so open an agent for each provider you want checked. Results can
