@@ -903,7 +903,7 @@ else if (args[0] === "plugin" && args[1] === "install") {
     try {
       // Aborting the startup signal after startup must not affect installPlugin.
       startupController.abort();
-      const installed = await daemon.installPlugin(work, { id: "slash-commands" });
+      const installed = await daemon.installPlugin(work);
       expect(installed.status).toBe("running");
 
       const daemonPid = JSON.parse(

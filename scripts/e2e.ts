@@ -17,7 +17,6 @@ import { errorMessage } from "../shared/errors.ts";
 import { acquireLock } from "./lib/e2e-lock.ts";
 import {
   AbortedError,
-  PLUGIN_ID,
   resolvePaseo,
   startThrowawayDaemon,
   waitFor,
@@ -123,7 +122,7 @@ async function main(): Promise<number> {
     });
 
     console.log("Installing the packed plugin");
-    await daemon.installPlugin(await daemon.packPlugin(REPO_ROOT), { id: PLUGIN_ID });
+    await daemon.installPlugin(await daemon.packPlugin(REPO_ROOT));
     const repoPath = await daemon.createDemoRepo();
     const workspaceId = await daemon.createWorkspace(repoPath);
 

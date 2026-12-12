@@ -77,11 +77,6 @@ export interface DaemonState {
   workspaceId?: string;
 }
 
-interface RunResult {
-  stdout: string;
-  stderr: string;
-}
-
 interface Turn {
   agentId: string;
   status: string;
@@ -116,7 +111,7 @@ export interface RunAgentOptions {
 /** CLI access to a running daemon. No lifecycle control; can't override env or --home. */
 export interface DaemonClient {
   readonly state: DaemonState;
-  paseo(args: string[], opts?: { timeoutMs?: number }): Promise<RunResult>;
+  paseo(args: string[], opts?: { timeoutMs?: number }): Promise<string>;
   paseoJson<T = unknown>(args: string[], opts?: { timeoutMs?: number }): Promise<T>;
   runAgent(opts: RunAgentOptions): Promise<Turn>;
   /** `paseo logs <id> --json` items, oldest first. */
@@ -126,8 +121,8 @@ export interface DaemonClient {
 export interface Daemon extends DaemonClient {
   /** `npm pack`s repoDir into <tmp>/pack and extracts it; returns the extracted `package/` directory. */
   packPlugin(repoDir: string): Promise<string>;
-  /** Installs a plugin directory and waits for it to be `running`; throws with its logs otherwise. */
-  installPlugin(dir: string, opts: { id: string }): Promise<PluginEntry>;
+  /** Installs a plugin directory and waits for PLUGIN_ID to be `running`; throws with its logs otherwise. */
+  installPlugin(dir: string): Promise<PluginEntry>;
   /** Creates a committed git repo `<tmp>/demo-app` with DEMO_FILES and returns its real path. */
   createDemoRepo(): Promise<string>;
   /** Creates a local workspace titled `main` for repoPath and returns its id. */
@@ -375,7 +370,7 @@ interface RunOptions {
 }
 
 interface Runner {
-  run(command: string, args: string[], opts: RunOptions): Promise<RunResult>;
+  run(command: string, args: string[], opts: RunOptions): Promise<string>;
   abort(): Promise<boolean>;
 }
 
@@ -391,7 +386,7 @@ function createRunner(): Runner {
   const active = new Set<{ child: ChildProcess; done: Promise<unknown> }>();
   let aborted = false;
 
-  function run(command: string, args: string[], opts: RunOptions): Promise<RunResult> {
+  function run(command: string, args: string[], opts: RunOptions): Promise<string> {
     if (aborted && !opts.duringShutdown) return Promise.reject(new AbortedError());
     const label = `${path.basename(command)} ${args.join(" ")}`;
     const timeoutMs = opts.timeoutMs ?? 120_000;
@@ -407,7 +402,7 @@ function createRunner(): Runner {
           maxBuffer: 64 * 1024 * 1024,
         },
         (error, stdout, stderr) => {
-          if (!error) return resolve({ stdout, stderr });
+          if (!error) return resolve(stdout);
           const code = (error as { code?: unknown }).code;
           if (typeof code === "string" && code !== "ERR_CHILD_PROCESS_STDIO_MAXBUFFER")
             return reject(error);
@@ -567,7 +562,7 @@ export async function resolvePaseo(): Promise<PaseoInstall> {
   };
   if (typeof hashDaemonPassword !== "function")
     throw new Error(`${authModule} does not export hashDaemonPassword`);
-  const { stdout } = await createRunner().run(bin, ["--version"], {
+  const stdout = await createRunner().run(bin, ["--version"], {
     env: { PATH: baseEnv(os.tmpdir()).PATH ?? "" },
     timeoutMs: 30_000,
   });
@@ -586,12 +581,12 @@ function createClient(
   runner: Runner,
   env: Record<string, string>,
 ): DaemonClient {
-  function paseo(args: string[], opts: { timeoutMs?: number } = {}): Promise<RunResult> {
+  function paseo(args: string[], opts: { timeoutMs?: number } = {}): Promise<string> {
     return runner.run(state.paseoBin, [...args, "--home", state.paseoHome], { env, ...opts });
   }
 
   async function paseoJson<T = unknown>(args: string[], opts?: { timeoutMs?: number }): Promise<T> {
-    const { stdout } = await paseo([...args, "--json"], opts);
+    const stdout = await paseo([...args, "--json"], opts);
     return parseJson<T>(stdout, `paseo ${args.join(" ")}`);
   }
 
@@ -716,7 +711,7 @@ export async function startThrowawayDaemon(options: ThrowawayDaemonOptions): Pro
   async function detachedChildren(pgid: number): Promise<number[]> {
     if (groupEmpty) return [];
     try {
-      const { stdout } = await runner.run("ps", ["-A", "-o", "pid=,ppid=,pgid="], {
+      const stdout = await runner.run("ps", ["-A", "-o", "pid=,ppid=,pgid="], {
         env: childEnv,
         timeoutMs: 10_000,
         duringShutdown: true,
@@ -744,7 +739,7 @@ export async function startThrowawayDaemon(options: ThrowawayDaemonOptions): Pro
   async function currentWorkerPid(): Promise<number | undefined> {
     if (workerPid === undefined || groupEmpty) return workerPid; // never ready, or the daemon is already gone
     try {
-      const { stdout } = await runner.run(
+      const stdout = await runner.run(
         state.paseoBin,
         ["daemon", "status", "--home", paseoHome, "--json"],
         {
@@ -900,15 +895,11 @@ export async function startThrowawayDaemon(options: ThrowawayDaemonOptions): Pro
       const packDir = path.join(tmp, "pack");
       await fsp.mkdir(packDir);
       // The allowlisted environment, so npm lifecycle scripts don't see the parent's.
-      const { stdout } = await runner.run(
-        "npm",
-        ["pack", "--pack-destination", packDir, "--silent"],
-        {
-          env: childEnv,
-          cwd: repoDir,
-          timeoutMs: 120_000,
-        },
-      );
+      const stdout = await runner.run("npm", ["pack", "--pack-destination", packDir, "--silent"], {
+        env: childEnv,
+        cwd: repoDir,
+        timeoutMs: 120_000,
+      });
       const tarball = stdout.trim().split("\n").pop() ?? "";
       if (!tarball.endsWith(".tgz"))
         throw new Error(`npm pack printed no tarball name:\n${stdout}`);
@@ -919,7 +910,7 @@ export async function startThrowawayDaemon(options: ThrowawayDaemonOptions): Pro
       return path.join(packDir, "package");
     },
 
-    async installPlugin(dir, { id }) {
+    async installPlugin(dir) {
       await client.paseo(["plugin", "install", dir], { timeoutMs: 180_000 });
       pluginInstalled = true;
       const entry = await waitFor(
@@ -929,17 +920,16 @@ export async function startThrowawayDaemon(options: ThrowawayDaemonOptions): Pro
             "ls",
           ]);
           const entries = Array.isArray(list) ? list : (list.plugins ?? []);
-          const found = entries.find((p) => p.id === id);
+          const found = entries.find((p) => p.id === PLUGIN_ID);
           return found?.status === "running" || found?.status === "failed" ? found : null;
         },
         { timeoutMs: 60_000, intervalMs: 500 },
       );
       if (entry?.status !== "running") {
-        const logs = await client.paseo(["plugin", "logs", id], { timeoutMs: 30_000 }).then(
-          (r) => r.stdout,
-          (error: unknown) => errorMessage(error),
-        );
-        throw new Error(`Plugin ${id} is ${entry?.status ?? "not running"}. Logs:\n${logs}`);
+        const logs = await client
+          .paseo(["plugin", "logs", PLUGIN_ID], { timeoutMs: 30_000 })
+          .catch((error: unknown) => errorMessage(error));
+        throw new Error(`Plugin ${PLUGIN_ID} is ${entry?.status ?? "not running"}. Logs:\n${logs}`);
       }
       return entry;
     },
@@ -1016,10 +1006,7 @@ export async function startThrowawayDaemon(options: ThrowawayDaemonOptions): Pro
               timeoutMs: 30_000,
               duringShutdown: true,
             })
-            .then(
-              ({ stdout }) => stdout,
-              (error: unknown) => `(unavailable: ${errorMessage(error)})`,
-            );
+            .catch((error: unknown) => `(unavailable: ${errorMessage(error)})`);
           await fsp.writeFile(path.join(destDir, `plugin-${PLUGIN_ID}.log`), logs);
         }
       } catch (error) {

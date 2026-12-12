@@ -33,6 +33,7 @@ import {
   type Highlight,
   type PickerQuery,
 } from "./picker";
+import { useLiveRegion } from "./live-region";
 import { presetNote } from "./preset";
 import {
   Button,
@@ -184,22 +185,8 @@ export function CommandPickerModal({
       focusManagePending.current = false;
     };
   }, [isEmpty]);
-  // Live regions announce changes, not content they mount with, so on web and Android the status
-  // mounts empty and gets its first message once assistive tech has registered it (as React Aria's
-  // announcer does). Focus stays in the search field throughout. The empty state has no status, so
-  // it mounts empty again once commands arrive.
-  const [liveReady, setLiveReady] = useState(Platform.OS === "ios");
-  if (Platform.OS !== "ios" && isEmpty && liveReady) setLiveReady(false);
-  useEffect(() => {
-    if (Platform.OS === "ios" || isEmpty) return;
-    const timer = setTimeout(() => setLiveReady(true), 100);
-    return () => clearTimeout(timer);
-  }, [isEmpty]);
-  useEffect(() => {
-    // iOS ignores live regions; focus stays in the search field, so announce changes directly.
-    if (Platform.OS === "ios" && announcement !== null)
-      AccessibilityInfo.announceForAccessibility(announcement);
-  }, [announcement]);
+  // Focus stays in the search field throughout. The empty state has no status.
+  const liveReady = useLiveRegion(announcement, isEmpty);
   // Native screen readers lose the search field (and its status region) with nothing taking focus
   // when the last command disappears, and a live region doesn't announce what it mounts with, so
   // say why it went away, and again if the reason changes. Opening empty stays silent.
