@@ -134,40 +134,49 @@ errors is shown in Settings and isn't applied anywhere.
 
 ## Running commands
 
-- **Existing agents:** type `/name …` and send. A busy agent is steered on its current turn rather
-  than queued, even with Ctrl+Enter or a queue send preference (the plugin isn't told which key
-  was pressed), so the command goes ahead of messages already in the queue. If the agent's
-  provider can't steer, Paseo interrupts the current turn and starts a new one with the command
-  instead. A closed agent resumes. Commands don't run when the composer has attachments: click **Expand /name**
-  (or pick the command in **Commands**) to fill in the template, then send it with the attachments.
-  If the expanded text starts with one of your command names (`/name`), Paseo runs that command,
-  or refuses to send it with attachments; add some plain text before it to send it as a prompt.
-- **New agents and workspaces:** Enter sends `/name …` as plain text. To fill in the template,
-  type one of your commands and click the wand icon (**Expand /name**) in the composer toolbar
-  (or pick the command in **Commands**), then send.
-- **Presets:** In a new agent or the New workspace screen, picking a command with a preset (or
-  **Apply preset and expand /name**) first sets the composer's provider, model, mode, and thinking,
-  then expands the prompt; you still send. Applying a preset also saves changed settings as Paseo
-  defaults for future drafts, even if you never send the prompt. Nothing changes if an ID isn't
-  available on the host. A running agent keeps its own settings, and a typed `/name` always
-  sends with them. While you type `/name` and the agent's settings differ from its preset, a
-  **Preset not used** pill appears above the composer; click it, then **Use preset settings** to
-  switch the agent's model, mode, and thinking before you send. Presets can't switch providers
-  on a running agent. A typed command uses the current provider even if you've selected another
-  for your next message. To use a different provider's preset, pick the command in a new agent.
-  **Dismiss** hides the warning and the notification after sending unless another difference appears.
-  In a running agent, picking a command in **Commands** expands only the prompt, with a warning
-  if settings differ.
+| Situation              | What to do                                                                                                       |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| Existing agent         | Type `/explain a merge conflict` and send.                                                                       |
+| New agent or workspace | Type `/explain a merge conflict`, click the wand (**Expand /explain**), then send. Enter alone sends plain text. |
+| Attachments or edits   | Use the wand or the **Commands** picker to fill in the prompt before sending.                                    |
 
-The picker expands a command into any composer so you can edit it (or keep attachments) before
-sending. Open it with **Commands** in the composer toolbar, **Mod+Alt+/** (⌘⌥/ on macOS, Ctrl+Alt+/
-elsewhere; rebind in **Settings → Shortcuts**), or **Insert slash command** in the Command Center.
+Paseo won't run a slash command with attachments.
 
-- **Search** by name or description and press Enter. Your composer message becomes the
-  arguments.
-- **Type `/name arguments`** (Tab, or the arrow on touch, fills in `/name `) to use those arguments
-  instead of your message.
-- **Manage commands** opens Settings.
+### Use the Commands picker
+
+Click **Commands** in the composer toolbar. The keyboard shortcut is **⌘⌥/** on macOS and
+**Ctrl+Alt+/** elsewhere. You can change it in **Settings → Shortcuts**.
+
+- **Use text already in the composer:** Search by name or description and press Enter. The picker
+  uses your message as the command's arguments.
+- **Replace the composer text:** Type `/explain a merge conflict` in the picker and press Enter.
+  Tab or the arrow on touch completes the command name.
+
+Review the expanded prompt, then send. **Manage commands** opens Settings.
+
+### Use a preset
+
+**New agent or workspace:** Pick the command or click **Apply preset and expand /explain**. Paseo
+applies the [preset](#agent-presets) before filling in the prompt. Changed settings become
+**defaults for future drafts**, even if you never send. If the host lacks a preset ID, nothing changes.
+
+**Existing agent:** Typed commands use the agent's current settings. The picker fills in only
+the prompt and warns if the settings differ.
+
+- **Switch settings:** While typing the command, click **Preset not used → Use preset settings**
+  to apply the model, mode, and thinking level before sending.
+- **Keep current settings:** Send as usual. **Dismiss** hides both the warning and the
+  notification after sending unless another difference appears.
+- **Switch providers:** Pick the command in a new agent. A typed command uses the current
+  provider even if you've selected another for your next message.
+
+### Busy or closed agents
+
+**Busy:** A typed command steers the current turn ahead of queued messages, even with Ctrl+Enter
+or a queue preference. If the provider can't steer, Paseo interrupts the turn and starts a new
+one with the command.
+
+**Closed:** Sending a command resumes the agent.
 
 ## Manage in Settings
 
@@ -201,32 +210,35 @@ Differences:
 
 ## Limitations
 
-- **Narrow composers:** Under about 800px (running agents), the shortcut is unavailable; open
-  **Commands** from the composer's agent features button (the model button's **Agent settings**
-  sheet on phone-width windows). **Manage commands** opens Settings behind that dialog or sheet;
-  close it to see Settings. Shrinking a wide window may hide the toolbar controls until you
-  reload. With two composers active, the shortcut may target the other one. New workspace has no
-  **Insert slash command** in the Command Center.
-- **Reconnects:** Autocomplete may briefly be stale, and commands won't run while the list refreshes
-  or the folder is unreadable.
-- **Failed commands:** Paseo clears the composer before running; on failure a toast explains why,
-  but the text isn't restored.
-- **Start templates with plain text.** If the expanded message starts with `/name`, Paseo or the
-  provider may treat it as another command. Use `Review $ARGUMENTS` instead of starting with
-  `$ARGUMENTS`, which could expand to a slash command.
-- **Windows:** Renaming symlinked commands in Settings needs symlink permission (e.g. Developer
-  Mode); rename read-only commands directly.
-- **Filesystems without hard links:** Creating, duplicating, adding examples, and renaming in
-  Settings fail; edit files directly.
-- **Presets:** Applying one sets each control in turn. If a step fails, the controls set so far
-  stay changed (a toast lists them) and the prompt isn't expanded. Paseo's Send button stays active
-  meanwhile, so sending mid-way launches with whatever is set by then. A typed command in a
-  running agent never applies or enforces its preset: it reads the latest file and sends with the
-  agent's own settings. A pill warns beforehand and a toast afterwards when they differ, and **Use
-  preset settings** in the pill changes the agent first. A last-moment edit or deletion can still
-  send the old prompt.
-- **Duplicate command names:** If two plugins use the same name, the one listed first in Paseo's
-  catalog wins.
+### Opening the picker
+
+| Situation                                                    | Workaround                                                                                                                   |
+| ------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------- |
+| Shortcut unavailable in a running agent (under about 800 px) | Open **Commands** from the agent features button. At phone widths, use the model button → **Agent settings** → **Commands**. |
+| Settings hidden after clicking **Manage commands**           | Close the composer dialog or sheet to reveal Settings.                                                                       |
+| Toolbar controls missing after resizing                      | Reload the page.                                                                                                             |
+| Two composers active                                         | Click **Commands** in the composer you want. The shortcut may target the other one.                                          |
+
+### Sending commands
+
+- **Failed commands:** Paseo clears the composer before running a command. If it fails, a
+  notification explains why, but Paseo doesn't restore your text.
+- **Presets:** Wait for all settings to apply. **Send** stays active and can send with a
+  partial preset. If a step fails, the prompt won't expand. Changes already made stay in
+  effect, and a notification lists them.
+- **Reconnects:** Autocomplete may briefly show outdated commands. Commands won't run while the
+  list refreshes or the folder is unreadable.
+- **Last-minute edits:** Paseo reads the file when you send a typed command. If you edit or
+  delete it during the send, the agent may still receive the previous prompt.
+- **Duplicate names:** If two plugins register the same command, Paseo uses the first plugin
+  in its catalog.
+
+### Managing files in Settings
+
+- **Windows:** Renaming a symlinked command requires symlink permission (for example, via
+  Developer Mode). Rename read-only files directly.
+- **Filesystems without hard links:** Create, duplicate, and rename command files directly.
+  These actions and **Add example commands** won't work in Settings.
 
 ## Development
 
