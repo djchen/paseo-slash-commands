@@ -26,7 +26,7 @@ import { assertSandbox, commandFiles, type CommandFiles } from "../scripts/lib/s
 
 export { expect, isCommandsSettings, REVIEW_CHANGE_MD, reviewChangeExpanded, SEL };
 
-export interface Agent {
+interface Agent {
   agentId: string;
   title: string;
 }

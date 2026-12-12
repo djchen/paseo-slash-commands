@@ -14,7 +14,7 @@ export interface Picture {
   origin?: { x: number; y: number };
 }
 
-export interface FileCard {
+interface FileCard {
   /** Shown in the card's title bar, e.g. "~/.config/paseo-commands/review-panel.md". */
   path: string;
   /** File text, shown unwrapped; lines past `maxLines` and long lines fade out. */
@@ -28,13 +28,13 @@ export interface FileCard {
 export type CloseUp = Picture & { origin: { x: number; y: number } };
 
 /** Placement on the canvas, in CSS pixels; height follows the content. */
-export interface Placement {
+interface Placement {
   x: number;
   y: number;
   width: number;
 }
 
-export type Callout =
+type Callout =
   | { content: Picture | FileCard; at: Placement }
   /** A close-up with an `origin`, scaled by `magnify` over the same spot in the window. */
   | { content: CloseUp; magnify: number };
@@ -56,8 +56,7 @@ export interface Composition {
 
 const ACCENT = "#a8a2ff";
 
-export const escapeHtml = (text: string) =>
-  text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+const escapeHtml = (text: string) => text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 const dataUrl = (png: Uint8Array) => `data:image/png;base64,${Buffer.from(png).toString("base64")}`;
 

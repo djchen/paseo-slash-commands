@@ -1,0 +1,5 @@
+{
+  "$schema": "./node_modules/knip/schema.json",
+  "playwright": { "config": [] },
+  "entry": ["index.client.tsx", "index.server.ts", "e2e/**/*.e2e.ts", "playwright.config.ts"]
+}
