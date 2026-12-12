@@ -18,7 +18,7 @@ import { presetSummary, validPreset, type Command } from "../shared/commands";
 import { expand } from "../shared/template";
 import { CommandPickerModal } from "./command-picker-modal";
 import { requireCommand, runnableCommands, type CommandStore } from "./command-store";
-import { expandPrompt, parseInvocation } from "./composer";
+import { afterTypingPublishes, expandPrompt, parseInvocation, PRESET_SKIPPED_MS } from "./composer";
 import { PICKER_ACTION } from "./picker";
 import {
   OwnershipLost,
@@ -150,7 +150,7 @@ export function createComposerItem(
      * Warns that the agent keeps settings that differ from the preset. Null (default) settings are
      * resolved from the host catalog first, so an agent already on the preset's defaults isn't
      * warned; the expansion doesn't wait for that check. The composer exposes no agent id or cwd,
-     * so this uses the host default catalog and can disagree with a typed `/cmd`'s check.
+     * so this uses the host default catalog and can disagree with the preset pill.
      */
     const warnPresetSkipped = (command: Command, target: PluginComposer) => {
       const preset = validPreset(command);
@@ -368,8 +368,6 @@ function expandTitle(command: Command, context: PluginComposer["context"]): stri
   return command.preset ? `Expand /${command.name} (preset has errors)` : `Expand /${command.name}`;
 }
 
-/** Paseo's 2.2 s default is too short to read a skipped-preset warning before sending. */
-const PRESET_SKIPPED_MS = 6000;
 const PRESET_BUSY = "A preset is still being applied. Wait for it to finish.";
 
 /**
@@ -379,15 +377,3 @@ const PRESET_BUSY = "A preset is still being applied. Wait for it to finish.";
  * on the same host and context waits too.
  */
 const inFlight = new Set<string>();
-
-/**
- * Runs `callback` once text typed into a draft or New workspace composer has reached its snapshot.
- * On web, Paseo publishes typed text after the next paint (an animation frame, then a timeout), so
- * a shortcut pressed right after typing opens the picker with the previous prompt. The extra timeout
- * runs after Paseo's, whose store update React has committed by then.
- */
-function afterTypingPublishes(callback: () => void): void {
-  const later = () => setTimeout(() => setTimeout(callback, 0), 0);
-  if (typeof requestAnimationFrame === "function") requestAnimationFrame(later);
-  else later();
-}

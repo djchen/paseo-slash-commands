@@ -118,9 +118,15 @@ errors is shown in Settings and isn't applied anywhere.
   **Apply preset and expand /name**) first sets the composer's provider, model, mode, and thinking,
   then expands the prompt; you still send. Applying a preset also saves changed settings as Paseo
   defaults for future drafts, even if you never send the prompt. Nothing changes if an ID isn't
-  available on the host. For a running agent, a typed `/name` checks that its settings match
-  before sending; if they differ, a toast says why. Picking it in **Commands** there expands only
-  the prompt, with a warning if settings differ.
+  available on the host. A running agent keeps its own settings, and a typed `/name` always
+  sends with them. While you type `/name` and the agent's settings differ from its preset, a
+  **Preset not used** pill appears above the composer; click it, then **Use preset settings** to
+  switch the agent's model, mode, and thinking before you send. Presets can't switch providers
+  on a running agent. A typed command uses the current provider even if you've selected another
+  for your next message. To use a different provider's preset, pick the command in a new agent.
+  **Dismiss** hides the warning and the notification after sending unless another difference appears.
+  In a running agent, picking a command in **Commands** expands only the prompt, with a warning
+  if settings differ.
 
 ![New workspace composer with "/review-panel uncommitted" typed and the Expand /review-panel action with a wand icon, ringed in green](docs/images/expand.png)
 
@@ -185,9 +191,11 @@ Differences:
   Settings fail; edit files directly.
 - **Presets:** Applying one sets each control in turn. If a step fails, the controls set so far
   stay changed (a toast lists them) and the prompt isn't expanded. Paseo's Send button stays active
-  meanwhile, so sending mid-way launches with whatever is set by then. For a typed command in a
-  running agent, the plugin checks the file and agent settings before sending. A last-moment edit
-  or deletion can still send the old prompt, and a last-moment settings change can affect the turn.
+  meanwhile, so sending mid-way launches with whatever is set by then. A typed command in a
+  running agent never applies or enforces its preset: it reads the latest file and sends with the
+  agent's own settings. A pill warns beforehand and a toast afterwards when they differ, and **Use
+  preset settings** in the pill changes the agent first. A last-moment edit or deletion can still
+  send the old prompt.
 - **Duplicate command names:** If two plugins use the same name, the one listed first in Paseo's
   catalog wins.
 

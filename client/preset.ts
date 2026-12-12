@@ -1,6 +1,6 @@
-// Command presets: checking a preset against a host's provider catalog, applying it to a draft
-// composer, and comparing it with a running agent. Presets configure drafts for launch; a running
-// agent's settings are never changed.
+// Command presets: checking a preset against a host's provider catalog, applying it to a composer,
+// and comparing it with a running agent. Picking a command applies its preset to drafts only; a
+// running agent's settings change only when the user asks from the preset notice.
 import type { PluginComposer, PluginPaseoApi } from "@getpaseo/plugin/client";
 import {
   PRESET_FIELDS,
@@ -69,7 +69,8 @@ export async function loadHostCatalog(
   paseo: Pick<PluginPaseoApi, "hosts">,
   hostId: string,
   provider: string,
-  options: { cwd?: string } = {},
+  /** Omit for host defaults. A pending directory lookup overlaps opening the host client. */
+  options: { cwd?: string | Promise<string | undefined> } = {},
 ): Promise<ProviderCatalog> {
   let api: HostClient;
   try {
@@ -78,7 +79,10 @@ export async function loadHostCatalog(
     return { status: "unverifiable", message: errorMessage(error) };
   }
   try {
-    return await loadProviderCatalog(api.providers, provider, options);
+    const cwd = await options.cwd;
+    if (options.cwd !== undefined && !cwd)
+      return { status: "unverifiable", message: "Couldn't read this agent's working directory" };
+    return await loadProviderCatalog(api.providers, provider, cwd === undefined ? {} : { cwd });
   } finally {
     disposeHostClient(api);
   }
@@ -266,10 +270,10 @@ export class OwnershipLost extends Error {}
 export type OwnedComposer = () => PluginComposer;
 
 /**
- * Checks `preset` against the host catalog, then sets provider → model → mode → thinking on the
- * draft, skipping values that already read back and re-reading after each await, since a setter
- * can reset later controls. `start` is the draft's agent when the user picked the command; if the
- * user changes any control while the catalog loads, their newer choice wins and nothing is set. Never rolls back; the error says what may have changed.
+ * Checks `preset` against the host catalog, then sets provider → model → mode → thinking.
+ * A setter can reset later controls, but earlier ones must still match before we continue.
+ * If any control changed since `start` while the catalog loaded, nothing is set.
+ * Never rolls back; the error says what may have changed.
  */
 export async function applyPreset(
   name: string,
@@ -279,9 +283,14 @@ export async function applyPreset(
   start: PluginComposer["agent"],
   /** Resolves once input made so far (during the lookup or a setter) has reached `owned()`'s composer. */
   settle: () => Promise<void> = async () => {},
+  /** A running agent's working directory; drafts use the host default (the SDK exposes none). */
+  cwd?: string,
 ): Promise<void> {
-  // The host-default catalog: the SDK exposes no workspace cwd for a draft.
-  const catalog = await loadProviderCatalog(providers, preset.provider);
+  const catalog = await loadProviderCatalog(
+    providers,
+    preset.provider,
+    cwd === undefined ? {} : { cwd },
+  );
   await settle();
   const current = owned().agent;
   if (catalog.status !== "ready") throw new Error(`/${name} wasn't applied. ${catalog.message}.`);
@@ -299,6 +308,11 @@ export async function applyPreset(
     const touched = changed.length ? ` Its ${listFields(changed)} may already have changed.` : "";
     return new Error(`/${name}'s preset wasn't fully applied: ${detail}.${touched}`);
   };
+  const checked: PresetField[] = [];
+  const verify = (agent: PluginComposer["agent"]) => {
+    const reset = checked.filter((field) => agent[field] !== preset[field]);
+    if (reset.length) throw fail(`${listFields(reset)} changed while applying`);
+  };
   for (const field of PRESET_FIELDS) {
     const value = preset[field];
     if (value === undefined) continue;
@@ -308,7 +322,9 @@ export async function applyPreset(
     if (changed.length) {
       await settle();
       composer = ownedOrFail(owned, fail);
+      verify(composer.agent);
     } else composer = owned();
+    checked.push(field);
     if (composer.agent[field] === value) continue;
     changed.push(field);
     try {
@@ -319,12 +335,7 @@ export async function applyPreset(
     const actual = ownedOrFail(owned, fail).agent[field];
     if (actual !== value) throw fail(`${field} reads ${actual ?? "the default"}, not ${value}`);
   }
-  const final = ownedOrFail(owned, fail).agent;
-  const reset = PRESET_FIELDS.filter((field) => {
-    const value = preset[field];
-    return value !== undefined && final[field] !== value;
-  });
-  if (reset.length) throw fail(`${listFields(reset)} changed while applying`);
+  verify(ownedOrFail(owned, fail).agent);
 }
 
 function ownedOrFail(owned: OwnedComposer, fail: (detail: string) => Error): PluginComposer {
@@ -390,6 +401,13 @@ function resolveDefaults(
   };
 }
 
+/** A preset field the agent doesn't match. */
+export interface PresetDifference {
+  field: PresetField;
+  /** The agent's value, with defaults resolved; null when its default couldn't be confirmed. */
+  actual: string | null;
+}
+
 /**
  * The fields where `agent` differs from `preset`, resolving null (default) settings from
  * `catalog`, and the fields whose default couldn't be resolved.
@@ -398,11 +416,11 @@ export function presetMismatch(
   preset: PresetValues,
   agent: AgentSettings,
   catalog: ProviderCatalog | null,
-): { mismatches: { field: PresetField; actual: string | null }[]; unresolved: PresetField[] } {
+): { mismatches: PresetDifference[]; unresolved: PresetField[] } {
   if (agent.provider !== preset.provider)
     return { mismatches: [{ field: "provider", actual: agent.provider }], unresolved: [] };
   const resolved = resolveDefaults(agent, catalog?.status === "ready" ? catalog : null);
-  const mismatches: { field: PresetField; actual: string | null }[] = [];
+  const mismatches: PresetDifference[] = [];
   const unresolved: PresetField[] = [];
   for (const field of PRESET_FIELDS) {
     const value = preset[field];
@@ -411,16 +429,4 @@ export function presetMismatch(
     else mismatches.push({ field, actual: resolved[field] });
   }
   return { mismatches, unresolved };
-}
-
-/** The error for a typed `/name` whose preset doesn't match the agent. */
-export function mismatchMessage(
-  name: string,
-  preset: PresetValues,
-  mismatches: readonly { field: PresetField; actual: string | null }[],
-): string {
-  const parts = mismatches.map(
-    ({ field, actual }) => `${field} ${preset[field]} (this agent uses ${actual ?? "the default"})`,
-  );
-  return `/${name} needs ${parts.join(", ")}. Start a new agent and pick /${name}, or change the agent's settings.`;
 }

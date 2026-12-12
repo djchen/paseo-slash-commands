@@ -349,7 +349,7 @@ paseo-mode: ${mode}
 Review $ARGUMENTS
 `;
 
-test("typed /cmd with a preset refuses a mismatched agent and steers a matching one", async ({
+test("typed /cmd with a preset warns before and after sending and can apply the preset first", async ({
   page,
   daemon,
   commands,
@@ -359,31 +359,40 @@ test("typed /cmd with a preset refuses a mismatched agent and steers a matching 
   await commands.write("review-change.md", presetMd("approval-test"));
   const demo = await agent("Preset");
   const composer = await openAgent(demo);
-  const before = await userMessages(daemon, demo.agentId);
-
-  await typeCommand(page, composer, "x");
-  await Promise.all([
-    page.waitForEvent("console", {
-      predicate: (message) =>
-        message.type() === "error" &&
-        message.text().startsWith("[Composer] Failed to run plugin client slash command"),
-    }),
-    expect(
-      SEL.text(
-        page,
-        "/review-change needs mode approval-test (this agent uses load-test). Start a new agent and pick /review-change, or change the agent's settings.",
-      ),
-    ).toBeVisible(),
-    composer.press("Enter"),
-  ]);
-  expect(await userMessages(daemon, demo.agentId)).toEqual(before);
-  expect(await daemon.paseoJson(["inspect", demo.agentId])).toMatchObject({
-    Provider: "mock",
-    Mode: "load-test",
+  const pill = page.getByRole("button", {
+    name: "/review-change will use this agent's settings. Its preset differs: mode approval-test (agent: load-test).",
+    exact: true,
   });
 
-  await commands.write("review-change.md", presetMd("load-test"));
+  // Sending anyway runs it with the agent's settings.
+  await typeCommand(page, composer, "x");
+  await expect(pill).toBeVisible();
+  await composer.press("Enter");
+  await expect.poll(async () => (await userMessages(daemon, demo.agentId)).at(-1)).toBe("Review x");
+  await expect(pill).toBeHidden();
+  await expect(
+    SEL.text(
+      page,
+      "/review-change ran with this agent's settings. Its preset differs: mode approval-test (agent: load-test).",
+    ),
+  ).toBeVisible();
+  expect(await daemon.paseoJson(["inspect", demo.agentId])).toMatchObject({ Mode: "load-test" });
+
   await typeCommand(page, composer, "y");
+  await pill.click();
+  await expect(
+    page.getByText("Its preset is different. Send to run it anyway.", {
+      exact: true,
+    }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Use preset settings", exact: true }).click();
+  await expect(pill).toBeHidden();
+  await expect
+    .poll(async () => (await daemon.paseoJson(["inspect", demo.agentId])) as { Mode?: string })
+    .toMatchObject({ Mode: "approval-test" });
+  // The prompt is untouched and focused, ready to send.
+  await expect(composer).toHaveValue("/review-change y");
+  await expect(composer).toBeFocused();
   await composer.press("Enter");
   await expect.poll(async () => (await userMessages(daemon, demo.agentId)).at(-1)).toBe("Review y");
 });

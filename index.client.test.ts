@@ -1,10 +1,12 @@
 import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { describe, expect, it, vi } from "vitest";
 import { createComposerItem } from "./client/composer-item";
+import { createPresetNoticePill } from "./client/preset-notice-pill";
 import contribute from "./index.client";
 
 vi.mock("./client/command-store", () => ({ createCommandStore: () => ({ dispose: vi.fn() }) }));
 vi.mock("./client/composer-item", () => ({ createComposerItem: vi.fn(() => () => null) }));
+vi.mock("./client/preset-notice-pill", () => ({ createPresetNoticePill: vi.fn(() => () => null) }));
 vi.mock("./client/register", () => ({ createRegistrar: () => vi.fn() }));
 vi.mock("./client/settings/command-list", () => ({ SlashCommandsSettings: () => null }));
 
@@ -24,6 +26,7 @@ describe("index.client", () => {
       addKeybinding: add("keybinding"),
       addCommandCenterItem: add("commandCenter"),
       addComposerItem: add("composerItem"),
+      addComposerPillItem: add("composerPillItem"),
       addSettingsScreen: add("settings"),
     };
 
@@ -48,27 +51,35 @@ describe("index.client", () => {
     expect(calls.indexOf("action")).toBeLessThan(calls.indexOf("commandCenter"));
 
     dispose();
-    expect(cleanups).toEqual(expect.arrayContaining(["action", "keybinding", "commandCenter"]));
+    expect(cleanups).toEqual(
+      expect.arrayContaining(["action", "keybinding", "commandCenter", "composerPillItem"]),
+    );
   });
 
-  it("opens the registered settings screen from the composer item", () => {
+  it("opens the registered settings screen from the composer item and the preset notice", () => {
     const client = {
       addAction: vi.fn(() => () => {}),
       addKeybinding: vi.fn(() => () => {}),
       addCommandCenterItem: vi.fn(() => () => {}),
       addComposerItem: vi.fn(() => () => {}),
+      addComposerPillItem: vi.fn(() => () => {}),
       addSettingsScreen: vi.fn((_screen: { id: string }) => () => {}),
       openSettings: vi.fn(),
     };
     vi.mocked(createComposerItem).mockClear();
+    vi.mocked(createPresetNoticePill).mockClear();
 
     contribute(client as unknown as PluginClientContext);
 
-    const openSettings = vi.mocked(createComposerItem).mock.calls[0]![1];
-    expect(client.openSettings).not.toHaveBeenCalled();
-    openSettings();
     const { id } = client.addSettingsScreen.mock.calls[0]![0];
     expect(id).toBe("commands");
-    expect(client.openSettings).toHaveBeenCalledExactlyOnceWith(id);
+    for (const openSettings of [
+      vi.mocked(createComposerItem).mock.calls[0]![1],
+      vi.mocked(createPresetNoticePill).mock.calls[0]![2],
+    ]) {
+      client.openSettings.mockClear();
+      openSettings();
+      expect(client.openSettings).toHaveBeenCalledExactlyOnceWith(id);
+    }
   });
 });

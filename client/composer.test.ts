@@ -1284,6 +1284,16 @@ describe("composer picker", () => {
       expect(p.setPrompt).not.toHaveBeenCalled();
     });
 
+    it("stops before setting thinking if the model changed during the mode change", async () => {
+      const p = picker();
+      p.setAgent({ ...FULL, mode: "load-test", thinking: "low" });
+      p.beforeSet.mockImplementationOnce(() => p.setAgent({ model: "five-minute-stream" }));
+      const { expandButton } = p.render([withPreset()], "/review x");
+      await expect(press(expandButton!)).rejects.toThrow("model changed while applying");
+      expect(calls(p.setters)).toEqual(["setMode(approval-test)"]);
+      expect(p.setPrompt).not.toHaveBeenCalled();
+    });
+
     it("stops when the prompt changes mid-way", async () => {
       const p = picker();
       const gate = deferred();

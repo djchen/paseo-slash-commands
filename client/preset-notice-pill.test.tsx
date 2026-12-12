@@ -1,0 +1,532 @@
+import { Children, isValidElement, type ReactElement, type ReactNode } from "react";
+import type {
+  PluginComposerPillItemProps,
+  PluginComposerPillPopoverProps,
+} from "@getpaseo/plugin/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Command } from "../shared/commands";
+import type { CommandStore } from "./command-store";
+import { createPresetSends } from "./preset-notice";
+import { createPresetNoticePill } from "./preset-notice-pill";
+import { OwnershipLost } from "./preset";
+import { cmd, deferred, elements } from "../test/fixtures";
+
+const mocks = vi.hoisted(() => ({
+  composers: [] as unknown[],
+  applyPreset: vi.fn(async (..._args: unknown[]) => {}),
+  snapshot: vi.fn(),
+  refresh: vi.fn(async (): Promise<unknown> => ({ agent: { cwd: "/repo" } })),
+  dispose: vi.fn(),
+  toast: { show: vi.fn(), error: vi.fn() },
+}));
+type Effect = () => void | (() => void);
+let effects: Effect[] = [];
+/** The cleanups of the render in progress, run like React's when it re-renders or unmounts. */
+let cleanups: (() => void)[] = [];
+const state: unknown[] = [];
+let stateIndex = 0;
+
+vi.mock("react", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("react")>()),
+  useEffect: (run: Effect) => {
+    effects.push(run);
+  },
+  useLayoutEffect: (run: Effect) => {
+    const cleanup = run();
+    if (cleanup) cleanups.push(cleanup);
+  },
+  useMemo: (factory: () => unknown) => factory(),
+  useRef: (initial: unknown) => ({ current: initial }),
+  useState: (initial: unknown) => {
+    const index = stateIndex++;
+    if (index === state.length) state.push(initial);
+    return [
+      state[index],
+      (next: unknown) => {
+        state[index] = typeof next === "function" ? next(state[index]) : next;
+      },
+    ];
+  },
+  useSyncExternalStore: (_subscribe: unknown, read: () => unknown) => read(),
+}));
+vi.mock("@getpaseo/plugin/client", () => ({
+  getPaseoClient: () => ({ agents: { ref: () => ({ refresh: mocks.refresh }) } }),
+  useComposers: () => mocks.composers,
+  usePaseo: () => ({
+    hosts: {
+      client: async () => ({ providers: { snapshot: mocks.snapshot }, dispose: mocks.dispose }),
+    },
+  }),
+}));
+vi.mock("@getpaseo/plugin/client/ui", () => ({
+  ComposerPill: "ComposerPill",
+  useToast: () => mocks.toast,
+}));
+vi.mock("react-native", () => ({ Text: "Text", View: "View" }));
+vi.mock("./settings/ui", () => ({ Button: "Button", Row: "Row", useStyles: () => ({}) }));
+vi.mock("./composer", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./composer")>()),
+  afterTypingPublishes: (run: () => void) => run(),
+}));
+vi.mock("./preset", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./preset")>()),
+  applyPreset: mocks.applyPreset,
+}));
+
+interface Props {
+  children: ReactNode;
+  label: string;
+  title: string;
+  disabled: boolean;
+  onPress(): void;
+}
+
+function text(node: ReactNode): string {
+  return Children.toArray(node)
+    .map((child) => {
+      if (typeof child === "string" || typeof child === "number") return String(child);
+      return isValidElement<Props>(child) ? text(child.props.children) : "";
+    })
+    .join("");
+}
+const button = (tree: ReactNode, label: string) =>
+  elements<Props>(tree).find(
+    (element) => element.type === "Button" && element.props.label === label,
+  );
+
+const HOST = { id: "h1", label: "Local" };
+const PRESET = { provider: "mock", mode: "plan" };
+const withPreset = (
+  values: Record<string, string> = PRESET,
+  errors: { field: "provider" | "model" | "mode" | "thinking"; message: string }[] = [],
+): Command => ({ ...cmd("review", "Review $ARGUMENTS"), preset: { values, errors } });
+const snapshot = (defaultModeId: string) => ({
+  entries: [{ status: "ready", provider: "mock", defaultModeId, models: [], modes: [] }],
+});
+const composer = (prompt: string, settings: Record<string, string | null> = {}) => ({
+  prompt,
+  focus: vi.fn(async () => {}),
+  agent: {
+    provider: "mock",
+    model: null,
+    mode: "build",
+    thinking: null,
+    options: {},
+    metadata: {},
+    ...settings,
+  },
+});
+
+function setup(...initial: Command[]) {
+  let commands = initial;
+  const store: CommandStore = {
+    getState: () => ({ status: "ready", snapshot: { commands, problems: [] } }),
+    listen: () => () => {},
+    dispose: () => {},
+  };
+  const openSettings = vi.fn();
+  const sends = createPresetSends();
+  const Pill = createPresetNoticePill(store, sends, openSettings) as (
+    props: PluginComposerPillItemProps,
+  ) => ReactNode;
+  const openPopover = vi.fn();
+  const close = vi.fn();
+  // Each component's cleanups from its last render.
+  const mounted = { pill: [] as (() => void)[], details: [] as (() => void)[] };
+  const unmount = (component: keyof typeof mounted) => {
+    for (const cleanup of mounted[component].splice(0)) cleanup();
+  };
+  const render = (component: keyof typeof mounted, run: () => ReactNode) => {
+    unmount(component);
+    effects = [];
+    cleanups = [];
+    stateIndex = 0;
+    const tree = run();
+    for (const effect of effects) {
+      const cleanup = effect();
+      if (cleanup) cleanups.push(cleanup);
+    }
+    mounted[component] = cleanups;
+    return tree;
+  };
+  const renderPill = () =>
+    render("pill", () =>
+      Pill({ host: HOST, agentId: "a1", openPopover } as never),
+    ) as ReactElement<Props> | null;
+  const renderDetails = () => {
+    renderPill()!.props.onPress();
+    const Details = openPopover.mock.calls.at(-1)![0] as (
+      props: PluginComposerPillPopoverProps,
+    ) => ReactNode;
+    return render("details", () =>
+      Details({ host: HOST, theme: {}, agentId: "a1", close } as never),
+    );
+  };
+  const setCommands = (...next: Command[]) => {
+    commands = next;
+  };
+  return { openSettings, renderPill, renderDetails, unmount, close, sends, setCommands };
+}
+
+/** The ownership check `applyPreset` was given for its latest call. */
+const ownedArg = () => mocks.applyPreset.mock.calls.at(-1)![3] as () => unknown;
+
+/** An `applyPreset` that waits until `finish` is called. */
+function deferApply() {
+  const { promise, resolve, reject } = deferred();
+  mocks.applyPreset.mockReturnValueOnce(promise);
+  return (error?: Error) => (error ? reject(error) : resolve());
+}
+
+const sent = (command: Command, agent: Record<string, string | null> = {}) => ({
+  hostId: "h1",
+  agentId: "a1",
+  command,
+  agent: { provider: "mock", model: null, mode: "build", thinking: null, ...agent },
+  cwd: "/work",
+});
+
+beforeEach(() => {
+  state.length = 0;
+  mocks.composers = [composer("/review the diff")];
+  mocks.applyPreset.mockReset();
+  mocks.snapshot.mockReset().mockResolvedValue(snapshot("build"));
+  mocks.refresh.mockClear();
+  mocks.dispose.mockReset();
+  mocks.toast.show.mockClear();
+  mocks.toast.error.mockClear();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe("preset notice pill", () => {
+  it("warns while the prompt invokes a command whose preset differs, before sending", () => {
+    const pill = setup(withPreset()).renderPill()!;
+    expect(pill.type).toBe("ComposerPill");
+    expect(pill.props.label).toBe("Preset not used");
+    expect(pill.props.title).toBe(
+      "/review will use this agent's settings. Its preset differs: mode plan (agent: build).",
+    );
+  });
+
+  it("stays hidden for other prompts, commands without presets, and a matching agent", () => {
+    const { renderPill } = setup(withPreset(), cmd("plain"));
+    mocks.composers = [composer("please /review")];
+    expect(renderPill()).toBeNull();
+    mocks.composers = [composer("/plain x")];
+    expect(renderPill()).toBeNull();
+    mocks.composers = [composer("/review x", { mode: "plan" })];
+    expect(renderPill()).toBeNull();
+    mocks.composers = [];
+    expect(renderPill()).toBeNull();
+  });
+
+  it("resolves a default setting from the agent's catalog before warning", async () => {
+    vi.useFakeTimers();
+    mocks.composers = [composer("/review", { mode: null })];
+    const { renderPill } = setup(withPreset());
+    expect(renderPill()).toBeNull();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mocks.snapshot).toHaveBeenCalledExactlyOnceWith({ cwd: "/repo" });
+    expect(renderPill()!.props.title).toContain("mode plan (agent: build)");
+  });
+
+  it("applies the preset to the agent before sending, then refocuses the prompt", async () => {
+    const { renderDetails, close } = setup(withPreset());
+    const details = renderDetails();
+    expect(text(details)).toContain(
+      "/review will use this agent's settings" +
+        "Its preset is different. Send to run it anyway." +
+        "ModePresetplanAgentbuild",
+    );
+    button(details, "Use preset settings")!.props.onPress();
+    await vi.waitFor(() => expect(close).toHaveBeenCalled());
+    expect(mocks.applyPreset).toHaveBeenCalledExactlyOnceWith(
+      "review",
+      PRESET,
+      { snapshot: mocks.snapshot },
+      expect.any(Function),
+      composer("").agent,
+      expect.any(Function),
+      "/repo",
+    );
+    expect(mocks.dispose).toHaveBeenCalledOnce();
+    await vi.waitFor(() =>
+      expect((mocks.composers[0] as ReturnType<typeof composer>).focus).toHaveBeenCalled(),
+    );
+  });
+
+  it("toasts why applying failed and stays open", async () => {
+    mocks.applyPreset.mockRejectedValueOnce(new Error("/review wasn't applied: no mode plan."));
+    const { renderDetails, close } = setup(withPreset());
+    button(renderDetails(), "Use preset settings")!.props.onPress();
+    await vi.waitFor(() => expect(mocks.dispose).toHaveBeenCalled());
+    expect(close).not.toHaveBeenCalled();
+    expect(mocks.toast.error).toHaveBeenCalledExactlyOnceWith(
+      "/review wasn't applied: no mode plan.",
+    );
+  });
+
+  it("toasts a partial change when the command disappears with the popover still mounted", async () => {
+    const finish = deferApply();
+    const { renderDetails, setCommands } = setup(withPreset());
+    button(renderDetails(), "Use preset settings")!.props.onPress();
+    await vi.waitFor(() => expect(mocks.applyPreset).toHaveBeenCalled());
+    setCommands();
+    expect(ownedArg()).toThrow(OwnershipLost);
+    const message = "/review's preset wasn't fully applied. Its model may already have changed.";
+    finish(new Error(message));
+    await vi.waitFor(() => expect(mocks.toast.error).toHaveBeenCalledExactlyOnceWith(message));
+  });
+
+  it("doesn't apply settings against the host defaults when the agent's directory is unknown", async () => {
+    mocks.refresh.mockRejectedValueOnce(new Error("offline"));
+    const { renderDetails } = setup(withPreset());
+    button(renderDetails(), "Use preset settings")!.props.onPress();
+    await vi.waitFor(() => expect(mocks.dispose).toHaveBeenCalledOnce());
+    expect(mocks.applyPreset).not.toHaveBeenCalled();
+    expect(mocks.toast.error).toHaveBeenCalledWith(expect.stringContaining("working directory"));
+  });
+
+  it("offers no apply for another provider", () => {
+    mocks.composers = [composer("/review", { provider: "claude" })];
+    const details = setup(withPreset()).renderDetails();
+    expect(button(details, "Use preset settings")).toBeUndefined();
+    expect(text(details)).toContain(
+      "This preset can't switch providers. Sending /review uses the agent's current provider. To use the preset, pick /review in a new agent." +
+        "ProviderPresetmockAgentclaude",
+    );
+  });
+
+  it("sends a preset with errors to Settings", () => {
+    const { renderDetails, openSettings, close } = setup(
+      withPreset({ mode: "plan" }, [{ field: "provider", message: "required" }]),
+    );
+    button(renderDetails(), "Manage commands")!.props.onPress();
+    expect(close).toHaveBeenCalledOnce();
+    expect(openSettings).toHaveBeenCalledOnce();
+  });
+
+  it("dismisses until the agent's settings change", () => {
+    const { renderDetails, renderPill, close } = setup(withPreset());
+    button(renderDetails(), "Dismiss")!.props.onPress();
+    expect(close).toHaveBeenCalled();
+    expect(renderPill()).toBeNull();
+    mocks.composers = [composer("/review again")];
+    expect(renderPill()).toBeNull();
+    mocks.composers = [composer("/review", { mode: "ask" })];
+    expect(renderPill()).not.toBeNull();
+  });
+
+  it("warns again when the catalog reveals another difference after dismissal", async () => {
+    vi.useFakeTimers();
+    const command = withPreset({ ...PRESET, model: "m2" });
+    const settings = { model: "m1", mode: null };
+    mocks.composers = [composer("/review", settings)];
+    const { renderDetails, renderPill, sends, unmount } = setup(command);
+    button(renderDetails(), "Dismiss")!.props.onPress();
+    unmount("details");
+    expect(renderPill()).toBeNull();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(renderPill()?.props.title).toContain("mode plan (agent: build)");
+    sends.emit(sent(command, settings));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mocks.toast.show.mock.calls[0]?.[0]).toContain("mode plan (agent: build)");
+  });
+
+  it("keeps applying after the popover closes, and reports a failure in a toast", async () => {
+    const finish = deferApply();
+    const { renderDetails, unmount, close } = setup(withPreset());
+    button(renderDetails(), "Use preset settings")!.props.onPress();
+    await vi.waitFor(() => expect(mocks.applyPreset).toHaveBeenCalled());
+    // An outside click or Escape unmounts the popover; the pill still publishes the composer.
+    unmount("details");
+    expect(ownedArg()()).toBe(mocks.composers[0]);
+    finish(new Error("/review's preset wasn't fully applied: mode reads build, not plan."));
+    await vi.waitFor(() =>
+      expect(mocks.toast.error).toHaveBeenCalledExactlyOnceWith(
+        "/review's preset wasn't fully applied: mode reads build, not plan.",
+      ),
+    );
+    expect(close).not.toHaveBeenCalled();
+    expect(mocks.dispose).toHaveBeenCalledOnce();
+  });
+
+  it("stops applying once the agent's tab closes", async () => {
+    const finish = deferApply();
+    const { renderDetails, unmount } = setup(withPreset());
+    button(renderDetails(), "Use preset settings")!.props.onPress();
+    await vi.waitFor(() => expect(mocks.applyPreset).toHaveBeenCalled());
+    unmount("details");
+    unmount("pill");
+    expect(ownedArg()).toThrow("the agent's tab closed");
+    finish();
+  });
+
+  it("applies one preset at a time per agent, even from a reopened popover", async () => {
+    const finish = deferApply();
+    const { renderDetails, unmount } = setup(withPreset());
+    button(renderDetails(), "Use preset settings")!.props.onPress();
+    await vi.waitFor(() => expect(mocks.applyPreset).toHaveBeenCalled());
+    unmount("details");
+    const reopened = button(renderDetails(), "Applying…")!;
+    expect(reopened.props.disabled).toBe(true);
+    reopened.props.onPress();
+    expect(mocks.toast.show).toHaveBeenCalledExactlyOnceWith(
+      "This agent's preset settings are still being applied. Wait for it to finish.",
+      { variant: "warning" },
+    );
+    expect(mocks.applyPreset).toHaveBeenCalledOnce();
+    finish();
+    await vi.waitFor(() => expect(button(renderDetails(), "Use preset settings")).toBeDefined());
+    expect(button(renderDetails(), "Use preset settings")!.props.disabled).toBe(false);
+  });
+
+  it("stops applying once the prompt no longer invokes the command, or its file changes", async () => {
+    const { renderDetails, renderPill, setCommands } = setup(withPreset(), cmd("other"));
+    button(renderDetails(), "Use preset settings")!.props.onPress();
+    await vi.waitFor(() => expect(mocks.applyPreset).toHaveBeenCalled());
+    const owned = ownedArg();
+    // Editing the arguments keeps it going.
+    mocks.composers = [composer("/review the diff, briefly")];
+    renderPill();
+    expect(owned()).toBe(mocks.composers[0]);
+    // Paseo clears the prompt on send.
+    mocks.composers = [composer("")];
+    renderPill();
+    expect(owned).toThrow("the message no longer invokes it");
+    mocks.composers = [composer("/other")];
+    renderPill();
+    expect(owned).toThrow("the message no longer invokes it");
+    mocks.composers = [composer("/review the diff")];
+    renderPill();
+    setCommands({ ...withPreset(), revision: "r2" }, cmd("other"));
+    expect(owned).toThrow("/review changed");
+    setCommands(cmd("other"));
+    expect(owned).toThrow(OwnershipLost);
+  });
+
+  it("reports a loss before any setter as not applied", async () => {
+    mocks.applyPreset.mockRejectedValueOnce(new OwnershipLost("the message no longer invokes it"));
+    const { renderDetails } = setup(withPreset());
+    button(renderDetails(), "Use preset settings")!.props.onPress();
+    await vi.waitFor(() => expect(mocks.dispose).toHaveBeenCalled());
+    expect(mocks.toast.error).toHaveBeenCalledExactlyOnceWith(
+      "/review's preset wasn't applied because the message no longer invokes it.",
+    );
+  });
+
+  it("toasts after a send without its preset, even if the pill never saw the prompt", async () => {
+    // A quick Enter: Paseo cleared the prompt before the typed text reached the pill.
+    mocks.composers = [composer("")];
+    const { renderPill, sends } = setup(withPreset());
+    expect(renderPill()).toBeNull();
+    sends.emit({ ...sent(withPreset()), hostId: "h2" });
+    sends.emit({ ...sent(withPreset()), agentId: "a2" });
+    await Promise.resolve();
+    expect(mocks.toast.show).not.toHaveBeenCalled();
+    sends.emit(sent(withPreset()));
+    await vi.waitFor(() =>
+      expect(mocks.toast.show).toHaveBeenCalledExactlyOnceWith(
+        "/review ran with this agent's settings. Its preset differs: mode plan (agent: build).",
+        { variant: "warning", durationMs: 6000 },
+      ),
+    );
+    // Once per send.
+    sends.emit(sent(withPreset()));
+    await vi.waitFor(() => expect(mocks.toast.show).toHaveBeenCalledTimes(2));
+  });
+
+  it("describes the revision that was sent and the agent's settings now", async () => {
+    const { renderPill, sends } = setup(withPreset());
+    renderPill();
+    // The file changed after the prompt was typed; the registrar sent the newer one.
+    const newer = { ...withPreset({ provider: "mock", mode: "ask" }), revision: "r2" };
+    sends.emit(sent(newer, { mode: "plan" }));
+    await vi.waitFor(() =>
+      expect(mocks.toast.show).toHaveBeenCalledWith(
+        "/review ran with this agent's settings. Its preset differs: mode ask (agent: build).",
+        expect.anything(),
+      ),
+    );
+  });
+
+  it("uses the submitted settings when no composer is mounted", async () => {
+    mocks.composers = [];
+    const { renderPill, sends } = setup(withPreset());
+    renderPill();
+    sends.emit(sent(withPreset(), { mode: "plan" }));
+    sends.emit(sent(withPreset(), { mode: "ask" }));
+    await vi.waitFor(() => expect(mocks.toast.show).toHaveBeenCalledOnce());
+    expect(mocks.toast.show.mock.calls[0]![0]).toContain("mode plan (agent: ask)");
+  });
+
+  it("resolves a default from the sent agent's cwd before toasting", async () => {
+    vi.useFakeTimers();
+    mocks.composers = [composer("", { mode: null })];
+    mocks.snapshot.mockResolvedValueOnce(snapshot("plan"));
+    const { renderPill, sends } = setup(withPreset());
+    renderPill();
+    sends.emit(sent(withPreset()));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mocks.snapshot).toHaveBeenCalledExactlyOnceWith({ cwd: "/work" });
+    expect(mocks.refresh).not.toHaveBeenCalled();
+    expect(mocks.toast.show).not.toHaveBeenCalled();
+  });
+
+  it("uses the sent directory even when the pill couldn't read it", async () => {
+    vi.useFakeTimers();
+    mocks.composers = [composer("/review", { mode: null })];
+    mocks.refresh.mockRejectedValueOnce(new Error("offline"));
+    const { renderPill, sends } = setup(withPreset());
+    renderPill();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mocks.snapshot).not.toHaveBeenCalled();
+    expect(renderPill()?.props.title).toContain("mode plan (agent: default (unknown))");
+    sends.emit(sent(withPreset(), { mode: null }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mocks.snapshot).toHaveBeenCalledExactlyOnceWith({ cwd: "/work" });
+    expect(mocks.toast.show.mock.calls[0]?.[0]).toContain("mode plan (agent: build)");
+  });
+
+  it("shows no toast when the agent matches its preset or the warning was dismissed", async () => {
+    const { renderDetails, sends } = setup(withPreset());
+    mocks.composers = [composer("", { mode: "plan" })];
+    sends.emit(sent(withPreset()));
+    mocks.composers = [composer("/review x")];
+    button(renderDetails(), "Dismiss")!.props.onPress();
+    sends.emit(sent(withPreset()));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(mocks.toast.show).not.toHaveBeenCalled();
+  });
+
+  it("reads a failed catalog again soon, and a loaded one once it expires", async () => {
+    vi.useFakeTimers();
+    mocks.composers = [composer("/review", { mode: null })];
+    mocks.snapshot.mockRejectedValueOnce(new Error("offline"));
+    const { renderPill } = setup(withPreset());
+    renderPill();
+    await vi.advanceTimersByTimeAsync(4_999);
+    expect(mocks.snapshot).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(mocks.snapshot).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(29_999);
+    expect(mocks.snapshot).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(mocks.snapshot).toHaveBeenCalledTimes(3);
+    expect(renderPill()?.props.title).toContain("mode plan (agent: build)");
+  });
+
+  it("retries when the agent's cwd couldn't be read", async () => {
+    vi.useFakeTimers();
+    mocks.composers = [composer("/review", { mode: null })];
+    mocks.refresh.mockRejectedValueOnce(new Error("offline"));
+    const { renderPill } = setup(withPreset());
+    renderPill();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(mocks.refresh).toHaveBeenCalledTimes(2);
+    expect(mocks.snapshot).toHaveBeenCalledExactlyOnceWith({ cwd: "/repo" });
+  });
+});

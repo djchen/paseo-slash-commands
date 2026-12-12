@@ -66,6 +66,12 @@ export function runnableCommands(snapshot: Pick<Snapshot, "commands">): Command[
   );
 }
 
+/** The commands Paseo still routes to the plugin, including the last good list while reconnecting. */
+export function routedCommands(state: CommandStoreState): Command[] {
+  const snapshot = lastGoodSnapshot(state);
+  return snapshot ? runnableCommands(snapshot) : [];
+}
+
 /** Resolve queued invocations against the current catalog, never the last good list. */
 export function requireCommand(store: CommandStore, name: string): Command {
   const state = store.getState();

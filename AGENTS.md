@@ -90,20 +90,38 @@ keep RPC schemas in `shared/commands.ts`.
   stays pinned to one composer; a real prompt change (e.g. another browser tab sharing the draft)
   still refuses. A stale pick keeps the modal open, preserves the text, and adopts the latest
   snapshot for the next pick. Refocusing after **Manage commands** would reopen the agent tab.
-- Presets (`client/preset.ts`) configure drafts only. Bound every catalog, host, and agent read
+- Presets (`client/preset.ts`) configure drafts when a command is picked, and a running agent only
+  from the preset pill's **Use preset settings**. Bound every catalog, host, and agent read
   and dispose `hosts.client` results; never time out a setter or send. Read providers with
   `snapshot()` and wait only for the requested one: `waitForReady` waits for every provider. Check IDs against `hosts.client(host.id)`'s
   catalog first: `setThinking` accepts and reads back an unknown ID, and `setModel` silently falls
   back to the default. Then await provider → model → mode → thinking, skipping values that already
   read back (`setProvider` resets the model even for the same provider) and re-reading
-  `composer.agent` after each await. Before each step and the insert, require the same `scope`, an
+  `composer.agent` after each await. Recheck earlier preset fields before setting later ones.
+  Before each draft step and the insert, require the same `scope`, an
   unchanged prompt, and the same command revision; never roll back. Allow one preset application
   in flight per host and composer context, not per `scope`: Paseo can mount two items for one
   draft (a hidden toolbar slot beside the composer settings sheet), and closing the compact sheet
-  unmounts the item that started it. Typed `/cmd` and the agent picker never call setters: typed
-  refuses unless the agent matches, the picker warns. Typed checks re-read the agent when they run
-  (they queue per agent) and load the catalog with its `cwd`, which is fixed at creation; drafts, Settings, and the agent picker's warning use the
-  host default, since the SDK exposes no draft workspace and composers expose no agent id or `cwd`.
+  unmounts the item that started it.
+- Typed `/cmd` never refuses over a preset or calls setters: it sends with the agent's settings.
+  Before that, the composer pill (`client/preset-notice-pill.tsx`, logic in `preset-notice.ts`)
+  watches the agent's live prompt and settings via `useComposers` and warns while the prompt
+  invokes a preset command the agent doesn't match; it resolves defaults from the catalog for the
+  agent's `cwd` (read through `getPaseoClient`), keeping only a ready catalog for that `cwd` for
+  30 s and retrying anything else after 5 s, including while the warning stays up. A failed `cwd`
+  lookup leaves defaults unknown and stops application. A send with a known `cwd` only reuses
+  a catalog for that directory. Dismissal covers only the fields shown. **Use preset
+  settings** runs in the pill factory, not the popover: an outside click or Escape unmounts the
+  popover, so it reads the composer every mounted pill or popover publishes, allows one
+  application per host and agent, and always reports failures in a toast. Before
+  each step it requires a mounted composer whose prompt still invokes the command (argument edits
+  are fine; a send clears the prompt) and the same command revision. After a send, the
+  registrar's `onPresetSent` passes the file it sent, the submitted settings, and `cwd`; the
+  mounted pill toasts from those and the live settings, never from what it last rendered (a quick
+  Enter can send before typed text reaches it). No pill mounted, no toast. `emit` must not throw:
+  it runs after a successful send. The agent picker warns with a toast. Drafts,
+  Settings, and the agent picker's warning use the host default catalog, since the SDK exposes no
+  draft workspace and composers expose no agent id or `cwd`.
 - Keep the picker's status region empty on mount before announcing its highlight (iOS announces
   directly). If the last usable command disappears while open, web focus moves to the message so
   Enter/Space won't trigger an action; native announces the empty state.

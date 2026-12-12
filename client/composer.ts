@@ -34,3 +34,18 @@ export function expandPrompt(
   if (onlyIfInvoked && !invoked) return null;
   return expand(command.name, command.template, invoked ? invoked.args : prompt.trim());
 }
+
+/** Paseo's 2.2 s default is too short to read a skipped-preset warning before sending. */
+export const PRESET_SKIPPED_MS = 6000;
+
+/**
+ * Runs `callback` once text typed into a draft or New workspace composer has reached its snapshot.
+ * On web, Paseo publishes typed text after the next paint (an animation frame, then a timeout), so
+ * a shortcut pressed right after typing opens the picker with the previous prompt. The extra timeout
+ * runs after Paseo's, whose store update React has committed by then.
+ */
+export function afterTypingPublishes(callback: () => void): void {
+  const later = () => setTimeout(() => setTimeout(callback, 0), 0);
+  if (typeof requestAnimationFrame === "function") requestAnimationFrame(later);
+  else later();
+}

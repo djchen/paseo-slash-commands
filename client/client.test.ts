@@ -105,36 +105,17 @@ function submit(
       (contract: typeof getCommand, input: { name: string }) => Promise<{ command: Command | null }>
     >()
     .mockResolvedValue({ command: null }),
-  {
-    agentId = "agent-1",
-    send = vi.fn(async () => {}),
-    agent = {} as Record<string, unknown>,
-    hosts = { client: vi.fn(async (_id: string): Promise<unknown> => ({})) },
-    /** The agent's settings when the submit re-reads them; defaults to `agent`. */
-    current = undefined as Record<string, unknown> | undefined,
-  } = {},
+  { agentId = "agent-1", send = vi.fn(async () => {}), agent = {} as Record<string, unknown> } = {},
 ) {
   if (contribution?.context !== "agent") throw new Error("expected a registered agent command");
   const hostId = `srv_${++host.next}`;
   const agentRef = { kind: "agent", key: `${hostId}:${agentId}`, hostId, id: agentId };
   const snapshot = { id: agentId, hostId, ref: agentRef, cwd: "/repo", ...agent };
-  const refresh = vi.fn(async () => ({ agent: current ?? snapshot }));
-  const ref = vi.fn(() => ({ send, refresh }));
+  const ref = vi.fn(() => ({ send }));
   host.refs.set(hostId, ref);
-  // Like the plugin API: an AgentRef reaches its host; a bare id reaches the default host, which
-  // doesn't have this agent.
-  const pluginRef = vi.fn((target: unknown) =>
-    (target as { hostId?: string }).hostId === hostId ? ref() : { send, refresh: async () => null },
-  );
-  const input = {
-    args,
-    agent: snapshot,
-    workspace: { hostId },
-    paseo: { agents: { ref: pluginRef }, hosts },
-    rpc,
-  };
+  const input = { args, agent: snapshot, workspace: { hostId }, rpc };
   const promise = contribution.onSubmit(input as unknown as AgentSubmitInput);
-  return { promise, send, ref, refresh, rpc, hosts, hostId };
+  return { promise, send, ref, rpc, hostId };
 }
 
 describe("registrar", () => {
@@ -601,306 +582,68 @@ describe("typed commands with presets", () => {
     values: Record<string, string> = PRESET,
     errors: { field: "provider" | "model" | "mode" | "thinking"; message: string }[] = [],
   ): Command => ({ ...cmd("review", "Review $ARGUMENTS"), preset: { values, errors } });
-  const MATCHING = {
-    provider: "mock",
-    model: "ten-second-stream",
-    currentModeId: "load-test",
-    thinkingOptionId: "high",
-  };
-  const catalog = (read: () => Promise<unknown>) => {
-    const readSnapshot = vi.fn(read);
-    return {
-      client: vi.fn(async () => ({
-        providers: {
-          snapshot: readSnapshot,
-          subscribe: vi.fn(() => () => {}),
-          listModels: vi.fn(),
-          listModes: vi.fn(),
-        },
-      })),
-      readSnapshot,
-    };
-  };
-  const MOCK_CATALOG = async () => ({
-    entries: [
-      {
-        provider: "mock",
-        enabled: true,
-        status: "ready",
-        defaultModeId: "load-test",
-        modes: [{ id: "load-test", label: "Load" }],
-        models: [
-          { provider: "mock", id: "five-minute-stream", label: "5m", isDefault: true },
-          {
-            provider: "mock",
-            id: "ten-second-stream",
-            label: "10s",
-            defaultThinkingOptionId: "high",
-          },
-        ],
-      },
-    ],
-  });
 
   function setup(command: Command) {
-    const registrar = setupRegistrar();
-    registrar.publish(command);
+    const client = fakeClient();
+    const { calls, subscribe } = fakeSubscribe();
+    const onPresetSent = vi.fn();
+    createRegistrar(client, createCommandStore({ subscribe }), onPresetSent);
+    calls[0]!.onEvent(snap(command));
     const rpc = vi.fn().mockResolvedValue({ command });
-    return { ...registrar, rpc, contribution: registrar.client.active.get("review") };
+    return { rpc, onPresetSent, contribution: client.active.get("review") };
   }
 
-  it("steers when the agent already matches, reading the latest file, without the catalog", async () => {
-    const { contribution, rpc } = setup(withPreset());
-    const run = submit(contribution, "the diff", rpc, { agent: MATCHING });
+  it("reports a sent preset command, but not a failed send or a command without a preset", async () => {
+    const sent = setup(withPreset());
+    // The file as read for this send, which can be newer than the watched one.
+    const latest = { ...withPreset({ provider: "mock", mode: "plan" }), revision: "r2" };
+    sent.rpc.mockResolvedValue({ command: latest });
+    const run = submit(sent.contribution, "x", sent.rpc, {
+      agent: { provider: "mock", model: "m1", currentModeId: "build", thinkingOptionId: null },
+    });
     await run.promise;
-    // Read again after the preset check, in case the file changed meanwhile.
-    expect(rpc).toHaveBeenCalledTimes(2);
-    expect(rpc).toHaveBeenCalledWith(getCommand, { name: "review" });
-    expect(run.hosts.client).not.toHaveBeenCalled();
+    expect(sent.onPresetSent).toHaveBeenCalledExactlyOnceWith({
+      hostId: run.hostId,
+      agentId: "agent-1",
+      command: latest,
+      agent: { provider: "mock", model: "m1", mode: "build", thinking: null },
+      cwd: "/repo",
+    });
+
+    const failed = setup(withPreset());
+    const refused = submit(failed.contribution, "x", failed.rpc, {
+      send: vi.fn(async () => {
+        throw new Error("refused");
+      }),
+    });
+    await expect(refused.promise).rejects.toThrow("refused");
+    expect(failed.onPresetSent).not.toHaveBeenCalled();
+
+    const plain = setup(cmd("review", "Review $ARGUMENTS"));
+    await submit(plain.contribution, "x", plain.rpc).promise;
+    expect(plain.onPresetSent).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["another model and thinking", { provider: "mock", model: "five-minute-stream" }],
+    ["another provider", { provider: "claude" }],
+  ])("sends with the agent's own settings (%s), reading the file once", async (_case, agent) => {
+    const { contribution, rpc } = setup(withPreset());
+    const run = submit(contribution, "the diff", rpc, { agent });
+    await run.promise;
+    expect(rpc).toHaveBeenCalledExactlyOnceWith(getCommand, { name: "review" });
     expect(run.send).toHaveBeenCalledExactlyOnceWith("Review the diff", {
       activeTurnBehavior: "steer",
     });
   });
 
-  it("refuses a mismatch with an actionable message and sends nothing", async () => {
-    const { contribution, rpc } = setup(withPreset());
-    const run = submit(contribution, "x", rpc, {
-      agent: { ...MATCHING, model: "five-minute-stream", thinkingOptionId: "low" },
-    });
-    await expect(run.promise).rejects.toThrow(
-      "/review needs model ten-second-stream (this agent uses five-minute-stream), thinking high (this agent uses low). Start a new agent and pick /review, or change the agent's settings.",
-    );
-    expect(run.send).not.toHaveBeenCalled();
-  });
-
-  it("refuses another provider without checking the rest", async () => {
-    const { contribution, rpc } = setup(withPreset());
-    const run = submit(contribution, "x", rpc, { agent: { ...MATCHING, provider: "claude" } });
-    await expect(run.promise).rejects.toThrow(
-      "/review needs provider mock (this agent uses claude).",
-    );
-    expect(run.hosts.client).not.toHaveBeenCalled();
-  });
-
-  it("refuses a preset with errors", async () => {
+  it("sends a command whose preset has errors", async () => {
     const { contribution, rpc } = setup(
       withPreset({ model: "x" }, [{ field: "provider", message: "paseo-provider is required" }]),
     );
-    const run = submit(contribution, "x", rpc, { agent: MATCHING });
-    await expect(run.promise).rejects.toThrow(
-      "/review has preset errors (paseo-provider is required)",
-    );
-    expect(run.send).not.toHaveBeenCalled();
-  });
-
-  it("resolves null defaults from the agent's host catalog for its cwd", async () => {
-    const { contribution, rpc } = setup(withPreset());
-    const hosts = catalog(MOCK_CATALOG);
-    const run = submit(contribution, "x", rpc, {
-      agent: { ...MATCHING, model: null, thinkingOptionId: null },
-      hosts,
-    });
-    // The default model is five-minute-stream, not the preset's.
-    await expect(run.promise).rejects.toThrow(
-      "model ten-second-stream (this agent uses five-minute-stream)",
-    );
-    expect(hosts.client).toHaveBeenCalledExactlyOnceWith(run.hostId);
-    expect(hosts.readSnapshot).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ cwd: "/repo" }),
-    );
-
-    const thinkingOnly = submit(contribution, "x", rpc, {
-      agent: { ...MATCHING, thinkingOptionId: null },
-      hosts: catalog(MOCK_CATALOG),
-    });
-    await thinkingOnly.promise;
-    expect(thinkingOnly.send).toHaveBeenCalledOnce();
-  });
-
-  it("refuses when a default can't be resolved", async () => {
-    const { contribution, rpc } = setup(withPreset());
-    const run = submit(contribution, "x", rpc, {
-      agent: { ...MATCHING, thinkingOptionId: null },
-      hosts: catalog(() => Promise.reject(new Error("offline"))),
-    });
-    await expect(run.promise).rejects.toThrow(
-      "/review couldn't confirm that this agent's default thinking matches its preset, so nothing was sent. Couldn't check the mock provider on this host: offline.",
-    );
-    expect(run.send).not.toHaveBeenCalled();
-  });
-
-  it("resolves default thinking from isDefault, and says why when no default is reported", async () => {
-    const { contribution, rpc } = setup(withPreset());
-    const withThinking = (high: { isDefault?: boolean }) => async () => ({
-      entries: [
-        {
-          provider: "mock",
-          enabled: true,
-          status: "ready",
-          modes: [],
-          models: [
-            {
-              provider: "mock",
-              id: "ten-second-stream",
-              label: "10s",
-              thinkingOptions: [
-                { id: "low", label: "Low" },
-                { id: "high", label: "High", ...high },
-              ],
-            },
-          ],
-        },
-      ],
-    });
-    const agent = { ...MATCHING, thinkingOptionId: null };
-    const marked = submit(contribution, "x", rpc, {
-      agent,
-      hosts: catalog(withThinking({ isDefault: true })),
-    });
-    await marked.promise;
-    expect(marked.send).toHaveBeenCalledOnce();
-
-    const unmarked = submit(contribution, "x", rpc, { agent, hosts: catalog(withThinking({})) });
-    await expect(unmarked.promise).rejects.toThrow(
-      "/review couldn't confirm that this agent's default thinking matches its preset, so nothing was sent. The provider catalog couldn't confirm the default. Set the agent's thinking to match, or start a new agent and pick /review.",
-    );
-    expect(unmarked.send).not.toHaveBeenCalled();
-  });
-
-  it("refuses when the file changes while the catalog loads, before the store sees it", async () => {
-    const { contribution, rpc } = setup(withPreset());
-    rpc.mockResolvedValueOnce({ command: withPreset() });
-    rpc.mockResolvedValueOnce({ command: { ...withPreset(), revision: "r2" } });
-    const run = submit(contribution, "x", rpc, {
-      agent: { ...MATCHING, thinkingOptionId: null },
-      hosts: catalog(MOCK_CATALOG),
-    });
-    await expect(run.promise).rejects.toThrow(
-      "/review changed while its preset was checked, so nothing was sent.",
-    );
-    expect(run.send).not.toHaveBeenCalled();
-  });
-
-  it("reports a command deleted during the preset check as missing", async () => {
-    const command = withPreset();
-    const { contribution, rpc } = setup(command);
-    rpc.mockResolvedValueOnce({ command }).mockResolvedValueOnce({ command: null });
-    const run = submit(contribution, "x", rpc, { agent: MATCHING });
-    await expect(run.promise).rejects.toThrow("/review was removed or can't be read.");
-    expect(run.send).not.toHaveBeenCalled();
-  });
-
-  it("refuses when the agent changes mode during the final file read", async () => {
-    const command = withPreset({ ...PRESET, mode: "load-test" });
-    const { contribution, rpc } = setup(command);
-    const finalRead = deferred<{ command: Command }>();
-    rpc.mockResolvedValueOnce({ command }).mockImplementationOnce(() => finalRead.promise);
-    const run = submit(contribution, "x", rpc, { agent: MATCHING });
-    await vi.waitFor(() => expect(rpc).toHaveBeenCalledTimes(2));
-    run.refresh.mockResolvedValueOnce({ agent: { ...MATCHING, currentModeId: "approval-test" } });
-    finalRead.resolve({ command });
-    await expect(run.promise).rejects.toThrow(
-      "needs mode load-test (this agent uses approval-test)",
-    );
-    expect(run.send).not.toHaveBeenCalled();
-  });
-
-  it("asks for a retry when the agent switches to a matching default during the file read", async () => {
-    const model = "five-minute-stream";
-    const command = withPreset({ provider: "mock", model });
-    const { contribution, rpc } = setup(command);
-    const finalRead = deferred<{ command: Command }>();
-    rpc.mockResolvedValueOnce({ command }).mockImplementationOnce(() => finalRead.promise);
-    const hosts = catalog(MOCK_CATALOG);
-    const run = submit(contribution, "x", rpc, { agent: { ...MATCHING, model }, hosts });
-    await vi.waitFor(() => expect(rpc).toHaveBeenCalledTimes(2));
-    const agent = { ...MATCHING, model: null };
-    run.refresh.mockResolvedValueOnce({ agent });
-    finalRead.resolve({ command });
-    await expect(run.promise).rejects.toThrow(
-      "/review didn't run because this agent's settings changed during the preset check. Try again.",
-    );
-    expect(run.send).not.toHaveBeenCalled();
-    expect(hosts.client).not.toHaveBeenCalled();
-
-    const retry = submit(contribution, "x", rpc, { agent, hosts });
-    await retry.promise;
-    expect(retry.send).toHaveBeenCalledOnce();
-  });
-
-  it("refuses when the watch sees a file edit during the final agent refresh", async () => {
-    const command = withPreset();
-    const { contribution, rpc, publish } = setup(command);
-    const settings = deferred<{ agent: typeof MATCHING }>();
-    const run = submit(contribution, "x", rpc, { agent: MATCHING });
-    run.refresh
-      .mockResolvedValueOnce({ agent: MATCHING })
-      .mockImplementationOnce(() => settings.promise);
-    await vi.waitFor(() => expect(run.refresh).toHaveBeenCalledTimes(2));
-    publish({ ...command, revision: "r2" });
-    settings.resolve({ agent: MATCHING });
-    await expect(run.promise).rejects.toThrow("/review changed while its preset was checked");
-    expect(run.send).not.toHaveBeenCalled();
-  });
-
-  it("sends when the store catches up to the checked file while the catalog loads", async () => {
-    const { contribution, publish } = setup(withPreset());
-    const saved = { ...withPreset(), template: "Saved $ARGUMENTS", revision: "r2" };
-    const rpc = vi.fn().mockResolvedValue({ command: saved });
-    const ready = deferred<unknown>();
-    const run = submit(contribution, "x", rpc, {
-      agent: { ...MATCHING, thinkingOptionId: null },
-      hosts: catalog(() => ready.promise),
-    });
-    await vi.waitFor(() => expect(run.hosts.client).toHaveBeenCalled());
-    publish(saved);
-    ready.resolve(await MOCK_CATALOG());
+    const run = submit(contribution, "x", rpc);
     await run.promise;
-    expect(run.send).toHaveBeenCalledExactlyOnceWith("Saved x", { activeTurnBehavior: "steer" });
-  });
-
-  it("checks a queued submit against the agent's settings when it runs", async () => {
-    const { contribution, rpc } = setup(withPreset());
-    const sending = deferred();
-    const first = submit(contribution, "x", rpc, {
-      agent: MATCHING,
-      send: vi.fn(() => sending.promise),
-    });
-    // Captured while matching, but the agent's model changed before its turn.
-    const queued = submit(contribution, "y", rpc, {
-      agent: MATCHING,
-      current: { ...MATCHING, model: "five-minute-stream" },
-    });
-    await vi.waitFor(() => expect(first.send).toHaveBeenCalled());
-    expect(queued.refresh).not.toHaveBeenCalled();
-    sending.resolve();
-    await first.promise;
-    await expect(queued.promise).rejects.toThrow("needs model ten-second-stream");
-    expect(queued.send).not.toHaveBeenCalled();
-  });
-
-  it("keeps the per-agent queue going after a stuck agent read and a refusal", async () => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    try {
-      const { contribution, rpc } = setup(withPreset());
-      const send = vi.fn(async () => {});
-      const stuck = submit(contribution, "w", rpc, { agent: MATCHING, send });
-      stuck.refresh.mockImplementationOnce(() => new Promise(() => {}));
-      const refused = submit(contribution, "x", rpc, {
-        agent: { ...MATCHING, provider: "claude" },
-        send,
-      });
-      const next = submit(contribution, "y", rpc, { agent: MATCHING, send });
-      const timedOut = expect(stuck.promise).rejects.toThrow("Paseo didn't return them in time");
-      const refusal = expect(refused.promise).rejects.toThrow("needs provider mock");
-      await vi.advanceTimersByTimeAsync(10_000);
-      await timedOut;
-      await refusal;
-      await next.promise;
-      expect(send).toHaveBeenCalledExactlyOnceWith("Review y", { activeTurnBehavior: "steer" });
-    } finally {
-      vi.useRealTimers();
-    }
+    expect(run.send).toHaveBeenCalledOnce();
   });
 });
 
