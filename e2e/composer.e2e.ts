@@ -94,6 +94,7 @@ test("keyboard picker expands in new workspace without sending", async ({
   await composer.press("ControlOrMeta+Alt+Slash");
   await expect(search).toBeFocused();
   const dialog = page.getByRole("dialog").filter({ has: search });
+  await expect(SEL.slashCommandShortcut(dialog)).toBeVisible();
   await search.fill("nosuchcommand");
   await expect(status).toHaveText("No matching commands.");
   // The empty list, not the status region that repeats it.
@@ -447,12 +448,14 @@ test("a compact-layout empty picker focuses Manage commands in its sheet", async
   // The sheet mounts its content a frame after opening, so the first focus attempt finds nothing.
   await SEL.compactComposerSettings(page).click();
   await SEL.compactCommandsButton(page).click();
-  const manage = SEL.slashCommandSheet(page).getByRole("button", {
+  const sheet = SEL.slashCommandSheet(page);
+  const manage = sheet.getByRole("button", {
     name: "Manage commands",
     exact: true,
   });
   await expect(manage).toBeVisible();
   await expect(manage).toBeFocused();
+  await expect(SEL.slashCommandShortcut(sheet)).toBeHidden();
 });
 
 test("the picker focuses the empty message when the last command disappears while searching", async ({

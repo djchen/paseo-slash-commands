@@ -68,6 +68,7 @@ export const SEL = {
     page
       .getByRole("slider", { name: "Bottom Sheet", exact: true })
       .filter({ has: page.getByText("Slash Commands", { exact: true }) }),
+  slashCommandShortcut: (picker: Locator) => picker.getByText(/^(?:Ctrl\+Alt\+|⌥⌘)\/$/),
   slashCommandSearch: (page: Page) => page.getByLabel("Search slash commands", { exact: true }),
   /** The picker's live status: the highlighted command, or why nothing is highlighted. */
   slashCommandStatus: (page: Page) =>
