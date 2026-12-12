@@ -83,10 +83,15 @@ function fakeSubscribe() {
   return { calls, subscribe };
 }
 
+/** A store subscribed through fakeSubscribe. */
+function fakeStore() {
+  const fake = fakeSubscribe();
+  return { ...fake, store: createCommandStore({ subscribe: fake.subscribe }) };
+}
+
 function setupRegistrar() {
   const client = fakeClient();
-  const { calls, subscribe } = fakeSubscribe();
-  const store = createCommandStore({ subscribe });
+  const { calls, store } = fakeStore();
   const remove = createRegistrar(client, store);
   return {
     client,
@@ -95,6 +100,19 @@ function setupRegistrar() {
     store,
     publish: (...commands: Command[]) => calls[0]!.onEvent(snap(...commands)),
   };
+}
+
+/** Submits `/review` with a lookup that stays pending until `lookup` settles. */
+function submitStalled(contribution: Contribution | undefined) {
+  const lookup = deferred<{ command: Command }>();
+  return { lookup, ...submit(contribution, "", vi.fn().mockReturnValue(lookup.promise)) };
+}
+
+/** setupRegistrar with `/review` published. */
+function setupReview() {
+  const setup = setupRegistrar();
+  setup.publish(cmd("review"));
+  return setup;
 }
 
 function submit(
@@ -240,8 +258,7 @@ describe("registrar", () => {
   });
 
   it("refuses a failed disk lookup without falling back to the cached template", async () => {
-    const { client, publish } = setupRegistrar();
-    publish(cmd("review"));
+    const { client } = setupReview();
     const rpc = vi.fn().mockRejectedValue(new Error("Daemon is offline"));
     const { promise, send } = submit(client.active.get("review"), "", rpc);
     await expect(promise).rejects.toThrow("Daemon is offline");
@@ -297,8 +314,7 @@ describe("registrar", () => {
       { stage: "send", kind, error, message: unsent ? UNREACHABLE : UNCONFIRMED },
     ]),
   )("explains a $kind during the $stage", async ({ stage, error, message }) => {
-    const { client, publish } = setupRegistrar();
-    publish(cmd("review"));
+    const { client } = setupReview();
     const rpc =
       stage === "lookup"
         ? vi.fn().mockRejectedValue(error)
@@ -319,8 +335,7 @@ describe("registrar", () => {
       error: Object.assign(new Error("Agent is archived"), { code: "DAEMON_CONNECTION_LOST" }),
     },
   ])("passes an unrelated $stage error through: $error.message", async ({ stage, error }) => {
-    const { client, publish } = setupRegistrar();
-    publish(cmd("review"));
+    const { client } = setupReview();
     const rpc =
       stage === "lookup"
         ? vi.fn().mockRejectedValue(error)
@@ -331,14 +346,8 @@ describe("registrar", () => {
   });
 
   it("prefers the catalog error when the lookup fails after a graceful stop", async () => {
-    const { client, calls, publish, store } = setupRegistrar();
-    publish(cmd("review"));
-    const lookup = deferred<{ command: Command }>();
-    const { promise, send } = submit(
-      client.active.get("review"),
-      "",
-      vi.fn().mockReturnValue(lookup.promise),
-    );
+    const { client, calls, store } = setupReview();
+    const { lookup, promise, send } = submitStalled(client.active.get("review"));
     await Promise.resolve();
     calls[0]!.onClosed({ error: new Error("Plugin stopped") });
     lookup.reject(connectionError("Transport not connected", "DAEMON_CONNECTION_LOST"));
@@ -354,8 +363,7 @@ describe("registrar", () => {
       "/review didn't run because the host didn't answer in time. Try again in a moment.";
 
     it("refuses at once while the host is offline", async () => {
-      const { client, publish } = setupRegistrar();
-      publish(cmd("review"));
+      const { client } = setupReview();
       host.online = false;
       const { promise, rpc, send } = submit(client.active.get("review"), "");
       await expect(promise).rejects.toThrow(UNREACHABLE);
@@ -364,28 +372,21 @@ describe("registrar", () => {
     });
 
     it("doesn't queue a command sent during an outage behind a stalled one", async () => {
-      const { client, publish } = setupRegistrar();
-      publish(cmd("review"));
-      const lookup = deferred<{ command: Command }>();
-      const stalled = submit(
-        client.active.get("review"),
-        "",
-        vi.fn().mockReturnValue(lookup.promise),
-      );
+      const { client } = setupReview();
+      const stalled = submitStalled(client.active.get("review"));
       await Promise.resolve();
       host.online = false;
       const next = submit(client.active.get("review"), "");
       await expect(next.promise).rejects.toThrow(UNREACHABLE);
       expect(next.rpc).not.toHaveBeenCalled();
       // The stalled one finds the host offline when it's time to send.
-      lookup.resolve({ command: cmd("review") });
+      stalled.lookup.resolve({ command: cmd("review") });
       await expect(stalled.promise).rejects.toThrow(UNREACHABLE);
       expect(stalled.send).not.toHaveBeenCalled();
     });
 
     it("checks again when a queued command's turn comes", async () => {
-      const { client, publish } = setupRegistrar();
-      publish(cmd("review"));
+      const { client } = setupReview();
       const sending = deferred();
       const first = submit(
         client.active.get("review"),
@@ -405,14 +406,8 @@ describe("registrar", () => {
 
     it("gives up on a stalled lookup, and a late answer doesn't send", async () => {
       vi.useFakeTimers();
-      const { client, publish } = setupRegistrar();
-      publish(cmd("review"));
-      const lookup = deferred<{ command: Command }>();
-      const { promise, send } = submit(
-        client.active.get("review"),
-        "",
-        vi.fn().mockReturnValue(lookup.promise),
-      );
+      const { client } = setupReview();
+      const { lookup, promise, send } = submitStalled(client.active.get("review"));
       const settled = expect(promise).rejects.toThrow(TIMED_OUT);
       await vi.advanceTimersByTimeAsync(LOOKUP_TIMEOUT_MS - 1);
       expect(vi.getTimerCount()).toBe(1);
@@ -425,14 +420,8 @@ describe("registrar", () => {
 
     it("explains an outage that starts during a stalled lookup", async () => {
       vi.useFakeTimers();
-      const { client, publish } = setupRegistrar();
-      publish(cmd("review"));
-      const lookup = deferred<{ command: Command }>();
-      const { promise, send } = submit(
-        client.active.get("review"),
-        "",
-        vi.fn().mockReturnValue(lookup.promise),
-      );
+      const { client } = setupReview();
+      const { promise, send } = submitStalled(client.active.get("review"));
       const settled = expect(promise).rejects.toThrow(UNREACHABLE);
       await vi.advanceTimersByTimeAsync(0);
       host.online = false;
@@ -443,8 +432,7 @@ describe("registrar", () => {
 
     it("clears the lookup deadline once the lookup answers", async () => {
       vi.useFakeTimers();
-      const { client, publish } = setupRegistrar();
-      publish(cmd("review"));
+      const { client } = setupReview();
       const { promise, send } = submit(
         client.active.get("review"),
         "",
@@ -456,8 +444,7 @@ describe("registrar", () => {
     });
 
     it("prefers the disposal error when the host drops during the send", async () => {
-      const { client, publish, remove } = setupRegistrar();
-      publish(cmd("review"));
+      const { client, remove } = setupReview();
       const sending = deferred();
       const { promise, send } = submit(
         client.active.get("review"),
@@ -474,8 +461,7 @@ describe("registrar", () => {
     });
 
     it("passes through a refusal that isn't an outage", async () => {
-      const { client, publish } = setupRegistrar();
-      publish(cmd("review"));
+      const { client } = setupReview();
       const error = new Error("Unknown Paseo host: srv_x");
       host.error = error;
       const { promise, rpc } = submit(client.active.get("review"), "");
@@ -538,8 +524,7 @@ describe("registrar", () => {
         "/review didn't run because Slash Commands was reloaded or turned off. If Slash Commands is on, try again.",
     },
   ])("rechecks the registrar after $change during the disk lookup", async ({ change, message }) => {
-    const { client, calls, publish, remove } = setupRegistrar();
-    publish(cmd("review"));
+    const { client, calls, publish, remove } = setupReview();
     const lookup = deferred<{ command: Command }>();
     const rpc = vi.fn().mockReturnValue(lookup.promise);
     const contribution = client.active.get("review");
@@ -651,8 +636,7 @@ describe("command store", () => {
   afterEach(() => vi.useRealTimers());
 
   it("holds the latest snapshot and notifies listeners", () => {
-    const { calls, subscribe } = fakeSubscribe();
-    const store = createCommandStore({ subscribe });
+    const { calls, store } = fakeStore();
     const listener = vi.fn();
     store.listen(listener);
     expect(store.getState()).toEqual({ status: "loading" });
@@ -662,8 +646,7 @@ describe("command store", () => {
   });
 
   it("distinguishes unreadable from empty and keeps the last good list through repeated failures", () => {
-    const { calls, subscribe } = fakeSubscribe();
-    const store = createCommandStore({ subscribe });
+    const { calls, store } = fakeStore();
     const subscription = calls[0]!;
     subscription.onEvent({ ...snap(), error: "denied" });
     expect(store.getState()).toEqual({ status: "unreadable", error: "denied", lastGood: null });
@@ -681,8 +664,7 @@ describe("command store", () => {
 
   it("reports a cold-start failure at once and retries with backoff after a close, a rejected ready, or a throw", async () => {
     vi.useFakeTimers();
-    const { calls, subscribe } = fakeSubscribe();
-    const store = createCommandStore({ subscribe });
+    const { calls, subscribe, store } = fakeStore();
     calls[0]!.onClosed({ error: new Error("gone") });
     expect(calls[0]!.released).toBe(true);
     expect(store.getState()).toEqual({ status: "error", error: "gone", lastGood: null });
@@ -712,8 +694,7 @@ describe("command store", () => {
 
   it("keeps the last good list stale after a close, an acknowledgement, and a failed scan", async () => {
     vi.useFakeTimers();
-    const { calls, subscribe } = fakeSubscribe();
-    const store = createCommandStore({ subscribe });
+    const { calls, store } = fakeStore();
     const lastGood = snap(cmd("review"));
     calls[0]!.onEvent(lastGood);
     calls[0]!.onClosed({});
@@ -744,8 +725,7 @@ describe("command store", () => {
 
   it("rides out a plugin reload quietly", async () => {
     vi.useFakeTimers();
-    const { calls, subscribe } = fakeSubscribe();
-    const store = createCommandStore({ subscribe });
+    const { calls, store } = fakeStore();
     const lastGood = snap(cmd("review"));
     calls[0]!.onEvent(lastGood);
     const listener = vi.fn();
@@ -775,8 +755,7 @@ describe("command store", () => {
 
   it("reports an outage that outlasts the grace with the latest failure", async () => {
     vi.useFakeTimers();
-    const { calls, subscribe } = fakeSubscribe();
-    const store = createCommandStore({ subscribe });
+    const { calls, store } = fakeStore();
     const lastGood = snap(cmd("review"));
     calls[0]!.onEvent(lastGood);
 
@@ -827,8 +806,7 @@ describe("command store", () => {
     "escalates at the grace while a retry hangs, then settles on its %s",
     async (outcome) => {
       vi.useFakeTimers();
-      const { calls, subscribe } = fakeSubscribe();
-      const store = createCommandStore({ subscribe });
+      const { calls, store } = fakeStore();
       const lastGood = snap(cmd("review"));
       calls[0]!.onEvent(lastGood);
       const states: string[] = [];
@@ -868,8 +846,7 @@ describe("command store", () => {
     "lets a listener dispose on %s without leaking timers",
     async (status) => {
       vi.useFakeTimers();
-      const { calls, subscribe } = fakeSubscribe();
-      const store = createCommandStore({ subscribe });
+      const { calls, store } = fakeStore();
       calls[0]!.onEvent(snap(cmd("review")));
       store.listen(() => {
         if (store.getState().status === status) store.dispose();
@@ -908,8 +885,7 @@ describe("command store", () => {
 
   it("stops retrying and ignores events after dispose", async () => {
     vi.useFakeTimers();
-    const { calls, subscribe } = fakeSubscribe();
-    const store = createCommandStore({ subscribe });
+    const { calls, store } = fakeStore();
     calls[0]!.onClosed({ error: new Error("x") });
     store.dispose();
     await vi.advanceTimersByTimeAsync(60_000);
@@ -917,8 +893,7 @@ describe("command store", () => {
   });
 
   it("ignores events and closes on an active subscription after dispose", () => {
-    const { calls, subscribe } = fakeSubscribe();
-    const store = createCommandStore({ subscribe });
+    const { calls, store } = fakeStore();
     const listener = vi.fn();
     store.listen(listener);
     calls[0]!.onEvent(snap(cmd("a")));

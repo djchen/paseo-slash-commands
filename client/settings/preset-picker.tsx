@@ -1,7 +1,6 @@
 import { FlatList, Icon, Modal, ProviderIcon, TextInput } from "@getpaseo/plugin/client/ui";
 import { useEffect, useRef, useState, type Ref } from "react";
 import {
-  AccessibilityInfo,
   Platform,
   Pressable,
   Text,
@@ -11,6 +10,7 @@ import {
   type TextInput as NativeTextInput,
 } from "react-native";
 import type { PresetField } from "../../shared/commands";
+import { useLiveRegion } from "../live-region";
 import {
   PRESET_FIELD_TITLES,
   filterOptions,
@@ -20,14 +20,7 @@ import {
   stepHighlight,
   type PresetOption,
 } from "./preset-model";
-import {
-  ANNOUNCE_DELAY_MS,
-  interfaceScale,
-  useStyles,
-  visuallyHidden,
-  type KeyEvent,
-  type Theme,
-} from "./ui";
+import { interfaceScale, useStyles, visuallyHidden, type KeyEvent, type Theme } from "./ui";
 
 /** Native touch targets; options are at least this tall. */
 const OPTION_MIN_HEIGHT = 44;
@@ -248,17 +241,7 @@ function ModelOptions({
   if (noMatches) announcement = `No models match ${query.trim()}.`;
   else if (highlightedOption)
     announcement = `${optionLabel(highlightedOption)}, ${highlighted + 1} of ${filtered.length}`;
-  // Live regions announce changes, not content they mount with (see the Command picker).
-  const [liveReady, setLiveReady] = useState(Platform.OS === "ios");
-  useEffect(() => {
-    if (Platform.OS === "ios") return;
-    const timer = setTimeout(() => setLiveReady(true), ANNOUNCE_DELAY_MS);
-    return () => clearTimeout(timer);
-  }, []);
-  useEffect(() => {
-    if (Platform.OS === "ios" && announcement)
-      AccessibilityInfo.announceForAccessibility(announcement);
-  }, [announcement]);
+  const liveReady = useLiveRegion(announcement);
 
   return (
     <>

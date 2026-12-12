@@ -326,31 +326,15 @@ export function applyPick(
     return { next, dropped: [] };
   }
   if (draft !== null && picked === current[field]) return { next: draft, dropped: [] };
-  const next = withoutUndefined(resetFrom(current, field, picked));
+  const next: PresetDraft =
+    field === "provider" && current.provider !== undefined ? {} : { ...current };
+  if (field === "model") delete next.thinking;
+  if (picked === undefined) delete next[field];
+  else next[field] = picked;
   const dropped = PRESET_FIELDS.filter(
     (other) => other !== field && current[other] !== undefined && next[other] === undefined,
   );
   return { next, dropped };
-}
-
-function resetFrom(
-  value: PresetDraft,
-  field: PresetField,
-  picked: string | undefined,
-): PresetDraft {
-  if (field === "provider")
-    return value.provider === undefined ? { ...value, provider: picked } : { provider: picked };
-  if (field === "model") return { ...value, model: picked, thinking: undefined };
-  return { ...value, [field]: picked };
-}
-
-function withoutUndefined(draft: PresetDraft): PresetDraft {
-  const result: PresetDraft = {};
-  for (const field of PRESET_FIELDS) {
-    const value = draft[field];
-    if (value !== undefined) result[field] = value;
-  }
-  return result;
 }
 
 export const PRESET_REMOVED = "Preset removed.";

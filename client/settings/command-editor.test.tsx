@@ -13,7 +13,7 @@ import { CommandEditor, draftOf, type EditorTarget } from "./command-editor";
 import { PresetPicker } from "./preset-picker";
 import { SlashCommandsSettings } from "./command-list";
 import type { Theme } from "./ui";
-import { controlIn, deferred, elements as walkElements } from "../../test/fixtures";
+import { controlIn, deferred, flatStyle, elements as walkElements } from "../../test/fixtures";
 
 const { save, hosts, paseo, effects, ranDeps } = vi.hoisted(() => ({
   save: vi.fn(),
@@ -72,7 +72,6 @@ vi.mock("@getpaseo/plugin/client/ui", () => ({
   SettingsCard: "SettingsCard",
   SettingsRow: "SettingsRow",
   SettingsSection: "SettingsSection",
-  SettingsSelect: "SettingsSelect",
   TextInput: "TextInput",
   useToast: () => ({ show: vi.fn() }),
 }));
@@ -1404,11 +1403,7 @@ it.each([
       }),
     );
     const template = controlIn(nodes, "Command template") as UiProps & { style?: unknown };
-    const flat = (style: unknown): Record<string, unknown> =>
-      Array.isArray(style)
-        ? Object.assign({}, ...style.map(flat))
-        : ((style ?? {}) as Record<string, unknown>);
-    expect(flat(template.style)).toMatchObject({
+    expect(flatStyle(template.style)).toMatchObject({
       height,
       fontFamily: "monospace",
       fontSize: fontSize?.base ?? 14,

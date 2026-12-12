@@ -8,7 +8,6 @@
 //   npm run screenshots -- --only settings      # one image (repeatable)
 //   npm run screenshots -- --keep               # leave the daemon running for debugging
 
-import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
@@ -19,7 +18,6 @@ import { parseArgs } from "node:util";
 import { chromium, expect, type Browser, type Locator, type Page } from "@playwright/test";
 import {
   AbortedError,
-  PLUGIN_ID,
   copyClaudeCredentials,
   resolvePaseo,
   startThrowawayDaemon,
@@ -283,7 +281,7 @@ async function setup(opts: Options): Promise<void> {
 
   run.step = "plugin-install";
   console.log("Installing plugin from working tree");
-  await daemon.installPlugin(REPO_ROOT, { id: PLUGIN_ID });
+  await daemon.installPlugin(REPO_ROOT);
 
   run.step = "workspace";
   const repo = await daemon.createDemoRepo();
@@ -330,26 +328,8 @@ function daemonState() {
   return run.daemon.state;
 }
 
-/**
- * Shown instead of the working tree's path in the plugin's Details → Source row: what a GitHub
- * install (the README's `paseo plugin add git:…`) shows, the remote and the 12-character commit.
- * The commit is the local HEAD, which may not reach `main`; no current shot shows this row.
- */
-function githubSourceLabel(): string {
-  const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "package.json"), "utf8")) as {
-    repository?: { url?: string };
-  };
-  const remote = pkg.repository?.url?.replace(/^git\+/, "");
-  if (!remote?.startsWith("https://github.com/")) {
-    throw new Error("package.json repository.url must be a https://github.com/ URL");
-  }
-  const head = execFileSync("git", ["rev-parse", "--short=12", "HEAD"], { cwd: REPO_ROOT })
-    .toString()
-    .trim();
-  return `git:${remote} · ${head}`;
-}
-
-let sourceLabel: string | undefined;
+/** Shown instead of the working tree's path in the plugin's Details → Source row; no current shot shows it. */
+const SOURCE_LABEL = "slash-commands";
 
 /**
  * Replaces the daemon host name in rendered text nodes, and a text node that is exactly the
@@ -357,7 +337,6 @@ let sourceLabel: string | undefined;
  */
 async function redactHost(page: Page): Promise<void> {
   const { hostname } = daemonState();
-  sourceLabel ??= githubSourceLabel();
   await page.evaluate(
     ({ paths, label, host }) => {
       const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
@@ -372,7 +351,7 @@ async function redactHost(page: Page): Promise<void> {
     },
     {
       paths: [REPO_ROOT, fs.realpathSync(REPO_ROOT)],
-      label: sourceLabel,
+      label: SOURCE_LABEL,
       host: hostname === REDACTED_HOST ? null : { from: hostname, to: REDACTED_HOST },
     },
   );
@@ -394,8 +373,7 @@ async function assertNoPersonalText(page: Page, clip: Clip): Promise<void> {
     {
       kind: "username",
       value: os.userInfo().username,
-      // The Source row's public GitHub URL may contain the repo owner, who can match the username.
-      exempt: [...FIXTURE_LABELS, (sourceLabel ??= githubSourceLabel())],
+      exempt: [...FIXTURE_LABELS, SOURCE_LABEL],
     },
     { kind: "home directory", value: os.homedir() },
     { kind: "daemon password", value: password },
@@ -499,13 +477,15 @@ async function prepareShot(page: Page): Promise<void> {
 
 type Pad = number | { top: number; right: number; bottom: number; left: number };
 
-/** Screenshots the padded union of `locators`' boxes into the staging dir. `pad` is in CSS pixels. */
-async function shot(page: Page, name: ShotName, locators: Locator[], pad: Pad = 16): Promise<void> {
+/** The padded union of `locators`' boxes, clipped to the viewport and rounded. `pad` is in CSS pixels. */
+async function cropOf(
+  page: Page,
+  locators: Locator[],
+  pad: Pad,
+  fallback: { width: number; height: number },
+): Promise<{ x: number; y: number; width: number; height: number }> {
   const p = typeof pad === "number" ? { top: pad, right: pad, bottom: pad, left: pad } : pad;
-  const viewport = page.viewportSize() ?? VIEWPORT;
-  await locators[0]!.scrollIntoViewIfNeeded();
-  await moveMouseAway(page);
-  await prepareShot(page);
+  const viewport = page.viewportSize() ?? fallback;
   const boxes = [];
   for (const locator of locators) {
     const box = await locator.boundingBox();
@@ -516,12 +496,20 @@ async function shot(page: Page, name: ShotName, locators: Locator[], pad: Pad = 
   const y0 = Math.max(0, Math.min(...boxes.map((b) => b.y)) - p.top);
   const x1 = Math.min(viewport.width, Math.max(...boxes.map((b) => b.x + b.width)) + p.right);
   const y1 = Math.min(viewport.height, Math.max(...boxes.map((b) => b.y + b.height)) + p.bottom);
-  const clip = {
+  return {
     x: Math.round(x0),
     y: Math.round(y0),
     width: Math.round(x1 - x0),
     height: Math.round(y1 - y0),
   };
+}
+
+/** Screenshots the crop around `locators` into the staging dir. */
+async function shot(page: Page, name: ShotName, locators: Locator[], pad: Pad = 16): Promise<void> {
+  await locators[0]!.scrollIntoViewIfNeeded();
+  await moveMouseAway(page);
+  await prepareShot(page);
+  const clip = await cropOf(page, locators, pad, VIEWPORT);
   if (clip.width < 300 || clip.height < 100)
     throw new Error(`[${run.step}] crop collapsed to ${clip.width}x${clip.height}`);
   await assertNoPersonalText(page, clip);
@@ -596,23 +584,7 @@ async function detailShot(page: Page, locators: Locator[], pad = 12): Promise<Cl
   await moveMouseAway(page);
   await prepareShot(page);
   await assertNoUsage(page);
-  const boxes = [];
-  for (const locator of locators) {
-    const box = await locator.boundingBox();
-    if (!box) throw new Error(`[${run.step}] no bounding box for ${locator}`);
-    boxes.push(box);
-  }
-  const viewport = page.viewportSize() ?? LISTING_VIEWPORT;
-  const x0 = Math.max(0, Math.min(...boxes.map((b) => b.x)) - pad);
-  const y0 = Math.max(0, Math.min(...boxes.map((b) => b.y)) - pad);
-  const x1 = Math.min(viewport.width, Math.max(...boxes.map((b) => b.x + b.width)) + pad);
-  const y1 = Math.min(viewport.height, Math.max(...boxes.map((b) => b.y + b.height)) + pad);
-  const clip = {
-    x: Math.round(x0),
-    y: Math.round(y0),
-    width: Math.round(x1 - x0),
-    height: Math.round(y1 - y0),
-  };
+  const clip = await cropOf(page, locators, pad, LISTING_VIEWPORT);
   await assertNoPersonalText(page, clip);
   assertNoPageErrors();
   const png = await page.screenshot({ clip, animations: "disabled" });

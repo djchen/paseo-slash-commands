@@ -23,6 +23,13 @@ export function controlIn<P extends { accessibilityLabel?: string }>(
 
 export { deferred } from "./deferred";
 
+/** Merges a style or a (nested) style array, as React Native does. Mocked theme styles are `{}`. */
+export function flatStyle(style: unknown): Record<string, unknown> {
+  return Array.isArray(style)
+    ? Object.assign({}, ...style.map(flatStyle))
+    : ((style || {}) as Record<string, unknown>);
+}
+
 const isElement = <P>(node: unknown): node is ReactElement<P> =>
   typeof node === "object" && node !== null && "$$typeof" in node && "props" in node;
 

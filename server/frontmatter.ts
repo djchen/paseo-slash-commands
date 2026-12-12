@@ -438,8 +438,8 @@ export function writeCommandFile(
   // Rows are the opening fence, the header lines, then the closing fence. New keys go after an
   // editable description, or at the top of the header for a new description, or else at the
   // header's end, since the reader may not see where a complex description ends.
-  const replaced = new Map<number, string | null>();
-  const inserted = new Map<number, string[]>();
+  const output: (string | null)[] = [...rows];
+  const inserted: string[] = [];
   const descriptionEntry = entries.at(-1);
   let anchor = rows.length - 1;
   if (!descriptionEntry) {
@@ -451,7 +451,7 @@ export function writeCommandFile(
     if (!edit.entry) {
       if (edit.text === null) continue;
       const lineEnding = rows[0]!.endsWith("\r\n") ? "\r\n" : "\n";
-      inserted.set(anchor, [...(inserted.get(anchor) ?? []), edit.text + lineEnding]);
+      inserted.push(edit.text + lineEnding);
       continue;
     }
     const row = edit.entry.start + 1;
@@ -462,23 +462,19 @@ export function writeCommandFile(
     const following = header[row];
     if (!line && edit.entry.start > 0 && following !== undefined && /^[ \t]|^$/.test(following))
       line = "#";
-    replaced.set(row, line ? line + lineEnding : null);
+    output[row] = line ? line + lineEnding : null;
   }
-  const output: string[] = [];
-  for (let row = 0; row <= rows.length; row++) {
-    output.push(...(inserted.get(row) ?? []));
-    if (row === rows.length) break;
-    const replacement = replaced.has(row) ? replaced.get(row) : rows[row];
-    if (replacement) output.push(replacement);
-  }
+  // Splice before filtering, so removed rows don't shift the anchor.
+  output.splice(anchor, 0, ...inserted);
+  const lines = output.filter((line): line is string => Boolean(line));
 
   const body = normalizeTemplate(template);
   // A template that opens with `---` needs a header so it isn't read as one.
   const writeHeader =
     (edits.length === 0 && split?.header != null) ||
-    output.length > 2 ||
+    lines.length > 2 ||
     body.split("\n")[0] === FENCE;
-  const prefix = writeHeader ? output.join("") : "";
+  const prefix = writeHeader ? lines.join("") : "";
   return (
     bom + prefix + (prefix && !prefix.endsWith("\n") ? eol : "") + body.replace(/\n/g, eol) + eol
   );

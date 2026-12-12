@@ -5,7 +5,13 @@ import type { CommandStoreState } from "../command-store";
 import type { EditorTarget } from "./command-editor";
 import { SlashCommandsSettings } from "./command-list";
 import type { Theme } from "./ui";
-import { cmd, controlIn, deferred, elements as walkElements } from "../../test/fixtures";
+import {
+  cmd,
+  controlIn,
+  deferred,
+  flatStyle as flat,
+  elements as walkElements,
+} from "../../test/fixtures";
 
 const { usePaseo, remove, addExampleCommands, toast, modal, platform, announce, hosts } =
   vi.hoisted(() => ({
@@ -247,11 +253,6 @@ function mockPaseo(
     },
   });
 }
-
-const flat = (style: unknown): Record<string, unknown> =>
-  Array.isArray(style)
-    ? Object.assign({}, ...style.map(flat))
-    : ((style || {}) as Record<string, unknown>);
 
 const ownText = (node: ReactElement<UiProps>) =>
   Children.toArray(renderChildren(node.props.children))

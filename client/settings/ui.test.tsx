@@ -1,6 +1,7 @@
 import type { ReactElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Button, fontSizes, interfaceScale, useStyles, type Theme } from "./ui";
+import { flatStyle } from "../../test/fixtures";
 
 const { platform } = vi.hoisted(() => ({ platform: { OS: "web" } }));
 
@@ -61,10 +62,6 @@ describe("Button", () => {
 
 describe("Interface size", () => {
   const sized = { colors: {}, fontSize: { base: 18, sm: 15 } } as Theme;
-  const flat = (style: unknown): Record<string, unknown> =>
-    Array.isArray(style)
-      ? Object.assign({}, ...style.map(flat))
-      : (style as Record<string, unknown>);
   // useMemo is mocked, so the hook can run outside a component.
   const useTextSizes = (host: Theme) => {
     const styles = useStyles(host);
@@ -77,12 +74,12 @@ describe("Interface size", () => {
       text: styles.text.fontSize,
       title: styles.title.fontSize,
       heading: styles.heading.fontSize,
-      input: flat(styles.input).fontSize,
+      input: flatStyle(styles.input).fontSize,
       muted: styles.muted.fontSize,
       danger: styles.danger.fontSize,
       warning: styles.warning.fontSize,
       success: styles.success.fontSize,
-      button: flat(label.props.style).fontSize,
+      button: flatStyle(label.props.style).fontSize,
     };
   };
 

@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Command } from "../shared/commands";
 import { CommandPickerModal } from "./command-picker-modal";
 import type { Theme } from "./settings/ui";
-import { pickerCmd } from "../test/fixtures";
+import { flatStyle, pickerCmd } from "../test/fixtures";
 
 const { platform, announce } = vi.hoisted(() => ({ platform: { OS: "web" }, announce: vi.fn() }));
 const state: unknown[] = [];
@@ -74,6 +74,7 @@ vi.mock("react-native", () => ({
   useWindowDimensions: () => ({ fontScale: 1, width: 800 }),
 }));
 vi.mock("./settings/ui", () => ({
+  ANNOUNCE_DELAY_MS: 100,
   Button: "Button",
   describedByProps: (id: string | undefined) =>
     platform.OS === "web" && id ? { "aria-describedby": id } : {},
@@ -132,13 +133,6 @@ function elements(node: ReactNode): ReactElement<Props>[] {
   return Children.toArray(node).flatMap((child) =>
     isValidElement<Props>(child) ? [child, ...elements(child.props.children)] : [],
   );
-}
-
-/** Merges a style or a (nested) style array, as React Native does. Mocked theme styles are `{}`. */
-function flatStyle(style: unknown): Style {
-  return Array.isArray(style)
-    ? Object.assign({}, ...style.map(flatStyle))
-    : ((style ?? {}) as Style);
 }
 
 const onPick = vi.fn();
