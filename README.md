@@ -102,7 +102,7 @@ A **preset** saves agent settings with a command. For example, picking `/review-
 new agent fills in the prompt and selects Claude Opus 5.5 with high thinking. Changed settings
 also become the defaults for future drafts, even if you never send.
 
-[![Settings editor for /review-panel with a Markdown template and preset controls for Claude, Opus 5.5, unchanged mode, and high thinking](docs/images/editor.png)](docs/listing/write.png)
+[![Settings editor for /review-panel with a Markdown template and preset controls for Claude, Opus 5.5, Auto mode, and high thinking](docs/images/editor.png)](docs/listing/write.png)
 
 To give `/explain` a preset, add a header above the prompt in `explain.md`.
 Choose IDs available on your host:

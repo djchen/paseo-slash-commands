@@ -762,6 +762,10 @@ const captures: Record<ShotName, (page: Page) => Promise<void>> = {
     // Tall enough for the whole editor, including the Preset group above Save.
     await page.setViewportSize({ width: 1120, height: 1100 });
     const cancel = await openEditor(page);
+    const mode = page.getByRole("button", { name: /^Preset mode:/ });
+    await mode.click();
+    await page.getByRole("radio", { name: "Auto mode", exact: true }).click();
+    await expect(mode).toHaveAccessibleName("Preset mode: Auto mode");
     const title = await firstVisible(
       page.getByText("Edit /review-panel", { exact: true }),
       '"Edit /review-panel" title',
@@ -774,12 +778,22 @@ const captures: Record<ShotName, (page: Page) => Promise<void>> = {
     const description = page.getByRole("textbox", { name: "Command description", exact: true });
     const clipped = await description.evaluate((el) => el.scrollWidth > el.clientWidth);
     if (clipped) throw new Error("Command description is clipped in the editor; widen the field");
+    const template = page.getByRole("textbox", { name: "Command template", exact: true });
+    await template.evaluate((el) => {
+      el.style.height = "auto";
+      el.style.setProperty("field-sizing", "content");
+      // Omit the five template hints from the README shot only.
+      const hints = el.parentElement?.querySelectorAll("textarea ~ *");
+      if (hints?.length !== 5) throw new Error("Expected five template hints");
+      for (const hint of hints) hint.setAttribute("style", "display: none");
+    });
     await save.scrollIntoViewIfNeeded();
     const saveBox = await save.boundingBox();
     if (!saveBox || saveBox.y + saveBox.height > (page.viewportSize()?.height ?? 0))
       throw new Error("The editor doesn't fit the viewport; make the editor capture taller");
     await shot(page, "editor", [title, cancel, save, SEL.editorBody(page)]);
     await cancel.click();
+    await page.getByRole("button", { name: "Discard", exact: true }).click();
     await page.setViewportSize(VIEWPORT);
   },
 
