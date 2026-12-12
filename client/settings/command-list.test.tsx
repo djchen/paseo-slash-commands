@@ -1621,13 +1621,7 @@ describe("command rows", () => {
 
   it.each([
     ["valid and editable", true, [], { provider: "mock", mode: "m" }, undefined],
-    [
-      "not editable",
-      false,
-      [],
-      {},
-      "/review's preset wasn't copied because it can only be edited in its Markdown file.",
-    ],
+    ["valid but read-only in its file", false, [], { provider: "mock", mode: "m" }, undefined],
     [
       "invalid",
       true,

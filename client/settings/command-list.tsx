@@ -478,23 +478,19 @@ function CommandList({
   };
   const duplicate = (command: Command) => {
     if (!canWrite) return;
-    // Only a preset Paseo can write is copied; the copy is a new file written from these values.
+    // The copy is a new file written from the parsed values, so a valid preset is copied even when
+    // the source's header keeps it read-only. Only a preset with errors has nothing to copy.
     const preset = validPreset(command);
-    const copyPreset = preset !== null && command.presetEditable !== false;
     onEdit({
       source: command.name,
       draft: {
         name: copyName(command.name, snapshot),
         description: command.description,
         template: command.template,
-        preset: copyPreset ? preset : {},
+        preset: preset ?? {},
       },
-      ...(command.preset && !copyPreset
-        ? {
-            notice: `/${command.name}'s preset wasn't copied because it ${
-              preset ? "can only be edited in its Markdown file" : "has errors"
-            }.`,
-          }
+      ...(command.preset && !preset
+        ? { notice: `/${command.name}'s preset wasn't copied because it has errors.` }
         : {}),
     });
   };
