@@ -53,8 +53,9 @@ Command missing? Check **Settings → Plugins → Slash Commands**.
    - **Autocomplete (existing agents):** Type `/ponytail` in the composer to see both commands,
      then enter `/ponytail-review the last commit`.
    - **Picker (new and existing agents):** Click **Commands** (the square with a slash) in the
-     composer toolbar. If you don’t see it, look in the toolbar’s overflow menu. Type
-     `/ponytail-review the last commit` in the search box and select the result to expand it.
+     composer toolbar. On narrow screens, open the agent features button or tap the model button
+     → **Agent settings**.
+     Type `/ponytail-review the last commit` in the search box and select the result to expand it.
 3. Send the message.
 
 Already typed the command in a new agent or workspace? Click the wand to expand it before sending.
