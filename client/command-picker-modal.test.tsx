@@ -144,6 +144,9 @@ const onManageCommands = vi.fn();
 let pickerTheme = { colors: {} } as Theme;
 
 /** Renders the modal's tree, resetting the hook mocks' call order as a React render would. */
+/** Whether the rendered picker is a draft's (true) or a running agent's (false, the default). */
+let appliesPresets = false;
+
 function renderTree(commands: readonly Command[], message: string, catalogEmpty: boolean) {
   stateIndex = 0;
   refIndex = 0;
@@ -155,6 +158,7 @@ function renderTree(commands: readonly Command[], message: string, catalogEmpty:
     commands,
     catalogEmpty,
     message,
+    appliesPresets,
     onPick,
     onManageCommands,
     theme: pickerTheme,
@@ -332,6 +336,7 @@ beforeEach(() => {
   onManageCommands.mockReset();
   announce.mockReset();
   platform.OS = "web";
+  appliesPresets = false;
   vi.useFakeTimers();
   vi.stubGlobal(
     "requestAnimationFrame",
@@ -478,8 +483,8 @@ describe("command picker modal", () => {
     expect(opened.rows.map((row) => row.label)).toEqual(["/audit", "/review, Find bugs", "/scan"]);
   });
 
-  it("shows a command's preset beside its name and in its label", () => {
-    const opened = open([
+  describe("presets", () => {
+    const withPresets: Command[] = [
       pickerCmd("audit"),
       {
         ...pickerCmd("review", "Find bugs"),
@@ -492,16 +497,47 @@ describe("command picker modal", () => {
           errors: [{ field: "provider", message: "paseo-provider is required for a preset" }],
         },
       },
-    ]);
-    expect(opened.rows.map((row) => [row.label, row.note])).toEqual([
-      ["/audit", undefined],
-      [
-        "/review, Find bugs, preset: mock/ten-second-stream, mode m",
-        "  mock/ten-second-stream, mode m",
-      ],
-      ["/scan, Preset has errors", "  Preset has errors"],
-    ]);
-    expect(opened.rows[1]!.detail).toBe("Find bugs");
+    ];
+
+    it("in a draft, shows a command's preset beside its name and in its label", () => {
+      appliesPresets = true;
+      const opened = open(withPresets);
+      expect(opened.rows.map((row) => [row.label, row.note])).toEqual([
+        ["/audit", undefined],
+        [
+          "/review, Find bugs, preset: mock/ten-second-stream, mode m",
+          "  mock/ten-second-stream, mode m",
+        ],
+        ["/scan, Preset has errors", "  Preset has errors"],
+      ]);
+      expect(opened.rows[1]!.detail).toBe("Find bugs");
+      expect(opened.helper.children).toBe(
+        "Press Tab to add arguments. Applying a preset also saves settings as defaults for future drafts.",
+      );
+      opened.type("/review x");
+      expect(render(withPresets).status).toBe(
+        "/review selected, preset: mock/ten-second-stream, mode m. Type arguments, then press Enter.",
+      );
+    });
+
+    it("in a running agent, says presets aren't applied", () => {
+      const opened = open(withPresets);
+      expect(opened.rows.map((row) => [row.label, row.note])).toEqual([
+        ["/audit", undefined],
+        [
+          "/review, Find bugs, preset not applied to this agent: mock/ten-second-stream, mode m",
+          "  mock/ten-second-stream, mode m",
+        ],
+        ["/scan, Preset has errors", "  Preset has errors"],
+      ]);
+      expect(opened.helper.children).toBe(
+        "Press Tab to add arguments. Presets aren't applied to a running agent.",
+      );
+      opened.type("/review x");
+      expect(render(withPresets).status).toBe(
+        "/review selected, preset not applied to this agent: mock/ten-second-stream, mode m. Type arguments, then press Enter.",
+      );
+    });
   });
 
   it.each([

@@ -75,7 +75,10 @@ export function CommandPickerModal({
   catalogEmpty: boolean;
   /** The composer's text, which a pick replaces (and, without typed arguments, uses as arguments). */
   message: string;
-  /** Draft picks apply presets and can update Paseo's defaults for future drafts. */
+  /**
+   * Draft picks apply presets and can update Paseo's defaults for future drafts; a running agent's
+   * picks don't, so its rows and helper text say so.
+   */
   appliesPresets?: boolean;
   /** `args` is undefined for a plain pick, and the typed arguments (maybe empty) in arguments mode. */
   onPick(name: string, args?: string): void;
@@ -107,15 +110,20 @@ export function CommandPickerModal({
   const web = Platform.OS === "web";
   const announcement = isEmpty
     ? null
-    : pickerAnnouncement(parsed, highlight, commands, { arrowKeys: web, hasMessage });
+    : pickerAnnouncement(parsed, highlight, commands, {
+        arrowKeys: web,
+        hasMessage,
+        appliesPresets,
+      });
   // Every query change highlights its first result, so a stale highlight isn't reported as lost.
   const updateQuery = (next: string) => setSearch(searchFor(commands, next));
   const pick = (name: string) => onPick(name, parsed.mode === "args" ? parsed.args : undefined);
   const hint = helperText(parsed, hasMessage, web);
-  const helper =
-    appliesPresets && commands.some(validPreset)
-      ? `${hint} Applying a preset also saves settings as defaults for future drafts.`
-      : hint;
+  let helper = hint;
+  if (appliesPresets && commands.some(validPreset))
+    helper = `${hint} Applying a preset also saves settings as defaults for future drafts.`;
+  else if (!appliesPresets && commands.some((command) => command.preset))
+    helper = `${hint} Presets aren't applied to a running agent.`;
   const descriptionId = useId();
   const extraData = useMemo(() => ({ highlighted, parsed }), [highlighted, parsed]);
 
@@ -394,7 +402,7 @@ export function CommandPickerModal({
                       <Pressable
                         accessibilityRole="button"
                         accessibilityLabel={
-                          rowLabel(name, description, parsed) + presetLabel(command)
+                          rowLabel(name, description, parsed) + presetLabel(command, appliesPresets)
                         }
                         onPress={() => pick(name)}
                         style={{
