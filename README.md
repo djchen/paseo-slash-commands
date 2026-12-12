@@ -1,21 +1,32 @@
 # Paseo Slash Commands
 
-**Define a workflow once. Run it with any agent in [Paseo](https://paseo.sh).**
-Turn Markdown prompt templates into slash commands that take arguments and work across providers.
+Turn Markdown prompts into reusable slash commands with arguments and optional agent presets.
+Use the same commands across providers in [Paseo](https://paseo.sh).
 
 Many existing OpenCode commands work as-is.
 See [Coming from OpenCode?](#coming-from-opencode) for details.
 
 <table>
   <tr>
-    <td width="50%" valign="top">
-      <img src="docs/images/new-agent.png" alt="Slash Commands picker on a new agent, searching &quot;review&quot;, listing /review-panel and /ponytail-review with their descriptions">
-      <br><b>New agent:</b> pick a command from <b>Commands</b> to expand it into the composer.
+    <th width="50%">Existing agent</th>
+    <th width="50%">New agent</th>
+  </tr>
+  <tr>
+    <td width="50%" valign="middle">
+      <a href="docs/listing/run.png"><img src="docs/images/autocomplete.png" alt="Typing /review shows /ponytail-review and /review-panel alongside Claude Code skills"></a>
     </td>
-    <td width="50%" valign="top">
-      <img src="docs/images/autocomplete.png" alt="Autocomplete in an existing agent listing /ponytail-review and /review-panel, tagged Slash Commands, alongside Claude Code skills">
-      <br><b>Existing agent:</b> type <code>/review</code> and autocomplete lists your commands beside
-      the provider's skills.
+    <td width="50%" valign="middle">
+      <a href="docs/listing/pick.png"><img src="docs/images/new-agent.png" alt="Commands picker with /review-panel selected, showing Claude Opus 5.5 and high thinking, and /ponytail-review without saved settings"></a>
+    </td>
+  </tr>
+  <tr>
+    <td valign="top">
+      Type <code>/</code> to find your saved prompts alongside your agent's skills.
+      Send a command with the agent's current settings.
+    </td>
+    <td valign="top">
+      Pick a command from <b>Commands</b> to fill in your prompt.
+      Any saved settings, like the model and thinking level, apply automatically.
     </td>
   </tr>
 </table>
@@ -45,13 +56,25 @@ Command missing? Check **Settings → Plugins → Slash Commands**.
      `/ponytail-review the last commit` in the search box and select the result to expand it.
 3. Send the message.
 
+Already typed the command in a new agent or workspace? Click the wand to expand it before sending.
+
+<img src="docs/images/expand.png" width="460" alt="New workspace composer with /ponytail-review the last commit typed and the Expand wand outlined in green">
+
 ## Write your own
 
-Click **New command** in Settings, or add a `.md` file to `~/.config/paseo-commands/` on the daemon
-host. The file name becomes the command name: `review-panel.md` is `/review-panel` in the
-screenshots. Put your prompt in the Markdown body.
+Create `/explain` in Settings or your favorite text editor:
 
-![Settings editor for /review-panel with name, description, and template fields, and a preset of Claude, Opus 5.5, Plan Mode, and High thinking](docs/images/editor.png)
+- **Settings:** Click **New command**, enter `explain` as the name, paste the text below into
+  **Template**, and click **Save**.
+- **Markdown:** Save the text below as `~/.config/paseo-commands/explain.md` on the daemon host.
+  The file name becomes the command name.
+
+```markdown
+Explain $ARGUMENTS in plain language. Give one concrete example.
+```
+
+In an existing agent, send `/explain a merge conflict`. The words `a merge conflict` replace
+`$ARGUMENTS`.
 
 ### Template syntax
 
@@ -74,18 +97,25 @@ For example, with `Check $1. Focus on $2.`, `/check src/auth.ts "error handling"
 
 ### Agent presets
 
-A command can also set up the new agent it starts: provider, model, mode, and thinking level.
+A **preset** saves agent settings with a command. For example, picking `/review-panel` in a
+new agent fills in the prompt and selects Claude Opus 5.5 with high thinking. Changed settings
+also become the defaults for future drafts, even if you never send.
+
+[![Settings editor for /review-panel with a Markdown template and preset controls for Claude, Opus 5.5, unchanged mode, and high thinking](docs/images/editor.png)](docs/listing/write.png)
+
+To give `/explain` a preset, add a header above the prompt in `explain.md`.
+Choose IDs available on your host:
 
 ```markdown
 ---
-description: Review changes in a fresh agent
+description: Explain a concept with an example
 paseo-provider: claude
 paseo-model: claude-opus-5-5
 paseo-mode: plan
 paseo-thinking: high
 ---
 
-Review $ARGUMENTS.
+Explain $ARGUMENTS in plain language. Give one concrete example.
 ```
 
 | Key              | Meaning                                                                   |
@@ -128,8 +158,6 @@ errors is shown in Settings and isn't applied anywhere.
   In a running agent, picking a command in **Commands** expands only the prompt, with a warning
   if settings differ.
 
-![New workspace composer with "/review-panel uncommitted" typed and the Expand /review-panel action with a wand icon, ringed in green](docs/images/expand.png)
-
 The picker expands a command into any composer so you can edit it (or keep attachments) before
 sending. Open it with **Commands** in the composer toolbar, **Mod+Alt+/** (⌘⌥/ on macOS, Ctrl+Alt+/
 elsewhere; rebind in **Settings → Shortcuts**), or **Insert slash command** in the Command Center.
@@ -151,7 +179,7 @@ picker has a filter field. A saved ID the host lacks stays, marked with ⚠ and 
 OpenCode's `default` thinking), which the preset sets. **Remove preset** (or **No preset** in the
 Provider picker) removes it on save; **Undo** brings back what an edit reset.
 
-![Slash Commands settings page with three commands](docs/images/settings.png)
+![Settings listing /ponytail-audit, /ponytail-review, and /review-panel with its saved model and thinking level](docs/images/settings.png)
 
 **Check conflicts** finds commands that hide a provider's command or skill (yours wins). It asks one
 open agent per enabled provider, so open an agent for each provider you want checked. Results can
@@ -218,7 +246,8 @@ npm run screenshots    # regenerates docs/images/ and docs/listing/; -- --only <
 ```
 
 The autocomplete screenshot and the listing cover (`listing-run`) run one short Claude Haiku turn using your Claude Code login (or
-`CLAUDE_CODE_OAUTH_TOKEN` / `ANTHROPIC_API_KEY`); `--skip-agent` skips it. Commits follow
+`CLAUDE_CODE_OAUTH_TOKEN` / `ANTHROPIC_API_KEY`); `--skip-agent` skips it. The editor shots
+(`editor` and `listing-write`) need the Claude CLI to show Opus 5.5, but no login. Commits follow
 [Conventional Commits](https://www.conventionalcommits.org/).
 
 ## Credits

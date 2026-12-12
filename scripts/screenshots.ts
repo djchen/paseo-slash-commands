@@ -4,7 +4,7 @@
 //
 //   npm run screenshots                         # all; autocomplete and listing-run need Claude credentials
 //   npm run screenshots -- --skip-agent         # skip the Haiku turn, autocomplete, and listing-run
-//                                               # (editor still needs the Claude CLI; it's skipped without it)
+//                                               # (editor and listing-write still need the Claude CLI)
 //   npm run screenshots -- --only settings      # one image (repeatable)
 //   npm run screenshots -- --keep               # leave the daemon running for debugging
 
@@ -20,7 +20,6 @@ import { chromium, expect, type Browser, type Locator, type Page } from "@playwr
 import {
   AbortedError,
   PLUGIN_ID,
-  REVIEW_PANEL_MD,
   copyClaudeCredentials,
   resolvePaseo,
   startThrowawayDaemon,
@@ -52,8 +51,8 @@ const IMAGES_DIR = path.join(REPO_ROOT, "docs", "images");
 const DEBUG_PREFIX = "paseo-screens-debug-";
 const DEFAULT_PROVIDER = "claude/claude-haiku-5-5";
 const VIEWPORT = { width: 1440, height: 900 };
-/** For `autocomplete`, so its crop matches the proportions of `new-agent` beside it in the README. */
-const NARROW_VIEWPORT = { width: 960, height: 720 };
+/** Keep the /review-panel description readable beside the new-agent picker in the README. */
+const NARROW_VIEWPORT = { width: 880, height: 720 };
 const REDACTED_HOST = "localhost";
 const AGENT_TITLE = "Empty-array average";
 /**
@@ -69,17 +68,30 @@ const AGENT_PROMPT =
  */
 const LISTING_DIR = path.join(REPO_ROOT, "docs", "listing");
 const LISTING_VIEWPORT = { width: 1280, height: 800 };
+const REVIEW_PANEL_MD = `---
+description: Review changes with two agents
+paseo-provider: claude
+paseo-model: claude-opus-5-5
+paseo-thinking: high
+---
+
+Review these Git changes: $ARGUMENTS
+
+Ask two agents on different models to review the changes.
+Compare their findings and suggest fixes.
+`;
 
 /** Capture manifest, in capture order. `listing-*` shots publish to docs/listing/. */
 const SHOTS = [
   "settings",
   "editor",
-  "listing-write",
   // Before any shot that opens a draft agent tab, so the cover's tab strip shows only the agent.
   "listing-run",
   "new-agent",
   "expand",
   "autocomplete",
+  "listing-pick",
+  "listing-write",
 ] as const;
 type ShotName = (typeof SHOTS)[number];
 /** Shots that need the bootstrap agent turn. */
@@ -112,8 +124,8 @@ function usage(): string {
 Options:
   --only <name>             Capture only this screenshot (repeatable): ${SHOTS.join(" | ")}
   --skip-agent              Skip the provider bootstrap turn, autocomplete, and listing-run.
-                            editor still needs the Claude CLI installed (no credentials) to
-                            offer Claude and an Opus model; without it, editor is skipped
+                            editor and listing-write need the Claude CLI (no credentials)
+                            to resolve the example's Opus 5.5 preset; otherwise they're skipped
   --provider <claude/model> Claude model for the bootstrap agent (default: ${DEFAULT_PROVIDER})
   --inherit-anthropic-env   Forward ambient ANTHROPIC_* vars (e.g. custom API gateways)
   --keep                    Don't clean up; leave the throwaway daemon running
@@ -691,90 +703,68 @@ async function sharedPrep(page: Page): Promise<void> {
   assertNoPageErrors();
 }
 
-/** The editor's preset picker doesn't offer Claude or an Opus model: the Claude CLI is missing. */
+/** The editor can't resolve the demo preset without the Claude CLI. */
 class ClaudeUnavailable extends Error {}
 
-/**
- * Picks Claude, an Opus model, Plan Mode, and High thinking through the editor's preset pills.
- * Throws `ClaudeUnavailable` when the daemon offers no Claude provider or Opus model, which
- * needs the Claude CLI installed (credentials aren't needed).
- */
-async function choosePreset(page: Page): Promise<void> {
-  const pill = (field: string) =>
-    page.getByRole("button", { name: new RegExp(`^Preset ${field}: `) });
-  // The open picker: a Modal whose options are a radio group.
-  const picker = page.getByRole("dialog").filter({ has: page.getByRole("radiogroup") });
-  const pick = async (label: string, name: RegExp) => {
-    const option = await firstVisible(picker.getByRole("radio", { name }), `${label} option`);
-    await option.click();
-    await waitHidden(picker, `${label} picker`);
-  };
-  await (
-    await firstVisible(page.getByRole("button", { name: "Add preset", exact: true }), "Add preset")
-  ).click();
-  const offered = async (name: RegExp, what: string, timeoutMs: number) => {
-    const option = picker.getByRole("radio", { name }).first();
-    if (!(await waitFor(() => option.isVisible(), { timeoutMs, signal: controller.signal })))
-      throw new ClaudeUnavailable(`the preset picker offers no ${what}`);
-  };
-  await offered(/^Claude$/, "Claude provider", 15_000);
-  await pick("Provider", /^Claude$/);
-  await (await firstVisible(pill("model"), "Model pill")).click();
-  // Model labels come from the installed Claude CLI. Pick an Opus model, so the README's alt text
-  // ("Opus …, Plan Mode, and High thinking") stays true and the Thinking pill appears.
-  await offered(/Opus/, "Opus model", 30_000);
-  await picker.getByLabel("Filter models").fill("Opus");
-  await page.keyboard.press("Enter");
-  await waitHidden(picker, "Model picker");
-  await expect(pill("model")).toHaveAccessibleName(/Opus/);
-  await (await firstVisible(pill("mode"), "Mode pill")).click();
-  await pick("Mode", /^Plan Mode(,|$)/);
-  await (await firstVisible(pill("thinking"), "Thinking pill")).click();
-  await pick("Thinking", /^High(,|$)/);
+async function openEditor(page: Page): Promise<Locator> {
+  await page.getByRole("button", { name: /^Edit \/review-panel(,|$)/ }).click();
+  const cancel = await firstVisible(
+    page.getByRole("button", { name: "Cancel", exact: true }),
+    "Cancel button",
+  );
+  const opus = page.getByRole("button", { name: /^Preset model: Opus 5\.5$/ });
+  if (!(await waitFor(() => opus.isVisible(), { timeoutMs: 30_000, signal: controller.signal }))) {
+    await cancel.click();
+    throw new ClaudeUnavailable("the editor couldn't load Claude Opus 5.5");
+  }
+  await firstVisible(
+    page.getByRole("button", { name: "Preset thinking: High", exact: true }),
+    "High thinking preset",
+  );
+  return cancel;
 }
 
-/** Closes the editor, discarding the unsaved preset, and restores the viewport. */
-async function closeEditor(page: Page, cancel: Locator): Promise<void> {
-  // A preset picker left open by `choosePreset` covers Cancel.
-  const picker = page.getByRole("dialog").filter({ has: page.getByRole("radiogroup") });
-  if (await picker.isVisible()) {
-    await page.keyboard.press("Escape");
-    await waitHidden(picker, "preset picker");
-  }
-  await cancel.click();
-  // The preset makes the draft dirty, so Cancel asks first.
-  const discard = page.getByRole("button", { name: "Discard", exact: true }).first();
-  if (await waitFor(() => discard.isVisible(), { timeoutMs: 5_000, signal: controller.signal }))
-    await discard.click();
-  await waitHidden(page.getByText("Edit /review-panel", { exact: true }), "editor");
-  await page.setViewportSize(VIEWPORT);
+async function openDraft(page: Page): Promise<void> {
+  await openWorkspace(page, { baseUrl: daemonState().baseUrl, workspace: "main" });
+  await (await firstVisible(SEL.workspaceNewTab(page), "new tab button")).click();
+  await (await firstVisible(SEL.workspaceNewAgent(page), "new tab → Agent")).click();
+  await firstVisible(SEL.activeDraftTab(page), "new agent draft tab");
+  await firstVisible(SEL.composerInput(page), "draft composer");
+}
+
+async function openReviewPicker(page: Page): Promise<Locator> {
+  // Fit the dialog to the two results instead of magnifying an empty list below them.
+  await page.setViewportSize({ ...LISTING_VIEWPORT, height: 480 });
+  await (await firstVisible(SEL.commandsButton(page), "Commands button")).click();
+  const search = await firstVisible(SEL.slashCommandSearch(page), "slash command search");
+  await search.pressSequentially("review");
+  await expect(SEL.slashCommandRow(page, "review-panel")).toHaveAccessibleName(
+    /preset: claude\/claude-opus-5-5, thinking high/,
+  );
+  await firstVisible(SEL.slashCommandRow(page, "ponytail-review"), "/ponytail-review in picker");
+  return SEL.slashCommandPicker(page);
 }
 
 const captures: Record<ShotName, (page: Page) => Promise<void>> = {
   async settings(page) {
     const header = await firstVisible(SEL.pluginHeader(page), "plugin header");
-    // The whole row, including the duplicate/delete icons the edit button stops short of.
-    const lastRow = page.getByTestId("slash-command-row").last();
+    const preset = page.getByText(/^Preset: claude\/claude-opus-5-5/);
     // Stop above "Details" (plugin source path).
-    await shot(page, "settings", [header, lastRow, SEL.settingsSearch(page)], {
+    await shot(page, "settings", [header, preset, SEL.settingsSearch(page)], {
       top: 20,
       right: 16,
-      bottom: 12,
-      left: 16,
+      bottom: 24,
+      left: 28,
     });
   },
 
   async editor(page) {
     // Tall enough for the whole editor, including the Preset group above Save.
-    await page.setViewportSize({ width: 1000, height: 1400 });
-    await page.getByRole("button", { name: /^Edit \/review-panel(,|$)/ }).click();
+    await page.setViewportSize({ width: 1120, height: 1100 });
+    const cancel = await openEditor(page);
     const title = await firstVisible(
       page.getByText("Edit /review-panel", { exact: true }),
       '"Edit /review-panel" title',
-    );
-    const cancel = await firstVisible(
-      page.getByRole("button", { name: "Cancel", exact: true }),
-      "Cancel button",
     );
     const save = await firstVisible(
       page.getByRole("button", { name: "Save", exact: true }),
@@ -784,45 +774,21 @@ const captures: Record<ShotName, (page: Page) => Promise<void>> = {
     const description = page.getByRole("textbox", { name: "Command description", exact: true });
     const clipped = await description.evaluate((el) => el.scrollWidth > el.clientWidth);
     if (clipped) throw new Error("Command description is clipped in the editor; widen the field");
-    // Show a filled-in preset without saving it: the demo file stays preset-free, so the other
-    // shots (Quick Expand, the typed command on the Claude agent) are unaffected. Cancel discards it.
-    try {
-      await choosePreset(page);
-    } catch (error) {
-      if (error instanceof ClaudeUnavailable) await closeEditor(page, cancel);
-      throw error;
-    }
     await save.scrollIntoViewIfNeeded();
     const saveBox = await save.boundingBox();
     if (!saveBox || saveBox.y + saveBox.height > (page.viewportSize()?.height ?? 0))
       throw new Error("The editor doesn't fit the viewport; make the editor capture taller");
     await shot(page, "editor", [title, cancel, save, SEL.editorBody(page)]);
-    await closeEditor(page, cancel);
+    await cancel.click();
+    await page.setViewportSize(VIEWPORT);
   },
 
   async "new-agent"(page) {
-    await openWorkspace(page, { baseUrl: daemonState().baseUrl, workspace: "main" });
-    await (await firstVisible(SEL.workspaceNewTab(page), "new tab button")).click();
-    await (await firstVisible(SEL.workspaceNewAgent(page), "new tab → Agent")).click();
-    await firstVisible(SEL.activeDraftTab(page), "new agent draft tab");
-    await firstVisible(SEL.composerInput(page), "draft composer");
-    await (await firstVisible(SEL.commandsButton(page), "Commands button")).click();
-    const search = await firstVisible(SEL.slashCommandSearch(page), "slash command search");
-    await search.pressSequentially("review");
-    await firstVisible(SEL.slashCommandRow(page, "review-panel"), "/review-panel in picker");
-    await firstVisible(SEL.slashCommandRow(page, "ponytail-review"), "/ponytail-review in picker");
-    const rows = SEL.slashCommandPicker(page).getByRole("button", { name: /^\// });
-    const title = await firstVisible(
-      SEL.slashCommandPicker(page).getByText("Slash Commands", { exact: true }),
-      '"Slash Commands" title',
-    );
-    await shot(page, "new-agent", [title, search, rows.last()], {
-      top: 28,
-      right: 28,
-      bottom: 24,
-      left: 16,
-    });
+    await openDraft(page);
+    const picker = await openReviewPicker(page);
+    await shot(page, "new-agent", [picker], 0);
     await page.keyboard.press("Escape");
+    await page.setViewportSize(VIEWPORT);
   },
 
   async expand(page) {
@@ -831,10 +797,10 @@ const captures: Record<ShotName, (page: Page) => Promise<void>> = {
       baseUrl: daemonState().baseUrl,
       project: "demo-app",
     });
-    await composer.fill("/review-panel uncommitted");
+    await composer.fill("/ponytail-review the last commit");
     const expand = await firstVisible(
-      page.getByRole("button", { name: "Expand /review-panel", exact: true }),
-      "Expand /review-panel button",
+      page.getByRole("button", { name: "Expand /ponytail-review", exact: true }),
+      "Expand /ponytail-review button",
     );
     await highlight(expand);
     await shot(page, "expand", [SEL.composerBox(page)]);
@@ -888,8 +854,7 @@ const captures: Record<ShotName, (page: Page) => Promise<void>> = {
       layout: "split",
       eyebrow: "Slash Commands for Paseo",
       titleHtml: "Your best prompts, one <code>/command</code> away.",
-      subtitle:
-        "Type / in any agent, on any provider. Your saved prompts show up beside its skills.",
+      subtitle: "Type / to find your saved prompts alongside your agent's skills.",
       steps: ["Save a prompt", "Type /name", "Send"],
       window,
       // The whole window fits beside the copy, so nothing peeks out around the close-up.
@@ -899,14 +864,31 @@ const captures: Record<ShotName, (page: Page) => Promise<void>> = {
     await page.setViewportSize(VIEWPORT);
   },
 
-  async "listing-write"(page) {
+  async "listing-pick"(page) {
     await page.setViewportSize(LISTING_VIEWPORT);
+    await openDraft(page);
+    const window = await windowShot(page);
+    const picker = await openReviewPicker(page);
+    const detail = await detailShot(page, [picker], 0);
+    await page.keyboard.press("Escape");
+    await compose("listing-pick", {
+      layout: "split",
+      eyebrow: "Slash Commands for Paseo",
+      titleHtml: "Start with the right prompt and agent.",
+      subtitle:
+        "Pick a command to fill in your prompt. Your new agent automatically uses any settings saved with it, like the model and thinking level.",
+      window,
+      frame: { x: 510, y: 120, width: 740 },
+      callouts: [{ content: detail, at: { x: 615, y: 220, width: 625 } }],
+    });
+    await page.setViewportSize(VIEWPORT);
+  },
+
+  async "listing-write"(page) {
+    // End below the preset controls and Save, above the install-specific Source row.
+    await page.setViewportSize({ ...LISTING_VIEWPORT, height: 960 });
     await openPluginSettings(page, daemonState());
-    await page.getByRole("button", { name: /^Edit \/review-panel(,|$)/ }).click();
-    const cancel = await firstVisible(
-      page.getByRole("button", { name: "Cancel", exact: true }),
-      "Cancel button",
-    );
+    const cancel = await openEditor(page);
     const window = await windowShot(page);
     await cancel.click();
     await waitHidden(page.getByText("Edit /review-panel", { exact: true }), "editor");
@@ -914,9 +896,9 @@ const captures: Record<ShotName, (page: Page) => Promise<void>> = {
       layout: "stacked",
       eyebrow: "Slash Commands for Paseo",
       titleHtml: "Commands are reusable prompts in Markdown.",
-      subtitle: "Like skills, but they run only when you type /name.",
+      subtitle: "Create and edit commands in Settings or your favorite text editor.",
       window,
-      frame: { x: 56, y: 218, width: 800 },
+      frame: { x: 56, y: 218, width: 615 },
       callouts: [
         {
           content: {
