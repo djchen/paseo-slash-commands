@@ -334,7 +334,11 @@ test("preset pickers work by keyboard and return focus", async ({
   // Remove preset leaves focus on + Add preset; Undo brings the preset back.
   await button(page, "Remove preset").click();
   await expect(add).toBeFocused();
-  await expect(page.getByText("Preset removed.", { exact: true })).toBeVisible();
+  // The visible note beside Undo, not the status region that announces the same text.
+  await expect(
+    page.getByText("Preset removed.", { exact: true }).and(page.locator(":not([role=status])")),
+  ).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "Preset removed." })).toHaveCount(1);
   await button(page, "Undo").click();
   await expect(pill(page, "provider")).toHaveAccessibleName("Preset provider: Mock Load Test");
   await expect(page.getByText("Preset removed.", { exact: true })).toHaveCount(0);
