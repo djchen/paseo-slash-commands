@@ -32,6 +32,7 @@ jobs:
       - run: npm run format:check
       - run: npm run lint
       - run: npm run knip
+      - run: bash .github/release.test.sh
 
   test:
     name: test (${{ matrix.os }}, node ${{ matrix.node }})
