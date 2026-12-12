@@ -35,7 +35,7 @@ const OPTION_MIN_HEIGHT = 44;
 const ROW_INSET = 12;
 
 /** An option's accessible name: its label, hint, and whether the host lacks it. */
-export function optionLabel(option: PresetOption): string {
+function optionLabel(option: PresetOption): string {
   return [option.label, option.hint, option.missing ? "not on this host" : undefined]
     .filter(Boolean)
     .join(", ");

@@ -42,7 +42,7 @@ import { ANNOUNCE_DELAY_MS, DIALOG_EXIT_MS, useStyles, visuallyHidden, type Them
 
 export { presetDraftProblem, type PresetDraft } from "./preset-model";
 
-export const ADD_PRESET_LABEL = "Add preset";
+const ADD_PRESET_LABEL = "Add preset";
 const UNDONE = "Undid the change.";
 
 /**

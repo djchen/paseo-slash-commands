@@ -38,7 +38,7 @@ export const PRESET_ID = /^[^\s\p{Cc}]+$/u;
 const PresetIdSchema = z.string().regex(PRESET_ID, "must be an ID without spaces");
 
 /** A valid preset: a provider, plus the optional fields that depend on it. */
-export const PresetValuesSchema = z
+const PresetValuesSchema = z
   .object({
     provider: PresetIdSchema,
     model: PresetIdSchema.optional(),
@@ -51,14 +51,14 @@ export const PresetValuesSchema = z
   });
 export type PresetValues = z.infer<typeof PresetValuesSchema>;
 
-export const PresetErrorSchema = z.object({
+const PresetErrorSchema = z.object({
   field: z.enum(PRESET_FIELDS),
   message: z.string(),
 });
 export type PresetError = z.infer<typeof PresetErrorSchema>;
 
 /** The `paseo-*` keys a file sets. */
-export const PresetSchema = z.object({
+const PresetSchema = z.object({
   /** The values that could be read, including ones beside errors. */
   values: z.object({
     provider: z.string().optional(),

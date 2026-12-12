@@ -40,10 +40,10 @@ export const PRESET_FIELD_TITLES: Readonly<Record<PresetField, string>> = {
   thinking: "Thinking",
 };
 
-export const DONT_CHANGE = "Don't change";
-export const NO_PRESET = "No preset";
+const DONT_CHANGE = "Don't change";
+const NO_PRESET = "No preset";
 const PROVIDER_REQUIRED = "paseo-provider is required for a preset";
-export const THINKING_NEEDS_MODEL =
+const THINKING_NEEDS_MODEL =
   "Thinking needs a model. Pick a model, or set thinking to Don't change.";
 const CHANGES_NOTHING = "so picking this command in a new agent here changes nothing";
 
