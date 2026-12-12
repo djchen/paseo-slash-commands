@@ -62,6 +62,7 @@ vi.mock("@getpaseo/plugin/client/ui", () => ({
   Modal: Object.assign((props: { children?: ReactNode }) => props.children, {
     Content: "ModalContent",
   }),
+  Shortcut: "Shortcut",
   TextInput: "TextInput",
 }));
 vi.mock("react-native", () => ({
@@ -70,7 +71,7 @@ vi.mock("react-native", () => ({
   Pressable: "Pressable",
   Text: "Text",
   View: "View",
-  useWindowDimensions: () => ({ fontScale: 1 }),
+  useWindowDimensions: () => ({ fontScale: 1, width: 800 }),
 }));
 vi.mock("./settings/ui", () => ({
   Button: "Button",
@@ -116,6 +117,9 @@ interface Props {
   ref: { current: unknown } & ((node: unknown) => void);
   renderItem(info: { item: Command; index: number }): ReactNode;
   getItemLayout(data: readonly Command[], index: number): unknown;
+  action: string;
+  icon: ReactElement<Props>;
+  "aria-hidden": boolean;
   onLayout(event: Layout): void;
   onChangeText(text: string): void;
   onKeyPress(event: { nativeEvent: { key: string } & KeyOptions; preventDefault(): void }): void;
@@ -340,6 +344,19 @@ afterEach(() => {
 });
 
 describe("command picker modal", () => {
+  it.each([false, true])(
+    "shows the picker's current shortcut in the title, hidden from assistive tech (empty: %s)",
+    (empty) => {
+      const { tree } = renderTree(empty ? [] : [pickerCmd("review")], "", empty);
+      const icon = tree.props.icon;
+      expect(icon.props["aria-hidden"]).toBe(true);
+      // The host draws the user's binding for the action; no keys are hard-coded here.
+      const [badge] = elements(icon.props.children);
+      expect(badge!.type).toBe("Shortcut");
+      expect(badge!.props.action).toBe("picker.open");
+    },
+  );
+
   it("keeps the implicitly highlighted first result when a catalog update reorders matches", () => {
     const opened = open([pickerCmd("beta", "Second"), pickerCmd("gamma")]);
     expect(opened.highlighted).toEqual(["/beta"]);

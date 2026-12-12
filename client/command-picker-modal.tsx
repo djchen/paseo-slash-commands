@@ -1,4 +1,4 @@
-import { FlatList, Icon, Modal, TextInput } from "@getpaseo/plugin/client/ui";
+import { FlatList, Icon, Modal, Shortcut, TextInput } from "@getpaseo/plugin/client/ui";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   AccessibilityInfo,
@@ -23,6 +23,7 @@ import {
   highlightIndex,
   parsedMatches,
   parsePickerQuery,
+  PICKER_ACTION,
   pickerAnnouncement,
   reconcileHighlight,
   rowMetrics,
@@ -141,7 +142,7 @@ export function CommandPickerModal({
     }
   }, []);
   const showedCommands = useRef(!isEmpty);
-  const { fontScale } = useWindowDimensions();
+  const { fontScale, width } = useWindowDimensions();
   // Assumes the OS font scale multiplies the host's already-scaled sizes (unverified on native).
   const metrics = rowMetrics(interfaceScale(theme), fontScale);
   const rowHeight = metrics.row;
@@ -239,6 +240,15 @@ export function CommandPickerModal({
   return (
     <Modal
       title="Slash Commands"
+      // shortcut: window width approximates when Commands moves out of the toolbar and loses
+      // its shortcut, until Paseo exposes whether the action is active.
+      icon={
+        width >= 800 ? (
+          <View aria-hidden>
+            <Shortcut action={PICKER_ACTION} />
+          </View>
+        ) : null
+      }
       open
       onOpenChange={(next) =>
         // On web, Paseo also closes the modal when its panel is hidden (switching tabs, navigating),
