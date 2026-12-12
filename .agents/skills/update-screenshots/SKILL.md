@@ -1,17 +1,17 @@
 ---
 name: update-screenshots
-description: Update or regenerate the README screenshots in docs/images/ (autocomplete, editor, expand, new-agent, settings) or the registry listing images in docs/listing/ (run, write) with npm run screenshots, review them, and repair the capture script when Paseo's UI changes. Use when asked to update, refresh, retake, or regenerate README screenshots or listing images.
+description: Update or regenerate the README screenshots in docs/images/ (autocomplete, editor, expand, new-agent, settings) or the registry listing images in docs/listing/ (run, pick, write) with npm run screenshots, review them, and repair the capture script when Paseo's UI changes. Use when asked to update, refresh, retake, or regenerate README screenshots or listing images.
 ---
 
 # Update screenshots
 
 1. Run `npm run screenshots` from the repo root. Add `-- --skip-agent` if the user wants to avoid
    provider usage (skips `autocomplete` and `listing-run`), or `-- --only <name>` for a single
-   image. Listing shots are named `listing-run` and `listing-write`. Needs
-   `paseo` on PATH and `npx playwright install chromium` once, and Node 24+. `editor` also needs
-   the Claude CLI installed (not credentials, so `--skip-agent` doesn't skip it) to offer Claude
-   and an Opus model in its preset; without it, `editor` is skipped with a warning and its old
-   image is kept, and `--only editor` fails.
+   image. Listing shots are named `listing-run`, `listing-pick`, and `listing-write`. Needs
+   `paseo` on PATH and `npx playwright install chromium` once, and Node 24+. `editor` and
+   `listing-write` need the Claude CLI installed (no credentials) to resolve the demo's Opus 5.5
+   preset. Without it, these shots are skipped with a warning and their old images are kept;
+   requesting either explicitly with `--only` fails.
 2. On failure, read the step name in the error and the debug PNG path it prints (the PNG is
    unredacted; don't share it). Fix the selector or wait: Paseo-owned locators live in `SEL` in
    `scripts/lib/paseo-ui.ts`, captures in `scripts/screenshots.ts`. Then rerun. Never finish a

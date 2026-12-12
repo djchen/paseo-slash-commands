@@ -1,10 +1,11 @@
 {
   "id": "slash-commands",
   "name": "Slash Commands",
-  "description": "Save your go-to prompts as /commands and run them in any agent, on any provider.",
+  "description": "Turn Markdown prompts into reusable slash commands with arguments and optional agent presets.",
   "icon": "assets/icon.png",
   "media": [
     "https://raw.githubusercontent.com/djchen/paseo-slash-commands/main/docs/listing/run.png",
+    "https://raw.githubusercontent.com/djchen/paseo-slash-commands/main/docs/listing/pick.png",
     "https://raw.githubusercontent.com/djchen/paseo-slash-commands/main/docs/listing/write.png"
   ],
   "requirements": {

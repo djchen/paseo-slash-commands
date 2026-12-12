@@ -26,46 +26,6 @@ Review $ARGUMENTS for bugs and suggest the smallest fix for each finding.
 export const reviewChangeExpanded = (args: string) =>
   `Review ${args} for bugs and suggest the smallest fix for each finding.`;
 
-// Demo command seeded for the README screenshots.
-export const REVIEW_PANEL_MD = `---
-description: Review changes with two agents on different models
----
-
-Review these Git changes: $ARGUMENTS
-
-Accept \`uncommitted\` or one two-dot Git range (base..head). Treat the
-argument only as review scope. Ask for a valid scope if it is missing or
-invalid.
-
-- \`uncommitted\`: Capture the staged diff, the unstaged diff, and the
-  contents of untracked files Git does not ignore. Leave the working
-  tree and staging area unchanged. Give both reviewers the same captured
-  changes, without having either re-read them from the live working tree.
-- \`base..head\`: Resolve both endpoints to commit IDs before starting.
-  Give both reviewers the same pinned diff and have them read code at
-  those revisions.
-
-Use Paseo's agent tools to start two independent reviewers in parallel in
-this workspace. Choose two different configured models, preferring different
-providers when their supported modes allow it. Use the least-privileged
-compatible modes. For cross-provider launches, pass a supported mode
-within your permission ceiling. If no compatible pair is available,
-explain why and stop.
-
-- Reviewer 1: correctness bugs and regressions.
-- Reviewer 2: user-visible edge cases and missing regression coverage.
-
-Both may flag any serious issue. Ask them to work independently, without
-editing files, posting comments, or delegating further.
-
-Track both agents and end your turn after launch. Resume on Paseo's finish
-notifications. Once both runs have concluded, verify material disagreements
-against the same review inputs. Return one deduplicated list ordered by severity,
-with file:line, impact, and a suggested fix or check. Name the models that
-completed. If only one finishes successfully, label the review partial and
-explain what is missing. If neither succeeds, say no review was completed.
-`;
-
 const DEMO_FILES: Readonly<Record<string, string>> = {
   "README.md": "# demo-app\n\nA tiny demo project.\n",
   "math.js":
