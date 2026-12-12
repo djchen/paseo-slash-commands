@@ -508,6 +508,15 @@ describe("writeCommandFile: presets", () => {
     );
   });
 
+  it("inserts a preset where a description cleared in the same save was", () => {
+    expect(writeCommandFile("---\ndescription: d\n---\nB", "", "B", { provider: "mock" })).toBe(
+      "---\npaseo-provider: mock\n---\nB\n",
+    );
+    expect(
+      writeCommandFile("---\ndescription: d\nagent: build\n---\nB", "", "B", { provider: "mock" }),
+    ).toBe("---\npaseo-provider: mock\nagent: build\n---\nB\n");
+  });
+
   it("appends at the end of a header without a description", () => {
     expect(writeCommandFile("---\nagent: build\n---\nB", "", "B", { provider: "mock" })).toBe(
       "---\nagent: build\npaseo-provider: mock\n---\nB\n",

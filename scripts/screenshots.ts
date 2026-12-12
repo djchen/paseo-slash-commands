@@ -18,6 +18,7 @@ import { parseArgs } from "node:util";
 import { chromium, expect, type Browser, type Locator, type Page } from "@playwright/test";
 import {
   AbortedError,
+  PLUGIN_ID,
   copyClaudeCredentials,
   resolvePaseo,
   startThrowawayDaemon,
@@ -329,7 +330,7 @@ function daemonState() {
 }
 
 /** Shown instead of the working tree's path in the plugin's Details → Source row; no current shot shows it. */
-const SOURCE_LABEL = "slash-commands";
+const SOURCE_LABEL = PLUGIN_ID;
 
 /**
  * Replaces the daemon host name in rendered text nodes, and a text node that is exactly the
@@ -483,7 +484,7 @@ async function cropOf(
   locators: Locator[],
   pad: Pad,
   fallback: { width: number; height: number },
-): Promise<{ x: number; y: number; width: number; height: number }> {
+): Promise<Clip> {
   const p = typeof pad === "number" ? { top: pad, right: pad, bottom: pad, left: pad } : pad;
   const viewport = page.viewportSize() ?? fallback;
   const boxes = [];
