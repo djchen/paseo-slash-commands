@@ -204,6 +204,8 @@ export function createComposerItem(
         );
       }
       const prompt = target.prompt;
+      // Read at the pick, like `prompt`: `applyPreset` compares against it after the host loads.
+      const start = target.agent;
       const owned = () => {
         const latest = active.current;
         if (latest?.scope !== scope)
@@ -222,8 +224,8 @@ export function createComposerItem(
       inFlight.add(lock);
       setApplying(scope);
       let api: Awaited<ReturnType<typeof openHostClient>> | undefined;
-      // Text typed just before the lookup or the last setter finishes hasn't published yet, so
-      // wait for it before each ownership check that guards a change. The plugin can't lock the
+      // Text typed just before the lookup or a setter finishes hasn't published yet, so wait for
+      // it before each ownership check that guards a change. The plugin can't lock the
       // input, so keystrokes in the final frame can still be replaced.
       const typing = () => new Promise<void>((resolve) => afterTypingPublishes(resolve));
       try {
@@ -240,7 +242,7 @@ export function createComposerItem(
           );
         }
         owned();
-        await applyPreset(name, preset, api.providers, owned, target.agent, typing);
+        await applyPreset(name, preset, api.providers, owned, start, typing);
         await typing();
         let latest: PluginComposer;
         try {

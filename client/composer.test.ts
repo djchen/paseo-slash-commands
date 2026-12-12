@@ -954,9 +954,9 @@ describe("composer picker", () => {
         return frames.length;
       });
     });
-    /** Lets an application run through its paints and host reads. */
+    /** Lets an application run through its paints and host reads, including one after each setter. */
     const drain = async () => {
-      for (let i = 0; i < 5; i++) await vi.advanceTimersByTimeAsync(1);
+      for (let i = 0; i < 15; i++) await vi.advanceTimersByTimeAsync(1);
     };
     /**
      * Presses Quick Expand, then runs Paseo's next paint and the timers after it, which a preset's
@@ -1044,6 +1044,19 @@ describe("composer picker", () => {
       gate.resolve({ entries: [MOCK_ENTRY] });
       await expect(run).rejects.toThrow("/review wasn't applied because the message changed.");
       expect(calls(p.setters)).toEqual([]);
+      expect(p.setPrompt).not.toHaveBeenCalled();
+    });
+
+    it("stops before the next setter when text typed during a setter publishes late", async () => {
+      const p = picker();
+      p.beforeSet.mockImplementation((field) => {
+        if (field === "provider") typeLate(p, "/review x NEW WORDS");
+      });
+      const { expandButton } = p.render([withPreset()], "/review x");
+      await expect(press(expandButton!)).rejects.toThrow(
+        "/review's preset wasn't fully applied: the message changed. Its provider may already have changed.",
+      );
+      expect(calls(p.setters)).toEqual(["setProvider(mock)"]);
       expect(p.setPrompt).not.toHaveBeenCalled();
     });
 

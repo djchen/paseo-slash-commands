@@ -277,7 +277,7 @@ export async function applyPreset(
   providers: Providers,
   owned: OwnedComposer,
   start: PluginComposer["agent"],
-  /** Resolves once input made during the lookup has reached `owned()`'s composer. */
+  /** Resolves once input made so far (during the lookup or a setter) has reached `owned()`'s composer. */
   settle: () => Promise<void> = async () => {},
 ): Promise<void> {
   // The host-default catalog: the SDK exposes no workspace cwd for a draft.
@@ -302,8 +302,13 @@ export async function applyPreset(
   for (const field of PRESET_FIELDS) {
     const value = preset[field];
     if (value === undefined) continue;
-    // Before the first setter, nothing changed, so a lost draft is reported as is.
-    const composer = changed.length ? ownedOrFail(owned, fail) : owned();
+    // Before the first setter, nothing changed, so a lost draft is reported as is. After one, wait
+    // for typing during its await to publish, so a draft the user took over gets no further setters.
+    let composer: PluginComposer;
+    if (changed.length) {
+      await settle();
+      composer = ownedOrFail(owned, fail);
+    } else composer = owned();
     if (composer.agent[field] === value) continue;
     changed.push(field);
     try {
