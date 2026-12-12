@@ -87,10 +87,10 @@ const SHOTS = [
   "editor",
   // Before any shot that opens a draft agent tab, so the cover's tab strip shows only the agent.
   "listing-run",
+  "listing-pick",
   "new-agent",
   "expand",
   "autocomplete",
-  "listing-pick",
   "listing-write",
 ] as const;
 type ShotName = (typeof SHOTS)[number];
@@ -111,7 +111,7 @@ const FIXTURE_LABELS = ["demo-app", "main", "demo"];
 
 interface Options {
   selected: ShotName[];
-  /** The shots named with `--only`: a missing Claude CLI fails these instead of skipping them. */
+  /** Shots named with `--only` fail instead of skipping when the demo preset is unavailable. */
   only: readonly ShotName[];
   provider: string;
   inheritAnthropicEnv: boolean;
@@ -124,8 +124,8 @@ function usage(): string {
 Options:
   --only <name>             Capture only this screenshot (repeatable): ${SHOTS.join(" | ")}
   --skip-agent              Skip the provider bootstrap turn, autocomplete, and listing-run.
-                            editor and listing-write need the Claude CLI (no credentials)
-                            to resolve the example's Opus 5.5 preset; otherwise they're skipped
+                            editor and listing-write are skipped if the host reports
+                            the example's Opus 5.5 preset as unavailable
   --provider <claude/model> Claude model for the bootstrap agent (default: ${DEFAULT_PROVIDER})
   --inherit-anthropic-env   Forward ambient ANTHROPIC_* vars (e.g. custom API gateways)
   --keep                    Don't clean up; leave the throwaway daemon running
@@ -703,7 +703,7 @@ async function sharedPrep(page: Page): Promise<void> {
   assertNoPageErrors();
 }
 
-/** The editor can't resolve the demo preset without the Claude CLI. */
+/** The host explicitly reports the demo preset's provider or model as unavailable. */
 class ClaudeUnavailable extends Error {}
 
 async function openEditor(page: Page): Promise<Locator> {
@@ -712,10 +712,21 @@ async function openEditor(page: Page): Promise<Locator> {
     page.getByRole("button", { name: "Cancel", exact: true }),
     "Cancel button",
   );
-  const opus = page.getByRole("button", { name: /^Preset model: Opus 5\.5$/ });
-  if (!(await waitFor(() => opus.isVisible(), { timeoutMs: 30_000, signal: controller.signal }))) {
+  const opus = page.getByRole("button", { name: "Preset model: Opus 5.5", exact: true });
+  const unavailable = page.getByRole("button", {
+    name: /^Preset (provider|model): .+, not on this host$/,
+  });
+  const preset = await waitFor(
+    async () => {
+      if (await unavailable.isVisible()) return unavailable;
+      return (await opus.isVisible()) ? opus : null;
+    },
+    { timeoutMs: 30_000, signal: controller.signal },
+  );
+  if (!preset) throw new Error(`[${run.step}] timed out waiting for the Opus 5.5 preset`);
+  if (preset === unavailable) {
     await cancel.click();
-    throw new ClaudeUnavailable("the editor couldn't load Claude Opus 5.5");
+    throw new ClaudeUnavailable("the host reports that the Claude Opus 5.5 preset is unavailable");
   }
   await firstVisible(
     page.getByRole("button", { name: "Preset thinking: High", exact: true }),
@@ -902,10 +913,8 @@ const captures: Record<ShotName, (page: Page) => Promise<void>> = {
     // End below the preset controls and Save, above the install-specific Source row.
     await page.setViewportSize({ ...LISTING_VIEWPORT, height: 960 });
     await openPluginSettings(page, daemonState());
-    const cancel = await openEditor(page);
+    await openEditor(page);
     const window = await windowShot(page);
-    await cancel.click();
-    await waitHidden(page.getByText("Edit /review-panel", { exact: true }), "editor");
     await compose("listing-write", {
       layout: "stacked",
       eyebrow: "Slash Commands for Paseo",
@@ -925,7 +934,6 @@ const captures: Record<ShotName, (page: Page) => Promise<void>> = {
         },
       ],
     });
-    await page.setViewportSize(VIEWPORT);
   },
 };
 
@@ -941,9 +949,9 @@ async function capture(opts: Options): Promise<void> {
       await captures[name](page);
     } catch (error) {
       if (!(error instanceof ClaudeUnavailable)) throw error;
-      const reason = `${error.message}; the ${name} screenshot needs the Claude CLI installed (credentials aren't needed)`;
-      if (opts.only.includes(name)) throw new Error(`[${name}] ${reason}.`, { cause: error });
-      console.warn(`warning: ${reason}. Skipping ${name}; the existing image is kept.`);
+      if (opts.only.includes(name))
+        throw new Error(`[${name}] ${error.message}.`, { cause: error });
+      console.warn(`warning: ${error.message}. Skipping ${name}; the existing image is kept.`);
       skipped.push(name);
     }
   }
