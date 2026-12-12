@@ -241,7 +241,9 @@ async function requireMatchingPreset(
     try {
       current = (
         await withTimeout(
-          paseo.agents.ref(agent.id).refresh(),
+          // The ref, not the bare id: an id resolves on the default host, not necessarily the
+          // agent's (the send goes through the agent's host).
+          paseo.agents.ref(agent.ref).refresh(),
           AGENT_TIMEOUT_MS,
           "Paseo didn't return them in time",
         )

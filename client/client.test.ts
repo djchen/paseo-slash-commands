@@ -116,15 +116,21 @@ function submit(
 ) {
   if (contribution?.context !== "agent") throw new Error("expected a registered agent command");
   const hostId = `srv_${++host.next}`;
-  const snapshot = { id: agentId, hostId, cwd: "/repo", ...agent };
+  const agentRef = { kind: "agent", key: `${hostId}:${agentId}`, hostId, id: agentId };
+  const snapshot = { id: agentId, hostId, ref: agentRef, cwd: "/repo", ...agent };
   const refresh = vi.fn(async () => ({ agent: current ?? snapshot }));
   const ref = vi.fn(() => ({ send, refresh }));
   host.refs.set(hostId, ref);
+  // Like the plugin API: an AgentRef reaches its host; a bare id reaches the default host, which
+  // doesn't have this agent.
+  const pluginRef = vi.fn((target: unknown) =>
+    (target as { hostId?: string }).hostId === hostId ? ref() : { send, refresh: async () => null },
+  );
   const input = {
     args,
     agent: snapshot,
     workspace: { hostId },
-    paseo: { agents: { ref }, hosts },
+    paseo: { agents: { ref: pluginRef }, hosts },
     rpc,
   };
   const promise = contribution.onSubmit(input as unknown as AgentSubmitInput);
