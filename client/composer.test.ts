@@ -1477,6 +1477,20 @@ describe("composer picker", () => {
       },
     );
 
+    it("in an agent that hasn't loaded yet, expands and warns without a catalog read", async () => {
+      const p = picker();
+      p.setAgent({ provider: null, model: null, mode: null, thinking: null });
+      p.render([withPreset()], "", "agent");
+      p.openFromButton("the diff", "agent").props.onPick("review");
+      await drain();
+      expect(p.setPrompt).toHaveBeenCalledExactlyOnceWith("Review the diff");
+      expect(p.hostsClient).not.toHaveBeenCalled();
+      expect(p.toast.show).toHaveBeenCalledExactlyOnceWith(
+        expect.stringContaining("This agent keeps its own settings"),
+        { variant: "warning", durationMs: 6000 },
+      );
+    });
+
     it("in an agent that already matches, expands without a warning", async () => {
       const p = picker();
       p.setAgent(FULL);

@@ -161,6 +161,8 @@ export function createComposerItem(
         );
         return;
       }
+      // A null provider means Paseo hasn't loaded the agent yet (every field is null then). Nothing
+      // can be confirmed, so it warns, as an unresolved default does; the text holds either way.
       const agent = { ...target.agent, provider: target.agent.provider ?? "" };
       const warn = () =>
         toast.show(
