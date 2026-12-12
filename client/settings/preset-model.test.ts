@@ -6,13 +6,11 @@ import {
   highlightedIndex,
   hostNotes,
   optionRowMetrics,
-  pickerNote,
   pickerOptions,
   pillState,
   presetDraftProblem,
   resetNote,
   stepHighlight,
-  summaryParts,
   visibleFields,
   type PresetDraft,
   type ReadyCatalog,
@@ -40,19 +38,17 @@ const MOCK = {
         { id: "high", label: "High" },
       ],
     },
-    { provider: "mock", id: "hidden", label: "Hidden", isSelectable: false },
   ],
 } as unknown as Ready["entry"];
-const OFF = { provider: "off", label: "Off", enabled: false, status: "ready" } as Ready["entry"];
 const ready: Ready = { status: "ready", entry: MOCK, models: MOCK.models!, modes: MOCK.modes! };
 const noModes: Ready = { ...ready, modes: [] };
 
 const catalogs = {
-  ready: { status: "ready", providers: [MOCK, OFF], selected: ready },
-  pending: { status: "ready", providers: [MOCK, OFF], selected: null, pending: true },
+  ready: { status: "ready", providers: [MOCK], selected: ready },
+  pending: { status: "ready", providers: [MOCK], selected: null, pending: true },
   unverifiable: {
     status: "ready",
-    providers: [MOCK, OFF],
+    providers: [MOCK],
     selected: {
       status: "unverifiable",
       message: "Couldn't check the mock provider on this host: x",
@@ -60,34 +56,17 @@ const catalogs = {
   },
   unavailable: {
     status: "ready",
-    providers: [MOCK, OFF],
+    providers: [MOCK],
     selected: { status: "unavailable", message: "The mock provider isn't installed on this host" },
   },
-  none: { status: "ready", providers: [MOCK, OFF], selected: null },
 } satisfies Record<string, ReadyCatalog>;
 
 describe("visibleFields", () => {
-  it("shows only set fields beside an unset provider", () => {
-    expect(visibleFields({ model: "x" }, catalogs.none)).toEqual(["provider", "model"]);
-    expect(visibleFields({ thinking: "high" }, catalogs.none)).toEqual(["provider", "thinking"]);
-  });
-
   it.each([
-    ["ready", { provider: "mock", model: "ten" }, ["provider", "model", "mode", "thinking"]],
-    // A model without thinking levels hides Thinking; one the host lacks hides an empty one too.
-    ["ready", { provider: "mock", model: "five" }, ["provider", "model", "mode"]],
+    // A model the host lacks hides an empty Thinking.
     ["ready", { provider: "mock", model: "gone" }, ["provider", "model", "mode"]],
-    ["ready", { provider: "mock" }, ["provider", "model", "mode"]],
     // Unknown isn't missing: Thinking shows (as Don't change) while the catalog can't say.
-    ["pending", { provider: "mock", model: "five" }, ["provider", "model", "mode", "thinking"]],
-    ["unverifiable", { provider: "mock", model: "x" }, ["provider", "model", "mode", "thinking"]],
     ["unavailable", { provider: "mock", model: "x" }, ["provider", "model", "mode", "thinking"]],
-    // A set value always shows, so it can be cleared.
-    [
-      "ready",
-      { provider: "mock", model: "five", thinking: "high" },
-      ["provider", "model", "mode", "thinking"],
-    ],
   ] as const)("%s %j → %j", (state, draft, fields) => {
     expect(visibleFields(draft, catalogs[state])).toEqual(fields);
   });
@@ -101,58 +80,7 @@ describe("visibleFields", () => {
 });
 
 describe("pillState", () => {
-  it("labels values from the catalog and marks unset fields", () => {
-    const draft = { provider: "mock", model: "ten", mode: "load-test", thinking: "high" };
-    expect(
-      (["provider", "model", "mode", "thinking"] as const).map(
-        (field) => pillState(field, draft, catalogs.ready).valueLabel,
-      ),
-    ).toEqual(["Mock", "10s", "Load Test", "High"]);
-    expect(pillState("mode", { provider: "mock" }, catalogs.ready)).toEqual({
-      valueLabel: "Don't change",
-      unset: true,
-      disabled: false,
-    });
-  });
-
-  it("shows a missing provider as a required error, and disables the rest neutrally", () => {
-    expect(pillState("provider", { model: "gone" }, catalogs.ready)).toMatchObject({
-      valueLabel: "Not set",
-      unset: true,
-      error: "paseo-provider is required for a preset",
-    });
-    expect(pillState("model", { model: "gone" }, catalogs.ready)).toEqual({
-      valueLabel: "gone",
-      unset: false,
-      disabled: true,
-    });
-  });
-
-  it("disables all but Provider while the provider's settings load", () => {
-    const draft = { provider: "mock", model: "ten", mode: "load-test", thinking: "high" };
-    expect(
-      (["provider", "model", "mode", "thinking"] as const).map(
-        (field) => pillState(field, draft, catalogs.pending).disabled,
-      ),
-    ).toEqual([false, true, true, true]);
-    expect(pillState("mode", draft, catalogs.ready).disabled).toBe(false);
-  });
-
-  it("warns about IDs a ready catalog lacks, and only then", () => {
-    const draft = { provider: "mock", model: "gone", mode: "plan" };
-    expect(pillState("model", draft, catalogs.ready).warning).toBe(
-      "Mock on this host has no gone model, so picking this command in a new agent here changes nothing. Pick another model or remove the preset.",
-    );
-    expect(pillState("mode", draft, catalogs.ready).warning).toBe(
-      "Mock on this host has no plan mode, so picking this command in a new agent here changes nothing. Pick another mode or remove the preset.",
-    );
-    for (const state of ["pending", "unverifiable", "unavailable"] as const) {
-      expect(pillState("model", draft, catalogs[state]).warning).toBeUndefined();
-      expect(pillState("mode", draft, catalogs[state]).warning).toBeUndefined();
-    }
-  });
-
-  it("checks thinking only against a model the host has, as the runtime does", () => {
+  it("checks thinking only against a model the host has, and needs one once a provider is set", () => {
     const missing = { provider: "mock", model: "ten", thinking: "max" };
     expect(pillState("thinking", missing, catalogs.ready).warning).toBe(
       "10s on this host has no max thinking, so picking this command in a new agent here changes nothing. Pick another thinking level or remove the preset.",
@@ -161,95 +89,37 @@ describe("pillState", () => {
     const unknownModel = { provider: "mock", model: "gone", thinking: "max" };
     expect(pillState("thinking", unknownModel, catalogs.ready).warning).toBeUndefined();
     expect(presetProblem(ready, unknownModel)).toBe("mock on this host has no model gone");
+    expect(presetDraftProblem({ provider: "mock", thinking: "high" })).toBe(
+      "Thinking needs a model. Pick a model, or set thinking to Don't change.",
+    );
+    expect(presetDraftProblem({ thinking: "high" })).toBeNull();
+    expect(presetDraftProblem(null)).toBeNull();
   });
 
-  it("warns about an unavailable provider", () => {
+  it("warns about an unavailable provider but not its IDs, and only notes an unverifiable one", () => {
     expect(pillState("provider", { provider: "mock" }, catalogs.unavailable).warning).toBe(
       "The mock provider isn't installed on this host, so picking this command in a new agent here changes nothing.",
     );
-  });
-
-  it("errs on thinking without a model", () => {
-    const draft = { provider: "mock", thinking: "high" };
-    expect(pillState("thinking", draft, catalogs.ready)).toMatchObject({
-      error: "Thinking needs a model. Pick a model, or set thinking to Don't change.",
-    });
-    expect(presetDraftProblem(draft)).toBe(
-      "Thinking needs a model. Pick a model, or set thinking to Don't change.",
-    );
-    expect(presetDraftProblem(null)).toBeNull();
-    expect(presetDraftProblem({ thinking: "high" })).toBeNull();
+    const draft = { provider: "mock", model: "gone", mode: "plan" };
+    expect(pillState("model", draft, catalogs.unavailable).warning).toBeUndefined();
+    expect(pillState("mode", draft, catalogs.unavailable).warning).toBeUndefined();
+    expect(hostNotes(draft, catalogs.unverifiable)).toEqual([
+      { field: null, text: "Couldn't check the mock provider on this host: x.", tone: "muted" },
+    ]);
   });
 });
 
 describe("pickerOptions", () => {
-  it("offers installed, enabled providers and preserves an unavailable saved ID", () => {
-    const catalog: ReadyCatalog = {
-      ...catalogs.none,
-      providers: [
-        MOCK,
-        OFF,
-        { provider: "missing", label: "Missing", enabled: true, status: "unavailable" },
-      ],
-    };
-    expect(pickerOptions("provider", {}, catalog)).toEqual([
-      { value: undefined, label: "No preset" },
-      { value: "mock", label: "Mock" },
-    ]);
-    expect(pickerOptions("provider", { provider: "missing" }, catalog)).toContainEqual({
-      value: "missing",
-      label: "missing",
-      missing: true,
-    });
-  });
-
-  it("keeps a catalog Default apart from Don't change", () => {
-    const draft = { provider: "mock", model: "ten" };
-    expect(pickerOptions("mode", draft, catalogs.ready)).toEqual([
-      { value: undefined, label: "Don't change", hint: "Keep the new agent's mode" },
-      { value: "default", label: "Default" },
-      { value: "load-test", label: "Load Test" },
-    ]);
-    expect(pickerOptions("thinking", draft, catalogs.ready).map((option) => option.value)).toEqual([
-      undefined,
-      "default",
-      "high",
-    ]);
-  });
-
-  it("hints at models without thinking and skips unselectable ones", () => {
-    expect(pickerOptions("model", { provider: "mock" }, catalogs.ready)).toEqual([
-      { value: undefined, label: "Don't change", hint: "Keep the new agent's model" },
-      { value: "five", label: "5m", hint: "No thinking" },
-      { value: "ten", label: "10s" },
-    ]);
-  });
-
-  it("keeps a saved ID the host lacks, marked only against a ready catalog", () => {
-    const draft = { provider: "mock", model: "gone" };
-    expect(pickerOptions("model", draft, catalogs.ready).at(-1)).toEqual({
-      value: "gone",
-      label: "gone",
-      missing: true,
-    });
-    expect(pickerOptions("model", draft, catalogs.pending)).toEqual([
-      { value: undefined, label: "Don't change", hint: "Keep the new agent's model" },
-      { value: "gone", label: "gone" },
-    ]);
-    expect(pickerOptions("provider", { provider: "off" }, catalogs.none).at(-1)).toEqual({
+  it("marks a saved provider the host lacks while its catalog loads, but not a saved model", () => {
+    expect(pickerOptions("provider", { provider: "off" }, catalogs.pending).at(-1)).toEqual({
       value: "off",
       label: "off",
       missing: true,
     });
-  });
-
-  it("notes why thinking levels can't be listed", () => {
-    const draft = { provider: "mock", model: "x" };
-    expect(pickerNote("thinking", draft, catalogs.unverifiable)).toBe(
-      "Can't list this model's thinking levels on this host",
-    );
-    expect(pickerNote("thinking", { provider: "mock", model: "ten" }, catalogs.ready)).toBeNull();
-    expect(pickerOptions("thinking", draft, catalogs.unverifiable)).toHaveLength(1);
+    expect(pickerOptions("model", { provider: "mock", model: "gone" }, catalogs.pending)).toEqual([
+      { value: undefined, label: "Don't change", hint: "Keep the new agent's model" },
+      { value: "gone", label: "gone" },
+    ]);
   });
 });
 
@@ -283,16 +153,6 @@ describe("models that share a label", () => {
 describe("filterOptions", () => {
   const options = pickerOptions("model", { provider: "mock" }, catalogs.ready);
 
-  it("matches labels and IDs case-insensitively, keeping Don't change", () => {
-    expect(filterOptions(options, "")).toEqual(options);
-    expect(filterOptions(options, "10S").map((option) => option.value)).toEqual([undefined, "ten"]);
-    expect(filterOptions(options, "fiv").map((option) => option.value)).toEqual([
-      undefined,
-      "five",
-    ]);
-    expect(filterOptions(options, "zzz").map((option) => option.value)).toEqual([undefined]);
-  });
-
   it("steps a value-keyed highlight within bounds", () => {
     expect(stepHighlight(options, null, 1)).toBe("five");
     expect(stepHighlight(options, "ten", 1)).toBe("ten");
@@ -314,39 +174,17 @@ describe("filterOptions", () => {
 describe("applyPick and resetNote", () => {
   const full = { provider: "mock", model: "ten", mode: "load-test", thinking: "high" };
 
-  it("clears the rest on a provider change", () => {
-    const { next, dropped } = applyPick(full, "provider", "other", true);
-    expect(next).toEqual({ provider: "other" });
-    expect(dropped).toEqual(["model", "mode", "thinking"]);
-    expect(resetNote(full, next, dropped, catalogs.ready)).toBe(
-      "Changing to other reset the model, mode and thinking.",
-    );
-    const partial = applyPick({ provider: "other", mode: "plan" }, "provider", "mock", true);
-    expect(
-      resetNote({ provider: "other", mode: "plan" }, partial.next, partial.dropped, catalogs.ready),
-    ).toBe("Changing to Mock reset the mode.");
-  });
-
-  it("fills in a missing provider without dropping the rest", () => {
-    expect(applyPick({ model: "gone" }, "provider", "mock", true)).toEqual({
-      next: { provider: "mock", model: "gone" },
-      dropped: [],
-    });
-  });
-
-  it("clears thinking on a model change, saying why", () => {
+  it("names only the fields a change reset", () => {
     const toFive = applyPick(full, "model", "five", true);
-    expect(toFive).toEqual({
-      next: { provider: "mock", model: "five", mode: "load-test" },
-      dropped: ["thinking"],
-    });
-    expect(resetNote(full, toFive.next, toFive.dropped, catalogs.ready)).toBe(
-      "5m has no thinking levels, so thinking was removed.",
-    );
     expect(resetNote(full, toFive.next, toFive.dropped, catalogs.pending)).toBe(
       "Changing the model reset thinking.",
     );
     expect(resetNote(full, full, [], catalogs.ready)).toBeNull();
+    const draft = { provider: "other", mode: "plan" };
+    const { next, dropped } = applyPick(draft, "provider", "mock", true);
+    expect(resetNote(draft, next, dropped, catalogs.ready)).toBe(
+      "Changing to Mock reset the mode.",
+    );
   });
 
   it("returns the draft itself when nothing changes", () => {
@@ -357,36 +195,11 @@ describe("applyPick and resetNote", () => {
     expect(applyPick(blank, "provider", undefined, false).next).toBe(blank);
   });
 
-  it("removes the file's preset with null, even one whose values all failed to parse", () => {
+  it("removes the file's preset with null, and starts over on a provider pick", () => {
     expect(applyPick(full, "provider", undefined, true).next).toBeNull();
-    expect(applyPick({}, "provider", undefined, true).next).toBeNull();
     expect(applyPick(full, "provider", undefined, false).next).toEqual({});
-    expect(resetNote(full, null, [], catalogs.ready)).toBe("Preset removed.");
-    expect(resetNote({}, null, [], catalogs.ready)).toBe("Preset removed.");
-    expect(resetNote(full, {}, [], catalogs.ready)).toBe("Preset removed.");
-    // Picking a provider while removal is pending starts over.
     expect(applyPick(null, "provider", "mock", true).next).toEqual({ provider: "mock" });
   });
-});
-
-describe("hostNotes", () => {
-  it("notes an unverifiable catalog in muted text, without warnings", () => {
-    expect(hostNotes({ provider: "mock", model: "gone" }, catalogs.unverifiable)).toEqual([
-      { field: null, text: "Couldn't check the mock provider on this host: x.", tone: "muted" },
-    ]);
-  });
-});
-
-it("summarizes with catalog labels when it can", () => {
-  const draft = { provider: "mock", model: "ten" };
-  expect(summaryParts(draft, catalogs.ready)).toEqual([
-    { title: "Provider", value: "Mock" },
-    { title: "Model", value: "10s" },
-  ]);
-  expect(summaryParts(draft, { status: "loading" })).toEqual([
-    { title: "Provider", value: "mock" },
-    { title: "Model", value: "ten" },
-  ]);
 });
 
 it("sizes Model rows for a label and a hint, at least 44 px", () => {

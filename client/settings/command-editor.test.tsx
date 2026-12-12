@@ -692,7 +692,11 @@ describe("preset", () => {
       | undefined;
 
   it("+ Add preset opens the Provider picker, which offers No preset and the enabled providers", async () => {
-    const { client } = useHost();
+    const { client } = useHost(
+      vi.fn(async () => ({
+        entries: [MOCK, OFF, { provider: "missing", enabled: true, status: "unavailable" }],
+      })),
+    );
     const render = () =>
       renderEditor(null, { draft: { name: "", description: "", template: "", preset: {} } });
     const nodes = await loaded(render);
@@ -779,6 +783,13 @@ describe("preset", () => {
     controlIn(openPill(render, "model"), "Filter models").onChangeText!("1");
     let nodes = render();
     expect(optionLabels(nodes)).toEqual(["Don't change, Keep the new agent's model", "10s"]);
+    // IDs match too, ignoring case.
+    controlIn(nodes, "Filter models").onChangeText!("FIVE-MIN");
+    nodes = render();
+    expect(optionLabels(nodes)).toEqual([
+      "Don't change, Keep the new agent's model",
+      "5m, No thinking",
+    ]);
     controlIn(nodes, "Filter models").onChangeText!("zzz");
     nodes = render();
     expect(optionLabels(nodes)).toEqual(["Don't change, Keep the new agent's model"]);
@@ -966,7 +977,7 @@ describe("preset", () => {
     const command: Command = {
       ...original,
       preset: {
-        values: { model: "gone", mode: "load-test" },
+        values: { model: "gone", mode: "plan" },
         errors: [{ field: "provider", message: "paseo-provider is required for a preset" }],
       },
       presetEditable: true,
@@ -992,12 +1003,16 @@ describe("preset", () => {
     expect(textIn(nodes)).toContain(
       "Mock on this host has no gone model, so picking this command in a new agent here changes nothing. Pick another model or remove the preset.",
     );
+    expect(pills(nodes).mode!.value).toBe("plan, not on this host");
+    expect(textIn(nodes)).toContain(
+      "Mock on this host has no plan mode, so picking this command in a new agent here changes nothing. Pick another mode or remove the preset.",
+    );
     expect(optionLabels(openPill(render, "model"))).toContain("gone, not on this host");
     modal(render())!.onOpenChange(false);
     save.mockResolvedValueOnce({ revision: "r2" });
     await controlIn(render(), "Save").onPress!();
     expect(save.mock.lastCall![0]).toMatchObject({
-      preset: { provider: "mock", model: "gone", mode: "load-test" },
+      preset: { provider: "mock", model: "gone", mode: "plan" },
     });
   });
 
@@ -1026,6 +1041,10 @@ describe("preset", () => {
       expect(textIn(nodes)).toContain(
         "Couldn't check the mock provider on this host: it is loading",
       );
+      const models = optionLabels(openPill(render, "model"));
+      expect(models).toContain("gone");
+      expect(models).not.toContain("gone, not on this host");
+      modal(render())!.onOpenChange(false);
       const open = openPill(render, "thinking");
       expect(optionLabels(open)).toEqual(["Don't change, Keep the new agent's thinking"]);
       expect(textIn(open)).toContain("Can't list this model's thinking levels on this host");
