@@ -1,0 +1,46 @@
+name: Label
+
+# Release notes group PRs by these labels (.github/release.yml). pull_request_target lets fork
+# PRs be labeled; nothing is checked out and the title only reaches the script through env.
+on:
+  pull_request_target:
+    types: [opened, edited, reopened]
+
+permissions: {}
+
+jobs:
+  type:
+    if: github.event.action != 'edited' || github.event.changes.title
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Label from the Conventional Commit type
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          TITLE: ${{ github.event.pull_request.title }}
+          OLD_TITLE: ${{ github.event.changes.title.from }}
+          LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+        run: |
+          label_for() {
+            [[ $1 =~ ^(feat|fix|docs)(\([^\)]*\))?!?: ]] || return 0
+            case ${BASH_REMATCH[1]} in
+              feat) echo enhancement ;;
+              fix) echo bug ;;
+              docs) echo documentation ;;
+            esac
+          }
+          want=$(label_for "$TITLE")
+          old=$(label_for "$OLD_TITLE")
+          args=()
+          # Only remove a label the previous title implied, so manual labels survive retitles.
+          if [[ -n $old && $old != "$want" && ,$LABELS, == *",$old,"* ]]; then
+            args+=(--remove-label "$old")
+          fi
+          if [[ -n $want && ,$LABELS, != *",$want,"* ]]; then
+            args+=(--add-label "$want")
+          fi
+          if (( ${#args[@]} )); then gh pr edit "$PR" "${args[@]}"; fi
