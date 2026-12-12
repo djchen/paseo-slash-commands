@@ -168,6 +168,13 @@ describe("writeCommandFile", () => {
     );
   });
 
+  it("starts the body on its own line after a closing fence with no newline", () => {
+    expect(writeCommandFile("---\nmodel: x\n---", "", "New")).toBe("---\nmodel: x\n---\nNew\n");
+    expect(writeCommandFile("---\r\nmodel: x\r\n---", "", "New")).toBe(
+      "---\r\nmodel: x\r\n---\r\nNew\r\n",
+    );
+  });
+
   it("round-trips : # quotes and backslashes", () => {
     for (const value of ["a: b", "x # y", 'say "hi"', "it's", "back\\slash", "#start"]) {
       expect(roundTrip(value)).toBe(value);

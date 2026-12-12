@@ -350,7 +350,7 @@ export function listFields(fields: readonly PresetField[]): string {
     : `${fields.slice(0, -1).join(", ")} and ${fields.at(-1)}`;
 }
 
-/** What the picker and Quick Expand say about a command's preset, or null when it has none. */
+/** What the picker's rows and announcements say about a command's preset, or null without one. */
 export function presetNote(command: Pick<Command, "preset">): string | null {
   if (!command.preset) return null;
   if (command.preset.errors.length) return "Preset has errors";
