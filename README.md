@@ -202,16 +202,18 @@ agent per enabled provider, so results reflect that agent's project.
 
 ## Coming from OpenCode?
 
-Commands use the [OpenCode command format](https://opencode.ai/docs/commands/), so many work as-is.
-Copy or symlink them into `~/.config/paseo-commands/`.
+Copy your [OpenCode command files](https://opencode.ai/docs/commands/) directly into
+`~/.config/paseo-commands/` on the daemon host. The plugin doesn't read `.opencode/commands/`
+or `opencode.json`.
 
-Differences:
+You can reuse the Markdown prompt, `description`, and [argument placeholders](#template-syntax).
+Check for three differences:
 
-- Only the prompt and `description` are used, plus [`paseo-*` presets](#agent-presets); other header
-  fields (`agent`, `model`, `variant`, …) are ignored but preserved.
-- `@file` references are sent as plain text.
-- Commands containing shell blocks (`` !`cmd` ``) won't run.
-- `.opencode/commands/` and `opencode.json` aren't read.
+- **Agent settings:** The plugin preserves OpenCode headers like `agent`, `model`, and `variant`
+  but ignores them. Use a [`paseo-*` preset](#agent-presets) to set agent preferences in Paseo.
+- **File references:** The plugin sends `@file` as plain text instead of inserting the file's contents.
+- **Shell commands:** Remove shell blocks like `` !`cmd` `` before running the command. The plugin
+  rejects any template that contains one.
 
 ## Limitations
 
@@ -247,26 +249,43 @@ Differences:
 
 ## Development
 
-Tests require Node.js 22.13+, 24.3+, or 26+. `npm run screenshots` and `npm run test:e2e` need
-Node.js 24+, Linux or macOS, Paseo on PATH (the version in Install) or set `PASEO_BIN`, and
-`npx playwright install chromium` once.
+### Run local checks
+
+Use Node.js 22.13+, 24.3+, or 26+. Install dependencies and run the checks from the repository root:
 
 ```sh
 npm ci
 npm test
 npm run typecheck
-npm run format:check   # npm run format to fix
+npm run format:check
 npm run lint
 npm run knip
-paseo plugin install . # then `paseo plugin reload slash-commands` after code changes
-npm run test:e2e       # throwaway daemon, mock provider, no credentials
-npm run screenshots    # regenerates docs/images/ and docs/listing/; -- --only <name>, -- --skip-agent
 ```
 
-The autocomplete screenshot and the listing cover (`listing-run`) run one short Claude Haiku turn using your Claude Code login (or
-`CLAUDE_CODE_OAUTH_TOKEN` / `ANTHROPIC_API_KEY`); `--skip-agent` skips it. The editor shots
-(`editor` and `listing-write`) need the Claude CLI to show Opus 5.5, but no login. Commits follow
+Run `npm run format` to fix formatting. Use
 [Conventional Commits](https://www.conventionalcommits.org/).
+
+### Try local changes in Paseo
+
+Run `paseo plugin install .` once from the repository root. After each code change, run
+`paseo plugin reload slash-commands`.
+
+### Run browser tests and capture screenshots
+
+Both tasks require Linux or macOS, Node.js 24+, and [Paseo](#install). Put `paseo` on your
+`PATH` or set `PASEO_BIN` to the executable path. Install Chromium once with
+`npx playwright install chromium`.
+
+- `npm run test:e2e` starts a temporary daemon with a mock provider. No credentials are needed.
+- `npm run screenshots` updates `docs/images/` and `docs/listing/`. To capture a single image,
+  run `npm run screenshots -- --only <name>`.
+
+The `autocomplete` and `listing-run` screenshots share one short Claude Haiku turn using your
+Claude Code login, `CLAUDE_CODE_OAUTH_TOKEN`, or `ANTHROPIC_API_KEY`. To skip both, run
+`npm run screenshots -- --skip-agent`.
+
+The `editor` and `listing-write` screenshots need the Claude CLI to show Opus 5.5, but don't
+require a login.
 
 ## Credits
 
