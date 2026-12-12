@@ -51,7 +51,7 @@ Click **New command** in Settings, or add a `.md` file to `~/.config/paseo-comma
 host. The file name becomes the command name: `review-panel.md` is `/review-panel` in the
 screenshots. Put your prompt in the Markdown body.
 
-![Settings editor for /review-panel with name, description, and template fields](docs/images/editor.png)
+![Settings editor for /review-panel with name, description, and template fields, and a preset of Claude, Opus 5.5, Plan Mode, and High thinking](docs/images/editor.png)
 
 ### Template syntax
 
@@ -72,6 +72,35 @@ For example, with `Check $1. Focus on $2.`, `/check src/auth.ts "error handling"
   apply live.
 - Commands belong to the daemon host's user; each host has its own set.
 
+### Agent presets
+
+A command can also set up the new agent it starts: provider, model, mode, and thinking level.
+
+```markdown
+---
+description: Review changes in a fresh agent
+paseo-provider: claude
+paseo-model: claude-opus-5-5
+paseo-mode: plan
+paseo-thinking: high
+---
+
+Review $ARGUMENTS.
+```
+
+| Key              | Meaning                                                                   |
+| ---------------- | ------------------------------------------------------------------------- |
+| `paseo-provider` | Required for a preset.                                                    |
+| `paseo-model`    | Optional. Omit to keep the current model; a new provider resets it.       |
+| `paseo-mode`     | Optional. Omit to keep the current mode.                                  |
+| `paseo-thinking` | Optional; needs `paseo-model`, since thinking levels depend on the model. |
+
+Values are exact, case-sensitive Paseo IDs (as `paseo inspect` shows them), not labels, each on
+one line. Double-quoted values use JSON escapes. Quoted keys must spell the name literally (for
+example, `"paseo-mode"`); keys with escapes aren't recognized. Edit presets with quoted keys in
+their Markdown files. Pick IDs from the Preset pills in Settings to avoid typos. A preset with
+errors is shown in Settings and isn't applied anywhere.
+
 ## Running commands
 
 - **Existing agents:** type `/name …` and send. A busy agent is steered on its current turn rather
@@ -85,6 +114,19 @@ For example, with `Check $1. Focus on $2.`, `/check src/auth.ts "error handling"
 - **New agents and workspaces:** Enter sends `/name …` as plain text. To fill in the template,
   type one of your commands and click the wand icon (**Expand /name**) in the composer toolbar
   (or pick the command in **Commands**), then send.
+- **Presets:** In a new agent or the New workspace screen, picking a command with a preset (or
+  **Apply preset and expand /name**) first sets the composer's provider, model, mode, and thinking,
+  then expands the prompt; you still send. Applying a preset also saves changed settings as Paseo
+  defaults for future drafts, even if you never send the prompt. Nothing changes if an ID isn't
+  available on the host. A running agent keeps its own settings, and a typed `/name` always
+  sends with them. While you type `/name` and the agent's settings differ from its preset, a
+  **Preset not used** pill appears above the composer; click it, then **Use preset settings** to
+  switch the agent's model, mode, and thinking before you send. Presets can't switch providers
+  on a running agent. A typed command uses the current provider even if you've selected another
+  for your next message. To use a different provider's preset, pick the command in a new agent.
+  **Dismiss** hides the warning and the notification after sending unless another difference appears.
+  In a running agent, picking a command in **Commands** expands only the prompt, with a warning
+  if settings differ.
 
 ![New workspace composer with "/review-panel uncommitted" typed and the Expand /review-panel action with a wand icon, ringed in green](docs/images/expand.png)
 
@@ -102,7 +144,12 @@ elsewhere; rebind in **Settings → Shortcuts**), or **Insert slash command** in
 
 **Settings → Plugins → Slash Commands** lists your commands, flags invalid files, and lets you
 create, edit, duplicate, rename, and delete them. Only single-line `description` fields are editable
-there; other header fields are preserved on save.
+there; other header fields are preserved on save. The **Preset** pills (Provider, Model, Mode,
+Thinking) each open a picker of the host's providers, models, modes, or thinking levels; the Model
+picker has a filter field. A saved ID the host lacks stays, marked with ⚠ and a note.
+**Don't change** omits the key. It differs from a provider's own **Default** option (such as
+OpenCode's `default` thinking), which the preset sets. **Remove preset** (or **No preset** in the
+Provider picker) removes it on save; **Undo** brings back what an edit reset.
 
 ![Slash Commands settings page with three commands](docs/images/settings.png)
 
@@ -117,8 +164,8 @@ Copy or symlink them into `~/.config/paseo-commands/`.
 
 Differences:
 
-- Only the prompt and `description` are used; other header fields (`agent`, `model`, …) are
-  ignored but preserved.
+- Only the prompt and `description` are used, plus [`paseo-*` presets](#agent-presets); other header
+  fields (`agent`, `model`, `variant`, …) are ignored but preserved.
 - `@file` references are sent as plain text.
 - Commands containing shell blocks (`` !`cmd` ``) won't run.
 - `.opencode/commands/` and `opencode.json` aren't read.
@@ -142,6 +189,13 @@ Differences:
   Mode); rename read-only commands directly.
 - **Filesystems without hard links:** Creating, duplicating, adding examples, and renaming in
   Settings fail; edit files directly.
+- **Presets:** Applying one sets each control in turn. If a step fails, the controls set so far
+  stay changed (a toast lists them) and the prompt isn't expanded. Paseo's Send button stays active
+  meanwhile, so sending mid-way launches with whatever is set by then. A typed command in a
+  running agent never applies or enforces its preset: it reads the latest file and sends with the
+  agent's own settings. A pill warns beforehand and a toast afterwards when they differ, and **Use
+  preset settings** in the pill changes the agent first. A last-moment edit or deletion can still
+  send the old prompt.
 - **Duplicate command names:** If two plugins use the same name, the one listed first in Paseo's
   catalog wins.
 

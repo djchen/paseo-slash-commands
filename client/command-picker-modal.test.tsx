@@ -148,6 +148,9 @@ const onManageCommands = vi.fn();
 let pickerTheme = { colors: {} } as Theme;
 
 /** Renders the modal's tree, resetting the hook mocks' call order as a React render would. */
+/** Whether the rendered picker is a draft's (true) or a running agent's (false, the default). */
+let appliesPresets = false;
+
 function renderTree(commands: readonly Command[], message: string, catalogEmpty: boolean) {
   stateIndex = 0;
   refIndex = 0;
@@ -159,6 +162,7 @@ function renderTree(commands: readonly Command[], message: string, catalogEmpty:
     commands,
     catalogEmpty,
     message,
+    appliesPresets,
     onPick,
     onManageCommands,
     theme: pickerTheme,
@@ -197,9 +201,15 @@ function render(commands: readonly Command[], message = "") {
     const row = list.renderItem({ item, index }) as ReactElement<Props>;
     const parts = elements(row.props.children);
     const button = parts.find((element) => element.type === "Pressable")!.props;
-    const texts = elements(button.children).filter((element) => element.type === "Text");
+    const texts = Children.toArray(button.children).filter(
+      (child): child is ReactElement<Props> =>
+        isValidElement<Props>(child) && child.type === "Text",
+    );
+    const note = elements(texts[0]!.props.children).find((element) => element.type === "Text");
     return {
       name: `/${item.name}`,
+      /** The muted preset summary beside the name. */
+      note: note?.props.children as string | undefined,
       label: button.accessibilityLabel as string,
       detail: texts[1]!.props.children as string,
       /** `numberOfLines` of the name and the detail. */
@@ -330,6 +340,7 @@ beforeEach(() => {
   onManageCommands.mockReset();
   announce.mockReset();
   platform.OS = "web";
+  appliesPresets = false;
   vi.useFakeTimers();
   vi.stubGlobal(
     "requestAnimationFrame",
@@ -487,6 +498,63 @@ describe("command picker modal", () => {
       pickerCmd("scan", "scan"),
     ]);
     expect(opened.rows.map((row) => row.label)).toEqual(["/audit", "/review, Find bugs", "/scan"]);
+  });
+
+  describe("presets", () => {
+    const withPresets: Command[] = [
+      pickerCmd("audit"),
+      {
+        ...pickerCmd("review", "Find bugs"),
+        preset: { values: { provider: "mock", model: "ten-second-stream", mode: "m" }, errors: [] },
+      },
+      {
+        ...pickerCmd("scan"),
+        preset: {
+          values: { model: "x" },
+          errors: [{ field: "provider", message: "paseo-provider is required for a preset" }],
+        },
+      },
+    ];
+
+    it("in a draft, shows a command's preset beside its name and in its label", () => {
+      appliesPresets = true;
+      const opened = open(withPresets);
+      expect(opened.rows.map((row) => [row.label, row.note])).toEqual([
+        ["/audit", undefined],
+        [
+          "/review, Find bugs, preset: mock/ten-second-stream, mode m",
+          "  mock/ten-second-stream, mode m",
+        ],
+        ["/scan, Preset has errors", "  Preset has errors"],
+      ]);
+      expect(opened.rows[1]!.detail).toBe("Find bugs");
+      expect(opened.helper.children).toBe(
+        "Press Tab to add arguments. Applying a preset also saves settings as defaults for future drafts.",
+      );
+      opened.type("/review x");
+      expect(render(withPresets).status).toBe(
+        "/review selected, preset: mock/ten-second-stream, mode m. Type arguments, then press Enter.",
+      );
+    });
+
+    it("in a running agent, says presets aren't applied", () => {
+      const opened = open(withPresets);
+      expect(opened.rows.map((row) => [row.label, row.note])).toEqual([
+        ["/audit", undefined],
+        [
+          "/review, Find bugs, preset not applied to this agent: mock/ten-second-stream, mode m",
+          "  mock/ten-second-stream, mode m",
+        ],
+        ["/scan, Preset has errors", "  Preset has errors"],
+      ]);
+      expect(opened.helper.children).toBe(
+        "Press Tab to add arguments. Presets aren't applied to a running agent.",
+      );
+      opened.type("/review x");
+      expect(render(withPresets).status).toBe(
+        "/review selected, preset not applied to this agent: mock/ten-second-stream, mode m. Type arguments, then press Enter.",
+      );
+    });
   });
 
   it.each([
@@ -794,7 +862,9 @@ describe("command picker modal", () => {
     ])("shows the footer in %s mode and opens settings from it", (_mode, query) => {
       render(commands).type(query);
       const shown = render(commands);
-      expect(shown.footer?.title).toBe("Manage commands");
+      expect(shown.footer?.accessibilityLabel).toBe("Manage commands");
+      // The visible text already says it, so hovering shows no tooltip.
+      expect(shown.footer?.title).toBeUndefined();
       shown.footer!.onPress();
       expect(onManageCommands).toHaveBeenCalledOnce();
       expect(onPick).not.toHaveBeenCalled();

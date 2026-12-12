@@ -8,7 +8,10 @@ description: Update or regenerate the README screenshots in docs/images/ (autoco
 1. Run `npm run screenshots` from the repo root. Add `-- --skip-agent` if the user wants to avoid
    provider usage (skips `autocomplete` and `listing-run`), or `-- --only <name>` for a single
    image. Listing shots are named `listing-run` and `listing-write`. Needs
-   `paseo` on PATH and `npx playwright install chromium` once, and Node 24+.
+   `paseo` on PATH and `npx playwright install chromium` once, and Node 24+. `editor` also needs
+   the Claude CLI installed (not credentials, so `--skip-agent` doesn't skip it) to offer Claude
+   and an Opus model in its preset; without it, `editor` is skipped with a warning and its old
+   image is kept, and `--only editor` fails.
 2. On failure, read the step name in the error and the debug PNG path it prints (the PNG is
    unredacted; don't share it). Fix the selector or wait: Paseo-owned locators live in `SEL` in
    `scripts/lib/paseo-ui.ts`, captures in `scripts/screenshots.ts`. Then rerun. Never finish a

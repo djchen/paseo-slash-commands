@@ -2,13 +2,13 @@ import { getPaseoClient, type PluginClientContext } from "@getpaseo/plugin/clien
 import { displayDescription, getCommand, type Command } from "../shared/commands";
 import { expand } from "../shared/template";
 import {
-  lastGoodSnapshot,
   missingCommandError,
   requireCommand,
-  runnableCommands,
+  routedCommands,
   type CommandStore,
 } from "./command-store";
 import { isConnectionError, isUnsentError } from "./connection";
+import type { PresetSend } from "./preset-notice";
 
 function disposedError(name: string): Error {
   // Dispose also runs when the plugin is turned off or removed, not only on reload.
@@ -51,6 +51,8 @@ interface Registration {
 export function createRegistrar(
   client: Pick<PluginClientContext, "addSlashCommand">,
   store: CommandStore,
+  /** Told after a command with a preset is sent, so the preset pill can say it wasn't used. Must not throw. */
+  onPresetSent: (send: PresetSend) => void = () => {},
 ) {
   const registered = new Map<string, Registration>();
   const submitTails = new Map<string, Promise<void>>();
@@ -133,6 +135,20 @@ export function createRegistrar(
             if (isUnsentError(error)) throw unavailable(unreachableError(name));
             throw isConnectionError(error) ? unconfirmedError(name) : error;
           }
+          if (command.preset && !disposed) {
+            onPresetSent({
+              hostId,
+              agentId,
+              command,
+              agent: {
+                provider: agent.provider,
+                model: agent.model,
+                mode: agent.currentModeId,
+                thinking: agent.thinkingOptionId,
+              },
+              cwd: agent.cwd,
+            });
+          }
         }
         // Before queueing, so a command sent during an outage fails at once instead of waiting
         // behind a stalled one.
@@ -151,8 +167,7 @@ export function createRegistrar(
   }
 
   function sync() {
-    const snapshot = lastGoodSnapshot(store.getState());
-    const commands = snapshot ? runnableCommands(snapshot) : [];
+    const commands = routedCommands(store.getState());
     const next = new Map(
       commands.map(({ name, description }) => [name, displayDescription(name, description)]),
     );

@@ -77,6 +77,58 @@ test("Settings changes reach the disk", async ({ settingsPage: page, commands })
   await expect.poll(() => commands.exists("e2e-greet-2.md")).toBe(false);
 });
 
+test("Cancel asks before discarding unsaved changes", async ({ settingsPage: page, commands }) => {
+  const keepMd = commandMd("Keep", "Keep $ARGUMENTS");
+  await commands.write("e2e-keep.md", keepMd);
+  await editButton(page, "e2e-keep").click();
+  const template = page.getByLabel("Command template");
+  await expect(template).toHaveValue("Keep $ARGUMENTS");
+  await expect(page.getByText("No changes", { exact: true })).toBeVisible();
+
+  await template.fill("Draft $ARGUMENTS");
+  await expect(page.getByText("Unsaved changes", { exact: true })).toBeVisible();
+  const dialogTitle = page.getByText("Discard changes?", { exact: true });
+  await button(page, "Cancel").click();
+  await expect(dialogTitle).toBeVisible();
+  await expect(
+    page.getByText("Your changes to /e2e-keep will be lost.", { exact: true }),
+  ).toBeVisible();
+  await button(page, "Keep editing").click();
+  await expect(dialogTitle).toBeHidden();
+  await expect(template).toHaveValue("Draft $ARGUMENTS");
+
+  await button(page, "Cancel").click();
+  await button(page, "Discard").click();
+  await expect(template).toHaveCount(0);
+  await expect(editButton(page, "e2e-keep", "Keep")).toBeVisible();
+  expect(await commands.read("e2e-keep.md")).toBe(keepMd);
+});
+
+test("Back to commands returns to the list and asks before discarding", async ({
+  settingsPage: page,
+  commands,
+}) => {
+  const backMd = commandMd("Back", "Back $ARGUMENTS");
+  await commands.write("e2e-back.md", backMd);
+  const template = page.getByLabel("Command template");
+  const back = button(page, "Back to commands");
+
+  await editButton(page, "e2e-back").click();
+  await expect(template).toHaveValue("Back $ARGUMENTS");
+  await back.click();
+  await expect(template).toHaveCount(0);
+  await expect(editButton(page, "e2e-back", "Back")).toBeVisible();
+
+  await editButton(page, "e2e-back").click();
+  await template.fill("Draft $ARGUMENTS");
+  await back.click();
+  await expect(page.getByText("Discard changes?", { exact: true })).toBeVisible();
+  await button(page, "Discard").click();
+  await expect(template).toHaveCount(0);
+  await expect(editButton(page, "e2e-back", "Back")).toBeVisible();
+  expect(await commands.read("e2e-back.md")).toBe(backMd);
+});
+
 test.describe("reserved names", () => {
   // Drift guard, separate from the UI test so a Paseo update that adds a built-in doesn't skip it.
   test("match Paseo's built-in commands", async ({ daemon }) => {
@@ -114,6 +166,7 @@ test.describe("reserved names", () => {
       await expect(save).toBeDisabled();
     }
     await button(page, "Cancel").click();
+    await button(page, "Discard").click();
     expect(await commands.exists("new.md")).toBe(false);
     expect(await commands.read("clear.md")).toBe(clearMd);
 
@@ -193,4 +246,117 @@ test("Check conflicts reports the mock provider's /mock", async ({
   await expect(headline).toHaveCount(0);
   await expect(warning).toHaveCount(0);
   await expect(button(page, "Check conflicts")).toBeFocused();
+});
+
+/** A preset pill, named `Preset field: value`. */
+const pill = (page: import("@playwright/test").Page, field: string) =>
+  page.getByRole("button", { name: new RegExp(`^Preset ${field}: `) });
+/** The open preset picker: a Modal whose options are a radio group. */
+const picker = (page: import("@playwright/test").Page) =>
+  page.getByRole("dialog").filter({ has: page.getByRole("radiogroup") });
+/** An option in the open picker; its name may go on with `, hint`. */
+const option = (page: import("@playwright/test").Page, label: string) =>
+  picker(page).getByRole("radio", {
+    name: new RegExp(`^${label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(,|$)`),
+  });
+
+test("a preset edited through the pills reaches the disk", async ({
+  settingsPage: page,
+  commands,
+}) => {
+  await commands.write("preset-review.md", commandMd("Review", "Review $ARGUMENTS"));
+  await editButton(page, "preset-review").click();
+  const choose = async (field: string, label: string) => {
+    await pill(page, field).click();
+    await option(page, label).click();
+    await expect(picker(page)).toHaveCount(0);
+    await expect(pill(page, field)).toHaveAccessibleName(`Preset ${field}: ${label}`);
+  };
+  await expect(pill(page, "provider")).toHaveCount(0);
+  await button(page, "Add preset").click();
+  await option(page, "Mock Load Test").click();
+  await expect(pill(page, "provider")).toHaveAccessibleName("Preset provider: Mock Load Test");
+  // No model yet, so no Thinking pill.
+  await expect(pill(page, "thinking")).toHaveCount(0);
+  await pill(page, "model").click();
+  // Wait for the provider's models before filtering.
+  await expect(option(page, "Ten second stream")).toBeVisible();
+  await picker(page).getByLabel("Filter models").fill("ten second");
+  await page.keyboard.press("Enter");
+  await expect(picker(page)).toHaveCount(0);
+  await expect(pill(page, "model")).toHaveAccessibleName("Preset model: Ten second stream");
+  await choose("mode", "Approval Test");
+  await choose("thinking", "High");
+  await button(page, "Save").click();
+  await expect(page.getByText("Saved /preset-review", { exact: true })).toBeVisible();
+  await expect
+    .poll(() => commands.read("preset-review.md"))
+    .toBe(
+      "---\ndescription: Review\npaseo-provider: mock\npaseo-model: ten-second-stream\npaseo-mode: approval-test\npaseo-thinking: high\n---\nReview $ARGUMENTS\n",
+    );
+  await expect(
+    page.getByText("Preset: mock/ten-second-stream, mode approval-test, thinking high"),
+  ).toBeVisible();
+});
+
+test("preset pickers work by keyboard and return focus", async ({
+  settingsPage: page,
+  commands,
+}) => {
+  await commands.write("preset-keys.md", commandMd("Keys", "Keys $ARGUMENTS"));
+  await editButton(page, "preset-keys").click();
+  const add = button(page, "Add preset");
+  await add.focus();
+  await page.keyboard.press("Enter");
+  // Focus starts on the checked option; arrows, Home, and End move it, and Enter picks.
+  const radios = picker(page).getByRole("radio");
+  await expect(option(page, "No preset")).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(radios.nth(1)).toBeFocused();
+  await page.keyboard.press("End");
+  await expect(radios.last()).toBeFocused();
+  await page.keyboard.press("Home");
+  await expect(option(page, "No preset")).toBeFocused();
+  // The daemon lists other providers too, in no fixed order, so move straight to Mock.
+  await option(page, "Mock Load Test").focus();
+  await page.keyboard.press("Enter");
+  await expect(picker(page)).toHaveCount(0);
+  await expect(pill(page, "provider")).toBeFocused();
+
+  // Escape closes the picker and returns focus to its pill.
+  await page.keyboard.press("Enter");
+  await expect(option(page, "Mock Load Test")).toBeFocused();
+  await expect(option(page, "Mock Load Test")).toHaveAttribute("aria-checked", "true");
+  await page.keyboard.press("Escape");
+  await expect(picker(page)).toHaveCount(0);
+  await expect(pill(page, "provider")).toBeFocused();
+
+  // Remove preset leaves focus on + Add preset; Undo brings the preset back.
+  await button(page, "Remove preset").click();
+  await expect(add).toBeFocused();
+  // The visible note beside Undo, not the status region that announces the same text.
+  await expect(
+    page.getByText("Preset removed.", { exact: true }).and(page.locator(":not([role=status])")),
+  ).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "Preset removed." })).toHaveCount(1);
+  await button(page, "Undo").click();
+  await expect(pill(page, "provider")).toHaveAccessibleName("Preset provider: Mock Load Test");
+  await expect(page.getByText("Preset removed.", { exact: true })).toHaveCount(0);
+});
+
+test("a picker opened right after another closes keeps focus", async ({
+  settingsPage: page,
+  commands,
+}) => {
+  await commands.write("preset-quick.md", commandMd("Quick", "Quick $ARGUMENTS"));
+  await editButton(page, "preset-quick").click();
+  await button(page, "Add preset").click();
+  await option(page, "Mock Load Test").click();
+  // Open Model before the provider picker's focus return (DIALOG_EXIT_MS) fires.
+  await pill(page, "model").click();
+  const filter = picker(page).getByLabel("Filter models");
+  await filter.focus();
+  await page.waitForTimeout(500);
+  await expect(filter).toBeFocused();
+  await expect(picker(page)).toHaveCount(1);
 });

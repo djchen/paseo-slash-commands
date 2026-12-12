@@ -1,5 +1,7 @@
 import { useRpc } from "@getpaseo/plugin/client";
 import {
+  Icon,
+  Modal,
   SettingsCard,
   SettingsRow,
   SettingsSection,
@@ -10,19 +12,24 @@ import { useCallback, useRef, useState } from "react";
 import { Text, View } from "react-native";
 import {
   displayDescription,
+  samePreset,
   saveCommand,
   type Command,
+  type PresetValues,
   type Problem,
   type Snapshot,
 } from "../../shared/commands";
 import { SHELL_BLOCK_WARNING, usesShellBlocks } from "../../shared/template";
 import { errorText, inlineReason, nameError, normalizeNameInput } from "./names";
-import { Button, Notes, Row, interfaceScale, useStyles, type Theme } from "./ui";
+import { PresetEditor, presetDraftProblem, type PresetDraft } from "./preset-editor";
+import { Button, HoverPressable, Notes, Row, interfaceScale, useStyles, type Theme } from "./ui";
 
 export interface Draft {
   name: string;
   description: string;
   template: string;
+  /** `null` removes the file's preset; only produced when the file has one. */
+  preset: PresetDraft | null;
 }
 
 export interface EditorTarget {
@@ -31,6 +38,8 @@ export interface EditorTarget {
   original?: Command;
   /** The duplicated command's name, for Duplicate. */
   source?: string;
+  /** Shown above the form, e.g. why a duplicate has no preset. */
+  notice?: string;
 }
 
 const HINTS = [
@@ -48,19 +57,44 @@ const TEMPLATE_HEIGHT = 280;
 // fits a typical description; maxWidth keeps compact rows (control wrapped under the label) in the card.
 const FIELD = { width: 400, maxWidth: "100%" } as const;
 
-function draftOf(command: Command): Draft {
-  return { name: command.name, description: command.description, template: command.template };
+export function draftOf(command: Command): Draft {
+  return {
+    name: command.name,
+    description: command.description,
+    template: command.template,
+    preset: { ...command.preset?.values },
+  };
+}
+
+function sameDraft(a: Draft, b: Draft): boolean {
+  return (
+    a.name === b.name &&
+    a.description === b.description &&
+    a.template === b.template &&
+    // A pending removal is dirty even when the file's preset values are all unreadable ({}).
+    (a.preset === null) === (b.preset === null) &&
+    samePreset(a.preset, b.preset)
+  );
+}
+
+/** What `commands.save` takes for the draft's preset: `null` removes it. */
+function presetInput(draft: PresetDraft | null): PresetValues | null {
+  return draft?.provider === undefined ? null : { ...draft, provider: draft.provider };
 }
 
 // oxlint-disable-next-line complexity -- a form: each field and on-disk state adds a branch to one render
 export function CommandEditor({
   theme,
+  hostId,
   snapshot,
   canWrite,
   target,
+  compact = false,
   onClose,
 }: {
   theme: Theme;
+  /** The settings host, whose provider catalog backs the preset selects. */
+  hostId: string;
   /** For collision and on-disk checks; null while the list isn't ready. */
   snapshot: Snapshot | null;
   /**
@@ -69,6 +103,8 @@ export function CommandEditor({
    */
   canWrite: boolean;
   target: EditorTarget;
+  /** Settings' compact layout: preset pills take the full width. */
+  compact?: boolean;
   onClose(): void;
 }) {
   const styles = useStyles(theme);
@@ -82,6 +118,19 @@ export function CommandEditor({
   // Events can still reach the previous render's handlers before the controls update.
   const savePending = useRef(false);
   const [error, setError] = useState<string | null>(null);
+  const [confirmingDiscard, setConfirmingDiscard] = useState(false);
+  // The preset before the last edit that reset something, for Undo. Draft-only: Save and discard
+  // close the editor, which drops it; a reload clears it, so Undo never restores pre-reload values.
+  const [undo, setUndo] = useState<{
+    preset: PresetDraft | null;
+    replaced: boolean;
+    note: string;
+  } | null>(null);
+  // The file's preset was removed during this edit, so a preset added back replaces it, even when
+  // its values match the ones the file could read (its unreadable keys go).
+  const [replaced, setReplaced] = useState(false);
+  // Bumped by a reload, closing any open preset picker.
+  const [generation, setGeneration] = useState(0);
 
   const onDisk = original
     ? snapshot?.commands.find((command) => command.fileName === original.fileName)
@@ -96,12 +145,26 @@ export function CommandEditor({
   const descriptionEditable = original?.descriptionEditable !== false;
   const nameProblem = nameError(draft.name, snapshot, original?.name);
   const templateProblem = draft.template.trim() ? null : "Template required";
+  const presetEditable = original?.presetEditable !== false;
+  // Re-adding the readable values of a preset with errors still rewrites it, dropping the bad keys.
+  const replacesInvalid = replaced && (original?.preset?.errors.length ?? 0) > 0;
+  const presetChanged =
+    draft.preset === null ||
+    replacesInvalid ||
+    !samePreset(draft.preset, original?.preset?.values ?? {});
   const changed =
     !original ||
     draft.name !== original.name ||
     draft.description !== original.description ||
-    draft.template !== original.template;
-  const canSave = canWrite && changed && !nameProblem && !templateProblem && !saving;
+    draft.template !== original.template ||
+    presetChanged;
+  // Differs from what the form opened with (or last reloaded), so Cancel would lose something. Unlike
+  // `changed`, an untouched New or Duplicate form isn't dirty.
+  const dirty = replacesInvalid || !sameDraft(draft, original ? draftOf(original) : target.draft);
+  // Unrelated edits still save: an unchanged preset is left as the file has it.
+  const presetProblem = presetChanged ? presetDraftProblem(draft.preset) : null;
+  const canSave =
+    canWrite && changed && !nameProblem && !templateProblem && !presetProblem && !saving;
 
   const update = useCallback((patch: Partial<Draft>) => {
     if (savePending.current) return;
@@ -119,7 +182,27 @@ export function CommandEditor({
     setDraft(draftOf(onDisk));
     setEdited({});
     setError(null);
+    setUndo(null);
+    setReplaced(false);
+    setGeneration((current) => current + 1);
   }, [onDisk]);
+
+  // Every preset edit replaces the undo state: a reset note makes it undoable, anything else clears it.
+  const changePreset = useCallback(
+    (preset: PresetDraft | null, note: string | null) => {
+      if (savePending.current) return;
+      setUndo(note ? { preset: draft.preset, replaced, note } : null);
+      if (preset === null) setReplaced(true);
+      update({ preset });
+    },
+    [draft.preset, replaced, update],
+  );
+  const undoPreset = useCallback(() => {
+    if (savePending.current || !undo) return;
+    setUndo(null);
+    setReplaced(undo.replaced);
+    update({ preset: undo.preset });
+  }, [undo, update]);
 
   const submit = useCallback(async () => {
     if (!canSave || savePending.current) return;
@@ -131,6 +214,7 @@ export function CommandEditor({
         name: draft.name,
         description: draft.description,
         template: draft.template,
+        ...(presetChanged ? { preset: presetInput(draft.preset) } : {}),
         ...(original ? { previousName: original.name, revision: original.revision } : {}),
       });
     } catch (cause) {
@@ -141,15 +225,56 @@ export function CommandEditor({
     }
     onClose();
     toast.show(`Saved /${draft.name}`, { variant: "success" });
-  }, [canSave, draft, original, save, toast, onClose]);
+  }, [canSave, draft, original, presetChanged, save, toast, onClose]);
+
+  const cancel = useCallback(() => {
+    if (savePending.current) return;
+    if (dirty) setConfirmingDiscard(true);
+    else onClose();
+  }, [dirty, onClose]);
+
+  const discard = useCallback(() => {
+    if (savePending.current) return;
+    setConfirmingDiscard(false);
+    onClose();
+  }, [onClose]);
 
   let title = "New command";
   if (original) title = `Edit /${original.name}`;
   else if (target.source) title = `Duplicate /${target.source}`;
   const templateWarnings = usesShellBlocks(draft.template) ? [SHELL_BLOCK_WARNING] : [];
 
+  // Paseo's own "Back to plugins" leaves the plugin; this returns to the list, like Cancel.
+  const backLink = (
+    <HoverPressable
+      theme={theme}
+      accessibilityLabel="Back to commands"
+      disabled={saving}
+      onPress={cancel}
+      style={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 6,
+        paddingVertical: 4,
+        paddingHorizontal: 6,
+        borderRadius: 6,
+      }}
+    >
+      {(active) => {
+        const color = active ? theme.colors.foreground : theme.colors.foregroundMuted;
+        return (
+          <>
+            <Icon name="ArrowLeft" size={14} color={color} />
+            <Text style={[styles.muted, { color }]}>Back to commands</Text>
+          </>
+        );
+      }}
+    </HoverPressable>
+  );
+
   return (
-    <SettingsSection title={title}>
+    <SettingsSection title={title} trailing={backLink}>
+      {target.notice ? <Text style={styles.muted}>{target.notice}</Text> : null}
       <SettingsCard>
         <SettingsRow label="Name" error={draft.name || edited.name ? nameProblem : null}>
           <TextInput
@@ -225,6 +350,21 @@ export function CommandEditor({
           </Text>
         ))}
       </View>
+      <PresetEditor
+        theme={theme}
+        hostId={hostId}
+        value={draft.preset}
+        saved={original?.preset}
+        editable={presetEditable}
+        disabled={saving}
+        fileName={original?.fileName}
+        compact={compact}
+        undoNote={undo?.note ?? null}
+        generation={generation}
+        replaced={replacesInvalid}
+        onChange={changePreset}
+        onUndo={undoPreset}
+      />
       {changedOnDisk ? (
         <View style={styles.stack}>
           <Text style={styles.warning}>{diskWarning(onDisk, problemOnDisk)}</Text>
@@ -249,16 +389,33 @@ export function CommandEditor({
           disabled={!canSave}
           onPress={submit}
         />
-        <Button
-          theme={theme}
-          label="Cancel"
-          disabled={saving}
-          onPress={() => {
-            if (!savePending.current) onClose();
-          }}
-        />
-        {!changed && original ? <Text style={styles.muted}>No changes</Text> : null}
+        <Button theme={theme} label="Cancel" disabled={saving} onPress={cancel} />
+        {dirty ? <Text style={styles.muted}>Unsaved changes</Text> : null}
+        {!dirty && original ? <Text style={styles.muted}>No changes</Text> : null}
       </Row>
+      <Modal
+        title="Discard changes?"
+        open={confirmingDiscard}
+        onOpenChange={(open) => {
+          if (!open) setConfirmingDiscard(false);
+        }}
+      >
+        <Modal.Content>
+          <Text style={styles.text}>
+            {original
+              ? `Your changes to /${original.name} will be lost.`
+              : "This new command won't be saved."}
+          </Text>
+          <Row>
+            <Button theme={theme} danger label="Discard" onPress={discard} />
+            <Button
+              theme={theme}
+              label="Keep editing"
+              onPress={() => setConfirmingDiscard(false)}
+            />
+          </Row>
+        </Modal.Content>
+      </Modal>
     </SettingsSection>
   );
 }

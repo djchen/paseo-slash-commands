@@ -124,7 +124,8 @@ vi.mock("@getpaseo/plugin/client/ui", () => ({
   TextInput: "TextInput",
   useToast: () => toast,
 }));
-vi.mock("./command-editor", () => ({
+vi.mock("./command-editor", async (importOriginal) => ({
+  draftOf: (await importOriginal<typeof import("./command-editor")>()).draftOf,
   CommandEditor: "CommandEditor",
 }));
 vi.mock("react-native", () => ({
@@ -1558,7 +1559,15 @@ describe("command rows", () => {
     controlIn(render(), "Edit /review, Check recent changes for regressions").onPress!();
     const editView = render();
     const editEditor = editView.find(({ type }) => type === "CommandEditor")!;
-    expect(editEditor.props.target).toEqual({ draft: { ...review }, original: review });
+    expect(editEditor.props.target).toEqual({
+      draft: {
+        name: "review",
+        description: review.description,
+        template: review.template,
+        preset: {},
+      },
+      original: review,
+    });
 
     editEditor.props.onClose!();
     const listView = render();
@@ -1572,9 +1581,69 @@ describe("command rows", () => {
         name: "review-copy-2",
         description: review.description,
         template: review.template,
+        preset: {},
       },
     });
     expect(duplicateEditor.props.target?.original).toBeUndefined();
+  });
+
+  it("shows each preset's summary and errors below the row, keeping the Edit label", () => {
+    const review: Command = {
+      ...cmd("review", "Run it"),
+      description: "Check",
+      preset: {
+        values: { provider: "mock", model: "ten-second-stream", thinking: "high" },
+        errors: [],
+      },
+      presetEditable: true,
+    };
+    const broken: Command = {
+      ...cmd("scan", "Run it"),
+      preset: {
+        values: { model: "x" },
+        errors: [{ field: "provider", message: "paseo-provider is required for a preset" }],
+      },
+      presetEditable: true,
+    };
+    const nodes = renderSettings({
+      status: "ready",
+      snapshot: { commands: [review, broken], problems: [] },
+    });
+    const edit = controlIn(nodes, "Edit /review, Check");
+    expect(textOf(elements(edit.children as ReactNode))).not.toContain("Preset");
+    const texts = nodes
+      .filter(({ type }) => type === "Text")
+      .map(({ props }) => Children.toArray(renderChildren(props.children)).join(""));
+    expect(texts).toContain("Preset: mock/ten-second-stream, thinking high");
+    expect(texts).toContain("Preset: model x");
+    expect(texts).toContain("Preset: paseo-provider is required for a preset");
+  });
+
+  it.each([
+    ["valid and editable", true, [], { provider: "mock", mode: "m" }, undefined],
+    ["valid but read-only in its file", false, [], { provider: "mock", mode: "m" }, undefined],
+    [
+      "invalid",
+      true,
+      [{ field: "provider" as const, message: "missing" }],
+      {},
+      "/review's preset wasn't copied because it has errors.",
+    ],
+  ])("duplicates a %s preset accordingly", (_label, presetEditable, errors, preset, notice) => {
+    const review: Command = {
+      ...cmd("review", "Run it"),
+      preset: { values: { provider: "mock", mode: "m" }, errors },
+      presetEditable,
+    };
+    const render = () =>
+      renderSettings({ status: "ready", snapshot: { commands: [review], problems: [] } });
+    controlIn(render(), "Duplicate /review").onPress!();
+    const editor = render().find(({ type }) => type === "CommandEditor")!;
+    expect(editor.props.target).toEqual({
+      source: "review",
+      draft: { name: "review-copy", description: "", template: "Run it", preset },
+      ...(notice ? { notice } : {}),
+    });
   });
 
   it("renders compact row semantics, icons, clamped text, and unclamped diagnostics", () => {

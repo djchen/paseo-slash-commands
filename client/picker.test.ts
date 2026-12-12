@@ -163,6 +163,43 @@ describe("picker", () => {
     );
   });
 
+  it("announces the highlighted command's preset or preset errors, as its row label does", () => {
+    const plan: Command = {
+      ...pickerCmd("plan", "Plan a change"),
+      preset: { values: { provider: "mock", mode: "plan" }, errors: [] },
+    };
+    const broken: Command = {
+      ...pickerCmd("broken"),
+      preset: {
+        values: { provider: "mock" },
+        errors: [{ field: "mode", message: "paseo-mode can't be empty" }],
+      },
+    };
+    const all = [plan, broken];
+    expect(pickerAnnouncement(search(all, ""), { name: "plan", lost: null }, all)).toBe(
+      "/plan, Plan a change, preset: mock, mode plan, 1 of 2",
+    );
+    expect(pickerAnnouncement(search(all, ""), { name: "broken", lost: null }, all)).toBe(
+      "/broken, Preset has errors, 2 of 2",
+    );
+    expect(
+      pickerAnnouncement(parsePickerQuery(all, "/plan x"), { name: "plan", lost: null }, all),
+    ).toBe("/plan selected, preset: mock, mode plan. Type arguments, then press Enter.");
+    expect(
+      pickerAnnouncement(parsePickerQuery(all, "/broken "), { name: "broken", lost: null }, all, {
+        arrowKeys: false,
+      }),
+    ).toBe("/broken selected, Preset has errors. Type arguments, then tap /broken.");
+    // A running agent's picker doesn't apply presets.
+    const agent = { appliesPresets: false };
+    expect(pickerAnnouncement(search(all, ""), { name: "plan", lost: null }, all, agent)).toBe(
+      "/plan, Plan a change, preset not applied to this agent: mock, mode plan, 1 of 2",
+    );
+    expect(pickerAnnouncement(search(all, ""), { name: "broken", lost: null }, all, agent)).toBe(
+      "/broken, Preset has errors, 2 of 2",
+    );
+  });
+
   it("announces arguments mode without the arguments, so typing doesn't re-announce it", () => {
     const [audit, review] = [pickerCmd("audit"), pickerCmd("review")];
     const all = [audit, review];

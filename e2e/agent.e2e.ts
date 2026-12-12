@@ -339,3 +339,60 @@ test("typed /cmd steers a running turn", async ({ page, daemon, commands, agent,
     await daemon.paseo(["stop", busy.agentId]).catch(() => {});
   }
 });
+
+/** `/review-change` with a mock preset that sets `mode`. */
+const presetMd = (mode: string) => `---
+description: Review a change for bugs
+paseo-provider: mock
+paseo-mode: ${mode}
+---
+Review $ARGUMENTS
+`;
+
+test("typed /cmd with a preset warns before and after sending and can apply the preset first", async ({
+  page,
+  daemon,
+  commands,
+  agent,
+  openAgent,
+}) => {
+  await commands.write("review-change.md", presetMd("approval-test"));
+  const demo = await agent("Preset");
+  const composer = await openAgent(demo);
+  const pill = page.getByRole("button", {
+    name: "/review-change will use this agent's settings. Its preset differs: mode approval-test (agent: load-test).",
+    exact: true,
+  });
+
+  // Sending anyway runs it with the agent's settings.
+  await typeCommand(page, composer, "x");
+  await expect(pill).toBeVisible();
+  await composer.press("Enter");
+  await expect.poll(async () => (await userMessages(daemon, demo.agentId)).at(-1)).toBe("Review x");
+  await expect(pill).toBeHidden();
+  await expect(
+    SEL.text(
+      page,
+      "/review-change ran with this agent's settings. Its preset differs: mode approval-test (agent: load-test).",
+    ),
+  ).toBeVisible();
+  expect(await daemon.paseoJson(["inspect", demo.agentId])).toMatchObject({ Mode: "load-test" });
+
+  await typeCommand(page, composer, "y");
+  await pill.click();
+  await expect(
+    page.getByText("Its preset is different. Send to run it anyway.", {
+      exact: true,
+    }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Use preset settings", exact: true }).click();
+  await expect(pill).toBeHidden();
+  await expect
+    .poll(async () => (await daemon.paseoJson(["inspect", demo.agentId])) as { Mode?: string })
+    .toMatchObject({ Mode: "approval-test" });
+  // The prompt is untouched and focused, ready to send.
+  await expect(composer).toHaveValue("/review-change y");
+  await expect(composer).toBeFocused();
+  await composer.press("Enter");
+  await expect.poll(async () => (await userMessages(daemon, demo.agentId)).at(-1)).toBe("Review y");
+});

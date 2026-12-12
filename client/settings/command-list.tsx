@@ -34,7 +34,9 @@ import {
   collapseWhitespace,
   deleteCommand,
   displayDescription,
+  presetSummary,
   previewLabel,
+  validPreset,
   type Command,
   type ExampleResult,
   type Problem,
@@ -49,7 +51,7 @@ import {
   type LoadNotice,
 } from "../command-store";
 import { NO_MATCHES } from "../picker";
-import { CommandEditor, type EditorTarget } from "./command-editor";
+import { CommandEditor, draftOf, type EditorTarget } from "./command-editor";
 import {
   analyzeChecks,
   checkProviders,
@@ -65,17 +67,14 @@ import {
   Notes,
   Row,
   fontSizes,
+  ANNOUNCE_DELAY_MS,
+  DIALOG_EXIT_MS,
   useStyles,
   visuallyHidden,
   type Theme,
 } from "./ui";
 
 const EMPTY: Snapshot = { commands: [], problems: [] };
-const ANNOUNCE_DELAY_MS = 100;
-// Paseo's desktop web dialog stays mounted (aria-modal) through its exit animation
-// (`WEB_EXIT_DURATION_MS` in app/src/components/adaptive-modal-sheet.tsx), and the plugin SDK's
-// Modal reports no "closed" event, so wait past it before announcing behind it.
-const DIALOG_EXIT_MS = 250;
 
 type PendingDelete = { label: string; fileName: string; revision: string };
 /** Closing keeps the target, so the modal doesn't blank out during its exit animation. */
@@ -302,11 +301,13 @@ export function SlashCommandsSettings({
     content = (
       <CommandEditor
         theme={theme}
+        hostId={host.id}
         snapshot={current}
         // New and Duplicate create a file, and the server rejects collisions, so only an edit
         // needs the list.
         canWrite={hostOnline && (current !== null || !editor.original)}
         target={editor}
+        compact={layout.compact}
         onClose={closeEditor}
       />
     );
@@ -470,20 +471,27 @@ function CommandList({
   }, [hostOnline, addExampleCommands, toast]);
 
   const newCommand = () => {
-    if (hostOnline) onEdit({ draft: { name: "", description: "", template: "" } });
+    if (hostOnline) onEdit({ draft: { name: "", description: "", template: "", preset: {} } });
   };
   const edit = (command: Command) => {
-    if (canWrite) onEdit({ draft: { ...command }, original: command });
+    if (canWrite) onEdit({ draft: draftOf(command), original: command });
   };
   const duplicate = (command: Command) => {
     if (!canWrite) return;
+    // The copy is a new file written from the parsed values, so a valid preset is copied even when
+    // the source's header keeps it read-only. Only a preset with errors has nothing to copy.
+    const preset = validPreset(command);
     onEdit({
       source: command.name,
       draft: {
         name: copyName(command.name, snapshot),
         description: command.description,
         template: command.template,
+        preset: preset ?? {},
       },
+      ...(command.preset && !preset
+        ? { notice: `/${command.name}'s preset wasn't copied because it has errors.` }
+        : {}),
     });
   };
 
@@ -638,8 +646,11 @@ function CommandRow({
   const errors = isReserved(command.name)
     ? [`/${command.name} is reserved by Paseo, so this command won't run. Rename it.`]
     : [];
+  for (const error of command.preset?.errors ?? []) errors.push(`Preset: ${error.message}`);
   const warnings = [...command.warnings, ...conflicts];
-  const hasNotes = errors.length > 0 || warnings.length > 0;
+  // Outside the Edit button, whose label screen readers read in place of its content.
+  const summary = command.preset ? presetSummary(command.preset.values) : "";
+  const hasNotes = errors.length > 0 || warnings.length > 0 || summary !== "";
   const editLabel = `Edit /${command.name}`;
   // Screen readers replace the button's content with its label, and users can turn hints off, so
   // include the description in the label, capped like the one-line visible preview (the editor
@@ -697,6 +708,11 @@ function CommandRow({
       </View>
       {hasNotes ? (
         <View style={styles.compactNotes}>
+          {summary ? (
+            <Text numberOfLines={1} ellipsizeMode="tail" style={[styles.muted, styles.mono]}>
+              Preset: {summary}
+            </Text>
+          ) : null}
           <Notes theme={theme} errors={errors} warnings={warnings} />
         </View>
       ) : null}

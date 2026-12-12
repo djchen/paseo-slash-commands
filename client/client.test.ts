@@ -105,15 +105,17 @@ function submit(
       (contract: typeof getCommand, input: { name: string }) => Promise<{ command: Command | null }>
     >()
     .mockResolvedValue({ command: null }),
-  { agentId = "agent-1", send = vi.fn(async () => {}) } = {},
+  { agentId = "agent-1", send = vi.fn(async () => {}), agent = {} as Record<string, unknown> } = {},
 ) {
   if (contribution?.context !== "agent") throw new Error("expected a registered agent command");
-  const ref = vi.fn(() => ({ send }));
   const hostId = `srv_${++host.next}`;
+  const agentRef = { kind: "agent", key: `${hostId}:${agentId}`, hostId, id: agentId };
+  const snapshot = { id: agentId, hostId, ref: agentRef, cwd: "/repo", ...agent };
+  const ref = vi.fn(() => ({ send }));
   host.refs.set(hostId, ref);
-  const input = { args, agent: { id: agentId }, workspace: { hostId }, rpc };
+  const input = { args, agent: snapshot, workspace: { hostId }, rpc };
   const promise = contribution.onSubmit(input as unknown as AgentSubmitInput);
-  return { promise, send, ref, rpc };
+  return { promise, send, ref, rpc, hostId };
 }
 
 describe("registrar", () => {
@@ -571,6 +573,77 @@ describe("registrar", () => {
     remove();
     publish(cmd("b"));
     expect(client.active.size).toBe(0);
+  });
+});
+
+describe("typed commands with presets", () => {
+  const PRESET = { provider: "mock", model: "ten-second-stream", thinking: "high" };
+  const withPreset = (
+    values: Record<string, string> = PRESET,
+    errors: { field: "provider" | "model" | "mode" | "thinking"; message: string }[] = [],
+  ): Command => ({ ...cmd("review", "Review $ARGUMENTS"), preset: { values, errors } });
+
+  function setup(command: Command) {
+    const client = fakeClient();
+    const { calls, subscribe } = fakeSubscribe();
+    const onPresetSent = vi.fn();
+    createRegistrar(client, createCommandStore({ subscribe }), onPresetSent);
+    calls[0]!.onEvent(snap(command));
+    const rpc = vi.fn().mockResolvedValue({ command });
+    return { rpc, onPresetSent, contribution: client.active.get("review") };
+  }
+
+  it("reports a sent preset command, but not a failed send or a command without a preset", async () => {
+    const sent = setup(withPreset());
+    // The file as read for this send, which can be newer than the watched one.
+    const latest = { ...withPreset({ provider: "mock", mode: "plan" }), revision: "r2" };
+    sent.rpc.mockResolvedValue({ command: latest });
+    const run = submit(sent.contribution, "x", sent.rpc, {
+      agent: { provider: "mock", model: "m1", currentModeId: "build", thinkingOptionId: null },
+    });
+    await run.promise;
+    expect(sent.onPresetSent).toHaveBeenCalledExactlyOnceWith({
+      hostId: run.hostId,
+      agentId: "agent-1",
+      command: latest,
+      agent: { provider: "mock", model: "m1", mode: "build", thinking: null },
+      cwd: "/repo",
+    });
+
+    const failed = setup(withPreset());
+    const refused = submit(failed.contribution, "x", failed.rpc, {
+      send: vi.fn(async () => {
+        throw new Error("refused");
+      }),
+    });
+    await expect(refused.promise).rejects.toThrow("refused");
+    expect(failed.onPresetSent).not.toHaveBeenCalled();
+
+    const plain = setup(cmd("review", "Review $ARGUMENTS"));
+    await submit(plain.contribution, "x", plain.rpc).promise;
+    expect(plain.onPresetSent).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["another model and thinking", { provider: "mock", model: "five-minute-stream" }],
+    ["another provider", { provider: "claude" }],
+  ])("sends with the agent's own settings (%s), reading the file once", async (_case, agent) => {
+    const { contribution, rpc } = setup(withPreset());
+    const run = submit(contribution, "the diff", rpc, { agent });
+    await run.promise;
+    expect(rpc).toHaveBeenCalledExactlyOnceWith(getCommand, { name: "review" });
+    expect(run.send).toHaveBeenCalledExactlyOnceWith("Review the diff", {
+      activeTurnBehavior: "steer",
+    });
+  });
+
+  it("sends a command whose preset has errors", async () => {
+    const { contribution, rpc } = setup(
+      withPreset({ model: "x" }, [{ field: "provider", message: "paseo-provider is required" }]),
+    );
+    const run = submit(contribution, "x", rpc);
+    await run.promise;
+    expect(run.send).toHaveBeenCalledOnce();
   });
 });
 

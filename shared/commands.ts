@@ -20,6 +20,57 @@ export const FileNameSchema = z
   )
   .refine((value) => !value.startsWith("."), "Must not start with a dot");
 
+/** The agent settings a preset can name, in the order they are applied. */
+export const PRESET_FIELDS = ["provider", "model", "mode", "thinking"] as const;
+export type PresetField = (typeof PRESET_FIELDS)[number];
+
+/** The frontmatter key for each preset field. */
+export const PRESET_KEYS: Readonly<Record<PresetField, string>> = {
+  provider: "paseo-provider",
+  model: "paseo-model",
+  mode: "paseo-mode",
+  thinking: "paseo-thinking",
+};
+
+/** A Paseo ID as written in a preset: nonempty, with no whitespace or control characters. */
+export const PRESET_ID = /^[^\s\p{Cc}]+$/u;
+
+const PresetIdSchema = z.string().regex(PRESET_ID, "must be an ID without spaces");
+
+/** A valid preset: a provider, plus the optional fields that depend on it. */
+const PresetValuesSchema = z
+  .object({
+    provider: PresetIdSchema,
+    model: PresetIdSchema.optional(),
+    mode: PresetIdSchema.optional(),
+    thinking: PresetIdSchema.optional(),
+  })
+  .refine((value) => value.thinking === undefined || value.model !== undefined, {
+    message: "paseo-thinking needs paseo-model",
+    path: ["thinking"],
+  });
+export type PresetValues = z.infer<typeof PresetValuesSchema>;
+
+const PresetErrorSchema = z.object({
+  field: z.enum(PRESET_FIELDS),
+  message: z.string(),
+});
+export type PresetError = z.infer<typeof PresetErrorSchema>;
+
+/** The `paseo-*` keys a file sets. */
+const PresetSchema = z.object({
+  /** The values that could be read, including ones beside errors. */
+  values: z.object({
+    provider: z.string().optional(),
+    model: z.string().optional(),
+    mode: z.string().optional(),
+    thinking: z.string().optional(),
+  }),
+  /** Syntax and dependency errors; a preset with any is applied nowhere. */
+  errors: z.array(PresetErrorSchema),
+});
+export type Preset = z.infer<typeof PresetSchema>;
+
 const CommandSchema = z.object({
   name: z.string(),
   fileName: z.string(),
@@ -31,6 +82,10 @@ const CommandSchema = z.object({
   /** The template, trimmed. */
   template: z.string(),
   warnings: z.array(z.string()),
+  /** Present when the header sets any `paseo-*` preset key. */
+  preset: PresetSchema.optional(),
+  /** Whether the writer can safely change the preset keys in this file. */
+  presetEditable: z.boolean().optional(),
 });
 export type Command = z.infer<typeof CommandSchema>;
 
@@ -73,6 +128,8 @@ const SaveInputSchema = z.object({
   revision: z.string().optional(),
   description: z.string(),
   template: z.string(),
+  /** Omit to keep the file's preset keys as written; `null` removes them all. */
+  preset: PresetValuesSchema.nullable().optional(),
 });
 export type SaveInput = z.infer<typeof SaveInputSchema>;
 
@@ -100,6 +157,35 @@ export const addExamples = defineRpc({
   input: z.object({}),
   output: z.object({ results: z.array(ExampleResultSchema) }),
 });
+
+/** The preset to apply, or null when the command has none or it has errors. */
+export function validPreset(command: Pick<Command, "preset">): PresetValues | null {
+  const preset = command.preset;
+  if (!preset || preset.errors.length > 0 || preset.values.provider === undefined) return null;
+  return { ...preset.values, provider: preset.values.provider };
+}
+
+/** Whether two presets set the same fields to the same values. */
+export function samePreset(
+  a: Partial<Record<PresetField, string>> | null | undefined,
+  b: Partial<Record<PresetField, string>> | null | undefined,
+): boolean {
+  return PRESET_FIELDS.every((field) => a?.[field] === b?.[field]);
+}
+
+/**
+ * The values a preset sets, as Paseo names a model: `mock/ten-second-stream, mode approval-test,
+ * thinking high`.
+ */
+export function presetSummary(values: Partial<Record<PresetField, string>>): string {
+  const { provider, model, mode, thinking } = values;
+  const parts: string[] = [];
+  if (provider !== undefined) parts.push(model === undefined ? provider : `${provider}/${model}`);
+  else if (model !== undefined) parts.push(`model ${model}`);
+  if (mode !== undefined) parts.push(`mode ${mode}`);
+  if (thinking !== undefined) parts.push(`thinking ${thinking}`);
+  return parts.join(", ");
+}
 
 /** Whitespace collapsed to single spaces and trimmed. */
 export function collapseWhitespace(text: string): string {

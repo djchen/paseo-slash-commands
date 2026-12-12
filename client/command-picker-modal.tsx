@@ -14,6 +14,7 @@ import {
   collapseWhitespace,
   displayDescription,
   previewLabel,
+  validPreset,
   type Command,
 } from "../shared/commands";
 import {
@@ -25,12 +26,14 @@ import {
   parsePickerQuery,
   PICKER_ACTION,
   pickerAnnouncement,
+  presetLabel,
   reconcileHighlight,
   rowMetrics,
   stepHighlight,
   type Highlight,
   type PickerQuery,
 } from "./picker";
+import { presetNote } from "./preset";
 import {
   Button,
   HoverPressable,
@@ -39,6 +42,7 @@ import {
   interfaceScale,
   useStyles,
   visuallyHidden,
+  type KeyEvent,
   type Theme,
 } from "./settings/ui";
 
@@ -51,21 +55,13 @@ const LIST_FOOTER_GAP = 16;
  */
 const ROW_INSET = 12;
 
-type KeyEvent = {
-  key: string;
-  isComposing?: boolean;
-  shiftKey?: boolean;
-  altKey?: boolean;
-  ctrlKey?: boolean;
-  metaKey?: boolean;
-};
-
 // oxlint-disable-next-line complexity -- one render owns the picker's highlight, focus, and announcements
 export function CommandPickerModal({
   onOpenChange,
   commands,
   catalogEmpty,
   message,
+  appliesPresets = false,
   onPick,
   onManageCommands,
   theme,
@@ -80,6 +76,11 @@ export function CommandPickerModal({
   catalogEmpty: boolean;
   /** The composer's text, which a pick replaces (and, without typed arguments, uses as arguments). */
   message: string;
+  /**
+   * Draft picks apply presets and can update Paseo's defaults for future drafts; a running agent's
+   * picks don't, so its rows and helper text say so.
+   */
+  appliesPresets?: boolean;
   /** `args` is undefined for a plain pick, and the typed arguments (maybe empty) in arguments mode. */
   onPick(name: string, args?: string): void;
   /** Opens the plugin's settings; the caller closes the picker. */
@@ -110,11 +111,20 @@ export function CommandPickerModal({
   const web = Platform.OS === "web";
   const announcement = isEmpty
     ? null
-    : pickerAnnouncement(parsed, highlight, commands, { arrowKeys: web, hasMessage });
+    : pickerAnnouncement(parsed, highlight, commands, {
+        arrowKeys: web,
+        hasMessage,
+        appliesPresets,
+      });
   // Every query change highlights its first result, so a stale highlight isn't reported as lost.
   const updateQuery = (next: string) => setSearch(searchFor(commands, next));
   const pick = (name: string) => onPick(name, parsed.mode === "args" ? parsed.args : undefined);
-  const helper = helperText(parsed, hasMessage, web);
+  const hint = helperText(parsed, hasMessage, web);
+  let helper = hint;
+  if (appliesPresets && commands.some(validPreset))
+    helper = `${hint} Applying a preset also saves settings as defaults for future drafts.`;
+  else if (!appliesPresets && commands.some((command) => command.preset))
+    helper = `${hint} Presets aren't applied to a running agent.`;
   const descriptionId = useId();
   const extraData = useMemo(() => ({ highlighted, parsed }), [highlighted, parsed]);
 
@@ -385,56 +395,69 @@ export function CommandPickerModal({
                     </Text>
                   ) : null
                 }
-                renderItem={({ item: { name, description }, index }) => (
-                  <View
-                    style={{
-                      flexDirection: "row",
-                      alignItems: "center",
-                      height: rowHeight,
-                      borderRadius: 6,
-                      backgroundColor:
-                        index === highlighted ? theme.colors.surface2 : "transparent",
-                    }}
-                  >
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel={rowLabel(name, description, parsed)}
-                      onPress={() => pick(name)}
+                renderItem={({ item: command, index }) => {
+                  const { name, description } = command;
+                  const note = presetNote(command);
+                  return (
+                    <View
                       style={{
-                        flex: 1,
-                        minWidth: 0,
-                        height: "100%",
-                        justifyContent: "center",
-                        paddingHorizontal: ROW_INSET,
+                        flexDirection: "row",
+                        alignItems: "center",
+                        height: rowHeight,
+                        borderRadius: 6,
+                        backgroundColor:
+                          index === highlighted ? theme.colors.surface2 : "transparent",
                       }}
                     >
-                      {/* oxlint-disable-next-line react/jsx-max-depth -- row markup carries the a11y the element-tree tests cover */}
-                      <Text style={[styles.title, { lineHeight: metrics.title }]} numberOfLines={1}>
-                        /{name}
-                      </Text>
-                      {/* oxlint-disable-next-line react/jsx-max-depth -- see above */}
-                      <Text
-                        style={[styles.muted, { lineHeight: metrics.detail }]}
-                        numberOfLines={2}
-                      >
-                        {rowDetail(name, description, parsed)}
-                      </Text>
-                    </Pressable>
-                    {parsed.mode === "search" ? (
-                      <IconButton
-                        theme={theme}
-                        name="ArrowRight"
-                        label={`Add arguments to /${name}`}
-                        // On web, Tab does this from the search field; keep the button out of the Tab order.
-                        focusable={!web}
-                        onPress={() => {
-                          updateQuery(`/${name} `);
-                          input.current?.focus();
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={
+                          rowLabel(name, description, parsed) + presetLabel(command, appliesPresets)
+                        }
+                        onPress={() => pick(name)}
+                        style={{
+                          flex: 1,
+                          minWidth: 0,
+                          height: "100%",
+                          justifyContent: "center",
+                          paddingHorizontal: ROW_INSET,
                         }}
-                      />
-                    ) : null}
-                  </View>
-                )}
+                      >
+                        {/* oxlint-disable-next-line react/jsx-max-depth -- row markup carries the a11y the element-tree tests cover */}
+                        <Text
+                          style={[styles.title, { lineHeight: metrics.title }]}
+                          numberOfLines={1}
+                        >
+                          /{name}
+                          {note ? (
+                            // oxlint-disable-next-line react/jsx-max-depth -- see above
+                            <Text style={styles.muted}>{`  ${note}`}</Text>
+                          ) : null}
+                        </Text>
+                        {/* oxlint-disable-next-line react/jsx-max-depth -- see above */}
+                        <Text
+                          style={[styles.muted, { lineHeight: metrics.detail }]}
+                          numberOfLines={2}
+                        >
+                          {rowDetail(name, description, parsed)}
+                        </Text>
+                      </Pressable>
+                      {parsed.mode === "search" ? (
+                        <IconButton
+                          theme={theme}
+                          name="ArrowRight"
+                          label={`Add arguments to /${name}`}
+                          // On web, Tab does this from the search field; keep the button out of the Tab order.
+                          focusable={!web}
+                          onPress={() => {
+                            updateQuery(`/${name} `);
+                            input.current?.focus();
+                          }}
+                        />
+                      ) : null}
+                    </View>
+                  );
+                }}
               />
               {showFooter ? (
                 <View
@@ -444,7 +467,7 @@ export function CommandPickerModal({
                   <View style={[styles.divider, { marginHorizontal: ROW_INSET }]} />
                   <HoverPressable
                     theme={theme}
-                    title={MANAGE_COMMANDS_LABEL}
+                    accessibilityLabel={MANAGE_COMMANDS_LABEL}
                     onPress={onManageCommands}
                     style={{
                       flexDirection: "row",

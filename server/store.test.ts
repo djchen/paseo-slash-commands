@@ -1891,3 +1891,106 @@ describe("addExamples", () => {
     ]);
   });
 });
+
+describe("presets", () => {
+  const PRESET_MD =
+    "---\ndescription: d\npaseo-provider: mock\npaseo-model: x # note\n---\nRun it\n";
+
+  it("reads the preset on scan and get", async () => {
+    await write("run.md", PRESET_MD);
+    await write("plain.md", "Plain");
+    await write("broken.md", "---\npaseo-model: x\n---\nRun");
+    const expected = {
+      preset: { values: { provider: "mock", model: "x" }, errors: [] },
+      presetEditable: true,
+    };
+    expect(await command("run")).toMatchObject(expected);
+    expect(await store.get("run")).toMatchObject(expected);
+    expect(await command("plain")).not.toHaveProperty("preset");
+    expect(await command("broken")).toMatchObject({
+      preset: { errors: [{ field: "provider" }] },
+    });
+  });
+
+  it("changes the revision on a preset-only edit", async () => {
+    await write("run.md", PRESET_MD);
+    const before = await command("run");
+    await write("run.md", PRESET_MD.replace("paseo-model: x", "paseo-model: y"));
+    const after = await command("run");
+    expect(after.revision).not.toBe(before.revision);
+    expect(after.preset?.values.model).toBe("y");
+  });
+
+  it("creates, replaces, keeps, and removes the preset", async () => {
+    await store.save({ name: "run", description: "", template: "Run", preset: { provider: "a" } });
+    expect(await read("run.md")).toBe("---\npaseo-provider: a\n---\nRun\n");
+
+    let { revision } = await command("run");
+    const base = { name: "run", previousName: "run", description: "", template: "Run" };
+    await store.save({ ...base, revision, preset: { provider: "b", mode: "m" } });
+    expect(await read("run.md")).toBe("---\npaseo-provider: b\npaseo-mode: m\n---\nRun\n");
+
+    ({ revision } = await command("run"));
+    await store.save({ ...base, revision, template: "Again" });
+    expect(await read("run.md")).toBe("---\npaseo-provider: b\npaseo-mode: m\n---\nAgain\n");
+
+    ({ revision } = await command("run"));
+    await store.save({ ...base, revision, template: "Again", preset: null });
+    expect(await read("run.md")).toBe("Again\n");
+  });
+
+  it("refuses a preset change at a stale revision, writing nothing", async () => {
+    await write("run.md", PRESET_MD);
+    const { revision } = await command("run");
+    await write("run.md", PRESET_MD + "edited\n");
+    await expect(
+      store.save({
+        name: "run",
+        previousName: "run",
+        revision,
+        description: "d",
+        template: "Run it",
+        preset: { provider: "other" },
+      }),
+    ).rejects.toThrow("changed since you opened it");
+    expect(await read("run.md")).toBe(PRESET_MD + "edited\n");
+  });
+
+  it("refuses to change a preset that isn't editable", async () => {
+    const locked = "---\npaseo-provider: |\n  mock\n---\nRun\n";
+    await write("run.md", locked);
+    const { revision } = await command("run");
+    await expect(
+      store.save({
+        name: "run",
+        previousName: "run",
+        revision,
+        description: "",
+        template: "Run",
+        preset: { provider: "x" },
+      }),
+    ).rejects.toThrow("Edit the preset in the Markdown file");
+    expect(await read("run.md")).toBe(locked);
+  });
+
+  it("rewrites a renamed file only when the preset changes", async () => {
+    const original = "---\npaseo-provider:   mock\n---\nRun\n";
+    await write("run.md", original);
+    let { revision } = await command("run");
+    const rename = (from: string, to: string, preset?: { provider: string }) =>
+      store.save({
+        name: to,
+        previousName: from,
+        revision,
+        description: "",
+        template: "Run",
+        preset,
+      });
+    await rename("run", "go", { provider: "mock" });
+    expect(await read("go.md")).toBe(original);
+
+    ({ revision } = await command("go"));
+    await rename("go", "walk", { provider: "other" });
+    expect(await read("walk.md")).toBe("---\npaseo-provider: other\n---\nRun\n");
+  });
+});

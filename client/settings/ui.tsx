@@ -32,6 +32,24 @@ export function interfaceScale(theme: Theme): number {
   return fontSizes(theme).base / DEFAULT_BASE;
 }
 
+/** Lets a live region register before its first message. */
+export const ANNOUNCE_DELAY_MS = 100;
+// Paseo's desktop web dialog stays mounted (aria-modal) through its exit animation
+// (`WEB_EXIT_DURATION_MS` in app/src/components/adaptive-modal-sheet.tsx), and the plugin SDK's
+// Modal reports no "closed" event, so wait past it before focusing or announcing behind it.
+export const DIALOG_EXIT_MS = 250;
+
+/** A web keyboard event as react-native-web passes it to key handlers. */
+export type KeyEvent = {
+  key: string;
+  isComposing?: boolean;
+  shiftKey?: boolean;
+  altKey?: boolean;
+  ctrlKey?: boolean;
+  metaKey?: boolean;
+  preventDefault(): void;
+};
+
 /** Clipped rather than hidden, so web screen readers and TalkBack still read it. */
 export const visuallyHidden = {
   position: "absolute",
@@ -200,7 +218,8 @@ function useWebTitleRef(title: string) {
 
 /**
  * A borderless button that highlights on hover or press. `title` is the web tooltip and, unless
- * `accessibilityLabel` is given, the label. `children` gets whether the control is hovered or
+ * `accessibilityLabel` is given, the label. Omit `title` when visible text already says it, so
+ * hovering doesn't repeat it; `accessibilityLabel` is then required. `children` gets whether the control is hovered or
  * pressed. `accessibilityHint` is passed through. `expanded` sets `aria-expanded` (omitted when
  * undefined) and keeps the hover fill while true.
  */
@@ -215,10 +234,11 @@ export function HoverPressable({
   onPress,
   style,
   children,
-}: {
+}: (
+  | { title: string; accessibilityLabel?: string }
+  | { title?: undefined; accessibilityLabel: string }
+) & {
   theme: Theme;
-  title: string;
-  accessibilityLabel?: string;
   accessibilityHint?: string;
   disabled?: boolean;
   /** Whether keyboard focus (web Tab order) or accessibility focus can reach the control. */
@@ -233,10 +253,10 @@ export function HoverPressable({
   // A disabled control may stop receiving hover-out events.
   if (disabled && hoverState) setHovered(false);
   const hovered = hoverState && !disabled;
-  const titleRef = useWebTitleRef(title);
+  const titleRef = useWebTitleRef(title ?? "");
   return (
     <Pressable
-      ref={titleRef}
+      ref={title === undefined ? undefined : titleRef}
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel ?? title}
       accessibilityHint={accessibilityHint}

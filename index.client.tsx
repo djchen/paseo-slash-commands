@@ -2,6 +2,8 @@ import type { PluginClientContext, PluginSurfaceProps } from "@getpaseo/plugin/c
 import { createCommandStore } from "./client/command-store";
 import { createComposerItem } from "./client/composer-item";
 import { PICKER_ACTION } from "./client/picker";
+import { createPresetNoticePill } from "./client/preset-notice-pill";
+import { createPresetSends } from "./client/preset-notice";
 import { createRegistrar } from "./client/register";
 import { SlashCommandsSettings } from "./client/settings/command-list";
 
@@ -9,7 +11,8 @@ const SETTINGS_SCREEN_ID = "commands";
 
 export default function contribute(client: PluginClientContext) {
   const store = createCommandStore(client);
-  const removeAgentCommands = createRegistrar(client, store);
+  const presetSends = createPresetSends();
+  const removeAgentCommands = createRegistrar(client, store, presetSends.emit);
   const removePickerAction = client.addAction({
     id: PICKER_ACTION,
     title: "Insert slash command",
@@ -34,6 +37,14 @@ export default function contribute(client: PluginClientContext) {
     Component: createComposerItem(store, () => client.openSettings(SETTINGS_SCREEN_ID)),
   });
 
+  const removeNoticePill = client.addComposerPillItem({
+    id: "preset-notice",
+    title: "Preset not used",
+    Component: createPresetNoticePill(store, presetSends, () =>
+      client.openSettings(SETTINGS_SCREEN_ID),
+    ),
+  });
+
   const removeSettings = client.addSettingsScreen({
     id: SETTINGS_SCREEN_ID,
     title: "Slash Commands",
@@ -44,6 +55,7 @@ export default function contribute(client: PluginClientContext) {
   return () => {
     removeAgentCommands();
     store.dispose();
+    void removeNoticePill();
     void removeComposerItem();
     void removeSettings();
     void removePickerCommandCenterItem();
