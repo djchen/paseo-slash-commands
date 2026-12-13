@@ -18,9 +18,13 @@ sends full snapshots. Define RPC schemas in `shared/commands.ts`.
   runtime-neutral code in `shared/`. Lint doesn't enforce this. Use Paseo's
   [host modules](https://github.com/getpaseo/paseo/blob/v0.21.0/public-docs/plugins/reference.md#runtime-modules)
   or declare runtime `dependencies` and a `paseo-plugin.json` build step.
-- SDK bumps: `paseo-sdk.test.ts` checks the manifest minimum, README install version and SDK ranges
-  for React, React Native, React types and Zod. Keep the `i18next` TypeScript override for npm 10.
-  Keep lint/Knip exceptions narrow and documented.
+- SDK bumps: `paseo-sdk.test.ts` checks the manifest minimum, `README.md` and `OVERVIEW.md` versions
+  and SDK ranges for React, React Native, React types and Zod. Keep the `i18next` TypeScript
+  override for npm 10. Keep lint/Knip exceptions narrow and documented.
+- Keep `OVERVIEW.md` in sync with `README.md` for user-facing behavior, setup, data access, and
+  limitations. Follow Paseo's [listing rules](https://paseo.sh/docs/plugins/publishing#your-listing-page):
+  plain factual prose, no install commands (`paseo plugin add`, `npm install`, `npm i`), and
+  absolute links only.
 - Use Conventional Commits and fill in [.github/PULL_REQUEST_TEMPLATE.md](.github/PULL_REQUEST_TEMPLATE.md)
   even when supplying the PR body on the command line.
 
