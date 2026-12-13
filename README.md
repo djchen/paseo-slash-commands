@@ -38,12 +38,10 @@ Requires Paseo 0.21.0+ with **Settings → Plugins → Enable plugins** turned o
 daemon:
 
 ```sh
-paseo plugin add git:djchen/paseo-slash-commands --ref main
+paseo plugin add git:djchen/paseo-slash-commands
 ```
 
-Update with `paseo plugin update slash-commands`, or uninstall with
-`paseo plugin remove slash-commands`; your commands folder (`~/.config/paseo-commands/`) is kept.
-Command missing? Check **Settings → Plugins → Slash Commands**.
+Update with `paseo plugin update slash-commands`.
 
 ## Quick start
 
