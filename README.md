@@ -34,7 +34,7 @@ See [Coming from OpenCode?](#coming-from-opencode) for details.
 
 ## Install
 
-Requires Paseo 0.21.0+ with **Settings → Plugins → Enable plugins** turned on for the target
+Requires Paseo 0.21.3+ with **Settings → Plugins → Enable plugins** turned on for the target
 daemon:
 
 ```sh
