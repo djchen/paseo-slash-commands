@@ -35,10 +35,6 @@ non-empty prompt; up to 256 KB). Changes to the folder apply live. Paseo's built
 
 ## Setup
 
-Requires Paseo 0.21.0+ with **Settings → Plugins → Enable plugins** turned on for the target daemon.
-No accounts, tokens, or external tools are required. Works across Linux, macOS, and Windows daemons
-and desktop, web, and mobile clients.
-
 The plugin creates `~/.config/paseo-commands/` empty on startup if it does not exist. Add commands
 in **Settings → Plugins → Slash Commands** (including an optional **Add example commands** button
 that writes `/ponytail-review` and `/ponytail-audit` without overwriting existing files) or save
