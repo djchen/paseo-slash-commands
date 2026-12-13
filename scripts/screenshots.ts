@@ -62,8 +62,8 @@ const AGENT_PROMPT =
   "average([]) in math.js divides by zero and returns NaN. Should it throw or return a default? Answer in two sentences, without opening files.";
 
 /**
- * Registry listing images: 16:10, composed around full-window captures. Not in the npm package;
- * `media` in paseo-plugin.json links them on raw.githubusercontent.com from `main`.
+ * Registry listing images: 16:10, composed around full-window captures.
+ * Listed in `media` in paseo-plugin.json as package-relative paths under `docs/listing/`.
  */
 const LISTING_DIR = path.join(REPO_ROOT, "docs", "listing");
 const LISTING_VIEWPORT = { width: 1280, height: 800 };

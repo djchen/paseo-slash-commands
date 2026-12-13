@@ -26,11 +26,9 @@ description: Update or regenerate the README screenshots in docs/images/ (autoco
 4. Listing images are full Paseo windows composed by `scripts/lib/listing.ts`: marketing copy, a
    window frame, and magnified close-ups. The registry crops the first `media` image to a 16:10
    card from the top-left at 592 px wide, so check that the cover's headline still reads at that
-   size. They aren't in the npm package: `media` in `paseo-plugin.json` lists them in gallery
-   order as `https://raw.githubusercontent.com/<owner>/<repo>/main/docs/listing/<file>.png`
-   (not `github.com/…/raw/…`, which redirects), so the listing updates once new images reach
-   `main`. Renaming or removing a listed file breaks the listing: update `media` in the same
-   change.
+   size. `media` in `paseo-plugin.json` lists them in gallery order as package-relative paths
+   (`docs/listing/<file>.png`), and `package.json` includes `docs/listing/` in `files`. Renaming
+   or removing a listed file breaks the listing: update `media` in the same change.
 5. Make sure the README alt text still describes each README image.
 6. Compare before/after visually: extract each previous version with
    `git show HEAD:<path>.png > <tmp>/<file>.before.png` and read both. Skip the comparison if a
