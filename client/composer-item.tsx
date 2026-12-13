@@ -16,6 +16,7 @@ import {
 import { Action, useToast } from "@getpaseo/plugin/client/ui";
 import { presetSummary, validPreset, type Command } from "../shared/commands";
 import { expand } from "../shared/template";
+import type { AgentCatalogs } from "./agent-catalog";
 import { CommandPickerModal } from "./command-picker-modal";
 import { requireCommand, runnableCommands, type CommandStore } from "./command-store";
 import { afterTypingPublishes, expandPrompt, parseInvocation, PRESET_SKIPPED_MS } from "./composer";
@@ -24,7 +25,6 @@ import {
   OwnershipLost,
   applyPreset,
   disposeHostClient,
-  loadHostCatalog,
   openHostClient,
   presetMismatch,
 } from "./preset";
@@ -44,6 +44,7 @@ type OpenedPicker = ActiveComposer & { settled: boolean };
  */
 export function createComposerItem(
   store: CommandStore,
+  agentCatalogs: AgentCatalogs,
   openSettings: () => void,
 ): ComponentType<PluginComposerItemProps> {
   return function SlashCommandPicker({ host, theme }) {
@@ -60,8 +61,8 @@ export function createComposerItem(
     );
     const enabled = state.status === "ready";
     // A token that changes when this mounted item moves to another host or composer context, so
-    // callbacks from the old one are refused. Depending on the whole snapshot would also refuse
-    // valid picks after unrelated re-renders.
+    // callbacks from the old one are refused. A non-prompt state change can replace the composer
+    // handle, so depending on the handle would refuse valid picks.
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- the deps are the invalidation keys
     const scope = useMemo(() => ({}), [composer.context, host.id]);
     const active = useRef<CurrentComposer | null>(null);
@@ -148,9 +149,9 @@ export function createComposerItem(
 
     /**
      * Warns that the agent keeps settings that differ from the preset. Null (default) settings are
-     * resolved from the host catalog first, so an agent already on the preset's defaults isn't
-     * warned; the expansion doesn't wait for that check. The composer exposes no agent id or cwd,
-     * so this uses the host default catalog and can disagree with the preset pill.
+     * resolved from the agent's cwd catalog when the pill tracked this handle on the same host (or
+     * host defaults otherwise), so an agent already on the preset's defaults isn't warned; the
+     * expansion doesn't wait for that check.
      */
     const warnPresetSkipped = (command: Command, target: PluginComposer) => {
       const preset = validPreset(command);
@@ -177,7 +178,12 @@ export function createComposerItem(
       }
       const pickScope = active.current?.scope;
       void (async () => {
-        const catalog = await loadHostCatalog(paseo, host.id, preset.provider);
+        const catalog = await agentCatalogs.loadForComposer(
+          paseo,
+          host.id,
+          target,
+          preset.provider,
+        );
         // The item unmounted or moved to another host or context; the warning would be out of place.
         if (!pickScope || active.current?.scope !== pickScope) return;
         const { mismatches, unresolved } = presetMismatch(preset, agent, catalog);
@@ -313,11 +319,12 @@ export function createComposerItem(
             onPick={(name, args) => {
               const current = active.current;
               if (!current || current.scope !== scope || opened.scope !== current.scope) return;
-              // The SDK has no stable composer id, and Paseo hands out new snapshots on unrelated
-              // re-renders. Each mounted item stays pinned to one composer and `scope` resets on a
-              // context or host change, so only a prompt edit cancels the pick; one can still arrive
-              // from another browser tab sharing the draft. If Paseo ever retargets a mounted
-              // composer to another draft, switch to an SDK composer id.
+              // A non-prompt state change can replace the composer handle, so never use handle
+              // equality to reject a pick or establish continued ownership. Each mounted item stays
+              // pinned to one composer and `scope` resets on a context or host change, so only a
+              // prompt edit cancels the pick; one can still arrive from another browser tab sharing
+              // the draft. If Paseo ever retargets a mounted composer to another draft, switch to
+              // an SDK composer id.
               if (opened.settled && opened.composer.prompt !== current.composer.prompt) {
                 // Keep the picker and its query open against the new composer, so picking again inserts.
                 toast.show("Your message changed, so nothing was inserted. Pick again to insert.", {

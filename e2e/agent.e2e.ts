@@ -396,3 +396,74 @@ test("typed /cmd with a preset warns before and after sending and can apply the 
   await composer.press("Enter");
   await expect.poll(async () => (await userMessages(daemon, demo.agentId)).at(-1)).toBe("Review y");
 });
+
+test("preset details scroll in a short compact sheet so actions stay reachable", async ({
+  page,
+  commands,
+  agent,
+  openAgent,
+}) => {
+  const longId = (prefix: string) =>
+    `${prefix}-${Array.from({ length: 12 }, (_, i) => `segment-${i}`).join("-")}`;
+  await commands.write(
+    "long-preset.md",
+    `---
+description: Long preset ids
+paseo-provider: mock
+paseo-model: ${longId("model")}
+paseo-mode: ${longId("mode")}
+paseo-thinking: ${longId("thinking")}
+---
+Review $ARGUMENTS
+`,
+  );
+  const demo = await agent("Compact preset");
+  const composer = await openAgent(demo);
+  await page.setViewportSize({ width: 390, height: 340 });
+  await expect(SEL.compactShell(page)).toBeAttached();
+
+  const prompt = "/long-preset keep this prompt";
+  await composer.fill(prompt);
+  const pill = page.getByRole("button", {
+    name: /^\/long-preset will use this agent's settings\./,
+  });
+  await expect(pill).toBeVisible();
+  await pill.click();
+
+  const sheet = SEL.bottomSheet(page).filter({
+    has: page.getByText("/long-preset will use this agent's settings", { exact: true }),
+  });
+  await expect(sheet).toBeVisible();
+  interface ScrollNode {
+    scrollHeight: number;
+    clientHeight: number;
+    querySelectorAll(selector: string): Iterable<ScrollNode>;
+  }
+  await expect
+    .poll(() =>
+      sheet.evaluate((root: unknown) => {
+        const node = root as ScrollNode;
+        const styleOf = (
+          globalThis as unknown as { getComputedStyle(el: ScrollNode): { overflowY: string } }
+        ).getComputedStyle;
+        for (const el of [node, ...node.querySelectorAll("*")]) {
+          const overflowY = styleOf(el).overflowY;
+          if ((overflowY === "auto" || overflowY === "scroll") && el.scrollHeight > el.clientHeight)
+            return true;
+        }
+        return false;
+      }),
+    )
+    .toBe(true);
+
+  const applyButton = sheet.getByRole("button", { name: "Use preset settings", exact: true });
+  const dismissButton = sheet.getByRole("button", { name: "Dismiss", exact: true });
+  await dismissButton.scrollIntoViewIfNeeded();
+  await expect(applyButton).toBeInViewport();
+  await expect(dismissButton).toBeInViewport();
+  await dismissButton.click();
+
+  await expect(sheet).toBeHidden();
+  await expect(pill).toBeHidden();
+  await expect(composer).toHaveValue(prompt);
+});

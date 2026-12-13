@@ -16,7 +16,7 @@ sends full snapshots. Define RPC schemas in `shared/commands.ts`.
   verify new runtime files against `package.json`'s `files` with `npm pack --dry-run`.
 - Even for type imports: no Node/server in `client/`, no React/client in `server/`, only
   runtime-neutral code in `shared/`. Lint doesn't enforce this. Use Paseo's
-  [host modules](https://github.com/getpaseo/paseo/blob/v0.21.0/public-docs/plugins/reference.md#runtime-modules)
+  [host modules](https://github.com/getpaseo/paseo/blob/v0.21.3/public-docs/plugins/reference.md#runtime-modules)
   or declare runtime `dependencies` and a `paseo-plugin.json` build step.
 - SDK bumps: `paseo-sdk.test.ts` checks the manifest minimum, README install version and SDK ranges
   for React, React Native, React types and Zod. Keep the `i18next` TypeScript override for npm 10.
@@ -56,8 +56,9 @@ sends full snapshots. Define RPC schemas in `shared/commands.ts`.
   In `shared/template.ts` reject shell blocks **before** one callback replacement pass for both
   `$ARGUMENTS` and `$N`. The highest `$N` takes the rest; never rescan arguments.
 - In `client/composer-item.tsx`, compare prompt text within the active scope after
-  `afterTypingPublishes`; unrelated renders replace snapshot objects. A stale pick preserves the
-  prompt and keeps the picker open against the latest snapshot.
+  `afterTypingPublishes`; non-prompt state changes can replace composer handles, so never use handle
+  equality to reject a pick or establish continued ownership. A stale pick preserves the prompt and
+  keeps the picker open against the latest snapshot.
 - Keep **Commands** visible for an empty ready catalog: zero-width slots lose the shortcut handler.
   Refocusing after **Manage commands** reopens the agent tab. Mount live regions empty and wait
   `DIALOG_EXIT_MS` before returning focus from Settings modals.
@@ -67,12 +68,19 @@ sends full snapshots. Define RPC schemas in `shared/commands.ts`.
 - Drafts apply presets before insertion. Lock by host + composer context, not mounted item (toolbar
   and compact sheet can coexist). Recheck scope, prompt and command revision before each step and insert.
 - Running agents apply only via **Use preset settings**. Lock by host + agent in the pill factory:
-  the popover can unmount mid-apply. Require a live invocation of the same revision; argument edits
-  are fine. Post-send warnings use `onPresetSent` and live settings, not the pill's last render
-  (Enter can beat it). `emit` must never throw after a successful send.
-- The pill needs the agent's `cwd` for catalog defaults; failed lookup stops application. Drafts,
-  Settings and picker warnings use host defaults. In `client/preset.ts` bound reads, dispose host
-  clients and wait only for the requested provider via `snapshot()`.
+  the popover can unmount mid-apply. Track mounted pill/popover counts separately from live SDK reads
+  (`client.composers({ agentId })[0]`; never select by focus): Apply requires both a mounted owner
+  and a live handle invoking the same command revision (argument edits are fine). Post-send warnings
+  use `onPresetSent` and read live settings from `client.composers({ agentId })[0]` (falling back to
+  submitted settings), not the pill's last render (Enter can beat it). `emit` must never throw after
+  a successful send.
+- `client/agent-catalog.ts` shares the agent `cwd` catalog cache between the pill and existing-agent
+  expansions by weakly mapping exact same-host handles to `{ hostId, agentId }`. Matched expansions
+  reuse pending or fresh `cwd` reads and warn if the directory or catalog cannot be read (never
+  retrying against host defaults); unmatched handles fall back to host defaults without populating
+  the agent cache. Failed directory reads stop explicit Apply. Drafts and Settings still use host
+  defaults. In `client/preset.ts` bound reads, dispose host clients and wait only for the requested
+  provider via `snapshot()`.
 - Validate IDs against that catalog first: setters can accept unknown IDs or silently fall back.
   Await provider → model → mode → thinking, skipping matches (even resetting the same provider
   resets the model). Re-read `composer.agent` and verify earlier fields after each setter.

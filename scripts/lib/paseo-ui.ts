@@ -37,9 +37,9 @@ export const SEL = {
       .filter({ visible: true }),
   /** An agent's tab in its workspace; agent titles must be unique. */
   agentTab: (page: Page, title: string) => page.getByRole("button", { name: title, exact: true }),
-  /** The visible composer input, on the new-workspace page or an agent. */
+  /** The visible composer input, on the new-workspace page or an agent (desktop or compact). */
   composerInput: (page: Page) =>
-    page.getByPlaceholder(/^Message the agent/).filter({ visible: true }),
+    page.getByPlaceholder(/^Message(?: the agent|, )/).filter({ visible: true }),
   composerBox: (page: Page) =>
     page.getByTestId("message-input-root").filter({ visible: true }).first(),
   /** The composer's attachment menu button ("Add attachment"). */
@@ -57,17 +57,15 @@ export const SEL = {
     page.getByRole("dialog").filter({ has: page.getByText("Slash Commands", { exact: true }) }),
   /** Present below 600px wide, where composer items move into a sheet and modals become sheets. */
   compactShell: (page: Page) => page.getByTestId("compact-shell"),
+  /** A Paseo bottom sheet in compact layout. */
+  bottomSheet: (page: Page) => page.getByRole("slider", { name: "Bottom Sheet", exact: true }),
   /** The compact composer's model button, which opens the sheet holding its toolbar items. */
   compactComposerSettings: (page: Page) => page.getByRole("button", { name: /^Select model/ }),
   compactCommandsButton: (page: Page) =>
-    page
-      .getByRole("slider", { name: "Bottom Sheet", exact: true })
-      .getByRole("button", { name: "Commands", exact: true }),
+    SEL.bottomSheet(page).getByRole("button", { name: "Commands", exact: true }),
   /** The slash command picker as a compact-layout sheet. */
   slashCommandSheet: (page: Page) =>
-    page
-      .getByRole("slider", { name: "Bottom Sheet", exact: true })
-      .filter({ has: page.getByText("Slash Commands", { exact: true }) }),
+    SEL.bottomSheet(page).filter({ has: page.getByText("Slash Commands", { exact: true }) }),
   slashCommandShortcut: (picker: Locator) => picker.getByText(/^(?:Ctrl\+Alt\+|⌥⌘)\/$/),
   slashCommandSearch: (page: Page) => page.getByLabel("Search slash commands", { exact: true }),
   /** The picker's live status: the highlighted command, or why nothing is highlighted. */
