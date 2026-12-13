@@ -19,7 +19,7 @@ import {
 } from "react";
 import { Text, View } from "react-native";
 import type { Command } from "../shared/commands";
-import { agentCwd, type AgentCatalogs } from "./agent-catalog";
+import { agentCwd, catalogKey, type AgentCatalogs } from "./agent-catalog";
 import { requireCommand, routedCommands, type CommandStore } from "./command-store";
 import { afterTypingPublishes, parseInvocation, PRESET_SKIPPED_MS } from "./composer";
 import {
@@ -95,8 +95,8 @@ export function createPresetNoticePill(
     notify();
   };
   /** The agent's current composer while at least one pill or popover is mounted, or null. */
-  const liveComposer = (agentKey: string, agentId: string): PluginComposer | null =>
-    owners.has(agentKey) ? (client.composers({ agentId })[0] ?? null) : null;
+  const liveComposer = (hostId: string, agentId: string): PluginComposer | null =>
+    owners.has(`${hostId}\n${agentId}`) ? (client.composers({ agentId })[0] ?? null) : null;
 
   /**
    * Toasts that a typed command ran with the agent's settings, judged by the file that was sent and
@@ -137,7 +137,7 @@ export function createPresetNoticePill(
     const agentKey = `${hostId}\n${agentId}`;
     const { name, revision } = warning.command;
     const owned = () => {
-      const current = liveComposer(agentKey, agentId);
+      const current = liveComposer(hostId, agentId);
       if (!current) throw new OwnershipLost("the agent's tab closed");
       let command: Command;
       try {
@@ -188,26 +188,27 @@ export function createPresetNoticePill(
     useLayoutEffect(() => {
       if (!composer) return;
       agentCatalogs.trackComposer(hostId, agentId, composer);
-      owners.set(agentKey, (owners.get(agentKey) ?? 0) + 1);
+      const key = `${hostId}\n${agentId}`;
+      owners.set(key, (owners.get(key) ?? 0) + 1);
       return () => {
-        const remaining = (owners.get(agentKey) ?? 0) - 1;
-        if (remaining > 0) owners.set(agentKey, remaining);
-        else owners.delete(agentKey);
+        const remaining = (owners.get(key) ?? 0) - 1;
+        if (remaining > 0) owners.set(key, remaining);
+        else owners.delete(key);
       };
-    }, [agentKey, hostId, agentId, composer]);
+    }, [hostId, agentId, composer]);
     const agent = composer?.agent ?? null;
     const command = composer ? (parseInvocation(composer.prompt, commands)?.command ?? null) : null;
     const provider = catalogNeeded(command, agent);
-    const catalogKey = provider ? `${agentKey}\n${provider}` : null;
+    const loadedKey = provider ? catalogKey(hostId, agentId, provider) : null;
     const [loaded, setLoaded] = useState<{ key: string; catalog: ProviderCatalog } | null>(null);
     useEffect(() => {
-      if (!provider || !catalogKey) return;
+      if (!provider || !loadedKey) return;
       let active = true;
       let timer: ReturnType<typeof setTimeout> | undefined;
       const refresh = async () => {
         const { catalog, expires } = await agentCatalogs.load(paseo, hostId, agentId, provider);
         if (!active) return;
-        setLoaded({ key: catalogKey, catalog });
+        setLoaded({ key: loadedKey, catalog });
         timer = setTimeout(() => void refresh(), Math.max(0, expires - Date.now()));
       };
       void refresh();
@@ -215,14 +216,14 @@ export function createPresetNoticePill(
         active = false;
         clearTimeout(timer);
       };
-    }, [paseo, hostId, agentId, provider, catalogKey]);
+    }, [paseo, hostId, agentId, provider, loadedKey]);
     let catalog: CatalogState = null;
-    if (catalogKey && provider) {
+    if (provider) {
       // A cached catalog is used at once, so a retyped command doesn't flash its loading state;
       // an expired one stays up while it is read again.
       catalog =
         agentCatalogs.fresh(hostId, agentId, provider) ??
-        (loaded?.key === catalogKey ? loaded.catalog : "loading");
+        (loaded?.key === loadedKey ? loaded.catalog : "loading");
     }
     const warning = presetWarning(command, agent, catalog);
     const readDismissed = () => dismissed.get(agentKey);
@@ -291,7 +292,7 @@ export function createPresetNoticePill(
       if (!mounted.current) return;
       close();
       // Back to the prompt, ready to send.
-      await liveComposer(`${host.id}\n${agentId}`, agentId)
+      await liveComposer(host.id, agentId)
         ?.focus()
         .catch(() => {});
     };

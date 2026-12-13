@@ -201,6 +201,18 @@ function deferApply() {
   return (error?: Error) => (error ? reject(error) : resolve());
 }
 
+/** Fake timers, and an agent cwd lookup that waits until the returned deferred settles. */
+function pendingCwd() {
+  vi.useFakeTimers();
+  const cwdRead = deferred<{ agent: { cwd: string } }>();
+  mocks.refresh.mockReturnValueOnce(cwdRead.promise);
+  return cwdRead;
+}
+
+/** A host snapshot whose default mode is `build` only for the sent directory `/work`. */
+const snapshotByCwd = async (options?: { cwd?: string }) =>
+  snapshot(options?.cwd === "/work" ? "build" : "ask");
+
 const sent = (command: Command, agent: Record<string, string | null> = {}) => ({
   hostId: "h1",
   agentId: "a1",
@@ -560,9 +572,7 @@ describe("preset notice pill", () => {
   });
 
   it("shares one directory lookup and scoped catalog read across tracked handles and the pill", async () => {
-    vi.useFakeTimers();
-    const cwdRead = deferred<{ agent: { cwd: string } }>();
-    mocks.refresh.mockReturnValueOnce(cwdRead.promise);
+    const cwdRead = pendingCwd();
     const idle = composer("", { mode: null });
     mocks.composers = [idle];
     const { renderPill, catalogs } = setup(withPreset());
@@ -607,12 +617,8 @@ describe("preset notice pill", () => {
   it.each(["fails", "returns late"])(
     "uses send.cwd for the waiting picker and pill when the old lookup %s",
     async (outcome) => {
-      vi.useFakeTimers();
-      const cwdRead = deferred<{ agent: { cwd: string } }>();
-      mocks.refresh.mockReturnValueOnce(cwdRead.promise);
-      mocks.snapshot.mockImplementation(async (options?: { cwd?: string }) =>
-        snapshot(options?.cwd === "/work" ? "build" : "ask"),
-      );
+      const cwdRead = pendingCwd();
+      mocks.snapshot.mockImplementation(snapshotByCwd);
       const active = composer("/review", { mode: null });
       mocks.composers = [active];
       const { renderPill, sends, catalogs } = setup(withPreset());
@@ -635,4 +641,66 @@ describe("preset notice pill", () => {
       expect(renderPill()?.props.title).toContain("mode plan (agent: build)");
     },
   );
+
+  it.each([
+    { label: "keeps a matching ready read", cwd: "/work", expectedSnapshots: 2 },
+    {
+      label: "retries the sent directory instead of a stale one",
+      cwd: "/stale",
+      expectedSnapshots: 3,
+    },
+  ])(
+    "$label when a failed send replacement expires before the old lookup settles",
+    async ({ cwd, expectedSnapshots }) => {
+      const cwdRead = pendingCwd();
+      mocks.snapshot.mockRejectedValueOnce(new Error("offline")).mockImplementation(snapshotByCwd);
+      const active = composer("/review", { mode: null });
+      mocks.composers = [active];
+      const { renderPill, sends, catalogs } = setup(withPreset());
+      renderPill();
+      const waiting = catalogs.loadForComposer(mocks.paseo, "h1", active as never, "mock");
+
+      sends.emit(sent(withPreset(), { mode: null }));
+      await vi.advanceTimersByTimeAsync(5_500);
+      expect(mocks.toast.show.mock.calls[0]?.[0]).toContain("mode plan (agent: default (unknown))");
+
+      cwdRead.resolve({ agent: { cwd } });
+      await vi.advanceTimersByTimeAsync(0);
+
+      const result = await waiting;
+      expect(result).toMatchObject({ status: "ready", entry: { defaultModeId: "build" } });
+      expect(catalogs.fresh("h1", "a1", "mock")).toBe(result);
+      expect(mocks.snapshot).toHaveBeenCalledTimes(expectedSnapshots);
+      expect(mocks.snapshot).toHaveBeenLastCalledWith({ cwd: "/work" });
+    },
+  );
+
+  it("replaces a failed catalog on send even if agentCwd resolves after an early host failure", async () => {
+    const cwdRead = pendingCwd();
+    const clientSpy = vi
+      .spyOn(mocks.paseo.hosts, "client")
+      .mockRejectedValueOnce(new Error("offline"));
+    try {
+      const active = composer("/review", { mode: null });
+      mocks.composers = [active];
+      const { renderPill, sends, catalogs } = setup(withPreset());
+      renderPill();
+      await vi.advanceTimersByTimeAsync(0);
+
+      cwdRead.resolve({ agent: { cwd: "/work" } });
+      await vi.advanceTimersByTimeAsync(0);
+
+      sends.emit(sent(withPreset(), { mode: null }));
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(mocks.snapshot).toHaveBeenCalledExactlyOnceWith({ cwd: "/work" });
+      expect(mocks.toast.show.mock.calls[0]?.[0]).toContain("mode plan (agent: build)");
+      expect(catalogs.fresh("h1", "a1", "mock")).toMatchObject({
+        status: "ready",
+        entry: { defaultModeId: "build" },
+      });
+    } finally {
+      clientSpy.mockRestore();
+    }
+  });
 });

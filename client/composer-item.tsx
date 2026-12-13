@@ -61,8 +61,7 @@ export function createComposerItem(
     );
     const enabled = state.status === "ready";
     // A token that changes when this mounted item moves to another host or composer context, so
-    // callbacks from the old one are refused. A non-prompt state change can replace the composer
-    // handle, so depending on the handle would refuse valid picks.
+    // callbacks from the old one are refused. Deliberately not the handle: see `onPick`.
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- the deps are the invalidation keys
     const scope = useMemo(() => ({}), [composer.context, host.id]);
     const active = useRef<CurrentComposer | null>(null);

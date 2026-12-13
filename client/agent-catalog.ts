@@ -35,8 +35,8 @@ export interface AgentCatalogs {
   fresh(hostId: string, agentId: string, provider: string): ProviderCatalog | undefined;
   /**
    * Shares reads for this agent, overlapping directory lookup with opening the host. A caller with
-   * a known `cwd` reuses only an entry for that exact directory and replaces pending, failed, or
-   * different-directory reads.
+   * a known `cwd` reuses an in-flight or ready entry for that exact directory and replaces
+   * pending-directory, failed, or different-directory reads.
    */
   load(
     paseo: Pick<PluginPaseoApi, "hosts">,
@@ -57,7 +57,8 @@ export interface AgentCatalogs {
   ): Promise<ProviderCatalog>;
 }
 
-const catalogKey = (hostId: string, agentId: string, provider: string) =>
+/** The cache key for one agent's provider catalog. */
+export const catalogKey = (hostId: string, agentId: string, provider: string) =>
   `${hostId}\n${agentId}\n${provider}`;
 
 export function createAgentCatalogs(): AgentCatalogs {
@@ -81,14 +82,25 @@ export function createAgentCatalogs(): AgentCatalogs {
   ) => {
     const key = catalogKey(hostId, agentId, provider);
     const cached = freshEntry(key);
-    if (cached && (cwd === undefined || cached.cwd === cwd)) return cached;
+    if (
+      cached &&
+      (cwd === undefined ||
+        (cached.cwd === cwd && (!cached.catalog || cached.catalog.status === "ready")))
+    ) {
+      return cached;
+    }
     const now = Date.now();
     for (const [other, existing] of catalogs) if (existing.expires <= now) catalogs.delete(other);
     const entry: CatalogEntry = {
       cwd,
       expires: Infinity,
       promise: loadHostCatalog(paseo, hostId, provider, {
-        cwd: cwd ?? agentCwd(hostId, agentId).then((value) => (entry.cwd = value)),
+        cwd:
+          cwd ??
+          agentCwd(hostId, agentId).then((value) => {
+            if (!entry.catalog) entry.cwd = value;
+            return value;
+          }),
       }).then((catalog) => {
         const kept = catalog.status === "ready" && entry.cwd !== undefined;
         entry.catalog = catalog;
@@ -101,14 +113,28 @@ export function createAgentCatalogs(): AgentCatalogs {
   };
 
   const load: AgentCatalogs["load"] = async (paseo, hostId, agentId, provider, cwd) => {
+    const key = catalogKey(hostId, agentId, provider);
     let entry = getEntry(paseo, hostId, agentId, provider, cwd);
     for (;;) {
       const catalog = await entry.promise;
       // A send can supply the directory while the picker and pill are still waiting for it.
-      const current = catalogs.get(catalogKey(hostId, agentId, provider));
+      const current = catalogs.get(key);
       if (cwd !== undefined || !current || current === entry)
         return { catalog, expires: entry.expires };
-      entry = current;
+      if (Date.now() < current.expires) {
+        entry = current;
+      } else if (
+        catalog.status === "ready" &&
+        entry.cwd === current.cwd &&
+        Date.now() < entry.expires
+      ) {
+        catalogs.set(key, entry);
+        return { catalog, expires: entry.expires };
+      } else {
+        // The replacement expired before the superseded read settled; retry for its directory
+        // rather than returning either the expired failure or a catalog from a different cwd.
+        entry = getEntry(paseo, hostId, agentId, provider, current.cwd);
+      }
     }
   };
 

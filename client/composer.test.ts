@@ -1533,34 +1533,36 @@ describe("composer picker", () => {
       })),
     };
 
+    // `snapshotArg` is the expected host catalog read, or null when none should happen. Tracked
+    // handles read the agent's directory once; untracked ones never do.
     it.each([
       {
         label: "untracked, already runs the host defaults, without a warning",
         tracked: false,
-        cwdError: false,
         model: "five-minute-stream",
         warns: false,
+        snapshotArg: {},
       },
       {
         label: "untracked, runs other host defaults, with a warning",
         tracked: false,
-        cwdError: false,
         model: "ten-second-stream",
         warns: true,
+        snapshotArg: {},
       },
       {
         label: "tracked, matches project defaults (opposite of host), without a warning",
         tracked: true,
-        cwdError: false,
         model: "ten-second-stream",
         warns: false,
+        snapshotArg: { cwd: "/project" },
       },
       {
         label: "tracked, differs from project defaults (even if host matches), with a warning",
         tracked: true,
-        cwdError: false,
         model: "five-minute-stream",
         warns: true,
+        snapshotArg: { cwd: "/project" },
       },
       {
         label: "tracked, fails to read its directory, warns without querying host defaults",
@@ -1568,8 +1570,9 @@ describe("composer picker", () => {
         cwdError: true,
         model: "five-minute-stream",
         warns: true,
+        snapshotArg: null,
       },
-    ])("in an agent that is $label", async ({ tracked, cwdError, model, warns }) => {
+    ])("in an agent that is $label", async ({ tracked, cwdError, model, warns, snapshotArg }) => {
       const p = picker();
       p.providers.snapshot.mockImplementation(async (options?: { cwd?: string }) => ({
         entries: [options?.cwd === "/project" ? PROJECT_ENTRY : MOCK_ENTRY],
@@ -1589,16 +1592,9 @@ describe("composer picker", () => {
       expect(p.setPrompt).toHaveBeenCalledOnce();
       expect(calls(p.setters)).toEqual([]);
       expect(p.hostsClient).toHaveBeenCalledExactlyOnceWith("host");
-      if (cwdError) {
-        expect(p.refresh).toHaveBeenCalledOnce();
-        expect(p.providers.snapshot).not.toHaveBeenCalled();
-      } else if (tracked) {
-        expect(p.refresh).toHaveBeenCalledOnce();
-        expect(p.providers.snapshot).toHaveBeenCalledExactlyOnceWith({ cwd: "/project" });
-      } else {
-        expect(p.refresh).not.toHaveBeenCalled();
-        expect(p.providers.snapshot).toHaveBeenCalledExactlyOnceWith({});
-      }
+      expect(p.refresh).toHaveBeenCalledTimes(tracked ? 1 : 0);
+      if (snapshotArg) expect(p.providers.snapshot).toHaveBeenCalledExactlyOnceWith(snapshotArg);
+      else expect(p.providers.snapshot).not.toHaveBeenCalled();
       expect(p.toast.show).toHaveBeenCalledTimes(warns ? 1 : 0);
     });
 
