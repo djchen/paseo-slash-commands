@@ -147,12 +147,15 @@ export function SlashCommandsSettings({
   const searchRef = useRef<NativeTextInput>(null);
   // Web text for the connection's live regions (see the effect below). The Delete dialog hides the
   // page from web screen readers, so it has its own region; each starts empty when it takes over,
-  // cleared during render so an old message is never mounted into the other one.
+  // and empties when online state changes so a repeated message after a quick drop is re-announced.
   const [connectionStatus, setConnectionStatus] = useState("");
-  const [statusInDialog, setStatusInDialog] = useState(deleteOpen);
+  const [connectionState, setConnectionState] = useState({ deleteOpen, hostOnline });
   let shownConnectionStatus = connectionStatus;
-  if (statusInDialog !== deleteOpen) {
-    setStatusInDialog(deleteOpen);
+  if (
+    Platform.OS === "web" &&
+    (connectionState.deleteOpen !== deleteOpen || connectionState.hostOnline !== hostOnline)
+  ) {
+    setConnectionState({ deleteOpen, hostOnline });
     setConnectionStatus("");
     shownConnectionStatus = "";
   }
@@ -182,8 +185,7 @@ export function SlashCommandsSettings({
       AccessibilityInfo.announceForAccessibility(message);
       return;
     }
-    // Emptied first, so a repeated message after a quick drop and reconnect is announced again.
-    setConnectionStatus("");
+    // Already emptied during render on hostOnline change so a repeated message is announced again.
     const timer = setTimeout(() => setConnectionStatus(message), ANNOUNCE_DELAY_MS);
     return () => clearTimeout(timer);
   }, [hostOnline, hostLabel]);
@@ -209,11 +211,20 @@ export function SlashCommandsSettings({
   const visibleHeadline =
     editor === null && !deleteOpen && deleteSettled ? (report?.headline.text ?? null) : null;
   const freshChecks = result !== null && result.failure === null ? result.checks : null;
+  const [statusInputs, setStatusInputs] = useState({ freshChecks, visibleHeadline });
+  let shownStatus = status;
+  if (
+    Platform.OS === "web" &&
+    (statusInputs.freshChecks !== freshChecks || statusInputs.visibleHeadline !== visibleHeadline)
+  ) {
+    setStatusInputs({ freshChecks, visibleHeadline });
+    setStatus("");
+    shownStatus = "";
+  }
 
   // Announce each completed check once, when its report is first visible. Marking it announced only
   // when the announcement is made keeps it pending if the timer is cancelled first.
   useEffect(() => {
-    if (Platform.OS === "web") setStatus("");
     if (freshChecks === null || visibleHeadline === null) return;
     if (announcedChecks.current === freshChecks) return;
     if (Platform.OS !== "web") {
@@ -340,7 +351,7 @@ export function SlashCommandsSettings({
     <View style={{ gap: 24 }}>
       {Platform.OS === "web" ? (
         <Text role="status" aria-live="polite" style={visuallyHidden}>
-          {status}
+          {shownStatus}
         </Text>
       ) : null}
       {Platform.OS === "web" ? (

@@ -19,8 +19,8 @@ sends full snapshots. Define RPC schemas in `shared/commands.ts`.
   [host modules](https://github.com/getpaseo/paseo/blob/v0.21.0/public-docs/plugins/reference.md#runtime-modules)
   or declare runtime `dependencies` and a `paseo-plugin.json` build step.
 - SDK bumps: `paseo-sdk.test.ts` checks the manifest minimum, README install version and SDK ranges
-  for React, React Native, React types and Zod. Keep the `i18next` TypeScript override for npm 10
-  and `tinypool` until upstream uses 2.1.2+. Keep lint/Knip exceptions narrow and documented.
+  for React, React Native, React types and Zod. Keep the `i18next` TypeScript override for npm 10.
+  Keep lint/Knip exceptions narrow and documented.
 - Use Conventional Commits and fill in [.github/PULL_REQUEST_TEMPLATE.md](.github/PULL_REQUEST_TEMPLATE.md)
   even when supplying the PR body on the command line.
 

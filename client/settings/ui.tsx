@@ -325,14 +325,16 @@ export function Row({ children }: { children: ReactNode }) {
   return <View style={base.row}>{children}</View>;
 }
 
+const EMPTY_NOTES: readonly string[] = [];
+
 export function Notes({
   theme,
-  errors = [],
-  warnings = [],
+  errors = EMPTY_NOTES,
+  warnings = EMPTY_NOTES,
 }: {
   theme: Theme;
-  errors?: string[];
-  warnings?: string[];
+  errors?: readonly string[];
+  warnings?: readonly string[];
 }) {
   const styles = useStyles(theme);
   if (errors.length === 0 && warnings.length === 0) return null;
