@@ -218,6 +218,8 @@ export function CommandPickerModal({
     if (centeredHeight > 0 && highlighted >= 0) {
       list.current?.scrollToIndex({ index: highlighted, viewPosition: 0.5, animated: false });
     }
+    // Re-center when the filtered list changes even if the highlighted index stays the same.
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- see above
   }, [highlighted, matches, centeredHeight]);
   // A shorter window can leave the highlight outside the list, so scroll just far enough to show
   // it. Web only: native has no synchronous scroll offset, and its sheets resize at snap points.
@@ -231,7 +233,7 @@ export function CommandPickerModal({
     if (target !== offset) list.current?.scrollToOffset({ offset: target, animated: false });
     // Only a resize or a new row height (Interface size): a new highlight or matches already
     // re-centered above.
-    // oxlint-disable-next-line react-hooks/exhaustive-deps -- deliberately resize-only (see above)
+    // oxlint-disable-next-line react-hooks/exhaustive-deps, react/exhaustive-effect-dependencies -- deliberately resize-only (see above)
   }, [listHeight, rowHeight]);
 
   return (

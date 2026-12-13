@@ -118,12 +118,14 @@ function ListOptions({
   const nodes = useRef<(View | null)[]>([]);
   // The focused option's key, not its position: the options can change while the picker is open.
   const focused = useRef(optionKey(options[checked]?.value));
+  // Initial focus only.
+  const initialChecked = useRef(checked);
   // Set when the focus frame found nothing to focus: a sheet can mount its content a frame later.
   const focusPending = useRef(false);
   useEffect(() => {
     if (Platform.OS !== "web") return;
     const frame = requestAnimationFrame(() => {
-      const node = nodes.current[checked];
+      const node = nodes.current[initialChecked.current];
       if (node) node.focus();
       else focusPending.current = true;
     });
@@ -131,8 +133,6 @@ function ListOptions({
       cancelAnimationFrame(frame);
       focusPending.current = false;
     };
-    // Initial focus only.
-    // oxlint-disable-next-line react-hooks/exhaustive-deps -- see above
   }, []);
   const move = (index: number) => {
     const target = Math.min(Math.max(index, 0), options.length - 1);
@@ -230,6 +230,9 @@ function ModelOptions({
   useEffect(() => {
     if (highlighted < 0) return;
     try {
+      // Re-scroll when the filter query changes even if the highlighted index stays the same
+      // (oxlint anchors the combined missing-ref / extra-`query` diagnostic on `list` here).
+      // oxlint-disable-next-line react/exhaustive-effect-dependencies -- see above
       list.current?.scrollToIndex({ index: highlighted, viewPosition: 0.5, animated: false });
     } catch {
       // Before the list's first layout there's nothing to scroll.
