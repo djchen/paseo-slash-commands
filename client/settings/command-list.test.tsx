@@ -212,8 +212,7 @@ type Nodes = ReturnType<typeof renderSettings>;
 /** Presses Check conflicts on a fresh render. */
 const checkConflicts = (render: () => Nodes) => controlIn(render(), "Check conflicts").onPress!();
 
-/** Reads the status region after a second render: the announcement effect clears it one render after a change. */
-const settledStatus = (render: () => Nodes) => (render(), ownText(statusRegion(render())!));
+const statusText = (render: () => Nodes) => ownText(statusRegion(render())!);
 
 function textOf(nodes: ReactElement<UiProps>[]) {
   return nodes
@@ -823,7 +822,6 @@ describe("check announcements", () => {
     mockPaseo(snapshot, { a: { commands: [{ name: "/review" }] } });
     const render = () => readySettings([cmd("review")]);
     const status = () => {
-      render(); // The announcement effect clears the region one render after a change.
       const region = statusRegion(render())!;
       return { text: ownText(region), live: region.props["aria-live"], type: region.type };
     };
@@ -946,7 +944,7 @@ describe("check announcements", () => {
     mockPaseo(() => pending.promise, { a: { commands: [{ name: "/review" }] } });
     let commands = [cmd("review"), cmd("deploy")];
     const render = () => readySettings(commands);
-    const status = () => settledStatus(render);
+    const status = () => statusText(render);
     const checking = checkConflicts(render);
     controlIn(render(), "Edit /review").onPress!();
     const editor = render().find(({ type }) => type === "CommandEditor")!;
@@ -986,7 +984,7 @@ describe("check announcements", () => {
     const pending = deferred<{ entries: ProviderEntry[] }>();
     mockPaseo(() => pending.promise, { a: { commands: [{ name: "/review" }] } });
     const render = () => readySettings([cmd("review")]);
-    const status = () => settledStatus(render);
+    const status = () => statusText(render);
     const checking = checkConflicts(render);
     controlIn(render(), "Delete /review").onPress!();
     pending.resolve({ entries: [{ provider: "a", label: "A" }] });
@@ -1023,7 +1021,7 @@ describe("check announcements", () => {
     const pending = deferred<{ entries: ProviderEntry[] }>();
     mockPaseo(() => pending.promise, { a: { commands: [] } });
     const render = () => readySettings([cmd("review")]);
-    const status = () => ownText(statusRegion(render())!);
+    const status = () => statusText(render);
     const checking = checkConflicts(render);
     controlIn(render(), "Delete /review").onPress!();
     pending.resolve({ entries: [{ provider: "a", label: "A" }] });
@@ -1076,7 +1074,7 @@ describe("check announcements", () => {
     const snapshot = { commands: [cmd("review")], problems: [] };
     let state: CommandStoreState = { status: "ready", snapshot };
     const render = () => renderSettings(state);
-    const status = () => settledStatus(render);
+    const status = () => statusText(render);
     await checkConflicts(render);
     expect(status()).toBe("");
     vi.advanceTimersByTime(100);
@@ -1484,7 +1482,6 @@ describe("host connection", () => {
     expect(connectionRegion(render())).toBe(NOTICE);
 
     hosts.value = [online];
-    render();
     expect(connectionRegion(render())).toBe("");
     vi.advanceTimersByTime(100);
     expect(connectionRegion(render())).toBe("Reconnected to Laptop.");

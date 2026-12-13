@@ -151,7 +151,10 @@ export function SlashCommandsSettings({
   const [connectionStatus, setConnectionStatus] = useState("");
   const [connectionState, setConnectionState] = useState({ deleteOpen, hostOnline });
   let shownConnectionStatus = connectionStatus;
-  if (connectionState.deleteOpen !== deleteOpen || connectionState.hostOnline !== hostOnline) {
+  if (
+    Platform.OS === "web" &&
+    (connectionState.deleteOpen !== deleteOpen || connectionState.hostOnline !== hostOnline)
+  ) {
     setConnectionState({ deleteOpen, hostOnline });
     setConnectionStatus("");
     shownConnectionStatus = "";
