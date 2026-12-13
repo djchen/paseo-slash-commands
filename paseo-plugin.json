@@ -3,11 +3,7 @@
   "name": "Slash Commands",
   "description": "Turn Markdown prompts into reusable slash commands with arguments and optional agent presets.",
   "icon": "assets/icon.png",
-  "media": [
-    "https://raw.githubusercontent.com/djchen/paseo-slash-commands/main/docs/listing/run.png",
-    "https://raw.githubusercontent.com/djchen/paseo-slash-commands/main/docs/listing/pick.png",
-    "https://raw.githubusercontent.com/djchen/paseo-slash-commands/main/docs/listing/write.png"
-  ],
+  "media": ["docs/listing/run.png", "docs/listing/pick.png", "docs/listing/write.png"],
   "requirements": {
     "paseo": ">=0.21.0"
   }
