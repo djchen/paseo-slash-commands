@@ -60,44 +60,13 @@ synced between hosts.
 - **Busy agents:** Submitting a typed `/command` steers the active turn ahead of queued messages (or
   interrupts and starts a new turn if the provider cannot steer).
 
-## Data and access
+## Data and limitations
 
-- **Daemon filesystem:** Reads, watches (via filesystem events and polling), creates, edits,
-  renames, and deletes `.md` files in `~/.config/paseo-commands/` as the daemon's OS user. In-place
-  edits replace resolved symlink targets atomically; deletes unlink only the directory entry.
-- **Connected Paseo clients:** Streams command names, descriptions, templates, preset metadata, and
-  file errors from the daemon to connected Paseo clients. Reads the active composer prompt and agent
-  settings, queries the target host's provider catalog to validate or apply presets, and updates
-  composer or agent settings when you expand a draft or click **Use preset settings**. **Check
-  conflicts** lists open, non-archived agents on the host and queries one open agent per enabled
-  provider for its commands and skills.
-- **Data sent to agent providers:** Running a command—or sending a prompt inserted by the picker or
-  **Expand** wand—sends the expanded prompt text (saved template plus your arguments) to the target
-  agent and its configured model provider.
-- **Network and execution:** Makes no direct network requests of its own, runs no subprocesses or
-  shell commands, and does not download or install any software.
+Commands live in `~/.config/paseo-commands/` on the daemon host, and running or sending one sends
+the expanded prompt to the agent's model provider. The plugin makes no other network requests and
+runs no shell commands.
 
-## Limitations
-
-- **New agents and attachments:** Pressing Enter on a typed `/command` in a new agent or workspace
-  sends plain text; use **Commands** or the **Expand** wand first. Paseo does not run slash commands
-  when attachments are present; expand first with the picker or wand.
-- **Presets:** Running agents cannot switch providers from a preset—pick the command in a new agent
-  instead. While a preset is applying, **Send** stays active and can send with partial settings; if
-  a step fails, the prompt is not expanded and earlier setting changes remain in effect.
-- **Failed sends and reconnects:** Paseo clears the composer before running a typed command and does
-  not restore your text if it fails. During host reconnects, autocomplete may briefly list outdated
-  commands while sends are blocked until the catalog refreshes.
-- **Conflict checks and plugin collisions:** **Check conflicts** checks one open agent per enabled
-  provider, so results reflect that agent's project and other projects may differ. If two plugins
-  register the same slash command name, Paseo uses the first plugin in its catalog.
-- **Narrow viewports and multiple composers:** Below about 800 px in a running agent, the picker
-  shortcut may be unavailable; open **Commands** from the agent features menu or **Agent settings**.
-  When two composers are open, click **Commands** in the composer you want.
-- **Windows and filesystems without hard links:** On Windows, renaming a symlinked command requires
-  symlink permission (such as Developer Mode), and read-only files must be renamed outside Settings.
-  On filesystems without hard links, creating, duplicating, renaming, and adding example commands in
-  Settings will not work; manage those files directly on disk.
-
-For full frontmatter syntax, OpenCode migration notes, and development instructions, see the
+Typed `/command` sends only run in existing agents without attachments (use **Commands** or the
+**Expand** wand otherwise), and running agents cannot switch providers from a preset. For full
+frontmatter syntax, OpenCode notes, and other caveats, see the
 [README](https://github.com/djchen/paseo-slash-commands#readme).
