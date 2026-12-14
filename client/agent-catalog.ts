@@ -26,7 +26,6 @@ interface CatalogEntry {
   expires: number;
   promise: Promise<ProviderCatalog>;
   catalog?: ProviderCatalog;
-  replacedBy?: CatalogEntry;
 }
 
 export interface AgentCatalogs {
@@ -74,72 +73,58 @@ export function createAgentCatalogs(): AgentCatalogs {
     return undefined;
   };
 
-  const getEntry = (
-    paseo: Pick<PluginPaseoApi, "hosts">,
-    hostId: string,
-    agentId: string,
-    provider: string,
-    cwd?: string,
-  ) => {
+  const load: AgentCatalogs["load"] = async (paseo, hostId, agentId, provider, cwd) => {
     const key = catalogKey(hostId, agentId, provider);
     const cached = freshEntry(key);
+    let entry: CatalogEntry;
     if (
       cached &&
       (cwd === undefined ||
         (cached.cwd === cwd && (!cached.catalog || cached.catalog.status === "ready")))
     ) {
-      return cached;
+      entry = cached;
+    } else {
+      const now = Date.now();
+      for (const [other, existing] of catalogs) if (existing.expires <= now) catalogs.delete(other);
+      const next: CatalogEntry = {
+        cwd,
+        expires: Infinity,
+        promise: loadHostCatalog(paseo, hostId, provider, {
+          cwd:
+            cwd ??
+            agentCwd(hostId, agentId).then((value) => {
+              if (!next.catalog) next.cwd = value;
+              return value;
+            }),
+        }).then((catalog) => {
+          const kept = catalog.status === "ready" && next.cwd !== undefined;
+          next.catalog = catalog;
+          next.expires = Date.now() + (kept ? CATALOG_TTL_MS : CATALOG_RETRY_MS);
+          return catalog;
+        }),
+      };
+      catalogs.set(key, next);
+      entry = next;
     }
-    const now = Date.now();
-    for (const [other, existing] of catalogs) if (existing.expires <= now) catalogs.delete(other);
-    const entry: CatalogEntry = {
-      cwd,
-      expires: Infinity,
-      promise: loadHostCatalog(paseo, hostId, provider, {
-        cwd:
-          cwd ??
-          agentCwd(hostId, agentId).then((value) => {
-            if (!entry.catalog) entry.cwd = value;
-            return value;
-          }),
-      }).then((catalog) => {
-        const kept = catalog.status === "ready" && entry.cwd !== undefined;
-        entry.catalog = catalog;
-        entry.expires = Date.now() + (kept ? CATALOG_TTL_MS : CATALOG_RETRY_MS);
-        return catalog;
-      }),
-    };
-    if (cached) cached.replacedBy = entry;
-    catalogs.set(key, entry);
-    return entry;
-  };
-
-  const load: AgentCatalogs["load"] = async (paseo, hostId, agentId, provider, cwd) => {
-    const key = catalogKey(hostId, agentId, provider);
-    let entry = getEntry(paseo, hostId, agentId, provider, cwd);
-    for (;;) {
-      const catalog = await entry.promise;
-      // A send can supply the directory while the picker and pill are still waiting for it.
-      // An expired replacement may already have been pruned while this read was pending.
-      let current = catalogs.get(key) ?? entry;
-      while (current.replacedBy) current = current.replacedBy;
-      if (cwd !== undefined || current === entry) return { catalog, expires: entry.expires };
-      if (Date.now() < current.expires) {
-        entry = current;
-      } else if (
-        catalog.status === "ready" &&
-        entry.cwd === current.cwd &&
-        Date.now() < entry.expires
-      ) {
-        entry.replacedBy = undefined;
-        catalogs.set(key, entry);
-        return { catalog, expires: entry.expires };
-      } else {
-        // The replacement expired before the superseded read settled; retry for its directory
-        // rather than returning either the expired failure or a catalog from a different cwd.
-        entry = getEntry(paseo, hostId, agentId, provider, current.cwd);
+    const catalog = await entry.promise;
+    // A send can supply the directory while an earlier read is pending; prefer its result, but
+    // keep a ready read for the same directory if the replacement fails.
+    if (cwd === undefined) {
+      const latest = freshEntry(key);
+      if (latest && latest !== entry) {
+        const replacement = await latest.promise;
+        if (
+          replacement.status !== "ready" &&
+          catalog.status === "ready" &&
+          entry.cwd === latest.cwd
+        ) {
+          if (catalogs.get(key) === latest) catalogs.set(key, entry);
+        } else {
+          return { catalog: replacement, expires: latest.expires };
+        }
       }
     }
+    return { catalog, expires: entry.expires };
   };
 
   return {

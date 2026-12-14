@@ -642,37 +642,51 @@ describe("preset notice pill", () => {
     },
   );
 
-  it.each([
-    { cwd: "/work", pruned: false, expectedSnapshots: 2 },
-    { cwd: "/work", pruned: true, expectedSnapshots: 2 },
-    { cwd: "/stale", pruned: false, expectedSnapshots: 3 },
-    { cwd: "/stale", pruned: true, expectedSnapshots: 3 },
-  ])(
-    "uses the sent directory when a failed send replacement expires before $cwd resolves (pruned: $pruned)",
-    async ({ cwd, pruned, expectedSnapshots }) => {
-      const cwdRead = pendingCwd();
-      mocks.snapshot.mockRejectedValueOnce(new Error("offline")).mockImplementation(snapshotByCwd);
-      const active = composer("/review", { mode: null });
-      mocks.composers = [active];
-      const { renderPill, sends, catalogs } = setup(withPreset());
-      renderPill();
-      const waiting = catalogs.loadForComposer(mocks.paseo, "h1", active as never, "mock");
+  it("keeps a ready lookup when a send replacement fails", async () => {
+    const cwdRead = pendingCwd();
+    mocks.snapshot.mockRejectedValueOnce(new Error("offline")).mockImplementation(snapshotByCwd);
+    const active = composer("/review", { mode: null });
+    mocks.composers = [active];
+    const { renderPill, sends, catalogs } = setup(withPreset());
+    renderPill();
+    const waiting = catalogs.loadForComposer(mocks.paseo, "h1", active as never, "mock");
 
-      sends.emit(sent(withPreset(), { mode: null }));
-      await vi.advanceTimersByTimeAsync(5_500);
-      expect(mocks.toast.show.mock.calls[0]?.[0]).toContain("mode plan (agent: default (unknown))");
-      if (pruned) expect(catalogs.fresh("h1", "a1", "mock")).toBeUndefined();
+    sends.emit(sent(withPreset(), { mode: null }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mocks.toast.show.mock.calls[0]?.[0]).toContain("mode plan (agent: default (unknown))");
 
-      cwdRead.resolve({ agent: { cwd } });
-      await vi.advanceTimersByTimeAsync(0);
+    cwdRead.resolve({ agent: { cwd: "/work" } });
+    await vi.advanceTimersByTimeAsync(0);
 
-      const result = await waiting;
-      expect(result).toMatchObject({ status: "ready", entry: { defaultModeId: "build" } });
-      expect(catalogs.fresh("h1", "a1", "mock")).toBe(result);
-      expect(mocks.snapshot).toHaveBeenCalledTimes(expectedSnapshots);
-      expect(mocks.snapshot).toHaveBeenLastCalledWith({ cwd: "/work" });
-    },
-  );
+    const result = await waiting;
+    expect(result).toMatchObject({ status: "ready", entry: { defaultModeId: "build" } });
+    expect(catalogs.fresh("h1", "a1", "mock")).toBe(result);
+    expect(renderPill()?.props.title).toContain("mode plan (agent: build)");
+  });
+
+  it("waits on an in-flight send replacement when the earlier lookup fails", async () => {
+    const cwdRead = pendingCwd();
+    const sendSnapshot = deferred<ReturnType<typeof snapshot>>();
+    mocks.snapshot.mockReturnValueOnce(sendSnapshot.promise);
+    const active = composer("/review", { mode: null });
+    mocks.composers = [active];
+    const { renderPill, sends, catalogs } = setup(withPreset());
+    renderPill();
+    const waiting = catalogs.loadForComposer(mocks.paseo, "h1", active as never, "mock");
+
+    sends.emit(sent(withPreset(), { mode: null }));
+    await vi.advanceTimersByTimeAsync(0);
+    cwdRead.reject(new Error("offline"));
+    await vi.advanceTimersByTimeAsync(0);
+
+    sendSnapshot.resolve(snapshot("build"));
+    await vi.advanceTimersByTimeAsync(0);
+
+    const result = await waiting;
+    expect(result).toMatchObject({ status: "ready", entry: { defaultModeId: "build" } });
+    expect(catalogs.fresh("h1", "a1", "mock")).toBe(result);
+    expect(renderPill()?.props.title).toContain("mode plan (agent: build)");
+  });
 
   it("replaces a failed catalog on send even if agentCwd resolves after an early host failure", async () => {
     const cwdRead = pendingCwd();
