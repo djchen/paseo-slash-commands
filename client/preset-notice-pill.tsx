@@ -188,14 +188,13 @@ export function createPresetNoticePill(
     useLayoutEffect(() => {
       if (!composer) return;
       agentCatalogs.trackComposer(hostId, agentId, composer);
-      const key = `${hostId}\n${agentId}`;
-      owners.set(key, (owners.get(key) ?? 0) + 1);
+      owners.set(agentKey, (owners.get(agentKey) ?? 0) + 1);
       return () => {
-        const remaining = (owners.get(key) ?? 0) - 1;
-        if (remaining > 0) owners.set(key, remaining);
-        else owners.delete(key);
+        const remaining = (owners.get(agentKey) ?? 0) - 1;
+        if (remaining > 0) owners.set(agentKey, remaining);
+        else owners.delete(agentKey);
       };
-    }, [hostId, agentId, composer]);
+    }, [hostId, agentId, agentKey, composer]);
     const agent = composer?.agent ?? null;
     const command = composer ? (parseInvocation(composer.prompt, commands)?.command ?? null) : null;
     const provider = catalogNeeded(command, agent);
