@@ -26,6 +26,7 @@ interface CatalogEntry {
   expires: number;
   promise: Promise<ProviderCatalog>;
   catalog?: ProviderCatalog;
+  replacedBy?: CatalogEntry;
 }
 
 export interface AgentCatalogs {
@@ -108,6 +109,7 @@ export function createAgentCatalogs(): AgentCatalogs {
         return catalog;
       }),
     };
+    if (cached) cached.replacedBy = entry;
     catalogs.set(key, entry);
     return entry;
   };
@@ -118,9 +120,10 @@ export function createAgentCatalogs(): AgentCatalogs {
     for (;;) {
       const catalog = await entry.promise;
       // A send can supply the directory while the picker and pill are still waiting for it.
-      const current = catalogs.get(key);
-      if (cwd !== undefined || !current || current === entry)
-        return { catalog, expires: entry.expires };
+      // An expired replacement may already have been pruned while this read was pending.
+      let current = catalogs.get(key) ?? entry;
+      while (current.replacedBy) current = current.replacedBy;
+      if (cwd !== undefined || current === entry) return { catalog, expires: entry.expires };
       if (Date.now() < current.expires) {
         entry = current;
       } else if (
@@ -128,6 +131,7 @@ export function createAgentCatalogs(): AgentCatalogs {
         entry.cwd === current.cwd &&
         Date.now() < entry.expires
       ) {
+        entry.replacedBy = undefined;
         catalogs.set(key, entry);
         return { catalog, expires: entry.expires };
       } else {

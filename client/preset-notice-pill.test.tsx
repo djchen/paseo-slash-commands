@@ -643,15 +643,13 @@ describe("preset notice pill", () => {
   );
 
   it.each([
-    { label: "keeps a matching ready read", cwd: "/work", expectedSnapshots: 2 },
-    {
-      label: "retries the sent directory instead of a stale one",
-      cwd: "/stale",
-      expectedSnapshots: 3,
-    },
+    { cwd: "/work", pruned: false, expectedSnapshots: 2 },
+    { cwd: "/work", pruned: true, expectedSnapshots: 2 },
+    { cwd: "/stale", pruned: false, expectedSnapshots: 3 },
+    { cwd: "/stale", pruned: true, expectedSnapshots: 3 },
   ])(
-    "$label when a failed send replacement expires before the old lookup settles",
-    async ({ cwd, expectedSnapshots }) => {
+    "uses the sent directory when a failed send replacement expires before $cwd resolves (pruned: $pruned)",
+    async ({ cwd, pruned, expectedSnapshots }) => {
       const cwdRead = pendingCwd();
       mocks.snapshot.mockRejectedValueOnce(new Error("offline")).mockImplementation(snapshotByCwd);
       const active = composer("/review", { mode: null });
@@ -663,6 +661,7 @@ describe("preset notice pill", () => {
       sends.emit(sent(withPreset(), { mode: null }));
       await vi.advanceTimersByTimeAsync(5_500);
       expect(mocks.toast.show.mock.calls[0]?.[0]).toContain("mode plan (agent: default (unknown))");
+      if (pruned) expect(catalogs.fresh("h1", "a1", "mock")).toBeUndefined();
 
       cwdRead.resolve({ agent: { cwd } });
       await vi.advanceTimersByTimeAsync(0);
