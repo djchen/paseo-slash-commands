@@ -260,12 +260,24 @@ export function presetProblem(
   return missing.length ? `${preset.provider} on this host has no ${missing.join(", ")}` : null;
 }
 
-/** The draft stopped belonging to the pick; the message is the reason ("the message changed"). */
-export class OwnershipLost extends Error {}
+const OWNERSHIP_LOST = Symbol("OwnershipLost");
+type OwnershipLostError = Error & { readonly [OWNERSHIP_LOST]: true };
+
+/** The draft or agent stopped belonging to the pick; the message is the reason ("the message changed"). */
+export function ownershipLost(message: string): OwnershipLostError {
+  return Object.assign(new Error(message), {
+    name: "OwnershipLost",
+    [OWNERSHIP_LOST]: true as const,
+  });
+}
+
+export function isOwnershipLost(error: unknown): error is OwnershipLostError {
+  return typeof error === "object" && error !== null && OWNERSHIP_LOST in error;
+}
 
 /**
- * Returns the draft's latest composer, or throws `OwnershipLost` when it no longer belongs to the
- * pick.
+ * Returns the draft's latest composer, or throws an `ownershipLost()` error when it no longer
+ * belongs to the pick.
  */
 export type OwnedComposer = () => PluginComposer;
 

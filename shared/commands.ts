@@ -33,9 +33,16 @@ export const PRESET_KEYS: Readonly<Record<PresetField, string>> = {
 };
 
 /** A Paseo ID as written in a preset: nonempty, with no whitespace or control characters. */
-export const PRESET_ID = /^[^\s\p{Cc}]+$/u;
+export function isPresetId(value: string): boolean {
+  if (!value || /\s/.test(value)) return false;
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || (code >= 0x7f && code <= 0x9f)) return false;
+  }
+  return true;
+}
 
-const PresetIdSchema = z.string().regex(PRESET_ID, "must be an ID without spaces");
+const PresetIdSchema = z.string().refine(isPresetId, "must be an ID without spaces");
 
 /** A valid preset: a provider, plus the optional fields that depend on it. */
 const PresetValuesSchema = z
