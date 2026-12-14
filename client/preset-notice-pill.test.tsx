@@ -38,6 +38,8 @@ let effects: Effect[] = [];
 let cleanups: (() => void)[] = [];
 const state: unknown[] = [];
 let stateIndex = 0;
+/** How many times a subscribed external store reported a change since the last reset. */
+let storeChanges = 0;
 
 vi.mock("react", async (importOriginal) => ({
   ...(await importOriginal<typeof import("react")>()),
@@ -60,7 +62,10 @@ vi.mock("react", async (importOriginal) => ({
       },
     ];
   },
-  useSyncExternalStore: (_subscribe: unknown, read: () => unknown) => read(),
+  useSyncExternalStore: (subscribe: (listener: () => void) => () => void, read: () => unknown) => {
+    cleanups.push(subscribe(() => storeChanges++));
+    return read();
+  },
 }));
 vi.mock("@getpaseo/plugin/client", () => ({
   getPaseoClient: () => ({ agents: { ref: () => ({ refresh: mocks.refresh }) } }),
@@ -223,6 +228,7 @@ const sent = (command: Command, agent: Record<string, string | null> = {}) => ({
 
 beforeEach(() => {
   state.length = 0;
+  storeChanges = 0;
   mocks.composers = [composer("/review the diff")];
   mocks.applyPreset.mockReset();
   mocks.snapshot.mockReset().mockResolvedValue(snapshot("build"));
@@ -530,6 +536,23 @@ describe("preset notice pill", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(mocks.snapshot).toHaveBeenCalledExactlyOnceWith({ cwd: "/work" });
     expect(mocks.toast.show.mock.calls[0]?.[0]).toContain("mode plan (agent: build)");
+  });
+
+  it("re-renders when a send settles a catalog the pill couldn't read", async () => {
+    vi.useFakeTimers();
+    mocks.composers = [composer("/review", { mode: null })];
+    mocks.refresh.mockRejectedValueOnce(new Error("offline"));
+    const { renderPill, sends } = setup(withPreset());
+    renderPill();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(renderPill()?.props.title).toContain("mode plan (agent: default (unknown))");
+    storeChanges = 0;
+    sends.emit(sent(withPreset(), { mode: null }));
+    // Well before the pill's own 5-second retry.
+    await vi.advanceTimersByTimeAsync(0);
+    expect(storeChanges).toBeGreaterThan(0);
+    expect(mocks.refresh).toHaveBeenCalledOnce();
+    expect(renderPill()?.props.title).toContain("mode plan (agent: build)");
   });
 
   it("shows no toast when the agent matches its preset or the warning was dismissed", async () => {

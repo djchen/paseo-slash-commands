@@ -216,13 +216,14 @@ export function createPresetNoticePill(
         clearTimeout(timer);
       };
     }, [paseo, hostId, agentId, provider, loadedKey]);
+    // A cached catalog is used at once, so a retyped command doesn't flash its loading state, and
+    // one another reader (a send or an expansion) settles shows without waiting for this timer.
+    const readFresh = () => (provider ? agentCatalogs.fresh(hostId, agentId, provider) : undefined);
+    const fresh = useSyncExternalStore(agentCatalogs.subscribe, readFresh, readFresh);
     let catalog: CatalogState = null;
     if (provider) {
-      // A cached catalog is used at once, so a retyped command doesn't flash its loading state;
-      // an expired one stays up while it is read again.
-      catalog =
-        agentCatalogs.fresh(hostId, agentId, provider) ??
-        (loaded?.key === loadedKey ? loaded.catalog : "loading");
+      // An expired one stays up while it is read again.
+      catalog = fresh ?? (loaded?.key === loadedKey ? loaded.catalog : "loading");
     }
     const warning = presetWarning(command, agent, catalog);
     const readDismissed = () => dismissed.get(agentKey);

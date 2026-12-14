@@ -31,6 +31,8 @@ interface CatalogEntry {
 export interface AgentCatalogs {
   /** Associates an observed composer handle with its host and agent; kept weakly without removal. */
   trackComposer(hostId: string, agentId: string, composer: PluginComposer): void;
+  /** Calls `listener` whenever an entry is replaced or settles, so `fresh` may have changed. */
+  subscribe(listener: () => void): () => void;
   /** A completed, unexpired catalog for this agent and provider, pruning expired entries. */
   fresh(hostId: string, agentId: string, provider: string): ProviderCatalog | undefined;
   /**
@@ -64,6 +66,10 @@ export const catalogKey = (hostId: string, agentId: string, provider: string) =>
 export function createAgentCatalogs(): AgentCatalogs {
   const composers = new WeakMap<PluginComposer, { hostId: string; agentId: string }>();
   const catalogs = new Map<string, CatalogEntry>();
+  const listeners = new Set<() => void>();
+  const notify = () => {
+    for (const listener of listeners) listener();
+  };
 
   /** An unexpired entry (including in-flight); expired entries are dropped on the way. */
   const freshEntry = (key: string): CatalogEntry | undefined => {
@@ -100,11 +106,13 @@ export function createAgentCatalogs(): AgentCatalogs {
           const kept = catalog.status === "ready" && next.cwd !== undefined;
           next.catalog = catalog;
           next.expires = Date.now() + (kept ? CATALOG_TTL_MS : CATALOG_RETRY_MS);
+          notify();
           return catalog;
         }),
       };
       catalogs.set(key, next);
       entry = next;
+      notify();
     }
     const catalog = await entry.promise;
     // A send can supply the directory while an earlier read is pending; prefer its result, but
@@ -118,7 +126,10 @@ export function createAgentCatalogs(): AgentCatalogs {
           catalog.status === "ready" &&
           entry.cwd === latest.cwd
         ) {
-          if (catalogs.get(key) === latest) catalogs.set(key, entry);
+          if (catalogs.get(key) === latest) {
+            catalogs.set(key, entry);
+            notify();
+          }
         } else {
           return { catalog: replacement, expires: latest.expires };
         }
@@ -130,6 +141,12 @@ export function createAgentCatalogs(): AgentCatalogs {
   return {
     trackComposer(hostId, agentId, composer) {
       composers.set(composer, { hostId, agentId });
+    },
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
     },
     fresh(hostId, agentId, provider) {
       return freshEntry(catalogKey(hostId, agentId, provider))?.catalog;
