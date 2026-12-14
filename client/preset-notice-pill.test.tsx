@@ -12,7 +12,7 @@ import { createAgentCatalogs } from "./agent-catalog";
 import type { CommandStore } from "./command-store";
 import { createPresetSends } from "./preset-notice";
 import { createPresetNoticePill } from "./preset-notice-pill";
-import { OwnershipLost } from "./preset";
+import { isOwnershipLost, ownershipLost } from "./preset";
 import { cmd, deferred, elements } from "../test/fixtures";
 
 const mocks = vi.hoisted(() => {
@@ -199,6 +199,17 @@ function setup(...initial: Command[]) {
 /** The ownership check `applyPreset` was given for its latest call. */
 const ownedArg = () => mocks.applyPreset.mock.calls.at(-1)![3] as () => unknown;
 
+function expectOwnershipLost(fn: () => unknown) {
+  let caught: unknown;
+  try {
+    fn();
+  } catch (error) {
+    caught = error;
+  }
+  expect(caught, "expected function to throw an OwnershipLost error").toBeInstanceOf(Error);
+  expect(isOwnershipLost(caught), `expected OwnershipLost, got ${String(caught)}`).toBe(true);
+}
+
 /** An `applyPreset` that waits until `finish` is called. */
 function deferApply() {
   const { promise, resolve, reject } = deferred();
@@ -316,7 +327,7 @@ describe("preset notice pill", () => {
     button(renderDetails(), "Use preset settings")!.props.onPress();
     await vi.waitFor(() => expect(mocks.applyPreset).toHaveBeenCalled());
     setCommands();
-    expect(ownedArg()).toThrow(OwnershipLost);
+    expectOwnershipLost(ownedArg());
     const message = "/review's preset wasn't fully applied. Its model may already have changed.";
     finish(new Error(message));
     await vi.waitFor(() => expect(mocks.toast.error).toHaveBeenCalledExactlyOnceWith(message));
@@ -445,11 +456,11 @@ describe("preset notice pill", () => {
     setCommands({ ...withPreset(), revision: "r2" }, cmd("other"));
     expect(owned).toThrow("/review changed");
     setCommands(cmd("other"));
-    expect(owned).toThrow(OwnershipLost);
+    expectOwnershipLost(owned);
   });
 
   it("reports a loss before any setter as not applied", async () => {
-    mocks.applyPreset.mockRejectedValueOnce(new OwnershipLost("the message no longer invokes it"));
+    mocks.applyPreset.mockRejectedValueOnce(ownershipLost("the message no longer invokes it"));
     const { renderDetails } = setup(withPreset());
     button(renderDetails(), "Use preset settings")!.props.onPress();
     await vi.waitFor(() => expect(mocks.dispose).toHaveBeenCalled());
@@ -738,5 +749,18 @@ describe("preset notice pill", () => {
     } finally {
       clientSpy.mockRestore();
     }
+  });
+});
+
+describe("ownershipLost", () => {
+  it("creates an Error tagged for isOwnershipLost", () => {
+    const error = ownershipLost("the message changed");
+    expect(error).toBeInstanceOf(Error);
+    expect(error.name).toBe("OwnershipLost");
+    expect(error.message).toBe("the message changed");
+    expect(isOwnershipLost(error)).toBe(true);
+    expect(isOwnershipLost(new Error("the message changed"))).toBe(false);
+    expect(isOwnershipLost(null)).toBe(false);
+    expect(isOwnershipLost("the message changed")).toBe(false);
   });
 });

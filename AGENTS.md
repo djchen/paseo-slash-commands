@@ -13,9 +13,13 @@ sends full snapshots. Define RPC schemas in `shared/commands.ts`.
   explicit `.ts` relative imports. Only `scripts/screenshots.ts` gets a separate DOM typecheck.
 - `paseo plugin install .` once, then `paseo plugin reload slash-commands` after code changes.
   The daemon bundles source and watches command Markdown. E2E installs the packed plugin instead:
-  verify new runtime files against `package.json`'s `files` with `npm pack --dry-run`.
+  `packaging.test.ts` checks `npm pack --dry-run --json` against runtime files, manifest assets,
+  test exclusions, `OVERVIEW.md` listing rules, and Hermes-unsafe regex/`instanceof` usage.
 - Even for type imports: no Node/server in `client/`, no React/client in `server/`, only
-  runtime-neutral code in `shared/`. Lint doesn't enforce this. Use Paseo's
+  runtime-neutral code in `shared/`. No ES `class`, `instanceof` on custom error types, regex
+  lookbehind, `\p{…}`, `RegExp(...)`, or DOM/Node globals in `client/`, `shared/` or
+  `index.client.tsx`. Lint, `tsconfig.{client,shared}.json`, and `packaging.test.ts` enforce these
+  rules. Use Paseo's
   [host modules](https://github.com/getpaseo/paseo/blob/v0.21.3/public-docs/plugins/reference.md#runtime-modules)
   or declare runtime `dependencies` and a `paseo-plugin.json` build step.
 - SDK bumps: `paseo-sdk.test.ts` checks the manifest minimum, README install version and SDK ranges

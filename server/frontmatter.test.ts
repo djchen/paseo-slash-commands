@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { PRESET_ID } from "../shared/commands";
 import { parseCommandFile, writeCommandFile } from "./frontmatter";
 
 const parse = parseCommandFile;
@@ -619,5 +620,27 @@ describe("writeCommandFile: presets", () => {
     expect(() => writeCommandFile(original, "", "B", null)).toThrow(
       "Edit the preset in the Markdown file",
     );
+  });
+});
+
+describe("PRESET_ID", () => {
+  it("accepts nonempty IDs without whitespace or control characters", () => {
+    expect("claude").toMatch(PRESET_ID);
+    expect("openai/gpt-5.4").toMatch(PRESET_ID);
+    expect("café").toMatch(PRESET_ID);
+    expect("model-🚀").toMatch(PRESET_ID);
+  });
+
+  it("rejects empty values, whitespace, and Unicode Cc control characters", () => {
+    expect("").not.toMatch(PRESET_ID);
+    expect("a b").not.toMatch(PRESET_ID);
+    expect("a\tb").not.toMatch(PRESET_ID);
+    expect("a\u00a0b").not.toMatch(PRESET_ID);
+    expect("a\u2028b").not.toMatch(PRESET_ID);
+    expect("a\u0000b").not.toMatch(PRESET_ID);
+    expect("a\u001fb").not.toMatch(PRESET_ID);
+    expect("a\u007fb").not.toMatch(PRESET_ID);
+    expect("a\u0080b").not.toMatch(PRESET_ID);
+    expect("a\u009fb").not.toMatch(PRESET_ID);
   });
 });

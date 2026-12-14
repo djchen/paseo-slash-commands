@@ -18,11 +18,14 @@
     "index.server.ts",
     "client/",
     "server/",
-    "shared/"
+    "shared/",
+    "!client/**/*.test.*",
+    "!server/**/*.test.*",
+    "!shared/**/*.test.*"
   ],
   "type": "module",
   "scripts": {
-    "typecheck": "tsc --noEmit && tsc --noEmit -p scripts",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.client.json && tsc --noEmit -p tsconfig.shared.json && tsc --noEmit -p scripts",
     "format": "oxfmt .",
     "format:check": "oxfmt --check .",
     "lint": "oxlint",
@@ -39,6 +42,7 @@
     "@types/node": "^22.0.0",
     "@types/react": "19.2.14",
     "knip": "^6.55.0",
+    "oxc-parser": "^0.161.0",
     "oxfmt": "0.81.0",
     "oxlint": "1.96.0",
     "react": "19.2.3",

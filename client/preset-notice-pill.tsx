@@ -25,8 +25,9 @@ import { afterTypingPublishes, parseInvocation, PRESET_SKIPPED_MS } from "./comp
 import {
   applyPreset,
   disposeHostClient,
+  isOwnershipLost,
   openHostClient,
-  OwnershipLost,
+  ownershipLost,
   type ProviderCatalog,
 } from "./preset";
 import {
@@ -123,7 +124,7 @@ export function createPresetNoticePill(
   }
 
   /**
-   * Applies `warning`'s preset to the agent. It stops with `OwnershipLost` once no pill or popover
+   * Applies `warning`'s preset to the agent. It stops with an `ownershipLost()` error once no pill or popover
    * for the agent is mounted or its live handle is gone, the prompt no longer invokes the command
    * (including after a send), or the command's file changed.
    */
@@ -138,18 +139,18 @@ export function createPresetNoticePill(
     const { name, revision } = warning.command;
     const owned = () => {
       const current = liveComposer(hostId, agentId);
-      if (!current) throw new OwnershipLost("the agent's tab closed");
+      if (!current) throw ownershipLost("the agent's tab closed");
       let command: Command;
       try {
         command = requireCommand(store, name);
       } catch (error) {
         // Say why it's unavailable (e.g. reconnecting); callers add their own punctuation.
-        throw new OwnershipLost(errorText(error).replace(/\.$/, ""));
+        throw ownershipLost(errorText(error).replace(/\.$/, ""));
       }
-      if (command.revision !== revision) throw new OwnershipLost(`/${name} changed`);
+      if (command.revision !== revision) throw ownershipLost(`/${name} changed`);
       // Editing the arguments is fine; sending, clearing, or switching commands isn't.
       if (!parseInvocation(current.prompt, [command]))
-        throw new OwnershipLost("the message no longer invokes it");
+        throw ownershipLost("the message no longer invokes it");
       return current;
     };
     applying.add(agentKey);
@@ -167,7 +168,7 @@ export function createPresetNoticePill(
       await applyPreset(name, warning.preset, api.providers, owned, start.agent, settle, cwd);
     } catch (error) {
       // `applyPreset` reports a loss after a setter ran; one that escapes it came before any did.
-      if (error instanceof OwnershipLost)
+      if (isOwnershipLost(error))
         throw new Error(`/${name}'s preset wasn't applied because ${error.message}.`, {
           cause: error,
         });

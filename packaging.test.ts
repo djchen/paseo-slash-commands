@@ -1,0 +1,255 @@
+import { execFileSync, type ExecFileSyncOptionsWithStringEncoding } from "node:child_process";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join, posix } from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  parseSync,
+  Visitor,
+  type CallExpression,
+  type NewExpression,
+  type VisitorObject,
+} from "oxc-parser";
+import { describe, expect, it } from "vitest";
+
+const ROOT = fileURLToPath(new URL(".", import.meta.url));
+const SOURCE_EXT = /\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs)$/;
+const TEST_FILE = /\.test(?:\.|$)/;
+const BUILTINS = new Set(
+  "Error TypeError RangeError SyntaxError ReferenceError URIError EvalError AggregateError Array Date RegExp Map Set WeakMap WeakSet Promise URL URLSearchParams".split(
+    " ",
+  ),
+);
+
+function readProjectFile(relPath: string): string {
+  return readFileSync(join(ROOT, relPath), "utf8");
+}
+
+function listRuntimeFiles(dirs: readonly string[]): string[] {
+  const files: string[] = [];
+  for (const dir of dirs) {
+    for (const entry of readdirSync(join(ROOT, dir), { recursive: true, withFileTypes: true })) {
+      if (!entry.isFile() || !SOURCE_EXT.test(entry.name) || TEST_FILE.test(entry.name)) continue;
+      const relDir = entry.parentPath
+        .slice(ROOT.length)
+        .replace(/^[/\\]+/, "")
+        .replaceAll("\\", "/");
+      files.push(posix.join(relDir, entry.name));
+    }
+  }
+  return files.sort();
+}
+
+function listPackedFiles(): string[] {
+  const opts: ExecFileSyncOptionsWithStringEncoding = {
+    cwd: ROOT,
+    encoding: "utf8",
+    maxBuffer: 10 * 1024 * 1024,
+    timeout: 30_000,
+    stdio: ["ignore", "pipe", "pipe"],
+  };
+  const stdout =
+    process.platform === "win32"
+      ? execFileSync(
+          process.env.ComSpec || "cmd.exe",
+          ["/d", "/s", "/c", "npm pack --dry-run --json --ignore-scripts"],
+          opts,
+        )
+      : execFileSync("npm", ["pack", "--dry-run", "--json", "--ignore-scripts"], opts);
+  const parsed: unknown = JSON.parse(stdout);
+  // npm 10/11 emits a JSON array; npm 12 emits an object keyed by package name.
+  const entries = Array.isArray(parsed) ? parsed : Object.values(parsed as Record<string, unknown>);
+  expect(entries).toHaveLength(1);
+  return (entries[0] as { files: Array<{ path: string }> }).files.map((entry) => entry.path);
+}
+
+function extractOverviewLinks(markdown: string): string[] {
+  const prose = markdown
+    .replace(/^[ \t]{0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?^[ \t]{0,3}\1[ \t]*$/gm, "")
+    .replace(/(?<!`)(`+)(?!`)[^\n]*?(?<!`)\1(?!`)/g, "");
+  return Array.from(
+    new Set(
+      [
+        ...prose.matchAll(/(?<!\\)\]\(\s*<?([^)\s>]+)>?/g),
+        ...prose.matchAll(/^[ \t]{0,3}\[[^\]]+\]:[ \t]*<?([^>\s]+)>?/gm),
+        ...prose.matchAll(/<(https?:\/\/[^>\s]+)>/gi),
+        ...prose.matchAll(/\s(?:href|src)\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s"'=<>`]+))/gi),
+      ].map((match) => (match[1] ?? match[2] ?? match[3])!),
+    ),
+  );
+}
+
+function hermesChecks(report: (message: string) => void): VisitorObject {
+  const checkRegExp = ({ callee }: CallExpression | NewExpression) => {
+    if (
+      (callee.type === "Identifier" && callee.name === "RegExp") ||
+      (callee.type === "MemberExpression" && !callee.computed && callee.property.name === "RegExp")
+    )
+      report("RegExp constructor");
+  };
+  return {
+    Literal(node) {
+      if (!("regex" in node)) return;
+      const pattern = node.regex.pattern.replaceAll("\\\\", " ");
+      // Escapes and character classes can contain literal lookbehind punctuation.
+      const groups = pattern.replace(/\\.|\[(?:\\.|[^\]\\])*\]/g, " ");
+      if (/\(\?<[=!]/.test(groups)) report("regex lookbehind");
+      if (/\\[pP]\{/.test(pattern)) report("Unicode property escape");
+    },
+    CallExpression: checkRegExp,
+    NewExpression: checkRegExp,
+    BinaryExpression({ operator, right }) {
+      if (operator === "instanceof" && (right.type !== "Identifier" || !BUILTINS.has(right.name)))
+        report("custom instanceof");
+    },
+  };
+}
+
+function checkSource(path: string, code: string, targets: Set<string>): string[] {
+  const parsed = parseSync(path, code, { preserveParens: false });
+  expect(parsed.errors, path).toEqual([]);
+  const violations: string[] = [];
+  const report = (message: string) => violations.push(`${path}: ${message}`);
+  const checkImport = (id: string) => {
+    if (id.startsWith(".") && !targets.has(posix.join(posix.dirname(path), id)))
+      report(`unpacked import ${id}`);
+  };
+  const server = path === "index.server.ts" || path.startsWith("server/");
+  new Visitor({
+    ...(!server && hermesChecks(report)),
+    TSImportType: () => report("use import type instead of inline import() types"),
+    ImportDeclaration: ({ source }) => checkImport(source.value),
+    ExportAllDeclaration: ({ source }) => checkImport(source.value),
+    ExportNamedDeclaration: ({ source }) => {
+      if (source) checkImport(source.value);
+    },
+    ImportExpression: ({ source }) => {
+      if (source.type === "Literal" && typeof source.value === "string") checkImport(source.value);
+      else report("cannot verify computed import");
+    },
+  }).visit(parsed.program);
+  return violations;
+}
+
+describe("packaging, listing, and Hermes compatibility", () => {
+  it("packs runtime sources, manifest metadata, and local media without tests or runtime deps", () => {
+    const pkg = JSON.parse(readProjectFile("package.json")) as {
+      dependencies?: Record<string, string>;
+    };
+    const manifest = JSON.parse(readProjectFile("paseo-plugin.json")) as {
+      icon?: string;
+      media?: string[];
+    };
+
+    // Adding runtime dependencies requires a paseo-plugin.json build step.
+    expect(pkg.dependencies).toBeUndefined();
+
+    const packedFiles = listPackedFiles();
+    const packed = new Set(packedFiles);
+
+    for (const relPath of [
+      "paseo-plugin.json",
+      "OVERVIEW.md",
+      "index.client.tsx",
+      "index.server.ts",
+      ...listRuntimeFiles(["client", "server", "shared"]),
+    ]) {
+      expect(packed.has(relPath), `${relPath} should be packed`).toBe(true);
+    }
+
+    for (const asset of [manifest.icon, ...(manifest.media ?? [])]) {
+      if (!asset || /^https?:\/\//i.test(asset)) continue;
+      expect(existsSync(join(ROOT, asset)), `${asset} should exist on disk`).toBe(true);
+      expect(packed.has(asset), `${asset} should be packed`).toBe(true);
+    }
+
+    expect(packedFiles.filter((file) => TEST_FILE.test(posix.basename(file)))).toEqual([]);
+
+    const sources = packedFiles.filter((file) => SOURCE_EXT.test(file));
+    const targets = new Set(packed);
+    for (const file of sources) {
+      const stem = file.replace(SOURCE_EXT, "");
+      targets.add(stem);
+      if (stem.endsWith("/index")) targets.add(posix.dirname(stem));
+    }
+    expect(sources.flatMap((file) => checkSource(file, readProjectFile(file), targets))).toEqual(
+      [],
+    );
+  }, 35_000);
+
+  it("keeps OVERVIEW.md free of install commands and non-HTTPS links", () => {
+    const overview = readProjectFile("OVERVIEW.md");
+    expect(overview).not.toMatch(/\bpaseo\s+plugin\s+(?:add|install)\b/i);
+    expect(overview).not.toMatch(/\bnpm\s+(?:install|i)\b/i);
+
+    const links = extractOverviewLinks(overview);
+    expect(links.length).toBeGreaterThan(0);
+    for (const href of links) {
+      expect(href, `OVERVIEW.md link ${href} must use https://`).toMatch(/^https:\/\//);
+    }
+
+    expect(
+      extractOverviewLinks(
+        [
+          "Shell (`` !`cmd` ``) see [rel](./README.md) and `inline`",
+          "Unmatched ` backtick",
+          "[![Editor](https://example.com/img.png)](./linked.md)",
+          "[see [docs]](./nested.md)",
+          "Escaped \\](./escaped.md)",
+          "",
+          "[angle](<https://example.com>)",
+          "  [ref]: ./other.md",
+          "<http://insecure.example>",
+          '<img src = "docs/images/editor.png" alt="Editor">',
+          "<a href='./local.md'>local</a>",
+          "<img src=./missing.png>",
+          "`[ignored](./inline.md)`",
+          "```md",
+          "[ignored](./fenced.md)",
+          "```",
+        ].join("\n"),
+      ),
+    ).toEqual([
+      "./README.md",
+      "https://example.com/img.png",
+      "./linked.md",
+      "./nested.md",
+      "https://example.com",
+      "./other.md",
+      "http://insecure.example",
+      "docs/images/editor.png",
+      "./local.md",
+      "./missing.png",
+    ]);
+  });
+
+  it("checks relative imports and re-exports against shipped files", () => {
+    const source = `
+      import { x } from "./helper";
+      export * from "./client/missing";
+      export { y } from "./shared/commands";
+      import("./lazy");
+      export type Parsed = import("./server/frontmatter").ParsedFile;
+    `;
+    expect(checkSource("index.client.tsx", source, new Set(["shared/commands"]))).toEqual([
+      "index.client.tsx: unpacked import ./helper",
+      "index.client.tsx: unpacked import ./client/missing",
+      "index.client.tsx: unpacked import ./lazy",
+      "index.client.tsx: use import type instead of inline import() types",
+    ]);
+  });
+
+  it("flags unsafe Hermes syntax but ignores comments, strings and server code", () => {
+    const source = String.raw`/(?<=a)b/; /\p{Cc}/u; new RegExp("a"); globalThis.RegExp("b"); err instanceof CustomError`;
+    expect(checkSource("bad.ts", source, new Set())).toEqual([
+      "bad.ts: regex lookbehind",
+      "bad.ts: Unicode property escape",
+      "bad.ts: RegExp constructor",
+      "bad.ts: RegExp constructor",
+      "bad.ts: custom instanceof",
+    ]);
+    expect(checkSource("server/file.ts", source, new Set())).toEqual([]);
+    const safe = `// Avoid instanceof checks
+      "RegExp("; /[(?<=]/; /\\\\p{Cc}/; err instanceof Error && val instanceof TypeError`;
+    expect(checkSource("ok.ts", safe, new Set())).toEqual([]);
+  });
+});

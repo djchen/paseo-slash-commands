@@ -44,7 +44,9 @@ export function errorText(error: unknown): string {
 
 /** Error text for inline display: trims whitespace and drops a single trailing period, keeping ellipses. */
 export function inlineReason(text?: string): string {
-  return text?.trim().replace(/(?<!\.)\.$/, "") || "unknown error";
+  const trimmed = text?.trim() ?? "";
+  const cleaned = trimmed.endsWith(".") && !trimmed.endsWith("..") ? trimmed.slice(0, -1) : trimmed;
+  return cleaned || "unknown error";
 }
 
 /** `/a, /b, /c` */

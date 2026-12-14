@@ -6,7 +6,7 @@ import {
   checkProviders,
   type ProviderCheck as Check,
 } from "./conflicts";
-import { errorText } from "./names";
+import { errorText, inlineReason } from "./names";
 
 const command = (name: string) => ({ name, kind: "command" as const });
 const skill = (name: string) => ({ name, kind: "skill" as const });
@@ -42,6 +42,20 @@ describe("errorText", () => {
       ),
     ).toBe("/x name exists");
     expect(errorText(new Error("plain"))).toBe("plain");
+  });
+});
+
+describe("inlineReason", () => {
+  it("trims whitespace, drops a single trailing period, and keeps ellipses", () => {
+    expect(inlineReason()).toBe("unknown error");
+    expect(inlineReason("")).toBe("unknown error");
+    expect(inlineReason("   ")).toBe("unknown error");
+    expect(inlineReason(".")).toBe("unknown error");
+    expect(inlineReason(" . ")).toBe("unknown error");
+    expect(inlineReason("..")).toBe("..");
+    expect(inlineReason("failed.")).toBe("failed");
+    expect(inlineReason("  failed.  ")).toBe("failed");
+    expect(inlineReason("still loading...")).toBe("still loading...");
   });
 });
 

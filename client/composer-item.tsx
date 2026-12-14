@@ -22,10 +22,11 @@ import { requireCommand, runnableCommands, type CommandStore } from "./command-s
 import { afterTypingPublishes, expandPrompt, parseInvocation, PRESET_SKIPPED_MS } from "./composer";
 import { PICKER_ACTION } from "./picker";
 import {
-  OwnershipLost,
   applyPreset,
   disposeHostClient,
+  isOwnershipLost,
   openHostClient,
+  ownershipLost,
   presetMismatch,
 } from "./preset";
 import { errorText } from "./settings/names";
@@ -217,16 +218,16 @@ export function createComposerItem(
       const owned = () => {
         const latest = active.current;
         if (latest?.scope !== scope)
-          throw new OwnershipLost("the original composer is no longer active");
-        if (latest.composer.prompt !== prompt) throw new OwnershipLost("the message changed");
+          throw ownershipLost("the original composer is no longer active");
+        if (latest.composer.prompt !== prompt) throw ownershipLost("the message changed");
         let current: Command;
         try {
           current = requireCommand(store, name);
         } catch (error) {
           // Say why it's unavailable (e.g. reconnecting); callers add their own punctuation.
-          throw new OwnershipLost(errorText(error).replace(/\.$/, ""));
+          throw ownershipLost(errorText(error).replace(/\.$/, ""));
         }
-        if (current.revision !== command.revision) throw new OwnershipLost(`/${name} changed`);
+        if (current.revision !== command.revision) throw ownershipLost(`/${name} changed`);
         return latest.composer;
       };
       inFlight.add(lock);
@@ -264,7 +265,7 @@ export function createComposerItem(
         await insert(latest, text);
       } catch (error) {
         // `applyPreset` reports a loss after a setter ran; one that escapes it came before any did.
-        if (error instanceof OwnershipLost)
+        if (isOwnershipLost(error))
           throw new Error(`/${name} wasn't applied because ${error.message}.`, { cause: error });
         throw error;
       } finally {
