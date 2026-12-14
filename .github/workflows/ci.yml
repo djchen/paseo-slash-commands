@@ -42,7 +42,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest]
-        # README documents the supported minimums; keep this in sync.
+        # CONTRIBUTING.md documents the supported minimums; keep this in sync.
         node: ["22.13", 24, 26]
         include:
           - os: macos-latest
