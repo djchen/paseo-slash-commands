@@ -4,9 +4,9 @@
 
 import {
   PRESET_FIELDS,
+  PRESET_ID,
   PRESET_KEYS,
   collapseWhitespace,
-  isPresetId,
   samePreset,
   type Preset,
   type PresetError,
@@ -214,7 +214,7 @@ function readPresetValue(
   const rest = PRESET_PATTERNS[field].exec(header[entry.start]!)![1]!;
   // YAML reads `key:value` as one plain scalar, not a key, so other readers would see no preset.
   if (/^[^ \t]/.test(rest)) return { error: `${key} needs a space after the colon` };
-  // Only YAML's own padding: other whitespace is part of the value and fails isPresetId below.
+  // Only YAML's own padding: other whitespace is part of the value and fails PRESET_ID below.
   const raw = trimYamlSpace(rest);
   if (entry.end !== entry.start + 1) return { error: `${key} must be a value on one line` };
   if (!raw || raw.startsWith("#")) return { error: `${key} is empty` };
@@ -249,7 +249,7 @@ function readPresetValue(
       return { error: `${key} ends with a colon; quote it ("${value}") to use it as an ID` };
   }
   if (!value) return { error: `${key} is empty` };
-  if (!isPresetId(value)) return { error: `${key} can't contain spaces or control characters` };
+  if (!PRESET_ID.test(value)) return { error: `${key} can't contain spaces or control characters` };
   return { value };
 }
 
