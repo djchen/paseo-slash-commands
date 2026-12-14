@@ -2,21 +2,23 @@ import { execFileSync, type ExecFileSyncOptionsWithStringEncoding } from "node:c
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  parseSync,
+  Visitor,
+  type CallExpression,
+  type NewExpression,
+  type VisitorObject,
+} from "oxc-parser";
 import { describe, expect, it } from "vitest";
 
 const ROOT = fileURLToPath(new URL(".", import.meta.url));
 const SOURCE_EXT = /\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs)$/;
 const TEST_FILE = /\.test(?:\.|$)/;
-const HERMES_UNSAFE = [
-  { label: "regex lookbehind", pattern: /\(\?<[=!]/ },
-  { label: "Unicode property escape", pattern: /\\[pP]\{/ },
-  { label: "RegExp constructor", pattern: /\bRegExp\s*\(/ },
-  {
-    label: "custom instanceof",
-    pattern:
-      /\binstanceof\s+(?=\S)(?!(?:Error|TypeError|RangeError|SyntaxError|ReferenceError|URIError|EvalError|AggregateError|Array|Date|RegExp|Map|Set|WeakMap|WeakSet|Promise|URL|URLSearchParams)\b)/,
-  },
-];
+const BUILTINS = new Set(
+  "Error TypeError RangeError SyntaxError ReferenceError URIError EvalError AggregateError Array Date RegExp Map Set WeakMap WeakSet Promise URL URLSearchParams".split(
+    " ",
+  ),
+);
 
 function readProjectFile(relPath: string): string {
   return readFileSync(join(ROOT, relPath), "utf8");
@@ -70,16 +72,62 @@ function extractOverviewLinks(markdown: string): string[] {
         ...prose.matchAll(/(?<!\\)\]\(\s*<?([^)\s>]+)>?/g),
         ...prose.matchAll(/^[ \t]{0,3}\[[^\]]+\]:[ \t]*<?([^>\s]+)>?/gm),
         ...prose.matchAll(/<(https?:\/\/[^>\s]+)>/gi),
-        ...prose.matchAll(/(?:href|src)=["']([^"']+)["']/gi),
-      ].map((match) => match[1]!),
+        ...prose.matchAll(/\s(?:href|src)\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s"'=<>`]+))/gi),
+      ].map((match) => (match[1] ?? match[2] ?? match[3])!),
     ),
   );
 }
 
-function findHermesViolations(relPath: string, source: string): string[] {
-  return HERMES_UNSAFE.filter(({ pattern }) => pattern.test(source)).map(
-    ({ label }) => `${relPath}: ${label}`,
-  );
+function hermesChecks(report: (message: string) => void): VisitorObject {
+  const checkRegExp = ({ callee }: CallExpression | NewExpression) => {
+    if (
+      (callee.type === "Identifier" && callee.name === "RegExp") ||
+      (callee.type === "MemberExpression" && !callee.computed && callee.property.name === "RegExp")
+    )
+      report("RegExp constructor");
+  };
+  return {
+    Literal(node) {
+      if (!("regex" in node)) return;
+      const pattern = node.regex.pattern.replaceAll("\\\\", " ");
+      // Escapes and character classes can contain literal lookbehind punctuation.
+      const groups = pattern.replace(/\\.|\[(?:\\.|[^\]\\])*\]/g, " ");
+      if (/\(\?<[=!]/.test(groups)) report("regex lookbehind");
+      if (/\\[pP]\{/.test(pattern)) report("Unicode property escape");
+    },
+    CallExpression: checkRegExp,
+    NewExpression: checkRegExp,
+    BinaryExpression({ operator, right }) {
+      if (operator === "instanceof" && (right.type !== "Identifier" || !BUILTINS.has(right.name)))
+        report("custom instanceof");
+    },
+  };
+}
+
+function checkSource(path: string, code: string, targets: Set<string>): string[] {
+  const parsed = parseSync(path, code, { preserveParens: false });
+  expect(parsed.errors, path).toEqual([]);
+  const violations: string[] = [];
+  const report = (message: string) => violations.push(`${path}: ${message}`);
+  const checkImport = (id: string) => {
+    if (id.startsWith(".") && !targets.has(posix.join(posix.dirname(path), id)))
+      report(`unpacked import ${id}`);
+  };
+  const server = path === "index.server.ts" || path.startsWith("server/");
+  new Visitor({
+    ...(!server && hermesChecks(report)),
+    TSImportType: () => report("use import type instead of inline import() types"),
+    ImportDeclaration: ({ source }) => checkImport(source.value),
+    ExportAllDeclaration: ({ source }) => checkImport(source.value),
+    ExportNamedDeclaration: ({ source }) => {
+      if (source) checkImport(source.value);
+    },
+    ImportExpression: ({ source }) => {
+      if (source.type === "Literal" && typeof source.value === "string") checkImport(source.value);
+      else report("cannot verify computed import");
+    },
+  }).visit(parsed.program);
+  return violations;
 }
 
 describe("packaging, listing, and Hermes compatibility", () => {
@@ -115,6 +163,17 @@ describe("packaging, listing, and Hermes compatibility", () => {
     }
 
     expect(packedFiles.filter((file) => TEST_FILE.test(posix.basename(file)))).toEqual([]);
+
+    const sources = packedFiles.filter((file) => SOURCE_EXT.test(file));
+    const targets = new Set(packed);
+    for (const file of sources) {
+      const stem = file.replace(SOURCE_EXT, "");
+      targets.add(stem);
+      if (stem.endsWith("/index")) targets.add(posix.dirname(stem));
+    }
+    expect(sources.flatMap((file) => checkSource(file, readProjectFile(file), targets))).toEqual(
+      [],
+    );
   }, 35_000);
 
   it("keeps OVERVIEW.md free of install commands and non-HTTPS links", () => {
@@ -140,8 +199,9 @@ describe("packaging, listing, and Hermes compatibility", () => {
           "[angle](<https://example.com>)",
           "  [ref]: ./other.md",
           "<http://insecure.example>",
-          '<img src="docs/images/editor.png" alt="Editor">',
+          '<img src = "docs/images/editor.png" alt="Editor">',
           "<a href='./local.md'>local</a>",
+          "<img src=./missing.png>",
           "`[ignored](./inline.md)`",
           "```md",
           "[ignored](./fenced.md)",
@@ -158,28 +218,38 @@ describe("packaging, listing, and Hermes compatibility", () => {
       "http://insecure.example",
       "docs/images/editor.png",
       "./local.md",
+      "./missing.png",
     ]);
   });
 
-  it("keeps Hermes-unsafe regexes and custom instanceof out of client and shared code", () => {
-    const violations: string[] = [];
-    for (const relPath of ["index.client.tsx", ...listRuntimeFiles(["client", "shared"])]) {
-      violations.push(...findHermesViolations(relPath, readProjectFile(relPath)));
-    }
-    expect(violations).toEqual([]);
+  it("checks relative imports and re-exports against shipped files", () => {
+    const source = `
+      import { x } from "./helper";
+      export * from "./client/missing";
+      export { y } from "./shared/commands";
+      import("./lazy");
+      export type Parsed = import("./server/frontmatter").ParsedFile;
+    `;
+    expect(checkSource("index.client.tsx", source, new Set(["shared/commands"]))).toEqual([
+      "index.client.tsx: unpacked import ./helper",
+      "index.client.tsx: unpacked import ./client/missing",
+      "index.client.tsx: unpacked import ./lazy",
+      "index.client.tsx: use import type instead of inline import() types",
+    ]);
+  });
 
-    expect(findHermesViolations("bad.ts", "/(?<=a)b/")).toEqual(["bad.ts: regex lookbehind"]);
-    expect(findHermesViolations("bad.ts", "/\\p{Cc}/u")).toEqual([
+  it("flags unsafe Hermes syntax but ignores comments, strings and server code", () => {
+    const source = String.raw`/(?<=a)b/; /\p{Cc}/u; new RegExp("a"); globalThis.RegExp("b"); err instanceof CustomError`;
+    expect(checkSource("bad.ts", source, new Set())).toEqual([
+      "bad.ts: regex lookbehind",
       "bad.ts: Unicode property escape",
-    ]);
-    expect(findHermesViolations("bad.ts", 'new RegExp("a")')).toEqual([
       "bad.ts: RegExp constructor",
-    ]);
-    expect(findHermesViolations("bad.ts", "err instanceof CustomError")).toEqual([
+      "bad.ts: RegExp constructor",
       "bad.ts: custom instanceof",
     ]);
-    expect(
-      findHermesViolations("ok.ts", "err instanceof  Error && val instanceof\n  TypeError"),
-    ).toEqual([]);
+    expect(checkSource("server/file.ts", source, new Set())).toEqual([]);
+    const safe = `// Avoid instanceof checks
+      "RegExp("; /[(?<=]/; /\\\\p{Cc}/; err instanceof Error && val instanceof TypeError`;
+    expect(checkSource("ok.ts", safe, new Set())).toEqual([]);
   });
 });

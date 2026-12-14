@@ -148,6 +148,10 @@
       ],
       "rules": {
         "unicorn/prefer-node-protocol": "error",
+        "no-restricted-globals": [
+          "error",
+          { "globals": ["require", "global"], "checkGlobalObject": true }
+        ],
         "no-restricted-imports": [
           "error",
           {
