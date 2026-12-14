@@ -34,10 +34,10 @@
     "screenshots": "node scripts/screenshots.ts"
   },
   "devDependencies": {
-    "@getpaseo/plugin": "0.21.0",
+    "@getpaseo/plugin": "0.21.3",
     "@playwright/test": "^1.65.2",
     "@types/node": "^22.0.0",
-    "@types/react": "~19.2.0",
+    "@types/react": "19.2.14",
     "knip": "^6.55.0",
     "oxfmt": "0.81.0",
     "oxlint": "1.96.0",
@@ -45,7 +45,7 @@
     "react-native": "0.86.3",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2",
-    "zod": "4.4.3"
+    "zod": "4.6.7"
   },
   "overrides": {
     "i18next": {

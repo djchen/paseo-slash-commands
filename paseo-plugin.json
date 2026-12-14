@@ -5,6 +5,6 @@
   "icon": "assets/icon.png",
   "media": ["docs/listing/run.png", "docs/listing/pick.png", "docs/listing/write.png"],
   "requirements": {
-    "paseo": ">=0.21.0"
+    "paseo": ">=0.21.3"
   }
 }

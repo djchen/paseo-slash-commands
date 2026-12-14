@@ -1,13 +1,13 @@
 import {
-  getPaseoClient,
   useComposers,
   usePaseo,
+  type PluginClientContext,
   type PluginComposer,
   type PluginComposerPillItemProps,
   type PluginComposerPillPopoverProps,
   type PluginPaseoApi,
 } from "@getpaseo/plugin/client";
-import { ComposerPill, useToast, type ToastApi } from "@getpaseo/plugin/client/ui";
+import { ComposerPill, ScrollView, useToast, type ToastApi } from "@getpaseo/plugin/client/ui";
 import {
   type ComponentType,
   useEffect,
@@ -19,16 +19,14 @@ import {
 } from "react";
 import { Text, View } from "react-native";
 import type { Command } from "../shared/commands";
+import { agentCwd, catalogKey, type AgentCatalogs } from "./agent-catalog";
 import { requireCommand, routedCommands, type CommandStore } from "./command-store";
 import { afterTypingPublishes, parseInvocation, PRESET_SKIPPED_MS } from "./composer";
 import {
-  AGENT_TIMEOUT_MS,
   applyPreset,
   disposeHostClient,
-  loadHostCatalog,
   openHostClient,
   OwnershipLost,
-  withTimeout,
   type ProviderCatalog,
 } from "./preset";
 import {
@@ -48,22 +46,7 @@ import { errorText } from "./settings/names";
 import { PRESET_FIELD_TITLES } from "./settings/preset-model";
 import { Button, Row, useStyles } from "./settings/ui";
 
-/** How long a catalog loaded for an agent's own cwd is reused before it is read again. */
-const CATALOG_TTL_MS = 30_000;
-/** How soon a catalog that couldn't be read for the agent's cwd is tried again. */
-const CATALOG_RETRY_MS = 5_000;
 const APPLY_BUSY = "This agent's preset settings are still being applied. Wait for it to finish.";
-
-/** The agent's working directory, read through its host; undefined if it can't be read in time. */
-async function agentCwd(hostId: string, agentId: string): Promise<string | undefined> {
-  try {
-    // The host's own API: a bare id through `paseo` would resolve on the default host.
-    const read = getPaseoClient(hostId).agents.ref(agentId).refresh();
-    return (await withTimeout(read, AGENT_TIMEOUT_MS, "timed out"))?.agent.cwd;
-  } catch {
-    return undefined;
-  }
-}
 
 /** One side of a difference: a muted label beside its value, which wraps on its own line. */
 function valueRow(styles: ReturnType<typeof useStyles>, label: string, value: string) {
@@ -73,14 +56,6 @@ function valueRow(styles: ReturnType<typeof useStyles>, label: string, value: st
       <Text style={[styles.text, { flex: 1 }]}>{value}</Text>
     </View>
   );
-}
-
-interface CatalogEntry {
-  cwd: string | undefined;
-  /** Infinity while loading. */
-  expires: number;
-  promise: Promise<ProviderCatalog>;
-  catalog?: ProviderCatalog;
 }
 
 /**
@@ -93,6 +68,8 @@ interface CatalogEntry {
 export function createPresetNoticePill(
   store: CommandStore,
   sends: PresetSends,
+  agentCatalogs: AgentCatalogs,
+  client: Pick<PluginClientContext, "composers">,
   openSettings: () => void,
 ): ComponentType<PluginComposerPillItemProps> {
   // Shared by the pill and its popover, which Paseo mounts separately, keyed by `host\nagent`.
@@ -100,12 +77,12 @@ export function createPresetNoticePill(
   /** Agents with a preset application in flight: one at a time, whichever popover started it. */
   const applying = new Set<string>();
   /**
-   * Each mounted pill's and popover's latest composer, so an application outlives the popover that
-   * started it (closing the popover unmounts it) and stops when the agent's tab goes away.
+   * Mounted pill/popover counts per `host\nagent`. Kept separate from `client.composers`: a handle
+   * can resolve without an open tab, while an application outlives its popover and stops once no
+   * pill or popover for that agent remains mounted.
    */
-  const live = new Map<string, Set<{ composer: PluginComposer }>>();
+  const owners = new Map<string, number>();
   const listeners = new Set<() => void>();
-  const catalogs = new Map<string, CatalogEntry>();
   const subscribe = (listener: () => void) => {
     listeners.add(listener);
     return () => listeners.delete(listener);
@@ -117,56 +94,13 @@ export function createPresetNoticePill(
     dismissed.set(agentKey, key);
     notify();
   };
-  /** The most recently published composer for an agent, or null when none is mounted. */
-  const liveComposer = (agentKey: string): PluginComposer | null => {
-    let latest: PluginComposer | null = null;
-    for (const entry of live.get(agentKey) ?? []) latest = entry.composer;
-    return latest;
-  };
-
-  /** A cached catalog that hasn't expired; expired entries are dropped on the way. */
-  const freshCatalog = (key: string) => {
-    const cached = catalogs.get(key);
-    if (cached && Date.now() < cached.expires) return cached;
-    catalogs.delete(key);
-    return undefined;
-  };
-
-  /**
-   * Share reads for this agent, but a send with a known cwd must not inherit a failed or
-   * still pending directory lookup.
-   */
-  function loadCatalog(
-    paseo: Pick<PluginPaseoApi, "hosts">,
-    key: string,
-    hostId: string,
-    agentId: string,
-    provider: string,
-    cwd?: string,
-  ): CatalogEntry {
-    const cached = freshCatalog(key);
-    if (cached && (cwd === undefined || cached.cwd === cwd)) return cached;
-    const now = Date.now();
-    for (const [other, entry] of catalogs) if (entry.expires <= now) catalogs.delete(other);
-    const entry: CatalogEntry = {
-      cwd,
-      expires: Infinity,
-      promise: loadHostCatalog(paseo, hostId, provider, {
-        cwd: cwd ?? agentCwd(hostId, agentId).then((value) => (entry.cwd = value)),
-      }).then((catalog) => {
-        const kept = catalog.status === "ready" && entry.cwd !== undefined;
-        entry.catalog = catalog;
-        entry.expires = Date.now() + (kept ? CATALOG_TTL_MS : CATALOG_RETRY_MS);
-        return catalog;
-      }),
-    };
-    catalogs.set(key, entry);
-    return entry;
-  }
+  /** The agent's current composer while at least one pill or popover is mounted, or null. */
+  const liveComposer = (hostId: string, agentId: string): PluginComposer | null =>
+    owners.has(`${hostId}\n${agentId}`) ? (client.composers({ agentId })[0] ?? null) : null;
 
   /**
    * Toasts that a typed command ran with the agent's settings, judged by the file that was sent and
-   * the agent's settings now (or at submit, if no composer is mounted). Waits for the catalog when a
+   * the agent's current live settings (or at submit, if unavailable). Waits for the catalog when a
    * default needs resolving; the send has already gone out.
    */
   async function announceSent(
@@ -175,14 +109,13 @@ export function createPresetNoticePill(
     toast: ToastApi,
   ): Promise<void> {
     const agentKey = `${send.hostId}\n${send.agentId}`;
-    const current = liveComposer(agentKey)?.agent;
+    const current = client.composers({ agentId: send.agentId })[0]?.agent;
     const agent = current?.provider ? current : send.agent;
     const provider = catalogNeeded(send.command, agent);
     let catalog: ProviderCatalog | null = null;
     if (provider) {
-      const key = `${agentKey}\n${provider}`;
-      catalog = await loadCatalog(paseo, key, send.hostId, send.agentId, provider, send.cwd)
-        .promise;
+      catalog = (await agentCatalogs.load(paseo, send.hostId, send.agentId, provider, send.cwd))
+        .catalog;
     }
     const warning = presetWarning(send.command, agent, catalog);
     if (!warning || dismissed.get(agentKey) === warningKey(warning, agent)) return;
@@ -191,8 +124,8 @@ export function createPresetNoticePill(
 
   /**
    * Applies `warning`'s preset to the agent. It stops with `OwnershipLost` once no pill or popover
-   * for the agent is mounted, the prompt no longer invokes the command (including after a send),
-   * or the command's file changed.
+   * for the agent is mounted or its live handle is gone, the prompt no longer invokes the command
+   * (including after a send), or the command's file changed.
    */
   async function applyToAgent(
     paseo: Pick<PluginPaseoApi, "hosts">,
@@ -204,7 +137,7 @@ export function createPresetNoticePill(
     const agentKey = `${hostId}\n${agentId}`;
     const { name, revision } = warning.command;
     const owned = () => {
-      const current = liveComposer(agentKey);
+      const current = liveComposer(hostId, agentId);
       if (!current) throw new OwnershipLost("the agent's tab closed");
       let command: Command;
       try {
@@ -254,44 +187,43 @@ export function createPresetNoticePill(
     const agentKey = `${hostId}\n${agentId}`;
     useLayoutEffect(() => {
       if (!composer) return;
-      const entry = { composer };
-      const entries = live.get(agentKey) ?? new Set();
-      live.set(agentKey, entries.add(entry));
+      agentCatalogs.trackComposer(hostId, agentId, composer);
+      owners.set(agentKey, (owners.get(agentKey) ?? 0) + 1);
       return () => {
-        entries.delete(entry);
-        if (!entries.size && live.get(agentKey) === entries) live.delete(agentKey);
+        const remaining = (owners.get(agentKey) ?? 0) - 1;
+        if (remaining > 0) owners.set(agentKey, remaining);
+        else owners.delete(agentKey);
       };
-    }, [agentKey, composer]);
+    }, [hostId, agentId, agentKey, composer]);
     const agent = composer?.agent ?? null;
     const command = composer ? (parseInvocation(composer.prompt, commands)?.command ?? null) : null;
     const provider = catalogNeeded(command, agent);
-    const catalogKey = provider ? `${agentKey}\n${provider}` : null;
+    const loadedKey = provider ? catalogKey(hostId, agentId, provider) : null;
     const [loaded, setLoaded] = useState<{ key: string; catalog: ProviderCatalog } | null>(null);
     useEffect(() => {
-      if (!provider || !catalogKey) return;
+      if (!provider || !loadedKey) return;
       let active = true;
       let timer: ReturnType<typeof setTimeout> | undefined;
       const refresh = async () => {
-        const entry = loadCatalog(paseo, catalogKey, hostId, agentId, provider);
-        const catalog = await entry.promise;
+        const { catalog, expires } = await agentCatalogs.load(paseo, hostId, agentId, provider);
         if (!active) return;
-        setLoaded({ key: catalogKey, catalog });
-        timer = setTimeout(() => void refresh(), Math.max(0, entry.expires - Date.now()));
+        setLoaded({ key: loadedKey, catalog });
+        timer = setTimeout(() => void refresh(), Math.max(0, expires - Date.now()));
       };
       void refresh();
       return () => {
         active = false;
         clearTimeout(timer);
       };
-    }, [paseo, hostId, agentId, provider, catalogKey]);
+    }, [paseo, hostId, agentId, provider, loadedKey]);
+    // A cached catalog is used at once, so a retyped command doesn't flash its loading state, and
+    // one another reader (a send or an expansion) settles shows without waiting for this timer.
+    const readFresh = () => (provider ? agentCatalogs.fresh(hostId, agentId, provider) : undefined);
+    const fresh = useSyncExternalStore(agentCatalogs.subscribe, readFresh, readFresh);
     let catalog: CatalogState = null;
-    if (catalogKey) {
-      // A cached catalog is used at once, so a retyped command doesn't flash its loading state;
-      // an expired one stays up while it is read again.
-      catalog =
-        loaded?.key === catalogKey
-          ? loaded.catalog
-          : (freshCatalog(catalogKey)?.catalog ?? "loading");
+    if (provider) {
+      // An expired one stays up while it is read again.
+      catalog = fresh ?? (loaded?.key === loadedKey ? loaded.catalog : "loading");
     }
     const warning = presetWarning(command, agent, catalog);
     const readDismissed = () => dismissed.get(agentKey);
@@ -310,7 +242,7 @@ export function createPresetNoticePill(
     };
   }
 
-  function Details({ host, theme, agentId, close }: PluginComposerPillPopoverProps) {
+  function Details({ host, theme, layout, agentId, close }: PluginComposerPillPopoverProps) {
     const {
       paseo,
       warning,
@@ -360,13 +292,16 @@ export function createPresetNoticePill(
       if (!mounted.current) return;
       close();
       // Back to the prompt, ready to send.
-      await liveComposer(`${host.id}\n${agentId}`)
+      await liveComposer(host.id, agentId)
         ?.focus()
         .catch(() => {});
     };
 
     return (
-      <View style={[styles.stack, { padding: 12, maxWidth: 420 }]}>
+      <ScrollView
+        style={layout.compact ? undefined : { maxWidth: 420 }}
+        contentContainerStyle={[styles.stack, { padding: 12 }]}
+      >
         <Text style={styles.title} accessibilityRole="header">
           {warningTitle(warning)}
         </Text>
@@ -415,7 +350,7 @@ export function createPresetNoticePill(
             }}
           />
         </Row>
-      </View>
+      </ScrollView>
     );
   }
 

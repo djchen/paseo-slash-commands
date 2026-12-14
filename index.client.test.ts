@@ -4,6 +4,7 @@ import { createComposerItem } from "./client/composer-item";
 import { createPresetNoticePill } from "./client/preset-notice-pill";
 import contribute from "./index.client";
 
+vi.mock("@getpaseo/plugin/client", () => ({ getPaseoClient: vi.fn() }));
 vi.mock("./client/command-store", () => ({ createCommandStore: () => ({ dispose: vi.fn() }) }));
 vi.mock("./client/composer-item", () => ({ createComposerItem: vi.fn(() => () => null) }));
 vi.mock("./client/preset-notice-pill", () => ({ createPresetNoticePill: vi.fn(() => () => null) }));
@@ -73,10 +74,12 @@ describe("index.client", () => {
 
     const { id } = client.addSettingsScreen.mock.calls[0]![0];
     expect(id).toBe("commands");
-    for (const openSettings of [
-      vi.mocked(createComposerItem).mock.calls[0]![1],
-      vi.mocked(createPresetNoticePill).mock.calls[0]![2],
-    ]) {
+    const [, composerCatalogs, composerOpenSettings] = vi.mocked(createComposerItem).mock.calls[0]!;
+    const [, , pillCatalogs, pillClient, pillOpenSettings] =
+      vi.mocked(createPresetNoticePill).mock.calls[0]!;
+    expect(pillCatalogs).toBe(composerCatalogs);
+    expect(pillClient).toBe(client);
+    for (const openSettings of [composerOpenSettings, pillOpenSettings]) {
       client.openSettings.mockClear();
       openSettings();
       expect(client.openSettings).toHaveBeenCalledExactlyOnceWith(id);

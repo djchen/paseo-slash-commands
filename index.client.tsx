@@ -1,4 +1,5 @@
 import type { PluginClientContext, PluginSurfaceProps } from "@getpaseo/plugin/client";
+import { createAgentCatalogs } from "./client/agent-catalog";
 import { createCommandStore } from "./client/command-store";
 import { createComposerItem } from "./client/composer-item";
 import { PICKER_ACTION } from "./client/picker";
@@ -11,6 +12,7 @@ const SETTINGS_SCREEN_ID = "commands";
 
 export default function contribute(client: PluginClientContext) {
   const store = createCommandStore(client);
+  const agentCatalogs = createAgentCatalogs();
   const presetSends = createPresetSends();
   const removeAgentCommands = createRegistrar(client, store, presetSends.emit);
   const removePickerAction = client.addAction({
@@ -34,13 +36,15 @@ export default function contribute(client: PluginClientContext) {
   }
   const removeComposerItem = client.addComposerItem({
     id: "command-picker",
-    Component: createComposerItem(store, () => client.openSettings(SETTINGS_SCREEN_ID)),
+    Component: createComposerItem(store, agentCatalogs, () =>
+      client.openSettings(SETTINGS_SCREEN_ID),
+    ),
   });
 
   const removeNoticePill = client.addComposerPillItem({
     id: "preset-notice",
     title: "Preset not used",
-    Component: createPresetNoticePill(store, presetSends, () =>
+    Component: createPresetNoticePill(store, presetSends, agentCatalogs, client, () =>
       client.openSettings(SETTINGS_SCREEN_ID),
     ),
   });

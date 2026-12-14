@@ -1,4 +1,5 @@
 import {
+  getPaseoClient,
   useActionHandler,
   useComposer,
   usePaseo,
@@ -21,6 +22,7 @@ import {
 } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Command } from "../shared/commands";
+import { createAgentCatalogs } from "./agent-catalog";
 import { CommandPickerModal } from "./command-picker-modal";
 import type { CommandStoreState } from "./command-store";
 import { createComposerItem } from "./composer-item";
@@ -36,6 +38,7 @@ vi.mock("react", async (importOriginal) => ({
   useSyncExternalStore: (_subscribe: unknown, getSnapshot: () => unknown) => getSnapshot(),
 }));
 vi.mock("@getpaseo/plugin/client", () => ({
+  getPaseoClient: vi.fn(),
   useActionHandler: vi.fn(),
   useComposer: vi.fn(),
   usePaseo: vi.fn(),
@@ -179,7 +182,9 @@ describe("composer picker", () => {
     const beforeSet = vi.fn<(field: string, value: string) => void | Promise<void>>();
     const unsubscribe = vi.fn();
     const providers = {
-      snapshot: vi.fn(async () => ({ entries: [MOCK_ENTRY] })),
+      snapshot: vi.fn(async (_options?: { cwd?: string }): Promise<{ entries: unknown[] }> => ({
+        entries: [MOCK_ENTRY],
+      })),
       subscribe: vi.fn((_handler: () => void) => unsubscribe),
       listModels: vi.fn(),
       listModes: vi.fn(),
@@ -187,6 +192,11 @@ describe("composer picker", () => {
     const dispose = vi.fn();
     const hostsClient = vi.fn(async (_hostId: string) => ({ providers, dispose }));
     const paseo = { hosts: { client: hostsClient } } as unknown as ReturnType<typeof usePaseo>;
+    const catalogs = createAgentCatalogs();
+    const refresh = vi.fn(async (): Promise<unknown> => ({ agent: { cwd: "/project" } }));
+    vi.mocked(getPaseoClient).mockReturnValue({
+      agents: { ref: () => ({ refresh }) },
+    } as never);
     const setter =
       (field: string, update: (value: string) => Partial<PluginComposer["agent"]>) =>
       async (value: string) => {
@@ -217,6 +227,7 @@ describe("composer picker", () => {
         listen: () => () => {},
         dispose: () => {},
       },
+      catalogs,
       openSettings,
     ) as FunctionComponent<PluginComposerItemProps>;
 
@@ -377,6 +388,9 @@ describe("composer picker", () => {
       unsubscribe,
       hostsClient,
       dispose,
+      catalogs,
+      refresh,
+      composer: () => lastComposer!,
       agent: () => agent,
       setAgent: (next: Partial<PluginComposer["agent"]>) => {
         agent = { ...agent, ...next };
@@ -1511,23 +1525,76 @@ describe("composer picker", () => {
       expect(p.toast.show).not.toHaveBeenCalled();
     });
 
+    const PROJECT_ENTRY = {
+      ...MOCK_ENTRY,
+      models: MOCK_ENTRY.models.map((candidate) => ({
+        ...candidate,
+        isDefault: candidate.id === "ten-second-stream",
+      })),
+    };
+
+    // `snapshotArg` is the expected host catalog read, or null when none should happen. Tracked
+    // handles read the agent's directory once; untracked ones never do.
     it.each([
-      ["already runs the preset's defaults, without a warning", "five-minute-stream", false],
-      ["runs other defaults, with a warning", "ten-second-stream", true],
-    ])("in an agent that %s", async (_label, model, warns) => {
+      {
+        label: "untracked, already runs the host defaults, without a warning",
+        tracked: false,
+        model: "five-minute-stream",
+        warns: false,
+        snapshotArg: {},
+      },
+      {
+        label: "untracked, runs other host defaults, with a warning",
+        tracked: false,
+        model: "ten-second-stream",
+        warns: true,
+        snapshotArg: {},
+      },
+      {
+        label: "tracked, matches project defaults (opposite of host), without a warning",
+        tracked: true,
+        model: "ten-second-stream",
+        warns: false,
+        snapshotArg: { cwd: "/project" },
+      },
+      {
+        label: "tracked, differs from project defaults (even if host matches), with a warning",
+        tracked: true,
+        model: "five-minute-stream",
+        warns: true,
+        snapshotArg: { cwd: "/project" },
+      },
+      {
+        label: "tracked, fails to read its directory, warns without querying host defaults",
+        tracked: true,
+        cwdError: true,
+        model: "five-minute-stream",
+        warns: true,
+        snapshotArg: null,
+      },
+    ])("in an agent that is $label", async ({ tracked, cwdError, model, warns, snapshotArg }) => {
       const p = picker();
-      p.setAgent({ provider: "mock" });
+      p.providers.snapshot.mockImplementation(async (options?: { cwd?: string }) => ({
+        entries: [options?.cwd === "/project" ? PROJECT_ENTRY : MOCK_ENTRY],
+      }));
+      if (cwdError) p.refresh.mockRejectedValueOnce(new Error("offline"));
+      p.setAgent({ provider: "mock", model: null });
       p.render(
         [withPreset({ provider: "mock", model, mode: "load-test", thinking: "low" })],
         "",
         "agent",
       );
-      p.openFromButton("the diff", "agent").props.onPick("review");
+      const modal = p.openFromButton("the diff", "agent");
+      if (tracked) p.catalogs.trackComposer("host", "a1", p.composer());
+      modal.props.onPick("review");
       await drain();
       await drain();
       expect(p.setPrompt).toHaveBeenCalledOnce();
       expect(calls(p.setters)).toEqual([]);
       expect(p.hostsClient).toHaveBeenCalledExactlyOnceWith("host");
+      expect(p.refresh).toHaveBeenCalledTimes(tracked ? 1 : 0);
+      if (snapshotArg) expect(p.providers.snapshot).toHaveBeenCalledExactlyOnceWith(snapshotArg);
+      else expect(p.providers.snapshot).not.toHaveBeenCalled();
       expect(p.toast.show).toHaveBeenCalledTimes(warns ? 1 : 0);
     });
 
