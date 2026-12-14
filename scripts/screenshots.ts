@@ -1,6 +1,6 @@
 // Regenerates the README screenshots in docs/images/ and the registry listing images in
 // docs/listing/ against a throwaway Paseo daemon.
-// Dev-only (Node 24+): see the "update-screenshots" project skill and README → Development.
+// Dev-only (Node 24+): see the "update-screenshots" project skill and CONTRIBUTING.md.
 //
 //   npm run screenshots                         # all; autocomplete and listing-run need Claude credentials
 //   npm run screenshots -- --skip-agent         # skip the Haiku turn, autocomplete, and listing-run

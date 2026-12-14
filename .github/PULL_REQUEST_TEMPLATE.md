@@ -1,6 +1,6 @@
 <!--
 This template applies however you open the PR: web UI, `gh pr create`, or any other tool.
-Read AGENTS.md before sending a PR. Delete optional sections you don't need.
+Read CONTRIBUTING.md and AGENTS.md before sending a PR. Delete optional sections you don't need.
 -->
 
 ### Linked issue
