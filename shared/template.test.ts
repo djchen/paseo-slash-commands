@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { expand, parseArguments, usesShellBlocks } from "./template";
+import {
+  deriveArgumentHint,
+  effectiveArgumentHint,
+  expand,
+  parseArguments,
+  usesShellBlocks,
+} from "./template";
 
 describe("expand", () => {
   it("replaces every $ARGUMENTS", () => {
@@ -159,5 +165,41 @@ describe("usesShellBlocks", () => {
 
   it("matches a block that spans lines, as OpenCode's pattern does", () => {
     expect(usesShellBlocks("!`echo\nhi`")).toBe(true);
+  });
+});
+
+describe("deriveArgumentHint", () => {
+  it.each([
+    ["Compare $1 with $2", "[arg1] [arg2…]"],
+    ["$2 then $1", "[arg1] [arg2…]"],
+    ["$1 $2 $3", "[arg1] [arg2] [arg3…]"],
+    ["Only $3", "[arg1] [arg2] [arg3…]"],
+    ["$ARGUMENTS and $2", "[arg1] [arg2…]"],
+    ["Review $ARGUMENTS", ""],
+    ["Fix $1", ""],
+    ["$1 $2 $3 $4", ""],
+    ["$99999999999999999999 $2", ""],
+    ["No placeholders", ""],
+    ["$0 and $02", ""],
+  ])("%s → %s", (template, hint) => {
+    expect(deriveArgumentHint(template)).toBe(hint);
+  });
+
+  it("handles a template full of placeholders", () => {
+    expect(deriveArgumentHint("$1 $2 ".repeat(43_690))).toBe("[arg1] [arg2…]");
+  });
+});
+
+describe("effectiveArgumentHint", () => {
+  it("prefers the file's hint, whitespace collapsed", () => {
+    expect(effectiveArgumentHint({ argumentHint: " [file]\t [focus] ", template: "$1 $2" })).toBe(
+      "[file] [focus]",
+    );
+  });
+
+  it("falls back to the derived hint", () => {
+    expect(effectiveArgumentHint({ template: "$1 $2" })).toBe("[arg1] [arg2…]");
+    expect(effectiveArgumentHint({ argumentHint: "  ", template: "$1 $2" })).toBe("[arg1] [arg2…]");
+    expect(effectiveArgumentHint({ template: "$ARGUMENTS" })).toBe("");
   });
 });

@@ -316,6 +316,8 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
         revision,
         description: parsed.description,
         descriptionEditable: parsed.descriptionEditable,
+        ...(parsed.argumentHint ? { argumentHint: parsed.argumentHint } : {}),
+        argumentHintEditable: parsed.argumentHintEditable,
         template: parsed.body,
         warnings,
         ...(parsed.preset ? { preset: parsed.preset } : {}),
@@ -635,6 +637,8 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
     const keepContents =
       renamed &&
       collapseWhitespace(input.description) === entry.command.description &&
+      (input.argumentHint === undefined ||
+        collapseWhitespace(input.argumentHint) === (entry.command.argumentHint ?? "")) &&
       (input.template === entry.command.template ||
         normalizeTemplate(input.template) === entry.command.template) &&
       presetUnchanged(entry.command.preset, input.preset);

@@ -12,6 +12,7 @@ import { useCallback, useRef, useState } from "react";
 import { Text, View } from "react-native";
 import {
   displayDescription,
+  UNQUOTED_HINT_WARNING,
   samePreset,
   saveCommand,
   type Command,
@@ -19,7 +20,7 @@ import {
   type Problem,
   type Snapshot,
 } from "../../shared/commands";
-import { SHELL_BLOCK_WARNING, usesShellBlocks } from "../../shared/template";
+import { SHELL_BLOCK_WARNING, deriveArgumentHint, usesShellBlocks } from "../../shared/template";
 import { errorText, inlineReason, nameError, normalizeNameInput } from "./names";
 import { PresetEditor, presetDraftProblem, type PresetDraft } from "./preset-editor";
 import { Button, HoverPressable, Notes, Row, interfaceScale, useStyles, type Theme } from "./ui";
@@ -27,6 +28,8 @@ import { Button, HoverPressable, Notes, Row, interfaceScale, useStyles, type The
 export interface Draft {
   name: string;
   description: string;
+  /** The file's `argument-hint`; empty uses the hint derived from the template, if any. */
+  argumentHint: string;
   template: string;
   /** `null` removes the file's preset; only produced when the file has one. */
   preset: PresetDraft | null;
@@ -61,6 +64,7 @@ export function draftOf(command: Command): Draft {
   return {
     name: command.name,
     description: command.description,
+    argumentHint: command.argumentHint ?? "",
     template: command.template,
     preset: { ...command.preset?.values },
   };
@@ -70,6 +74,7 @@ function sameDraft(a: Draft, b: Draft): boolean {
   return (
     a.name === b.name &&
     a.description === b.description &&
+    a.argumentHint === b.argumentHint &&
     a.template === b.template &&
     // A pending removal is dirty even when the file's preset values are all unreadable ({}).
     (a.preset === null) === (b.preset === null) &&
@@ -143,6 +148,13 @@ export function CommandEditor({
     snapshot !== null && !!original && (!onDisk || onDisk.revision !== original.revision);
 
   const descriptionEditable = original?.descriptionEditable !== false;
+  const argumentHintEditable = original?.argumentHintEditable !== false;
+  const derivedHint = deriveArgumentHint(draft.template);
+  // Any save quotes an unquoted `[…]` hint, so say so while the hint is as the file has it.
+  const requotesHint =
+    argumentHintEditable &&
+    !!original?.warnings.includes(UNQUOTED_HINT_WARNING) &&
+    draft.argumentHint === (original.argumentHint ?? "");
   const nameProblem = nameError(draft.name, snapshot, original?.name);
   const templateProblem = draft.template.trim() ? null : "Template required";
   const presetEditable = original?.presetEditable !== false;
@@ -156,6 +168,7 @@ export function CommandEditor({
     !original ||
     draft.name !== original.name ||
     draft.description !== original.description ||
+    draft.argumentHint !== (original.argumentHint ?? "") ||
     draft.template !== original.template ||
     presetChanged;
   // Differs from what the form opened with (or last reloaded), so Cancel would lose something. Unlike
@@ -213,6 +226,8 @@ export function CommandEditor({
       await save({
         name: draft.name,
         description: draft.description,
+        // Omitted keeps a hint that isn't editable as written; sending it quotes a `[…]` hint.
+        ...(argumentHintEditable ? { argumentHint: draft.argumentHint } : {}),
         template: draft.template,
         ...(presetChanged ? { preset: presetInput(draft.preset) } : {}),
         ...(original ? { previousName: original.name, revision: original.revision } : {}),
@@ -225,7 +240,7 @@ export function CommandEditor({
     }
     onClose();
     toast.show(`Saved /${draft.name}`, { variant: "success" });
-  }, [canSave, draft, original, presetChanged, save, toast, onClose]);
+  }, [canSave, draft, original, argumentHintEditable, presetChanged, save, toast, onClose]);
 
   const cancel = useCallback(() => {
     if (savePending.current) return;
@@ -316,6 +331,32 @@ export function CommandEditor({
               style={[styles.input, FIELD, draft.description.trim() ? null : styles.placeholder]}
             >
               {displayDescription(original?.name || draft.name, draft.description)}
+            </Text>
+          )}
+        </SettingsRow>
+        <SettingsRow
+          label="Argument hint"
+          hint={argumentHintNote(argumentHintEditable, requotesHint)}
+        >
+          {argumentHintEditable ? (
+            <TextInput
+              accessibilityLabel="Argument hint"
+              editable={!saving}
+              autoCapitalize="none"
+              autoCorrect={false}
+              placeholder={derivedHint || "None"}
+              placeholderTextColor={theme.colors.foregroundMuted}
+              style={[styles.input, FIELD]}
+              value={draft.argumentHint}
+              onChangeText={(argumentHint) => update({ argumentHint })}
+            />
+          ) : (
+            // Read-only like a complex description: selectable, wrapping, with no accessibilityLabel.
+            <Text
+              selectable
+              style={[styles.input, FIELD, draft.argumentHint.trim() ? null : styles.placeholder]}
+            >
+              {draft.argumentHint.trim() || derivedHint || "None"}
             </Text>
           )}
         </SettingsRow>
@@ -418,6 +459,16 @@ export function CommandEditor({
       </Modal>
     </SettingsSection>
   );
+}
+
+function argumentHintNote(editable: boolean, requotes: boolean): string {
+  if (!editable)
+    return "This argument hint is multiline or uses advanced YAML. Edit it in the Markdown file.";
+  const note =
+    "Shown in autocomplete and the picker, like [file] [focus]. Leave empty to use the placeholder.";
+  return requotes
+    ? `${note} Saving adds quotes so other tools (like OpenCode) can read the file.`
+    : note;
 }
 
 function diskWarning(onDisk: Command | undefined, problem: Problem | undefined): string {

@@ -482,7 +482,8 @@ function CommandList({
   }, [hostOnline, addExampleCommands, toast]);
 
   const newCommand = () => {
-    if (hostOnline) onEdit({ draft: { name: "", description: "", template: "", preset: {} } });
+    if (hostOnline)
+      onEdit({ draft: { name: "", description: "", argumentHint: "", template: "", preset: {} } });
   };
   const edit = (command: Command) => {
     if (canWrite) onEdit({ draft: draftOf(command), original: command });
@@ -497,6 +498,7 @@ function CommandList({
       draft: {
         name: copyName(command.name, snapshot),
         description: command.description,
+        argumentHint: command.argumentHint ?? "",
         template: command.template,
         preset: preset ?? {},
       },

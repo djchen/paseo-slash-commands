@@ -10,6 +10,7 @@ describe("parseCommandFile: header detection", () => {
     expect(parse("Review this.\n")).toEqual({
       description: "",
       descriptionEditable: true,
+      argumentHintEditable: true,
       presetEditable: true,
       body: "Review this.",
       warnings: [],
@@ -21,6 +22,7 @@ describe("parseCommandFile: header detection", () => {
     expect(parsed).toEqual({
       description: "Hi",
       descriptionEditable: true,
+      argumentHintEditable: true,
       presetEditable: true,
       body: "Line 1\nLine 2",
       warnings: [],
@@ -31,6 +33,7 @@ describe("parseCommandFile: header detection", () => {
     expect(parse("---\n---\nBody")).toEqual({
       description: "",
       descriptionEditable: true,
+      argumentHintEditable: true,
       presetEditable: true,
       body: "Body",
       warnings: [],
@@ -38,6 +41,7 @@ describe("parseCommandFile: header detection", () => {
     expect(parse("---\n# just a note\n---\nBody")).toEqual({
       description: "",
       descriptionEditable: true,
+      argumentHintEditable: true,
       presetEditable: true,
       body: "Body",
       warnings: [],
@@ -717,5 +721,161 @@ describe("PRESET_ID", () => {
     expect("a\u007fb").not.toMatch(PRESET_ID);
     expect("a\u0080b").not.toMatch(PRESET_ID);
     expect("a\u009fb").not.toMatch(PRESET_ID);
+  });
+});
+
+describe("argument-hint", () => {
+  const hint = (header: string) => parse(`---\n${header}\n---\nB\n`);
+  const write = (header: string, argumentHint: string | undefined, template = "B") =>
+    writeCommandFile(`---\n${header}\n---\nB\n`, { description: "", template, argumentHint });
+
+  it("reads quoted and plain values as literal text", () => {
+    expect(hint('argument-hint: "[file] [focus]"')).toMatchObject({
+      argumentHint: "[file] [focus]",
+      argumentHintEditable: true,
+      warnings: [],
+    });
+    expect(hint("argument-hint: '[file]'").argumentHint).toBe("[file]");
+    expect(hint("argument-hint: a  file   name # note").argumentHint).toBe("a file name");
+  });
+
+  it("omits an empty hint", () => {
+    for (const header of ["argument-hint:", 'argument-hint: ""', "argument-hint: # none"]) {
+      const parsed = hint(header);
+      expect(parsed).not.toHaveProperty("argumentHint");
+      expect(parsed.argumentHintEditable).toBe(true);
+    }
+  });
+
+  it.each(["[file]", "[file] [focus]", "[a, b]", "[file] [focus] # note"])(
+    "keeps unquoted brackets literal, editable, with a warning (%s)",
+    (value) => {
+      const parsed = hint(`argument-hint: ${value}`);
+      expect(parsed.argumentHint).toBe(value.replace(/ # note$/, ""));
+      expect(parsed.argumentHintEditable).toBe(true);
+      expect(parsed.warnings).toEqual([
+        "Quote the argument-hint so other tools (like OpenCode) can read this file",
+      ]);
+    },
+  );
+
+  it.each([
+    "[file",
+    "[a] ]b[",
+    "[a # b]",
+    "{a: b}",
+    "&anchor x",
+    "!tag x",
+    "*alias",
+    "|\n  [file]",
+    ">\n  [file]",
+    "[file,\n  focus]",
+    '"[file]\n  [focus]"',
+  ])("can't edit an unbalanced, indicator, or multi-line value (%s)", (value) => {
+    const header = `argument-hint: ${value}`;
+    expect(hint(header).argumentHintEditable).toBe(false);
+    expect(() => write(header, "[other]")).toThrow(
+      "This argument hint can't be safely changed in Paseo. Edit the argument-hint in the Markdown file.",
+    );
+  });
+
+  it("shows a block scalar's collapsed text", () => {
+    expect(hint("argument-hint: |\n  [file]\n  [focus]").argumentHint).toBe("[file] [focus]");
+  });
+
+  it("uses the last of several hints, with a warning", () => {
+    const parsed = hint('argument-hint: "[a]"\nargument-hint: "[b]"');
+    expect(parsed.argumentHint).toBe("[b]");
+    expect(parsed.argumentHintEditable).toBe(false);
+    expect(parsed.warnings).toEqual([
+      "More than one argument-hint in the header; the last one is used. Other tools may skip this file.",
+    ]);
+    // An unchanged value doesn't touch the header.
+    expect(write('argument-hint: "[a]"\nargument-hint: "[b]"', "[b]", "C")).toBe(
+      '---\nargument-hint: "[a]"\nargument-hint: "[b]"\n---\nC\n',
+    );
+  });
+
+  it("doesn't read aliases or nested keys", () => {
+    for (const header of [
+      "argument_hint: x",
+      "argumentHint: x",
+      "meta:\n  argument-hint: x",
+      '"argument-hint": x',
+    ])
+      expect(hint(header)).not.toHaveProperty("argumentHint");
+  });
+
+  it("keeps the line as written when the hint is omitted", () => {
+    expect(write("argument-hint: [file] # c", undefined, "C")).toBe(
+      "---\nargument-hint: [file] # c\n---\nC\n",
+    );
+    expect(write("argument-hint: |\n  x", undefined, "C")).toBe(
+      "---\nargument-hint: |\n  x\n---\nC\n",
+    );
+  });
+
+  it("writes JSON-quoted, keeping a trailing comment", () => {
+    expect(write("model: x\nargument-hint: old # c", "[file]  [focus]")).toBe(
+      '---\nmodel: x\nargument-hint: "[file] [focus]" # c\n---\nB\n',
+    );
+    expect(write("argument-hint: 'old'", 'say "hi"')).toBe(
+      '---\nargument-hint: "say \\"hi\\""\n---\nB\n',
+    );
+  });
+
+  it("requotes an unchanged unquoted bracket hint on save", () => {
+    const original = "---\nargument-hint: [file] [focus] # c\n---\nB\n";
+    const out = writeCommandFile(original, {
+      description: "",
+      template: "C",
+      argumentHint: "[file] [focus]",
+    });
+    expect(out).toBe('---\nargument-hint: "[file] [focus]" # c\n---\nC\n');
+    expect(parse(out).warnings).toEqual([]);
+    // Quoted and plain hints are left as written.
+    expect(write("argument-hint: file", "file", "C")).toBe("---\nargument-hint: file\n---\nC\n");
+  });
+
+  it("doesn't requote a hint it can't edit", () => {
+    const header = "argument-hint: [file\nargument-hint: [file]";
+    expect(write(header, "[file]", "C")).toBe(`---\n${header}\n---\nC\n`);
+  });
+
+  it("removes the line for an empty hint", () => {
+    expect(write("model: x\nargument-hint: [file]", "  ")).toBe("---\nmodel: x\n---\nB\n");
+    expect(write("argument-hint: [file]", "")).toBe("B\n");
+  });
+
+  it("inserts a new hint after the description, or at the header's end", () => {
+    expect(
+      writeCommandFile("---\ndescription: d\nmodel: x\n---\nB\n", {
+        description: "d",
+        template: "B",
+        argumentHint: "[file]",
+      }),
+    ).toBe('---\ndescription: d\nargument-hint: "[file]"\nmodel: x\n---\nB\n');
+    expect(write("model: x", "[file]")).toBe('---\nmodel: x\nargument-hint: "[file]"\n---\nB\n');
+    expect(
+      writeCommandFile(null, { description: "d", template: "B", argumentHint: "[file]" }),
+    ).toBe('---\ndescription: "d"\nargument-hint: "[file]"\n---\nB\n');
+    expect(writeCommandFile(null, { description: "", template: "B", argumentHint: "" })).toBe(
+      "B\n",
+    );
+  });
+
+  it("keeps the BOM and CRLF", () => {
+    expect(
+      writeCommandFile("\uFEFF---\r\nargument-hint: [a]\r\n---\r\nB\r\n", {
+        description: "",
+        template: "B",
+        argumentHint: "[b]",
+      }),
+    ).toBe('\uFEFF---\r\nargument-hint: "[b]"\r\n---\r\nB\r\n');
+  });
+
+  it("can't edit a hint in a header it can't map", () => {
+    const parsed = hint("- item\nargument-hint: x");
+    expect(parsed.argumentHintEditable).toBe(false);
   });
 });

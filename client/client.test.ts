@@ -156,6 +156,35 @@ describe("registrar", () => {
     expect(client.active.get("fix")?.description).toBe("Fix it");
   });
 
+  it("registers the file's argument hint, else one derived from $2 or $3", () => {
+    const { client, publish } = setupRegistrar();
+    publish(
+      { ...cmd("explicit", "Review $ARGUMENTS"), argumentHint: "[file]  [focus]" },
+      cmd("pair", "Compare $1 with $2"),
+      cmd("triple", "$1 $2 $3"),
+      cmd("many", "$1 $4"),
+    );
+    expect(client.active.get("explicit")?.argumentHint).toBe("[file] [focus]");
+    expect(client.active.get("pair")?.argumentHint).toBe("[arg1] [arg2…]");
+    expect(client.active.get("triple")?.argumentHint).toBe("[arg1] [arg2] [arg3…]");
+    expect(client.active.get("many")?.argumentHint).toBe("");
+  });
+
+  it("re-adds a command when its argument hint changes", () => {
+    const { client, publish } = setupRegistrar();
+    publish(cmd("a", "One $1"));
+    publish(cmd("a", "One $1 and more"));
+    expect(client.log).toEqual(["add a"]);
+    publish(cmd("a", "One $1 $2"));
+    expect(client.log).toEqual(["add a", "remove a", "add a"]);
+    expect(client.active.get("a")?.argumentHint).toBe("[arg1] [arg2…]");
+    publish({ ...cmd("a", "One $1 $2"), argumentHint: "[arg1] [arg2…]" });
+    expect(client.log).toHaveLength(3);
+    publish({ ...cmd("a", "One $1 $2"), argumentHint: "[file] [focus]" });
+    expect(client.log).toHaveLength(5);
+    expect(client.active.get("a")?.argumentHint).toBe("[file] [focus]");
+  });
+
   it("skips reserved names", () => {
     const { client, publish } = setupRegistrar();
     publish(cmd("clear"), cmd("q"), cmd("ok"));

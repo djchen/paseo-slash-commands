@@ -1,11 +1,12 @@
 // A hand-written reader for the subset of OpenCode's Markdown command header that Paseo uses: the
-// top-level `description` key and the `paseo-*` preset keys. Everything else in the header is kept
+// top-level `description` and `argument-hint` keys and the `paseo-*` preset keys. Everything else in the header is kept
 // as written.
 
 import {
   PRESET_FIELDS,
   PRESET_ID,
   PRESET_KEYS,
+  UNQUOTED_HINT_WARNING,
   collapseWhitespace,
   samePreset,
   type Preset,
@@ -18,6 +19,9 @@ export interface ParsedFile {
   /** Whitespace collapsed to single spaces and trimmed; empty when missing. */
   description: string;
   descriptionEditable: boolean;
+  /** Whitespace collapsed to single spaces and trimmed; omitted when missing or empty. */
+  argumentHint?: string;
+  argumentHintEditable: boolean;
   /** The template, trimmed, with LF line endings. */
   body: string;
   warnings: string[];
@@ -61,6 +65,11 @@ interface SimpleKey {
   duplicate: string;
   /** The error when a change can't be written safely. */
   locked: string;
+  /**
+   * Allows editing an unquoted value that starts with `[` and balances its brackets on the line,
+   * like Claude Code's `argument-hint: [file] [focus]`, which YAML would read as a list or reject.
+   */
+  bracketed?: boolean;
 }
 
 const DESCRIPTION: SimpleKey = {
@@ -69,6 +78,16 @@ const DESCRIPTION: SimpleKey = {
   duplicate: "More than one description in the header; the last one is used",
   locked:
     "This description can't be safely changed in Paseo. Edit the description in the Markdown file.",
+};
+
+const ARGUMENT_HINT: SimpleKey = {
+  key: "argument-hint",
+  pattern: keyPattern("argument-hint"),
+  duplicate:
+    "More than one argument-hint in the header; the last one is used. Other tools may skip this file.",
+  locked:
+    "This argument hint can't be safely changed in Paseo. Edit the argument-hint in the Markdown file.",
+  bracketed: true,
 };
 const PRESET_PATTERNS = Object.fromEntries(
   PRESET_FIELDS.map((field) => [field, keyPattern(PRESET_KEYS[field], true)]),
@@ -81,6 +100,8 @@ interface Entry {
   /** Exclusive. Ends after the key and its value, if present. */
   end: number;
   value: string;
+  /** The value's first line as written, from its first non-space character; empty when missing. */
+  raw: string;
 }
 
 /** Stops at comments less indented than the scalar. Undefined infers block indentation. */
@@ -173,16 +194,16 @@ function readScalar(lines: string[], start: number, raw: string): Pick<Entry, "e
 
 function readEntry(lines: string[], start: number, rest: string): Entry {
   const raw = rest.trimStart();
-  if (raw && !raw.startsWith("#")) return { start, ...readScalar(lines, start, raw) };
+  if (raw && !raw.startsWith("#")) return { start, raw, ...readScalar(lines, start, raw) };
 
   for (let i = start + 1; i < lines.length; i++) {
     const line = lines[i]!;
     const candidate = line.trimStart();
     if (!candidate || candidate.startsWith("#")) continue;
     if (!/^[ \t]/.test(line)) break;
-    return { start, ...readScalar(lines, i, candidate) };
+    return { start, raw: candidate, ...readScalar(lines, i, candidate) };
   }
-  return { start, end: start + 1, value: "" };
+  return { start, end: start + 1, value: "", raw: "" };
 }
 
 function findEntries(header: string[], key: RegExp): Entry[] {
@@ -303,10 +324,15 @@ export function parseCommandFile(text: string): ParsedFile {
   if (split.unclosed)
     warnings.push("Header has no closing --- line, so it is read as part of the template");
   if (description.entries.length > 1) warnings.push(DESCRIPTION.duplicate);
+  const argumentHint = readSimpleKey(header, ARGUMENT_HINT);
+  if (argumentHint.entries.length > 1) warnings.push(ARGUMENT_HINT.duplicate);
+  if (argumentHint.entries.some(unquotedBrackets)) warnings.push(UNQUOTED_HINT_WARNING);
   const preset = readPreset(header, presetEntries);
   return {
     description: description.value,
     descriptionEditable: description.comment !== null,
+    ...(argumentHint.value ? { argumentHint: argumentHint.value } : {}),
+    argumentHintEditable: argumentHint.comment !== null,
     body: split.bodyLines.join("\n").trim(),
     warnings,
     ...(preset ? { preset } : {}),
@@ -314,8 +340,26 @@ export function parseCommandFile(text: string): ParsedFile {
   };
 }
 
-/** Returns any trailing comment on a simple inline scalar, or null if it can't be safely edited. */
-function inlineComment(raw: string): string | null {
+function unquotedBrackets(entry: Entry): boolean {
+  return entry.raw.startsWith("[");
+}
+
+/** Whether `[` and `]` pair up, never closing more than they open. */
+function balancedBrackets(text: string): boolean {
+  let depth = 0;
+  for (const char of text) {
+    if (char === "[") depth += 1;
+    else if (char === "]" && --depth < 0) return false;
+  }
+  return depth === 0;
+}
+
+/**
+ * Returns any trailing comment on a simple inline scalar, or null if it can't be safely edited.
+ * `bracketed` also accepts a plain `[…]` value whose brackets balance, since the writer replaces
+ * the whole line.
+ */
+function inlineComment(raw: string, bracketed = false): string | null {
   const quote = raw[0];
   if (quote === '"' || quote === "'") {
     const quoted = readQuoted(raw, quote);
@@ -323,8 +367,10 @@ function inlineComment(raw: string): string | null {
     const tail = raw.slice(quoted.close + 1);
     return /^[ \t]*$|^[ \t]+#/.test(tail) ? tail.trimEnd() : null;
   }
-  if (YAML_INDICATOR.test(raw)) return null;
-  return raw.slice(stripComment(raw).length).trimEnd();
+  const plain = stripComment(raw);
+  if (YAML_INDICATOR.test(raw) && !(bracketed && raw.startsWith("[") && balancedBrackets(plain)))
+    return null;
+  return raw.slice(plain.length).trimEnd();
 }
 
 /** Whether every root line is a simple `key:` line, so single-line entries can be rewritten. */
@@ -339,10 +385,15 @@ function simpleRootMapping(header: string[]): boolean {
 }
 
 /** The comment to preserve on edit ("" when the key is missing), or null if a change is unsafe. */
-function editableComment(header: string[], entries: Entry[], key: RegExp): string | null {
+function editableComment(
+  header: string[],
+  entries: Entry[],
+  key: RegExp,
+  bracketed = false,
+): string | null {
   const entry = entries[0];
   if (entries.length > 1 || (entry && entry.end !== entry.start + 1)) return null;
-  return entry ? inlineComment(key.exec(header[entry.start]!)![1]!.trimStart()) : "";
+  return entry ? inlineComment(key.exec(header[entry.start]!)![1]!.trimStart(), bracketed) : "";
 }
 
 interface SimpleKeyRead {
@@ -359,17 +410,25 @@ function readSimpleKey(header: string[], key: SimpleKey): SimpleKeyRead {
   return {
     entries,
     value: collapseWhitespace(entries.at(-1)?.value ?? ""),
-    comment: simpleRootMapping(header) ? editableComment(header, entries, key.pattern) : null,
+    comment: simpleRootMapping(header)
+      ? editableComment(header, entries, key.pattern, key.bracketed)
+      : null,
   };
 }
 
 /**
  * The edit that sets a simple key to `next` (whitespace collapsed; empty removes it), or null when
- * the value is unchanged. Throws when a change isn't safe to write.
+ * the value is unchanged. `rewrite` rewrites an unchanged value too, when that's safe. Throws when
+ * a change isn't safe to write.
  */
-function simpleKeyEdit(key: SimpleKey, read: SimpleKeyRead, next: string): KeyEdit | null {
+function simpleKeyEdit(
+  key: SimpleKey,
+  read: SimpleKeyRead,
+  next: string,
+  rewrite = false,
+): KeyEdit | null {
   const value = collapseWhitespace(next);
-  if (value === read.value) return null;
+  if (value === read.value && !(rewrite && read.comment !== null)) return null;
   if (read.comment === null) throw new Error(key.locked);
   return {
     entry: read.entries[0],
@@ -427,6 +486,11 @@ export interface CommandFields {
   description: string;
   template: string;
   /**
+   * Undefined keeps the line as written. Otherwise it's written quoted, which also requotes an
+   * unchanged `[…]` hint so other tools can read the file; empty removes it.
+   */
+  argumentHint?: string;
+  /**
    * Undefined keeps the preset keys as written; `null` removes them all; an object sets the keys it
    * names and removes the others.
    */
@@ -434,13 +498,13 @@ export interface CommandFields {
 }
 
 /**
- * Replaces the template and copies the original header except for a safely editable description
- * and preset keys.
+ * Replaces the template and copies the original header except for a safely editable description,
+ * argument hint, and preset keys.
  */
 // oxlint-disable-next-line complexity -- one pass preserves BOM, CRLF, comments, and unknown keys
 export function writeCommandFile(
   original: string | null,
-  { description, template, preset }: CommandFields,
+  { description, template, argumentHint, preset }: CommandFields,
 ): string {
   const split = original === null ? null : splitFile(original);
   const eol = split?.crlf ? "\r\n" : "\n";
@@ -454,6 +518,16 @@ export function writeCommandFile(
   const edits: KeyEdit[] = [];
   const descriptionEdit = simpleKeyEdit(DESCRIPTION, descriptionRead, description);
   if (descriptionEdit) edits.push(descriptionEdit);
+  if (argumentHint !== undefined) {
+    const read = readSimpleKey(header, ARGUMENT_HINT);
+    const edit = simpleKeyEdit(
+      ARGUMENT_HINT,
+      read,
+      argumentHint,
+      read.entries.some(unquotedBrackets),
+    );
+    if (edit) edits.push(edit);
+  }
 
   const presetEntries = findPresetEntries(header);
   const current = readPreset(header, presetEntries);

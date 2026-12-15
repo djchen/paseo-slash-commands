@@ -877,6 +877,22 @@ describe("command picker modal", () => {
     );
 
     it.each([
+      ["/explicit x", "", "Arguments: [file] [focus]."],
+      ["/explicit x", "fix it", "Arguments: [file] [focus]. Your message will be replaced."],
+      ["/pair ", "", "Arguments: [arg1] [arg2…]."],
+      ["/pair a b", "fix it", "Arguments: [arg1] [arg2…]. Your message will be replaced."],
+      ["/single ", "", "Arguments are optional."],
+    ])("in arguments mode for %j with message %j, shows %j", (query, message, text) => {
+      const hinted = [
+        { ...pickerCmd("explicit"), template: "Review $1 $2", argumentHint: "[file]  [focus]" },
+        { ...pickerCmd("pair"), template: "Compare $1 with $2" },
+        { ...pickerCmd("single"), template: "Fix $1" },
+      ];
+      open(hinted, message).type(query);
+      expect(render(hinted, message).helper.children).toBe(text);
+    });
+
+    it.each([
       ["web", false],
       ["ios", true],
       ["android", true],

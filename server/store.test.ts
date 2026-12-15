@@ -722,6 +722,72 @@ describe("save", () => {
     expect(await read("fix.md")).toBe('---\nagent: build\ndescription: "New"\n---\nNew body\n');
   });
 
+  it("reads, writes, and requotes the argument hint", async () => {
+    await write("fix.md", "---\nargument-hint: [file]  [focus]\n---\nFix $1 $2\n");
+    const before = await command("fix");
+    expect(before).toMatchObject({ argumentHint: "[file] [focus]", argumentHintEditable: true });
+    expect(before.warnings).toEqual([
+      "Quote the argument-hint so other tools (like OpenCode) can read this file",
+    ]);
+    const { revision } = await store.save({
+      name: "fix",
+      previousName: "fix",
+      revision: before.revision,
+      description: "",
+      argumentHint: "[file] [focus]",
+      template: "Fix $1, then $2",
+    });
+    expect(await read("fix.md")).toBe(
+      '---\nargument-hint: "[file] [focus]"\n---\nFix $1, then $2\n',
+    );
+    await store.save({
+      name: "fix",
+      previousName: "fix",
+      revision,
+      description: "",
+      argumentHint: "",
+      template: "Fix $1, then $2",
+    });
+    expect(await read("fix.md")).toBe("Fix $1, then $2\n");
+    const after = await command("fix");
+    expect(after).not.toHaveProperty("argumentHint");
+    expect(after.argumentHintEditable).toBe(true);
+  });
+
+  it.each([
+    { label: "omitted", argumentHint: undefined },
+    { label: "unchanged after collapsing whitespace", argumentHint: " [file]   [focus] " },
+  ])("keeps the bytes on a rename with the argument hint $label", async ({ argumentHint }) => {
+    const original = "---\nargument-hint: [file] [focus]\n---\nFix $1 $2\n";
+    await write("fix.md", original);
+    const { revision, description, template } = await command("fix");
+    await store.save({
+      name: "mend",
+      previousName: "fix",
+      revision,
+      description,
+      template,
+      ...(argumentHint === undefined ? {} : { argumentHint }),
+    });
+    expect(await read("mend.md")).toBe(original);
+  });
+
+  it("rejects a changed argument hint it can't edit", async () => {
+    await write("fix.md", "---\nargument-hint: |\n  [file]\n---\nFix\n");
+    const before = await command("fix");
+    expect(before).toMatchObject({ argumentHint: "[file]", argumentHintEditable: false });
+    await expect(
+      store.save({
+        name: "fix",
+        previousName: "fix",
+        revision: before.revision,
+        description: "",
+        argumentHint: "[other]",
+        template: "Fix",
+      }),
+    ).rejects.toThrow("This argument hint can't be safely changed in Paseo.");
+  });
+
   it.each([
     { operation: "in-place edit", name: "old", linked: false, template: "Edited" },
     { operation: "regular rename", name: "renamed", linked: false, template: "Body" },

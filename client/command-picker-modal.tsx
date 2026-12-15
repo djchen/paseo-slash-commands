@@ -50,6 +50,7 @@ import {
   type Highlight,
   type PickerQuery,
 } from "./picker";
+import { effectiveArgumentHint } from "../shared/template";
 import { useLiveRegion } from "./live-region";
 import {
   Button,
@@ -536,9 +537,10 @@ function searchFor(commands: readonly Command[], query: string): SearchState {
 /** The helper line below the search field: how arguments work in the current state. */
 function helperText(parsed: PickerQuery, hasMessage: boolean, web: boolean): string {
   if (parsed.mode === "args") {
-    return hasMessage
-      ? "Arguments are optional. Your message will be replaced."
-      : "Arguments are optional.";
+    // Placeholder-only templates can need arguments, so a hint never promises they're optional.
+    const hint = effectiveArgumentHint(parsed.command);
+    const text = hint ? `Arguments: ${hint}.` : "Arguments are optional.";
+    return hasMessage ? `${text} Your message will be replaced.` : text;
   }
   if (hasMessage) return "Picking a command uses your message as its arguments.";
   return web ? "Press Tab to add arguments." : "Tap the arrow next to a command to add arguments.";
