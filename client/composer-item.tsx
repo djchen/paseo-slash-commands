@@ -373,7 +373,7 @@ function expandTitle(command: Command, context: PluginComposer["context"]): stri
   if (preset)
     return context === "agent"
       ? `Expand /${command.name}`
-      : `Apply preset and expand /${command.name} (save defaults: ${presetSummary(preset)})`;
+      : `Apply preset and expand /${command.name} (${presetSummary(preset)})`;
   return command.preset ? `Expand /${command.name} (preset has errors)` : `Expand /${command.name}`;
 }
 

@@ -1011,7 +1011,7 @@ describe("composer picker", () => {
         const p = picker();
         const { expandButton } = p.render([withPreset()], "/review the diff", context);
         expect(expandButton?.props.title).toBe(
-          "Apply preset and expand /review (save defaults: mock/ten-second-stream, mode approval-test, thinking high)",
+          "Apply preset and expand /review (mock/ten-second-stream, mode approval-test, thinking high)",
         );
         await press(expandButton!);
         expect(calls(p.setters)).toEqual([
