@@ -21,7 +21,8 @@ non-empty prompt; up to 256 KB). Changes to the folder apply live. Paseo's built
   is shown in autocomplete and in the picker while you type arguments. Without one, templates
   whose highest placeholder is `$2` or `$3` show `[arg1] [arg2…]` or `[arg1] [arg2] [arg3…]`; other
   templates show no hint. An unquoted bracket hint such as `argument-hint: [file] [focus]` makes
-  the file unreadable to OpenCode; Settings warns about it and saves it quoted.
+  the file unreadable to OpenCode; Settings warns about it and adds the quotes only to a single-line
+  hint.
 - **Picker search:** The **Commands** picker matches names, descriptions, and template text. Rows
   that match only in the template show the matching part.
 - **Frontmatter and presets:** Optional YAML-style frontmatter sets a single-line `description`, an

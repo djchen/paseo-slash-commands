@@ -94,7 +94,8 @@ Without an `argument-hint`, a template whose highest placeholder is `$2` or `$3`
 `[arg1] [arg2…]` or `[arg1] [arg2] [arg3…]`; `…` marks the placeholder that takes the rest. Other
 templates show no hint. Quote the hint: OpenCode skips a file with an unquoted
 `argument-hint: [file] [focus]`, as Claude Code plugins often write it. Paseo still reads that
-form, warns about it, and adds the quotes when you save the command in Settings.
+form, warns about it, and adds the quotes to a single-line hint when you save the command in
+Settings.
 
 - **Names:** lowercase letters, digits, and dashes, starting with a letter. `/exit`, `/quit`, `/q`,
   `/clear`, and `/new` are reserved by Paseo.
