@@ -1,6 +1,6 @@
 import { getPaseoClient, type PluginClientContext } from "@getpaseo/plugin/client";
 import { displayDescription, getCommand, type Command } from "../shared/commands";
-import { expand } from "../shared/template";
+import { effectiveArgumentHint, expand } from "../shared/template";
 import {
   missingCommandError,
   requireCommand,
@@ -44,6 +44,7 @@ function unconfirmedError(name: string): Error {
 
 interface Registration {
   description: string;
+  argumentHint: string;
   remove: () => void | Promise<void>;
 }
 
@@ -68,11 +69,11 @@ export function createRegistrar(
     }
   }
 
-  function register(name: string, description: string) {
+  function register(name: string, description: string, argumentHint: string) {
     const remove = client.addSlashCommand({
       name,
       description,
-      argumentHint: "",
+      argumentHint,
       context: "agent",
       async onSubmit({ args, agent, workspace, rpc }) {
         if (disposed) throw disposedError(name);
@@ -163,23 +164,29 @@ export function createRegistrar(
         return run;
       },
     });
-    registered.set(name, { description, remove });
+    registered.set(name, { description, argumentHint, remove });
   }
 
   function sync() {
     const commands = routedCommands(store.getState());
     const next = new Map(
-      commands.map(({ name, description }) => [name, displayDescription(name, description)]),
+      commands.map((command) => [
+        command.name,
+        {
+          description: displayDescription(command.name, command.description),
+          argumentHint: effectiveArgumentHint(command),
+        },
+      ]),
     );
     for (const name of registered.keys()) {
       if (!next.has(name)) unregister(name);
     }
-    for (const [name, description] of next) {
+    for (const [name, { description, argumentHint }] of next) {
       const existing = registered.get(name);
-      if (existing?.description === description) continue;
+      if (existing?.description === description && existing.argumentHint === argumentHint) continue;
       if (existing) unregister(name);
       try {
-        register(name, description);
+        register(name, description, argumentHint);
       } catch (error) {
         console.warn(`[slash-commands] couldn't register /${name}:`, error);
       }

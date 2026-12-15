@@ -12,6 +12,8 @@ import {
   reconcileHighlight,
   rowMetrics,
   stepHighlight,
+  templateExcerpt,
+  templateMatchLabel,
   type PickerQuery,
 } from "./picker";
 import { pickerCmd } from "../test/fixtures";
@@ -43,6 +45,163 @@ describe("picker", () => {
     // Catalog order within a rank.
     expect(filterCommands(commands, "rev")).toEqual([review, reviewChange, ponytail, codeCheck]);
     expect(filterCommands(commands, "/")).toEqual(commands);
+  });
+
+  describe("template search", () => {
+    const withTemplate = (name: string, template: string, description = "") => ({
+      ...pickerCmd(name, description),
+      template,
+    });
+
+    it("ranks template-only matches after description matches", () => {
+      const body = withTemplate("alpha", "Check the\n\n  error   handling paths");
+      const described = withTemplate("beta", "Do it", "Error handling review");
+      const named = withTemplate("error-handling", "Do it");
+      const commands = [body, described, named];
+      expect(filterCommands(commands, "error handling")).toEqual([described, body]);
+      expect(filterCommands(commands, "  ERROR \n HANDLING ")).toEqual([described, body]);
+      expect(filterCommands(commands, "error-handling")).toEqual([named]);
+      const parsed = parsePickerQuery(commands, "handling paths");
+      expect(parsed).toEqual({
+        mode: "search",
+        matches: [body],
+        templateOnly: new Set([body]),
+        hasWhitespace: true,
+      });
+      expect(templateMatchLabel(parsed, body)).toBe(", matches template");
+      expect(templateMatchLabel(parsePickerQuery(commands, "error handling"), described)).toBe("");
+      expect(templateMatchLabel(parsePickerQuery(commands, "/alpha x"), body)).toBe("");
+    });
+
+    it("finds a template phrase that starts with another command's name", () => {
+      const review = withTemplate("review", "Review $ARGUMENTS");
+      const audit = withTemplate("audit", "First review the diff carefully", "Audit");
+      const all = [review, audit];
+      expect(parsePickerQuery(all, "review the diff")).toEqual({
+        mode: "search",
+        matches: [audit],
+        templateOnly: new Set([audit]),
+        hasWhitespace: true,
+      });
+      expect(parsePickerQuery(all, "/review the diff")).toEqual({
+        mode: "args",
+        command: review,
+        args: "the diff",
+      });
+    });
+
+    it("announces why a template-only row is listed", () => {
+      const body = withTemplate("alpha", "Look at the logs", "Investigate");
+      const all = [body];
+      expect(
+        pickerAnnouncement(parsePickerQuery(all, "logs"), { name: "alpha", lost: null }, all),
+      ).toBe("/alpha, Investigate, matches template, 1 of 1");
+      expect(
+        pickerAnnouncement(parsePickerQuery(all, "invest"), { name: "alpha", lost: null }, all),
+      ).toBe("/alpha, Investigate, 1 of 1");
+    });
+
+    it("excerpts a window around the match with ellipses at cut ends", () => {
+      expect(templateExcerpt(withTemplate("a", "Fix  the\nbug"), "bug")).toBe("Fix the bug");
+      const long = withTemplate("a", `${"x ".repeat(200)}NEEDLE ${"y ".repeat(200)}`);
+      const excerpt = templateExcerpt(long, "needle");
+      expect(excerpt.startsWith("…")).toBe(true);
+      expect(excerpt.endsWith("…")).toBe(true);
+      expect(excerpt.indexOf("NEEDLE")).toBeLessThanOrEqual(32);
+      expect(excerpt.length).toBeLessThanOrEqual(182);
+      const end = templateExcerpt(withTemplate("a", `${"x ".repeat(200)}END`), "end");
+      expect(end.startsWith("…")).toBe(true);
+      expect(end.endsWith("END")).toBe(true);
+      expect(end.indexOf("END")).toBeLessThanOrEqual(32);
+      const start = templateExcerpt(withTemplate("a", `START ${"x ".repeat(200)}`), "start");
+      expect(start.startsWith("START")).toBe(true);
+      expect(start.endsWith("…")).toBe(true);
+    });
+
+    it("keeps the lead before a match near the end instead of backfilling the window", () => {
+      // A one-line row (with a preset) shows about 50 units, so the match must sit near the start.
+      const template = `${"word ".repeat(28)}needle${" z".repeat(2)}`;
+      expect(template.length).toBeLessThan(180);
+      const one = templateExcerpt(withTemplate("a", template), "needle", 1);
+      expect(one.startsWith("…")).toBe(true);
+      expect(one.indexOf("needle")).toBeLessThanOrEqual(13);
+      expect(one.endsWith("needle z z")).toBe(true);
+      const long = `${"word ".repeat(80)}needle tail`;
+      const two = templateExcerpt(withTemplate("a", long), "needle");
+      expect(two.indexOf("needle")).toBeLessThanOrEqual(31);
+    });
+
+    it("keeps the whole match and its context for a long query", () => {
+      const before = "word ".repeat(40);
+      const match = Array.from({ length: 40 }, (_, i) => `term${i}`).join(" ");
+      const excerpt = templateExcerpt(
+        withTemplate("a", `${before}${match} tail ${"z ".repeat(100)}`),
+        match,
+      );
+      expect(match.length).toBeGreaterThan(180);
+      expect(excerpt).toContain(match);
+      expect(excerpt.startsWith("…word ")).toBe(true);
+      expect(excerpt.indexOf(match)).toBeGreaterThan(20);
+      expect(excerpt.endsWith("…")).toBe(true);
+    });
+
+    it("starts the context at a word and keeps less of it in a one-line row", () => {
+      const template = `${"alphabet ".repeat(30)}needle ${"y ".repeat(200)}`;
+      const two = templateExcerpt(withTemplate("a", template), "needle");
+      const one = templateExcerpt(withTemplate("a", template), "needle", 1);
+      for (const excerpt of [two, one]) expect(excerpt).toMatch(/^…alphabet /);
+      expect(two.indexOf("needle") - 1).toBeLessThanOrEqual(30);
+      expect(two.indexOf("needle") - 1).toBeGreaterThan(12);
+      expect(one.indexOf("needle") - 1).toBeLessThanOrEqual(12);
+      expect(one.indexOf("needle")).toBeGreaterThan(1);
+    });
+
+    it("keeps a partial word rather than skipping into the match", () => {
+      const template = `${"y ".repeat(50)}${"z".repeat(40)}needle${" w".repeat(100)}`;
+      const excerpt = templateExcerpt(withTemplate("a", template), "needle");
+      expect(excerpt).toMatch(/^…z+needle /);
+      expect(excerpt.indexOf("needle")).toBe(31);
+    });
+
+    it("never splits a surrogate pair at either edge", () => {
+      const emoji = "😀";
+      for (let offset = 0; offset < 4; offset++) {
+        const template = "a".repeat(offset) + emoji.repeat(200) + " needle " + emoji.repeat(200);
+        const excerpt = templateExcerpt(withTemplate("a", template), "needle");
+        const body = excerpt.replace(/^…|…$/g, "");
+        for (let i = 0; i < body.length; i++) {
+          const code = body.charCodeAt(i);
+          if (code >= 0xd800 && code <= 0xdbff) {
+            const next = body.charCodeAt(i + 1);
+            expect(next >= 0xdc00 && next <= 0xdfff).toBe(true);
+            i += 1;
+          } else {
+            expect(code >= 0xdc00 && code <= 0xdfff).toBe(false);
+          }
+        }
+        expect(excerpt).toContain("needle");
+      }
+    });
+
+    it("excerpts from the start when lowercasing changes the length", () => {
+      // "İ" lowercases to two code units, so indices into the lowercase text don't map back.
+      const template = `İ ${"x ".repeat(200)}needle`;
+      const command = withTemplate("a", template);
+      expect(filterCommands([command], "needle")).toEqual([command]);
+      const excerpt = templateExcerpt(command, "needle");
+      expect(excerpt.startsWith("İ x")).toBe(true);
+      expect(excerpt.endsWith("…")).toBe(true);
+    });
+
+    it("searches and excerpts a 256 KB template", () => {
+      const template = `${"word ".repeat(52_000)}needle${" tail".repeat(400)}`;
+      expect(template.length).toBeGreaterThan(256_000);
+      const command = withTemplate("big", template);
+      expect(filterCommands([command], "needle")).toEqual([command]);
+      const excerpt = templateExcerpt(command, "needle");
+      expect(excerpt).toContain("needle");
+      expect(excerpt.length).toBeLessThanOrEqual(182);
+    });
   });
 
   it("moves the highlight in either direction, wrapping at both ends", () => {
@@ -108,11 +267,9 @@ describe("picker", () => {
   });
 
   function search(commands: readonly Command[], query: string): PickerQuery {
-    return {
-      mode: "search",
-      matches: filterCommands(commands, query),
-      hasWhitespace: /\s/.test(query.trim()),
-    };
+    const parsed = parsePickerQuery(commands, query);
+    if (parsed.mode !== "search") throw new Error(`${query} selects a command`);
+    return { ...parsed, templateOnly: new Set() };
   }
 
   it("announces the highlighted command, its position, or why nothing is highlighted", () => {
@@ -154,10 +311,17 @@ describe("picker", () => {
     const review = pickerCmd("review");
     expect(
       pickerAnnouncement(search([review], "no such"), { name: null, lost: null }, [review]),
-    ).toBe("No matching commands. To add arguments, type the full name first, like /review src.");
+    ).toBe("No matching commands. To add arguments, start with /name, like /review src.");
     expect(
       pickerAnnouncement(search([review], "nosuch"), { name: null, lost: null }, [review]),
     ).toBe("No matching commands.");
+    // A typed `/name` that matches no command, e.g. a typo or the wrong case.
+    for (const query of ["/revew src", "/Review src"])
+      expect(
+        pickerAnnouncement(search([review], query), { name: null, lost: null }, [review]),
+      ).toBe(
+        `No matching commands. No command is named ${query.split(" ")[0]}. Names are case-sensitive.`,
+      );
     // Deleting `/review` while typing `/review foo`: the user did type `/name` first.
     expect(pickerAnnouncement(search([], "/review foo"), { name: null, lost: "review" }, [])).toBe(
       "/review is no longer available. No matching commands.",
@@ -230,7 +394,7 @@ describe("picker", () => {
     ).toBe("/gone is no longer available. 1 command. Use the arrow keys to choose one.");
   });
 
-  it("parses `/name arguments`, and a bare name only when no other name contains it", () => {
+  it("parses `/name arguments`, and searches bare text even when it starts with a name", () => {
     const [commit, review, ponytail, summarize] = [
       pickerCmd("commit"),
       pickerCmd("review"),
@@ -244,24 +408,61 @@ describe("picker", () => {
         "/ponytail-review uncommitted changes",
         { mode: "args", command: ponytail, args: "uncommitted changes" },
       ],
-      ["ponytail-review x", { mode: "args", command: ponytail, args: "x" }],
+      [
+        "ponytail-review x",
+        { mode: "search", matches: [], templateOnly: new Set(), hasWhitespace: true },
+      ],
       ["/review bugs", { mode: "args", command: review, args: "bugs" }],
-      ["review bugs", { mode: "search", matches: [], hasWhitespace: true }],
-      ["commit fix typo", { mode: "args", command: commit, args: "fix typo" }],
-      ["commit ", { mode: "args", command: commit, args: "" }],
+      [
+        "review bugs",
+        { mode: "search", matches: [], templateOnly: new Set(), hasWhitespace: true },
+      ],
+      [
+        "commit fix typo",
+        { mode: "search", matches: [], templateOnly: new Set(), hasWhitespace: true },
+      ],
+      [
+        "commit ",
+        { mode: "search", matches: [commit], templateOnly: new Set(), hasWhitespace: false },
+      ],
       ["/commit ", { mode: "args", command: commit, args: "" }],
-      ["/commit", { mode: "search", matches: [commit], hasWhitespace: false }],
-      ["/Commit x", { mode: "search", matches: [], hasWhitespace: true }],
-      ["Commit x", { mode: "search", matches: [], hasWhitespace: true }],
-      ["/unknown x", { mode: "search", matches: [], hasWhitespace: true }],
+      [
+        "/commit",
+        { mode: "search", matches: [commit], templateOnly: new Set(), hasWhitespace: false },
+      ],
+      [
+        "/Commit x",
+        {
+          mode: "search",
+          matches: [],
+          templateOnly: new Set(),
+          hasWhitespace: true,
+          unknownName: "Commit",
+        },
+      ],
+      ["Commit x", { mode: "search", matches: [], templateOnly: new Set(), hasWhitespace: true }],
+      [
+        "/unknown x",
+        {
+          mode: "search",
+          matches: [],
+          templateOnly: new Set(),
+          hasWhitespace: true,
+          unknownName: "unknown",
+        },
+      ],
       ["  /commit fix", { mode: "args", command: commit, args: "fix" }],
       ["/commit\tfix", { mode: "args", command: commit, args: "fix" }],
       ["/commit\nfix\n", { mode: "args", command: commit, args: "fix" }],
       [
-        "summarize   the  Last\nCommit ",
+        "summarize the last commit",
+        { mode: "search", matches: [], templateOnly: new Set(), hasWhitespace: true },
+      ],
+      [
+        "/summarize   the  Last\nCommit ",
         { mode: "args", command: summarize, args: "the  Last\nCommit" },
       ],
-      ["", { mode: "search", matches: all, hasWhitespace: false }],
+      ["", { mode: "search", matches: all, templateOnly: new Set(), hasWhitespace: false }],
     ];
     for (const [query, expected] of cases)
       expect(args(query), JSON.stringify(query)).toEqual(expected);

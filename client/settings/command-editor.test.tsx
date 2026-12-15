@@ -281,6 +281,7 @@ it("locks a pending save, keeps the draft on failure, and closes once on success
   expect(save).toHaveBeenCalledTimes(1);
   expect(save).toHaveBeenCalledWith({
     ...draft,
+    argumentHint: "",
     previousName: original.name,
     revision: original.revision,
   });
@@ -352,6 +353,7 @@ it("keeps a complex description read-only and saves template edits with the orig
     previousName: command.name,
     revision: command.revision,
     description: command.description,
+    argumentHint: "",
     template,
   });
   expect(onClose).toHaveBeenCalledOnce();
@@ -422,8 +424,14 @@ it.each([true, false])(
 );
 
 it.each([
-  { name: "", description: "", template: "", preset: {} },
-  { name: "review-copy", description: "First second", template: original.template, preset: {} },
+  { name: "", description: "", argumentHint: "", template: "", preset: {} },
+  {
+    name: "review-copy",
+    description: "First second",
+    argumentHint: "",
+    template: original.template,
+    preset: {},
+  },
 ])("allows description editing on a new draft ($name)", (draft) => {
   const render = () => controlIn(renderEditor(null, { draft }), "Command description");
   expect(render()).toMatchObject({ editable: true, value: draft.description });
@@ -465,7 +473,7 @@ it("reports an unreadable file on disk instead of deleted, then falls back if re
 });
 
 it("hides Template required on a pristine New form, but shows it for a whitespace-only template", () => {
-  const blank = { name: "", description: "", template: "", preset: {} };
+  const blank = { name: "", description: "", argumentHint: "", template: "", preset: {} };
   const templateErrors = (template: string) => {
     hookStates.length = 0;
     const nodes = renderEditor(null, { draft: { ...blank, name: "fresh", template } });
@@ -497,9 +505,13 @@ it("shows required errors once a field is cleared, on New and Edit", () => {
   };
   const cleared = { name: "Name required", template: true, save: true };
   expect(
-    requiredErrors({ draft: { name: "", description: "", template: "", preset: {} } }),
+    requiredErrors({
+      draft: { name: "", description: "", argumentHint: "", template: "", preset: {} },
+    }),
   ).toEqual(cleared);
-  expect(requiredErrors({ draft: { ...original, preset: {} }, original })).toEqual(cleared);
+  expect(
+    requiredErrors({ draft: { ...original, argumentHint: "", preset: {} }, original }),
+  ).toEqual(cleared);
 });
 
 it("titles the editor for New, Edit, and Duplicate", () => {
@@ -509,17 +521,22 @@ it("titles the editor for New, Edit, and Duplicate", () => {
     return (nodes.find(({ type }) => type === "SettingsSection")!.props as { title?: string })
       .title;
   };
-  expect(titleOf({ draft: { name: "", description: "", template: "", preset: {} } })).toBe(
-    "New command",
-  );
-  expect(titleOf({ draft: { ...original, preset: {} }, original })).toBe("Edit /review");
   expect(
-    titleOf({ draft: { ...original, name: "review-copy", preset: {} }, source: "review" }),
+    titleOf({ draft: { name: "", description: "", argumentHint: "", template: "", preset: {} } }),
+  ).toBe("New command");
+  expect(titleOf({ draft: { ...original, argumentHint: "", preset: {} }, original })).toBe(
+    "Edit /review",
+  );
+  expect(
+    titleOf({
+      draft: { ...original, name: "review-copy", argumentHint: "", preset: {} },
+      source: "review",
+    }),
   ).toBe("Duplicate /review");
 });
 
 describe("leaving with unsaved changes", () => {
-  const blank = { name: "", description: "", template: "", preset: {} };
+  const blank = { name: "", description: "", argumentHint: "", template: "", preset: {} };
   const dialogIn = (nodes: ReactElement<UiProps>[]) =>
     nodes.find(({ type }) => type === "Modal")?.props as { title?: string } | undefined;
 
@@ -728,7 +745,9 @@ describe("preset", () => {
       })),
     );
     const render = () =>
-      renderEditor(null, { draft: { name: "", description: "", template: "", preset: {} } });
+      renderEditor(null, {
+        draft: { name: "", description: "", argumentHint: "", template: "", preset: {} },
+      });
     const nodes = await loaded(render);
     expect(client).toHaveBeenCalledWith("host");
     expect(pills(nodes)).toEqual({});
@@ -788,6 +807,7 @@ describe("preset", () => {
     expect(save).toHaveBeenCalledWith({
       name: "review",
       description: "",
+      argumentHint: "",
       template: "Review this",
       preset: {
         provider: "mock",
@@ -1378,7 +1398,13 @@ it("disables Save while offline or without a ready list, keeping the draft for w
 });
 
 it("disables Save in the editor alone when it can't write", () => {
-  const draft = { name: "fresh", description: "", template: "Review", preset: {} };
+  const draft = {
+    name: "fresh",
+    description: "",
+    argumentHint: "",
+    template: "Review",
+    preset: {},
+  };
   expect(controlIn(renderEditor(null, { draft }), "Save").disabled).toBe(false);
   hookStates.length = 0;
   expect(controlIn(renderEditor(null, { draft }, vi.fn(), false), "Save").disabled).toBe(true);
@@ -1410,3 +1436,124 @@ it.each([
     });
   },
 );
+
+describe("argument hint", () => {
+  const hintRow = (nodes: ReactElement<UiProps>[]) =>
+    nodes.find(({ type, props }) => type === "SettingsRow" && props.label === "Argument hint")!;
+  const hintField = (nodes: ReactElement<UiProps>[]) =>
+    (
+      Children.toArray(hintRow(nodes).props.children) as ReactElement<
+        UiProps & { placeholder?: string }
+      >[]
+    )[0]!;
+
+  it("edits and saves the hint, with the derived hint as the placeholder", async () => {
+    const command: Command = { ...original, template: "Compare $1 with $2" };
+    const snapshot = { commands: [command], problems: [] };
+    const render = () => renderEditor(snapshot, { draft: draftOf(command), original: command });
+
+    let field = hintField(render());
+    expect(field.type).toBe("TextInput");
+    expect(field.props).toMatchObject({
+      accessibilityLabel: "Argument hint",
+      placeholder: "[arg1] [arg2…]",
+      value: "",
+    });
+    expect(controlIn(render(), "Save").disabled).toBe(true);
+    controlIn(render(), "Command template").onChangeText!("Compare $1");
+    expect(hintField(render()).props.placeholder).toBe("None");
+
+    controlIn(render(), "Argument hint").onChangeText!("[base] [head]");
+    field = hintField(render());
+    expect(field.props.value).toBe("[base] [head]");
+    expect(textIn(render())).toContain("Unsaved changes");
+    await controlIn(render(), "Save").onPress!();
+    expect(save).toHaveBeenCalledWith(
+      expect.objectContaining({ argumentHint: "[base] [head]", template: "Compare $1" }),
+    );
+  });
+
+  it("enables Save for a hint-only change", () => {
+    const command: Command = { ...original, argumentHint: "[file]" };
+    const snapshot = { commands: [command], problems: [] };
+    const render = () => renderEditor(snapshot, { draft: draftOf(command), original: command });
+    expect(hintField(render()).props.value).toBe("[file]");
+    expect(controlIn(render(), "Save").disabled).toBe(true);
+    controlIn(render(), "Argument hint").onChangeText!("");
+    expect(controlIn(render(), "Save").disabled).toBe(false);
+  });
+
+  it("says a save quotes an unquoted bracket hint while it's unchanged", () => {
+    const command: Command = {
+      ...original,
+      argumentHint: "[file]",
+      warnings: ["Quote the argument-hint so other tools (like OpenCode) can read this file"],
+    };
+    const snapshot = { commands: [command], problems: [] };
+    const render = () => renderEditor(snapshot, { draft: draftOf(command), original: command });
+    expect(hintRow(render()).props.hint).toContain(
+      "Saving adds quotes so other tools (like OpenCode) can read the file.",
+    );
+    controlIn(render(), "Argument hint").onChangeText!("[path]");
+    expect(hintRow(render()).props.hint).not.toContain("Saving adds quotes");
+  });
+
+  it("saves an untouched form to quote an unquoted bracket hint, and closes without asking", async () => {
+    const command: Command = {
+      ...original,
+      argumentHint: "[file]",
+      warnings: ["Quote the argument-hint so other tools (like OpenCode) can read this file"],
+    };
+    const snapshot = { commands: [command], problems: [] };
+    const onClose = vi.fn();
+    const render = () =>
+      renderEditor(snapshot, { draft: draftOf(command), original: command }, onClose);
+    const nodes = render();
+    expect(controlIn(nodes, "Save").disabled).toBe(false);
+    expect(textIn(nodes)).not.toContain("No changes");
+    expect(textIn(nodes)).not.toContain("Unsaved changes");
+
+    controlIn(nodes, "Cancel").onPress!();
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(render().find(({ type }) => type === "Modal")).toBeUndefined();
+
+    await controlIn(render(), "Save").onPress!();
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({ argumentHint: "[file]" }));
+  });
+
+  it("shows a hint it can't edit as read-only text and doesn't send it", async () => {
+    const command: Command = {
+      ...original,
+      argumentHint: "[file] [focus]",
+      argumentHintEditable: false,
+    };
+    const snapshot = { commands: [command], problems: [] };
+    const render = () => renderEditor(snapshot, { draft: draftOf(command), original: command });
+    const nodes = render();
+    expect(hintRow(nodes).props.hint).toBe(
+      "This file's header prevents editing the argument hint here. Edit it in the Markdown file.",
+    );
+    const field = hintField(nodes);
+    expect(field.type).toBe("Text");
+    expect(field.props).toMatchObject({ selectable: true });
+    expect(field.props.accessibilityLabel).toBeUndefined();
+    expect(Children.toArray(field.props.children).join("")).toBe("[file] [focus]");
+    expect(nodes.some(({ props }) => props.accessibilityLabel === "Argument hint")).toBe(false);
+
+    controlIn(render(), "Command template").onChangeText!("Changed");
+    await controlIn(render(), "Save").onPress!();
+    expect(save).toHaveBeenCalledOnce();
+    expect(save.mock.calls[0]![0]).not.toHaveProperty("argumentHint");
+  });
+
+  it("shows the derived hint, or None, for an empty read-only hint", () => {
+    const command: Command = { ...original, template: "$1 $2 $3", argumentHintEditable: false };
+    const nodes = renderEditor(
+      { commands: [command], problems: [] },
+      { draft: draftOf(command), original: command },
+    );
+    expect(Children.toArray(hintField(nodes).props.children).join("")).toBe(
+      "[arg1] [arg2] [arg3…]",
+    );
+  });
+});

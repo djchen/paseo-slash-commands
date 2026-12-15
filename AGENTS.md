@@ -7,7 +7,8 @@ sends full snapshots. Define RPC schemas in `shared/commands.ts`.
 ## Local checks and packaging
 
 - After `npm ci`: `npm test`, `npm run typecheck`, `npm run format:check`, `npm run lint`,
-  `npm run knip`. One suite: `npm test -- server/store.test.ts`. Vitest doesn't type-check tests.
+  `npm run knip`. Format with `npm run format` (`oxfmt`). One suite:
+  `npm test -- server/store.test.ts`. Vitest doesn't type-check tests.
 - Plugin and unit tests (including harness tests) must run on Node 22.13. UI tests mock hooks and
   inspect element trees without a DOM. In `scripts/` and `e2e/` use erasable TS, `import type` and
   explicit `.ts` relative imports. Only `scripts/screenshots.ts` gets a separate DOM typecheck.

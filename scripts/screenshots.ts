@@ -884,7 +884,7 @@ const captures: Record<ShotName, (page: Page) => Promise<void>> = {
 
   async "listing-write"(page) {
     // End below the preset controls and Save, above the install-specific Source row.
-    await page.setViewportSize({ ...LISTING_VIEWPORT, height: 960 });
+    await page.setViewportSize({ ...LISTING_VIEWPORT, height: 1040 });
     await openPluginSettings(page, daemonState());
     await openEditor(page);
     const window = await windowShot(page);

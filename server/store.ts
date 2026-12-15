@@ -12,6 +12,7 @@ import {
   type Problem,
   type SaveInput,
   type Snapshot,
+  UNQUOTED_HINT_WARNING,
 } from "../shared/commands";
 import { errorMessage } from "../shared/errors";
 import { isReserved } from "../shared/reserved";
@@ -316,6 +317,8 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
         revision,
         description: parsed.description,
         descriptionEditable: parsed.descriptionEditable,
+        ...(parsed.argumentHint ? { argumentHint: parsed.argumentHint } : {}),
+        argumentHintEditable: parsed.argumentHintEditable,
         template: parsed.body,
         warnings,
         ...(parsed.preset ? { preset: parsed.preset } : {}),
@@ -614,7 +617,7 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
     const filePath = filePathFor(input.name);
 
     if (input.previousName === undefined) {
-      const content = writeCommandFile(null, input.description, input.template, input.preset);
+      const content = writeCommandFile(null, input);
       requireFits(content);
       await ensureDir();
       if ((await createExclusive(filePath, content)) === "exists")
@@ -632,15 +635,23 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
     const mode = entry.stat.mode & 0o7777;
     const symlink = symlinkTarget !== undefined;
     const target = symlink ? decodeSavePath(symlinkTarget, label) : previousPath;
+    // A supplied hint rewrites an editable unquoted `[…]` hint so the saved file gets its quotes.
+    // Renaming a link otherwise unchanged stays a new link: never rewrite its shared target for this.
+    const requotesHint =
+      !(renamed && symlink) &&
+      input.argumentHint !== undefined &&
+      entry.command.argumentHintEditable !== false &&
+      entry.command.warnings.includes(UNQUOTED_HINT_WARNING);
     const keepContents =
       renamed &&
+      !requotesHint &&
       collapseWhitespace(input.description) === entry.command.description &&
+      (input.argumentHint === undefined ||
+        collapseWhitespace(input.argumentHint) === (entry.command.argumentHint ?? "")) &&
       (input.template === entry.command.template ||
         normalizeTemplate(input.template) === entry.command.template) &&
       presetUnchanged(entry.command.preset, input.preset);
-    const content = keepContents
-      ? entry.raw
-      : writeCommandFile(entry.raw, input.description, input.template, input.preset);
+    const content = keepContents ? entry.raw : writeCommandFile(entry.raw, input);
     const unchangedLinkRename = renamed && symlink && content === entry.raw;
     if (!unchangedLinkRename && !entry.validUtf8)
       throw new Error(

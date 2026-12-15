@@ -47,9 +47,12 @@ import {
   reconcileHighlight,
   rowMetrics,
   stepHighlight,
+  templateExcerpt,
+  templateMatchLabel,
   type Highlight,
   type PickerQuery,
 } from "./picker";
+import { effectiveArgumentHint } from "../shared/template";
 import { useLiveRegion } from "./live-region";
 import {
   Button,
@@ -397,14 +400,15 @@ export function CommandPickerModal({
                 ListEmptyComponent={
                   parsed.mode === "search" ? (
                     <Text style={[styles.muted, { paddingHorizontal: ROW_INSET }]}>
-                      {emptyCommandsMessage(parsed.hasWhitespace)}
+                      {emptyCommandsMessage(parsed)}
                     </Text>
                   ) : null
                 }
                 renderItem={({ item: command, index }) => {
                   const { name, description } = command;
                   const showPreset = appliesPresets && command.preset !== undefined;
-                  const detail = rowDetail(description, parsed);
+                  const detailLines = showPreset ? 1 : 2;
+                  const detail = rowDetail(command, parsed, query, detailLines);
                   return (
                     <View
                       style={{
@@ -419,7 +423,9 @@ export function CommandPickerModal({
                       <Pressable
                         accessibilityRole="button"
                         accessibilityLabel={
-                          rowLabel(name, description, parsed) + presetLabel(command, appliesPresets)
+                          rowLabel(name, description, parsed) +
+                          templateMatchLabel(parsed, command) +
+                          presetLabel(command, appliesPresets)
                         }
                         onPress={() => pick(name)}
                         style={{
@@ -441,7 +447,7 @@ export function CommandPickerModal({
                           // oxlint-disable-next-line react/jsx-max-depth -- see above
                           <Text
                             style={[styles.muted, { lineHeight: metrics.detail }]}
-                            numberOfLines={showPreset ? 1 : 2}
+                            numberOfLines={detailLines}
                           >
                             {detail}
                           </Text>
@@ -533,12 +539,27 @@ function searchFor(commands: readonly Command[], query: string): SearchState {
   return { query, mode: parsed.mode, highlight: firstHighlight(parsedMatches(parsed)) };
 }
 
+/** Code points of a file's hint shown in the helper line, so a long one can't crowd out the list. */
+const HELPER_HINT_LENGTH = 80;
+
+/** The hint as the helper line shows it: shortened with `…`, then ended with a period if needed. */
+function helperHint(hint: string): string {
+  const points = Array.from(hint);
+  const shown =
+    points.length > HELPER_HINT_LENGTH
+      ? `${points.slice(0, HELPER_HINT_LENGTH).join("").trimEnd()}…`
+      : hint;
+  return ".…!?".includes(shown.slice(-1)) ? shown : `${shown}.`;
+}
+
 /** The helper line below the search field: how arguments work in the current state. */
 function helperText(parsed: PickerQuery, hasMessage: boolean, web: boolean): string {
   if (parsed.mode === "args") {
-    return hasMessage
-      ? "Arguments are optional. Your message will be replaced."
-      : "Arguments are optional.";
+    // Missing arguments expand to empty text, so commands run without them unless the template is
+    // only placeholders. A hint lists the arguments without promising either way.
+    const hint = effectiveArgumentHint(parsed.command);
+    const text = hint ? `Arguments: ${helperHint(hint)}` : "Arguments are optional.";
+    return hasMessage ? `${text} Your message will be replaced.` : text;
   }
   if (hasMessage) return "Picking a command uses your message as its arguments.";
   return web ? "Press Tab to add arguments." : "Tap the arrow next to a command to add arguments.";
@@ -610,10 +631,15 @@ function PresetRow({
   );
 }
 
-/** The row's second line: the arguments while typing them, otherwise the description (if any). */
-function rowDetail(description: string, parsed: PickerQuery): string {
-  if (parsed.mode !== "args") return collapseWhitespace(description);
-  return parsed.args ? `Arguments: ${collapseWhitespace(parsed.args)}` : "No arguments";
+/**
+ * The row's second line: the arguments while typing them, an excerpt around the match when only
+ * the template matches the search, otherwise the description (if any).
+ */
+function rowDetail(command: Command, parsed: PickerQuery, query: string, lines: 1 | 2): string {
+  if (parsed.mode === "args")
+    return parsed.args ? `Arguments: ${collapseWhitespace(parsed.args)}` : "No arguments";
+  if (parsed.templateOnly.has(command)) return templateExcerpt(command, query, lines);
+  return collapseWhitespace(command.description);
 }
 
 /**

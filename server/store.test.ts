@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createCommandStore, displayDir, MAX_FILE_BYTES, type CommandStore } from "./store";
+import { UNQUOTED_HINT_WARNING } from "../shared/commands";
 
 let root: string;
 let dir: string;
@@ -720,6 +721,132 @@ describe("save", () => {
       template: "New body",
     });
     expect(await read("fix.md")).toBe('---\nagent: build\ndescription: "New"\n---\nNew body\n');
+  });
+
+  it("reads, writes, and requotes the argument hint", async () => {
+    await write("fix.md", "---\nargument-hint: [file]  [focus]\n---\nFix $1 $2\n");
+    const before = await command("fix");
+    expect(before).toMatchObject({ argumentHint: "[file] [focus]", argumentHintEditable: true });
+    expect(before.warnings).toEqual([
+      "Quote the argument-hint so other tools (like OpenCode) can read this file",
+    ]);
+    const { revision } = await store.save({
+      name: "fix",
+      previousName: "fix",
+      revision: before.revision,
+      description: "",
+      argumentHint: "[file] [focus]",
+      template: "Fix $1, then $2",
+    });
+    expect(await read("fix.md")).toBe(
+      '---\nargument-hint: "[file] [focus]"\n---\nFix $1, then $2\n',
+    );
+    await store.save({
+      name: "fix",
+      previousName: "fix",
+      revision,
+      description: "",
+      argumentHint: "",
+      template: "Fix $1, then $2",
+    });
+    expect(await read("fix.md")).toBe("Fix $1, then $2\n");
+    const after = await command("fix");
+    expect(after).not.toHaveProperty("argumentHint");
+    expect(after.argumentHintEditable).toBe(true);
+  });
+
+  it("keeps the bytes on a rename with the argument hint omitted", async () => {
+    const original = "---\nargument-hint: [file] [focus]\n---\nFix $1 $2\n";
+    await write("fix.md", original);
+    const { revision, description, template } = await command("fix");
+    await store.save({ name: "mend", previousName: "fix", revision, description, template });
+    expect(await read("mend.md")).toBe(original);
+  });
+
+  it("quotes an unquoted argument hint on a rename that supplies it unchanged", async () => {
+    await write("fix.md", "---\nargument-hint: [file] [focus]\n---\nFix $1 $2\n");
+    const { revision, description, template } = await command("fix");
+    await store.save({
+      name: "mend",
+      previousName: "fix",
+      revision,
+      description,
+      argumentHint: " [file]   [focus] ",
+      template,
+    });
+    expect(await read("mend.md")).toBe('---\nargument-hint: "[file] [focus]"\n---\nFix $1 $2\n');
+    expect((await command("mend")).warnings).not.toContain(UNQUOTED_HINT_WARNING);
+  });
+
+  it("keeps the bytes on a rename when the unquoted argument hint is locked", async () => {
+    const original = "---\nargument-hint: [file]\nargument-hint: [other]\n---\nFix $1\n";
+    await write("fix.md", original);
+    const before = await command("fix");
+    expect(before.argumentHintEditable).toBe(false);
+    expect(before.warnings).toContain(UNQUOTED_HINT_WARNING);
+    await store.save({
+      name: "mend",
+      previousName: "fix",
+      revision: before.revision,
+      description: before.description,
+      argumentHint: before.argumentHint ?? "",
+      template: before.template,
+    });
+    expect(await read("mend.md")).toBe(original);
+  });
+
+  it("renames a symlink with an unquoted argument hint without rewriting its shared target", async () => {
+    // e.g. a link to a Claude Code plugin file, which may be read-only or not valid UTF-8.
+    const target = path.join(root, "target.md");
+    const original = Buffer.from("---\nargument-hint: [file]\n---\nFix $1 \xff\n", "latin1");
+    await fs.writeFile(target, original);
+    await fs.symlink("../target.md", path.join(dir, "fix.md"));
+    const { revision, description, argumentHint, template } = await command("fix");
+    const saved = await store.save({
+      name: "mend",
+      previousName: "fix",
+      revision,
+      description,
+      argumentHint: argumentHint ?? "",
+      template,
+    });
+    expect(await fs.readdir(dir)).toEqual(["mend.md"]);
+    expect(await readLink(path.join(dir, "mend.md"))).toBe("../target.md");
+    expect(await fs.readFile(target)).toEqual(original);
+    expect(saved.revision).toBe(revision);
+  });
+
+  it("quotes an unquoted argument hint through a symlink saved in place", async () => {
+    const target = path.join(root, "target.md");
+    await fs.writeFile(target, "---\nargument-hint: [file]\n---\nFix $1\n");
+    await fs.symlink("../target.md", path.join(dir, "fix.md"));
+    const { revision, description, argumentHint, template } = await command("fix");
+    await store.save({
+      name: "fix",
+      previousName: "fix",
+      revision,
+      description,
+      argumentHint: argumentHint ?? "",
+      template,
+    });
+    expect(await readLink(path.join(dir, "fix.md"))).toBe("../target.md");
+    expect(await fs.readFile(target, "utf8")).toBe('---\nargument-hint: "[file]"\n---\nFix $1\n');
+  });
+
+  it("rejects a changed argument hint it can't edit", async () => {
+    await write("fix.md", "---\nargument-hint: |\n  [file]\n---\nFix\n");
+    const before = await command("fix");
+    expect(before).toMatchObject({ argumentHint: "[file]", argumentHintEditable: false });
+    await expect(
+      store.save({
+        name: "fix",
+        previousName: "fix",
+        revision: before.revision,
+        description: "",
+        argumentHint: "[other]",
+        template: "Fix",
+      }),
+    ).rejects.toThrow("This argument hint can't be safely changed in Paseo.");
   });
 
   it.each([

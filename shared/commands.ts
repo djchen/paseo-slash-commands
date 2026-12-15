@@ -80,6 +80,10 @@ const CommandSchema = z.object({
   description: z.string(),
   /** Whether the writer can safely change the description in this file. */
   descriptionEditable: z.boolean().optional(),
+  /** The `argument-hint` as written, whitespace collapsed; omitted when missing or empty. */
+  argumentHint: z.string().optional(),
+  /** Whether the writer can safely change the argument hint in this file. */
+  argumentHintEditable: z.boolean().optional(),
   /** The template, trimmed. */
   template: z.string(),
   warnings: z.array(z.string()),
@@ -128,6 +132,8 @@ const SaveInputSchema = z.object({
   previousName: NameSchema.optional(),
   revision: z.string().optional(),
   description: z.string(),
+  /** Omit to keep the file's `argument-hint` as written; empty removes it. */
+  argumentHint: z.string().optional(),
   template: z.string(),
   /** Omit to keep the file's preset keys as written; `null` removes them all. */
   preset: PresetValuesSchema.nullable().optional(),
@@ -187,6 +193,10 @@ export function presetSummary(values: Partial<Record<PresetField, string>>): str
   if (thinking !== undefined) parts.push(`thinking ${thinking}`);
   return parts.join(", ");
 }
+
+/** The warning for an unquoted `argument-hint: [file]`, which other YAML readers misread or reject. */
+export const UNQUOTED_HINT_WARNING =
+  "Quote the argument-hint so other tools (like OpenCode) can read this file";
 
 /** Whitespace collapsed to single spaces and trimmed. */
 export function collapseWhitespace(text: string): string {

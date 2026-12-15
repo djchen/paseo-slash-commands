@@ -1549,6 +1549,7 @@ describe("command rows", () => {
     const review: Command = {
       ...cmd("review", "Run it"),
       description: "Check recent changes\nfor regressions",
+      argumentHint: "[file] [focus]",
       template: "Review $ARGUMENTS carefully",
     };
     const snapshot = { commands: [review, cmd("review-copy", "Run it")], problems: [] };
@@ -1561,6 +1562,7 @@ describe("command rows", () => {
       draft: {
         name: "review",
         description: review.description,
+        argumentHint: "[file] [focus]",
         template: review.template,
         preset: {},
       },
@@ -1578,6 +1580,7 @@ describe("command rows", () => {
       draft: {
         name: "review-copy-2",
         description: review.description,
+        argumentHint: "[file] [focus]",
         template: review.template,
         preset: {},
       },
@@ -1639,7 +1642,7 @@ describe("command rows", () => {
     const editor = render().find(({ type }) => type === "CommandEditor")!;
     expect(editor.props.target).toEqual({
       source: "review",
-      draft: { name: "review-copy", description: "", template: "Run it", preset },
+      draft: { name: "review-copy", description: "", argumentHint: "", template: "Run it", preset },
       ...(notice ? { notice } : {}),
     });
   });

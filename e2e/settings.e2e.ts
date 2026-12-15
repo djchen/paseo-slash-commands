@@ -77,6 +77,35 @@ test("Settings changes reach the disk", async ({ settingsPage: page, commands })
   await expect.poll(() => commands.exists("e2e-greet-2.md")).toBe(false);
 });
 
+test("Settings edits the argument hint and quotes a bracket hint on save", async ({
+  settingsPage: page,
+  commands,
+}) => {
+  await commands.write("e2e-hint.md", "---\nargument-hint: [file] # keep\n---\nFix $1 $2\n");
+  await expect(
+    page.getByText("Quote the argument-hint so other tools (like OpenCode) can read this file", {
+      exact: true,
+    }),
+  ).toBeVisible();
+  await editButton(page, "e2e-hint").click();
+  const hint = page.getByLabel("Argument hint");
+  await expect(hint).toHaveValue("[file]");
+  await page.getByLabel("Command template").fill("Fix $1 then $2");
+  await button(page, "Save").click();
+  await expect(page.getByText("Saved /e2e-hint", { exact: true })).toBeVisible();
+  await expect
+    .poll(() => commands.read("e2e-hint.md"))
+    .toBe('---\nargument-hint: "[file]" # keep\n---\nFix $1 then $2\n');
+
+  // Clearing it falls back to the derived hint, shown as the placeholder.
+  await editButton(page, "e2e-hint").click();
+  await hint.fill("");
+  await expect(hint).toHaveAttribute("placeholder", "[arg1] [arg2…]");
+  await button(page, "Save").click();
+  await expect(page.getByText("Saved /e2e-hint", { exact: true })).toBeVisible();
+  await expect.poll(() => commands.read("e2e-hint.md")).toBe("---\n# keep\n---\nFix $1 then $2\n");
+});
+
 test("Cancel asks before discarding unsaved changes", async ({ settingsPage: page, commands }) => {
   const keepMd = commandMd("Keep", "Keep $ARGUMENTS");
   await commands.write("e2e-keep.md", keepMd);

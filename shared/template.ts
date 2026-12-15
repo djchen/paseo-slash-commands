@@ -1,6 +1,8 @@
 // Template expansion, following OpenCode's evaluateTemplate() (packages/core/src/config/plugin/command.ts)
 // and parseArguments() (packages/core/src/command.ts), minus shell execution.
 
+import { collapseWhitespace, type Command } from "./commands";
+
 /** OpenCode's shell interpolation pattern: `!` + backtick, non-empty content, backtick. */
 const SHELL_BLOCK = /!`([^`]+)`/;
 const ARGUMENT_TOKEN = /(?:\[Image\s+\d+\]|"[^"]*"|'[^']*'|[^\s"']+)/gi;
@@ -21,6 +23,32 @@ export function parseArguments(input: string): string[] {
   return (input.match(ARGUMENT_TOKEN) ?? []).map((argument) => argument.replace(QUOTE_TRIM, ""));
 }
 
+/** The highest `$N` in a template, or 0. */
+function highestPlaceholder(template: string): number {
+  // A loop, not Math.max(...spread): a 256 KB template can hold 131,072 `$1` placeholders, which
+  // overflows the call stack.
+  let last = 0;
+  for (const match of template.matchAll(PLACEHOLDER)) last = Math.max(last, Number(match[1]));
+  return last;
+}
+
+/**
+ * A hint for templates whose highest placeholder is `$2` or `$3`, in Claude Code's square-bracket
+ * style; `…` marks the placeholder that takes the rest. Empty otherwise: every command accepts
+ * typed text, so `$ARGUMENTS` or `$1` alone needs no hint, and longer `argN` lists say little.
+ */
+export function deriveArgumentHint(template: string): string {
+  const last = highestPlaceholder(template);
+  if (last === 2) return "[arg1] [arg2…]";
+  if (last === 3) return "[arg1] [arg2] [arg3…]";
+  return "";
+}
+
+/** The hint autocomplete, the picker, and Settings show: the file's `argument-hint`, else derived. */
+export function effectiveArgumentHint(command: Pick<Command, "argumentHint" | "template">): string {
+  return collapseWhitespace(command.argumentHint ?? "") || deriveArgumentHint(command.template);
+}
+
 /**
  * Expands a command template with the text typed after the command name. Throws a user-facing
  * message when the command can't run.
@@ -31,10 +59,7 @@ export function expand(name: string, template: string, args: string): string {
       `/${name} has a shell block (!\`cmd\`), which Paseo doesn't run. Remove it in Settings → Plugins → Slash Commands.`,
     );
   }
-  // A loop, not Math.max(...spread): a 256 KB template can hold 131,072 `$1` placeholders, which
-  // overflows the call stack.
-  let last = 0;
-  for (const match of template.matchAll(PLACEHOLDER)) last = Math.max(last, Number(match[1]));
+  const last = highestPlaceholder(template);
   let text: string;
   if (last || template.includes("$ARGUMENTS")) {
     const tokens = last ? parseArguments(args) : [];
