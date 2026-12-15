@@ -69,6 +69,28 @@ test("typed /cmd sends the expanded template", async ({
     .toBe("Check a b then c d");
 });
 
+test("autocomplete shows explicit and derived argument hints", async ({
+  page,
+  commands,
+  agent,
+  openAgent,
+}) => {
+  await commands.write(
+    "e2e-hinted.md",
+    '---\ndescription: Fix a file\nargument-hint: "[file] [focus]"\n---\nFix $1 for $2\n',
+  );
+  await commands.write("e2e-derived.md", commandMd("Compare two", "Compare $1 with $2"));
+  const composer = await openAgent(await agent("Hints"));
+  await composer.click();
+  await composer.pressSequentially("/e2e-");
+  const popover = SEL.autocomplete(page);
+  // Paseo renders the hint as its own text beside the name, so exact name matches still work.
+  await expect(popover.getByText("/e2e-hinted", { exact: true })).toBeVisible();
+  await expect(popover.getByText("[file] [focus]", { exact: true })).toBeVisible();
+  await expect(popover.getByText("/e2e-derived", { exact: true })).toBeVisible();
+  await expect(popover.getByText("[arg1] [arg2…]", { exact: true })).toBeVisible();
+});
+
 test.describe("unreadable commands folder", () => {
   test.skip(process.getuid?.() === 0, "root ignores folder permissions");
 

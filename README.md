@@ -84,10 +84,17 @@ In an existing agent, send `/explain a merge conflict`. The words `a merge confl
 | `$1`, `$2`, …   | Single words or quoted phrases; the highest-numbered one takes the rest. Missing ones become empty. Unquoted line breaks separate words like spaces; use `$ARGUMENTS` to keep them. |
 | No placeholders | Your text is appended after a blank line.                                                                                                                                           |
 | `description`   | Optional; shown in autocomplete and the picker. Autocomplete shows the name when it's missing.                                                                                      |
+| `argument-hint` | Optional; shown after the name in autocomplete and in the picker while you type arguments, for example `argument-hint: "[file] [focus]"`.                                           |
 
 For example, with `Check $1. Focus on $2.`, `/check src/auth.ts "error handling"` sends
 `Check src/auth.ts. Focus on error handling.` Any `$` followed by a digit 1–9 is a placeholder
 (there's no escape), so write amounts like `5 USD`.
+
+Without an `argument-hint`, a template whose highest placeholder is `$2` or `$3` shows
+`[arg1] [arg2…]` or `[arg1] [arg2] [arg3…]`; `…` marks the placeholder that takes the rest. Other
+templates show no hint. Quote the hint: OpenCode skips a file with an unquoted
+`argument-hint: [file] [focus]`, as Claude Code plugins often write it. Paseo still reads that
+form, warns about it, and adds the quotes when you save the command in Settings.
 
 - **Names:** lowercase letters, digits, and dashes, starting with a letter. `/exit`, `/quit`, `/q`,
   `/clear`, and `/new` are reserved by Paseo.
@@ -146,7 +153,8 @@ Paseo won't run a slash command with attachments.
 Click **Commands** in the composer toolbar. The keyboard shortcut is **⌘⌥/** on macOS and
 **Ctrl+Alt+/** elsewhere. You can change it in **Settings → Shortcuts**.
 
-- **Use text already in the composer:** Search by name or description and press Enter. The picker
+- **Use text already in the composer:** Search by name, description, or template text and press
+  Enter. Rows that match only in the template show the matching part. The picker
   uses your message as the command's arguments.
 - **Replace the composer text:** Type `/explain a merge conflict` in the picker and press Enter.
   Tab or the arrow on touch completes the command name.
@@ -181,7 +189,7 @@ one with the command.
 
 Open **Settings → Plugins → Slash Commands** to create, edit, duplicate, rename, or delete
 commands. The list flags invalid files. You can edit the prompt, a single-line `description`,
-and the [agent preset](#agent-presets). Saving preserves other header fields.
+an `argument-hint`, and the [agent preset](#agent-presets). Saving preserves other header fields.
 
 Under **Preset**, click **Provider**, **Model**, **Mode**, or **Thinking** to see the options
 available on your host. You can filter the model list by typing. If a saved option is unavailable,
@@ -207,6 +215,7 @@ Copy your [OpenCode command files](https://opencode.ai/docs/commands/) directly 
 or `opencode.json`.
 
 You can reuse the Markdown prompt, `description`, and [argument placeholders](#template-syntax).
+OpenCode ignores `argument-hint`, so files that set one still work there.
 Check for three differences:
 
 - **Agent settings:** The plugin preserves OpenCode headers like `agent`, `model`, and `variant`

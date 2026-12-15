@@ -17,8 +17,15 @@ non-empty prompt; up to 256 KB). Changes to the folder apply live. Paseo's built
 - **Arguments:** Use `$ARGUMENTS` for everything typed after the command, or `$1`, `$2`, … for words
   and quoted phrases (the highest-numbered placeholder takes the remaining text). If a template has
   no placeholders, any arguments are appended after a blank line.
-- **Frontmatter and presets:** Optional YAML-style frontmatter sets a single-line `description` and
-  agent preset fields (`paseo-provider`, `paseo-model`, `paseo-mode`, `paseo-thinking`) using exact
+- **Argument hints:** An optional `argument-hint` (for example, `argument-hint: "[file] [focus]"`)
+  is shown in autocomplete and in the picker while you type arguments. Without one, templates
+  whose highest placeholder is `$2` or `$3` show `[arg1] [arg2…]` or `[arg1] [arg2] [arg3…]`; other
+  templates show no hint. An unquoted bracket hint such as `argument-hint: [file] [focus]` makes
+  the file unreadable to OpenCode; Settings warns about it and saves it quoted.
+- **Picker search:** The **Commands** picker matches names, descriptions, and template text. Rows
+  that match only in the template show the matching part.
+- **Frontmatter and presets:** Optional YAML-style frontmatter sets a single-line `description`, an
+  `argument-hint`, and agent preset fields (`paseo-provider`, `paseo-model`, `paseo-mode`, `paseo-thinking`) using exact
   Paseo IDs. Unknown frontmatter keys and comments are preserved when saving from Settings.
 - **Preset behavior:** In a new agent or workspace draft, picking a command or clicking **Apply
   preset and expand** validates the preset against the host's provider catalog and applies the saved

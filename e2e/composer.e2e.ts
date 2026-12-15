@@ -371,7 +371,11 @@ test.describe("picker arguments", () => {
     await expect(composer).toHaveValue("Summarize");
   });
 
-  test("the search field describes how arguments work", async ({ page, openNewWorkspace }) => {
+  test("the search field describes how arguments work", async ({
+    page,
+    commands,
+    openNewWorkspace,
+  }) => {
     const composer = await openNewWorkspace();
     const search = SEL.slashCommandSearch(page);
     const description = async () => {
@@ -404,6 +408,22 @@ test.describe("picker arguments", () => {
     await expect(await description()).toHaveText(
       "Picking a command uses your message as its arguments.",
     );
+    await page.keyboard.press("Escape");
+
+    await commands.write(
+      "e2e-hinted.md",
+      '---\nargument-hint: "[file] [focus]"\n---\nFix $1 for $2\n',
+    );
+    await composer.fill("");
+    await composer.press("ControlOrMeta+Alt+Slash");
+    await search.fill("/e2e-hinted x");
+    await expect(await description()).toHaveText("Arguments: [file] [focus].");
+    // A template-only match shows an excerpt and says why it's listed.
+    await search.fill("for $2");
+    await expect(
+      page.getByRole("button", { name: "/e2e-hinted, matches template", exact: true }),
+    ).toBeVisible();
+    await expect(page.getByText("Fix $1 for $2", { exact: true })).toBeVisible();
   });
 });
 
