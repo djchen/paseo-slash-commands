@@ -79,19 +79,27 @@ export function describeDifferences(
     .join(", ");
 }
 
-/** The warning's title: what happens if the prompt is sent as is. */
-export const warningTitle = (warning: PresetWarning): string =>
-  `/${warning.command.name} will use this agent's settings`;
+/** Whether any difference is confirmed, not just a default Paseo couldn't verify. */
+export const hasConfirmedDifference = (differences: readonly PresetDifference[]) =>
+  differences.some(({ actual }) => actual !== null);
+
+export function warningLabel(warning: PresetWarning): string {
+  if (warning.kind === "errors") return "Preset has errors";
+  return hasConfirmedDifference(warning.differences) ? "Preset differs" : "Preset unverified";
+}
 
 /** What is wrong with the warning's preset, after a lead-in sentence. */
 function presetProblem(warning: PresetWarning): string {
   if (warning.kind === "errors") return "Its preset has errors.";
-  return `Its preset differs: ${describeDifferences(warning.preset, warning.differences)}.`;
+  const problem = hasConfirmedDifference(warning.differences)
+    ? "Its preset differs"
+    : "Couldn't verify the agent's defaults";
+  return `${problem}: ${describeDifferences(warning.preset, warning.differences)}.`;
 }
 
 /** The warning's one-line summary: the pill's accessible label and tooltip. */
 export const warningSummary = (warning: PresetWarning): string =>
-  `${warningTitle(warning)}. ${presetProblem(warning)}`;
+  `/${warning.command.name} will use this agent's settings. ${presetProblem(warning)}`;
 
 /** A dismissal covers the fields shown, not differences discovered as defaults load. */
 export function warningKey(warning: PresetWarning, agent: AgentControls | null): string {

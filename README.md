@@ -83,7 +83,7 @@ In an existing agent, send `/explain a merge conflict`. The words `a merge confl
 | `$ARGUMENTS`    | Everything typed after the command.                                                                                                                                                 |
 | `$1`, `$2`, …   | Single words or quoted phrases; the highest-numbered one takes the rest. Missing ones become empty. Unquoted line breaks separate words like spaces; use `$ARGUMENTS` to keep them. |
 | No placeholders | Your text is appended after a blank line.                                                                                                                                           |
-| `description`   | Optional; shown in autocomplete and the picker. Defaults to the name.                                                                                                               |
+| `description`   | Optional; shown in autocomplete and the picker. Autocomplete shows the name when it's missing.                                                                                      |
 
 For example, with `Check $1. Focus on $2.`, `/check src/auth.ts "error handling"` sends
 `Check src/auth.ts. Focus on error handling.` Any `$` followed by a digit 1–9 is a placeholder
@@ -161,10 +161,12 @@ applies the [preset](#agent-presets) before filling in the prompt. Changed setti
 
 **Existing agent:** Typed commands use the agent's current settings. The picker fills in only
 the prompt and warns if the settings differ.
+**Preset unverified** means Paseo couldn't confirm whether the agent's defaults match the preset.
 
-- **Switch settings:** While typing the command, click **Preset not used → Use preset settings**
-  to apply the model, mode, and thinking level before sending.
-- **Keep current settings:** Send as usual. **Dismiss** hides both the warning and the
+- **Switch settings:** While typing the command, click the preset pill (**Preset differs** or
+  **Preset unverified**) → **Apply preset** to update this agent's model, mode, and thinking level
+  before sending.
+- **Keep current settings:** Send as usual. **Keep current** hides both the warning and the
   notification after sending unless another difference appears.
 - **Switch providers:** Pick the command in a new agent. A typed command uses the current
   provider even if you've selected another for your next message.

@@ -1,13 +1,16 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Command } from "../shared/commands";
-import type { ProviderCatalog } from "./preset";
+import type { PresetDifference, ProviderCatalog } from "./preset";
 import {
   catalogNeeded,
   createPresetSends,
   describeDifferences,
   presetWarning,
+  sentSummary,
   warningKey,
+  warningLabel,
   warningSummary,
+  type PresetWarning,
 } from "./preset-notice";
 import { cmd } from "../test/fixtures";
 
@@ -110,6 +113,28 @@ it("summarizes a warning", () => {
   expect(warningSummary({ kind: "errors", command: withPreset() })).toBe(
     "/review will use this agent's settings. Its preset has errors.",
   );
+});
+
+it("calls a warning unverified only when no difference is confirmed", () => {
+  const confirmed: PresetDifference = { field: "model", actual: "five-minute-stream" };
+  const unverified: PresetDifference = { field: "thinking", actual: null };
+  const cases: [PresetDifference[], string, string][] = [
+    [[confirmed], "Preset differs", "Its preset differs"],
+    [[unverified], "Preset unverified", "Couldn't verify the agent's defaults"],
+    [[confirmed, unverified], "Preset differs", "Its preset differs"],
+  ];
+  for (const [differences, label, problem] of cases) {
+    const warning: PresetWarning = {
+      kind: "mismatch",
+      command: withPreset(),
+      preset: PRESET,
+      differences,
+    };
+    const details = `${problem}: ${describeDifferences(PRESET, differences)}.`;
+    expect(warningLabel(warning)).toBe(label);
+    expect(warningSummary(warning)).toBe(`/review will use this agent's settings. ${details}`);
+    expect(sentSummary(warning)).toBe(`/review ran with this agent's settings. ${details}`);
+  }
 });
 
 it("keys a warning by the command's revision and the agent's settings", () => {

@@ -626,9 +626,9 @@ for (const surface of ["new workspace", "workspace draft"] as const) {
     await composer.fill("the last commit");
     await SEL.commandsButton(page).click();
     const row = SEL.slashCommandRow(page, "preset-review");
-    await expect(
-      page.getByText(/Applying a preset also saves settings as defaults for future drafts\./),
-    ).toBeVisible();
+    await expect(SEL.slashCommandSearch(page)).toHaveAccessibleDescription(
+      "Picking a command uses your message as its arguments.",
+    );
     await expect(row).toHaveAccessibleName(
       "/preset-review, Review with a preset, preset: mock/ten-second-stream, mode approval-test, thinking high",
     );
@@ -654,3 +654,109 @@ for (const surface of ["new workspace", "workspace draft"] as const) {
     });
   });
 }
+
+interface MeasureNode {
+  textContent: string | null;
+  clientWidth: number;
+  scrollWidth: number;
+  childElementCount: number;
+  getBoundingClientRect(): { left: number; top: number; right: number; bottom: number };
+  querySelectorAll(selector: string): Iterable<MeasureNode>;
+}
+
+/**
+ * Whether a picker row shows each token whole and the provider/model text at a positive width
+ * (that text may be truncated). Runs in the page; measures every rect in one frame so open-sheet
+ * transitions can't skew them, and checks scrollWidth so shrunk/ellipsized tokens fail.
+ */
+const rowFits = (root: unknown, { tokens, summary }: { tokens: string[]; summary: string }) => {
+  const node = root as MeasureNode;
+  const rowRect = node.getBoundingClientRect();
+  const leaves = new Map<string, MeasureNode>();
+  for (const el of node.querySelectorAll("*")) {
+    if (el.childElementCount === 0 && el.textContent) leaves.set(el.textContent, el);
+  }
+  const inside = (el: MeasureNode) => {
+    const rect = el.getBoundingClientRect();
+    return (
+      rect.right > rect.left &&
+      rect.left >= rowRect.left - 1 &&
+      rect.top >= rowRect.top - 1 &&
+      rect.right <= rowRect.right + 1 &&
+      rect.bottom <= rowRect.bottom + 1
+    );
+  };
+  const summaryEl = leaves.get(summary);
+  if (!summaryEl || !inside(summaryEl)) return false;
+  return tokens.every((token) => {
+    const el = leaves.get(token);
+    return el !== undefined && inside(el) && el.scrollWidth <= el.clientWidth + 1;
+  });
+};
+
+async function assertRowFits(row: Locator, tokens: string[], summary: string): Promise<void> {
+  await expect(row).toBeInViewport({ ratio: 1 });
+  for (const token of tokens) {
+    await expect(row.getByText(token, { exact: true })).toBeInViewport({ ratio: 1 });
+  }
+  await expect.poll(() => row.evaluate(rowFits, { tokens, summary })).toBe(true);
+}
+
+/** Opens the compact composer's command sheet at phone width and returns the named row. */
+async function openPhoneRow(page: Page, name: string): Promise<Locator> {
+  await page.setViewportSize({ width: 390, height: 700 });
+  await expect(SEL.compactShell(page)).toBeAttached();
+  await SEL.compactComposerSettings(page).click();
+  await SEL.compactCommandsButton(page).click();
+  return SEL.slashCommandSheet(page).getByRole("button", {
+    name: new RegExp(`^/${name}(,|$)`),
+  });
+}
+
+test("long command names and preset models keep mode and thinking visible at desktop and phone widths", async ({
+  page,
+  commands,
+  openNewWorkspace,
+}) => {
+  await commands.write(
+    "branch-commit-push-open-pr.md",
+    `---
+description: Branch, commit, push, and open a pull request
+paseo-provider: mock
+paseo-model: neuralwatt/deepseek-v4.1-flash-extended-context-preview
+paseo-mode: approval-test
+paseo-thinking: high
+---
+Ship $ARGUMENTS
+`,
+  );
+  await openNewWorkspace();
+  const tokens = ["approval-test", "high"];
+  const summary = "mock/neuralwatt/deepseek-v4.1-flash-extended-context-preview";
+
+  await SEL.commandsButton(page).click();
+  await assertRowFits(SEL.slashCommandRow(page, "branch-commit-push-open-pr"), tokens, summary);
+  await page.keyboard.press("Escape");
+  await expect(SEL.slashCommandSearch(page)).toBeHidden();
+
+  await assertRowFits(await openPhoneRow(page, "branch-commit-push-open-pr"), tokens, summary);
+});
+
+test("a preset's only mode or thinking value gets more of a phone-width row", async ({
+  page,
+  commands,
+  openNewWorkspace,
+}) => {
+  await commands.write(
+    "yolo.md",
+    `---
+description: Run without approval prompts
+paseo-provider: mock
+paseo-mode: bypassPermissions
+---
+Do $ARGUMENTS
+`,
+  );
+  await openNewWorkspace();
+  await assertRowFits(await openPhoneRow(page, "yolo"), ["bypassPermissions"], "mock");
+});

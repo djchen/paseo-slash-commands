@@ -25,8 +25,10 @@ non-empty prompt; up to 256 KB). Changes to the folder apply live. Paseo's built
   settings before inserting the prompt. Changed draft settings also become Paseo's defaults for
   future drafts, even if you never send. In an existing agent, typed commands always send with the
   agent's current settings, and picking a command inserts only the prompt; if the command has a
-  different preset, a **Preset not used** pill lets you apply its model, mode, and thinking level
-  (**Use preset settings**) before sending or dismiss the notice.
+  different or unverified preset, the pill (**Preset differs** or **Preset unverified**) lets you
+  update the agent's model, mode, and thinking level (**Apply preset**) or keep its settings
+  (**Keep current**) before sending.
+  **Preset unverified** means Paseo couldn't confirm whether the agent's defaults match the preset.
 - **OpenCode compatibility:** Many OpenCode command files work when copied into
   `~/.config/paseo-commands/`. The prompt body, `description`, and argument placeholders work as-is.
   OpenCode headers such as `agent`, `model`, and `variant` are preserved on disk but ignored;

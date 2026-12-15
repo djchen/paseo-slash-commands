@@ -380,12 +380,19 @@ test("typed /cmd with a preset warns before and after sending and can apply the 
 
   await typeCommand(page, composer, "y");
   await pill.click();
+  const heading = page.getByText("/review-change · Preset differs", { exact: true });
+  await expect(heading).toBeVisible();
+  // The 420px popover leaves about 396px after horizontal padding.
+  const width = await heading.evaluate(
+    (el: unknown) => (el as { clientWidth: number }).clientWidth,
+  );
+  expect(width).toBeGreaterThanOrEqual(390);
   await expect(
-    page.getByText("Its preset is different. Send to run it anyway.", {
+    page.getByText("Sending uses current settings. Applying the preset updates this agent.", {
       exact: true,
     }),
   ).toBeVisible();
-  await page.getByRole("button", { name: "Use preset settings", exact: true }).click();
+  await page.getByRole("button", { name: "Apply preset", exact: true }).click();
   await expect(pill).toBeHidden();
   await expect
     .poll(async () => (await daemon.paseoJson(["inspect", demo.agentId])) as { Mode?: string })
@@ -431,7 +438,7 @@ Review $ARGUMENTS
   await pill.click();
 
   const sheet = SEL.bottomSheet(page).filter({
-    has: page.getByText("/long-preset will use this agent's settings", { exact: true }),
+    has: page.getByText("/long-preset · Preset differs", { exact: true }),
   });
   await expect(sheet).toBeVisible();
   interface ScrollNode {
@@ -456,8 +463,8 @@ Review $ARGUMENTS
     )
     .toBe(true);
 
-  const applyButton = sheet.getByRole("button", { name: "Use preset settings", exact: true });
-  const dismissButton = sheet.getByRole("button", { name: "Dismiss", exact: true });
+  const applyButton = sheet.getByRole("button", { name: "Apply preset", exact: true });
+  const dismissButton = sheet.getByRole("button", { name: "Keep current", exact: true });
   await dismissButton.scrollIntoViewIfNeeded();
   await expect(applyButton).toBeInViewport();
   await expect(dismissButton).toBeInViewport();
@@ -466,4 +473,122 @@ Review $ARGUMENTS
   await expect(sheet).toBeHidden();
   await expect(pill).toBeHidden();
   await expect(composer).toHaveValue(prompt);
+  await expect(composer).toBeFocused();
+});
+
+test("preset details keep labels whole and values readable at a large Interface size", async ({
+  page,
+  commands,
+  agent,
+  openAgent,
+}) => {
+  // Paseo's Interface size, as its Settings saves it. Applied on the next navigation.
+  await page.addInitScript((size: number) => {
+    const storage = (
+      globalThis as unknown as {
+        localStorage: {
+          getItem(key: string): string | null;
+          setItem(key: string, value: string): void;
+        };
+      }
+    ).localStorage;
+    const key = "@paseo:app-settings";
+    const settings = JSON.parse(storage.getItem(key) ?? "{}") as Record<string, unknown>;
+    storage.setItem(key, JSON.stringify({ ...settings, uiBaseFontSize: size }));
+  }, 21);
+  await commands.write(
+    "review-change.md",
+    `---
+description: Review a change for bugs
+paseo-provider: mock
+paseo-model: ten-second-stream
+paseo-mode: approval-test
+paseo-thinking: high
+---
+Review $ARGUMENTS
+`,
+  );
+  const demo = await agent("Large text preset");
+  const composer = await openAgent(demo);
+  await typeCommand(page, composer, "x");
+  await page
+    .getByRole("button", { name: /^\/review-change will use this agent's settings\./ })
+    .click();
+  const heading = page.getByText(/^\/review-change · Preset (differs|unverified)$/);
+  await expect(heading).toBeVisible();
+
+  interface BoxNode {
+    getBoundingClientRect(): { width: number };
+  }
+  const width = (locator: Locator) =>
+    locator.evaluate((el: unknown) => (el as BoxNode).getBoundingClientRect().width);
+  // Line boxes of an element's text: a label stretches to its row's height, so count lines instead.
+  const lines = (locator: Locator) =>
+    locator.evaluate((el: unknown) => {
+      const doc = (
+        globalThis as unknown as {
+          document: {
+            createRange(): {
+              selectNodeContents(node: unknown): void;
+              getClientRects(): { length: number };
+            };
+          };
+        }
+      ).document;
+      const range = doc.createRange();
+      range.selectNodeContents(el);
+      return range.getClientRects().length;
+    });
+  // The larger size took effect: Paseo's default secondary text is 13px.
+  const fontSize = await page
+    .getByText("Current", { exact: true })
+    .first()
+    .evaluate((el: unknown) =>
+      parseFloat(
+        (
+          globalThis as unknown as { getComputedStyle(node: unknown): { fontSize: string } }
+        ).getComputedStyle(el).fontSize,
+      ),
+    );
+  expect(fontSize).toBeGreaterThan(16);
+  for (const label of ["Model", "Mode", "Thinking", "Current", "Preset"]) {
+    const elements = await page.getByText(label, { exact: true }).all();
+    expect(elements.length).toBeGreaterThan(0);
+    // A label too wide for its column would wrap mid-word onto a second line.
+    for (const element of elements) expect(await lines(element)).toBe(1);
+  }
+  // The value column keeps most of the 420px popover.
+  expect(await width(page.getByText("approval-test", { exact: true }))).toBeGreaterThan(150);
+});
+
+test("picker in a running agent hides presets and warns when picking a differing preset", async ({
+  page,
+  commands,
+  agent,
+  openAgent,
+}) => {
+  await commands.write("review-change.md", presetMd("approval-test"));
+  const demo = await agent("Picker preset");
+  const composer = await openAgent(demo);
+
+  await SEL.commandsButton(page).click();
+  const search = SEL.slashCommandSearch(page);
+  await expect(search).toHaveAccessibleDescription(
+    "Press Tab to add arguments. Presets skipped in existing agents.",
+  );
+  await expect(SEL.slashCommandStatus(page)).toHaveText(
+    "/review-change, Review a change for bugs, 1 of 1",
+  );
+  const row = SEL.slashCommandRow(page, "review-change");
+  await expect(row).toHaveAccessibleName("/review-change, Review a change for bugs");
+  await expect(row.getByText("approval-test")).toHaveCount(0);
+
+  await row.click();
+  await expect(composer).toHaveValue("Review");
+  await expect(
+    SEL.text(
+      page,
+      "Inserted /review-change without its preset. This agent keeps its own settings; start a new agent to use the preset.",
+    ),
+  ).toBeVisible();
 });

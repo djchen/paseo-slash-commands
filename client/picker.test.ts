@@ -8,6 +8,7 @@ import {
   parsedMatches,
   parsePickerQuery,
   pickerAnnouncement,
+  presetLabel,
   reconcileHighlight,
   rowMetrics,
   stepHighlight,
@@ -190,13 +191,15 @@ describe("picker", () => {
         arrowKeys: false,
       }),
     ).toBe("/broken selected, Preset has errors. Type arguments, then tap /broken.");
-    // A running agent's picker doesn't apply presets.
+    // A running agent's picker omits presets and preset errors.
     const agent = { appliesPresets: false };
+    expect(presetLabel(plan, false)).toBe("");
+    expect(presetLabel(broken, false)).toBe("");
     expect(pickerAnnouncement(search(all, ""), { name: "plan", lost: null }, all, agent)).toBe(
-      "/plan, Plan a change, preset not applied to this agent: mock, mode plan, 1 of 2",
+      "/plan, Plan a change, 1 of 2",
     );
     expect(pickerAnnouncement(search(all, ""), { name: "broken", lost: null }, all, agent)).toBe(
-      "/broken, Preset has errors, 2 of 2",
+      "/broken, 2 of 2",
     );
   });
 

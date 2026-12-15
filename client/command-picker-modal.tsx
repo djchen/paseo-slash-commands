@@ -1,5 +1,21 @@
-import { FlatList, Icon, Modal, Shortcut, TextInput } from "@getpaseo/plugin/client/ui";
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  FlatList,
+  Icon,
+  Modal,
+  ProviderIcon,
+  Shortcut,
+  TextInput,
+} from "@getpaseo/plugin/client/ui";
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   AccessibilityInfo,
   Platform,
@@ -13,6 +29,7 @@ import {
 import {
   collapseWhitespace,
   displayDescription,
+  presetSummary,
   previewLabel,
   validPreset,
   type Command,
@@ -34,7 +51,6 @@ import {
   type PickerQuery,
 } from "./picker";
 import { useLiveRegion } from "./live-region";
-import { presetNote } from "./preset";
 import {
   Button,
   HoverPressable,
@@ -78,8 +94,8 @@ export function CommandPickerModal({
   /** The composer's text, which a pick replaces (and, without typed arguments, uses as arguments). */
   message: string;
   /**
-   * Draft picks apply presets and can update Paseo's defaults for future drafts; a running agent's
-   * picks don't, so its rows and helper text say so.
+   * Draft picks apply presets, so draft rows and announcements show them; a running agent's picks
+   * don't, so its picker omits presets.
    */
   appliesPresets?: boolean;
   /** `args` is undefined for a plain pick, and the typed arguments (maybe empty) in arguments mode. */
@@ -120,12 +136,11 @@ export function CommandPickerModal({
   // Every query change highlights its first result, so a stale highlight isn't reported as lost.
   const updateQuery = (next: string) => setSearch(searchFor(commands, next));
   const pick = (name: string) => onPick(name, parsed.mode === "args" ? parsed.args : undefined);
-  const hint = helperText(parsed, hasMessage, web);
-  let helper = hint;
-  if (appliesPresets && commands.some(validPreset))
-    helper = `${hint} Applying a preset also saves settings as defaults for future drafts.`;
-  else if (!appliesPresets && commands.some((command) => command.preset))
-    helper = `${hint} Presets aren't applied to a running agent.`;
+  // Draft presets become future draft defaults, like manual settings changes. Intentionally no warning.
+  let helper = helperText(parsed, hasMessage, web);
+  if (!appliesPresets && commands.some((command) => command.preset)) {
+    helper += " Presets skipped in existing agents.";
+  }
   const descriptionId = useId();
   const extraData = useMemo(() => ({ highlighted, parsed }), [highlighted, parsed]);
 
@@ -155,7 +170,9 @@ export function CommandPickerModal({
   const showedCommands = useRef(!isEmpty);
   const { fontScale, width } = useWindowDimensions();
   // Assumes the OS font scale multiplies the host's already-scaled sizes (unverified on native).
-  const metrics = rowMetrics(interfaceScale(theme), fontScale);
+  const scale = interfaceScale(theme);
+  const metrics = rowMetrics(scale, fontScale);
+  const iconSize = Math.round(14 * scale);
   const rowHeight = metrics.row;
   const styles = useStyles(theme);
   const emptyText = catalogEmpty
@@ -386,7 +403,8 @@ export function CommandPickerModal({
                 }
                 renderItem={({ item: command, index }) => {
                   const { name, description } = command;
-                  const note = presetNote(command);
+                  const showPreset = appliesPresets && command.preset !== undefined;
+                  const detail = rowDetail(description, parsed);
                   return (
                     <View
                       style={{
@@ -418,18 +436,26 @@ export function CommandPickerModal({
                           numberOfLines={1}
                         >
                           /{name}
-                          {note ? (
-                            // oxlint-disable-next-line react/jsx-max-depth -- see above
-                            <Text style={styles.muted}>{`  ${note}`}</Text>
-                          ) : null}
                         </Text>
-                        {/* oxlint-disable-next-line react/jsx-max-depth -- see above */}
-                        <Text
-                          style={[styles.muted, { lineHeight: metrics.detail }]}
-                          numberOfLines={2}
-                        >
-                          {rowDetail(name, description, parsed)}
-                        </Text>
+                        {detail ? (
+                          // oxlint-disable-next-line react/jsx-max-depth -- see above
+                          <Text
+                            style={[styles.muted, { lineHeight: metrics.detail }]}
+                            numberOfLines={showPreset ? 1 : 2}
+                          >
+                            {detail}
+                          </Text>
+                        ) : null}
+                        {showPreset ? (
+                          // oxlint-disable-next-line react/jsx-max-depth -- see above
+                          <PresetRow
+                            command={command}
+                            lineHeight={metrics.detail}
+                            iconSize={iconSize}
+                            styles={styles}
+                            theme={theme}
+                          />
+                        ) : null}
                       </Pressable>
                       {parsed.mode === "search" ? (
                         <IconButton
@@ -518,9 +544,75 @@ function helperText(parsed: PickerQuery, hasMessage: boolean, web: boolean): str
   return web ? "Press Tab to add arguments." : "Tap the arrow next to a command to add arguments.";
 }
 
-/** The row's second line: the arguments while typing them, otherwise the description. */
-function rowDetail(name: string, description: string, parsed: PickerQuery): string {
-  if (parsed.mode !== "args") return displayDescription(name, description);
+/**
+ * Dedicated preset line at the bottom of a draft picker row. Only the model (or provider) shrinks
+ * on narrow widths so mode and thinking tokens stay visible.
+ */
+function PresetRow({
+  command,
+  lineHeight,
+  iconSize,
+  styles,
+  theme,
+}: {
+  command: Command;
+  lineHeight: number;
+  iconSize: number;
+  styles: ReturnType<typeof useStyles>;
+  theme: Theme;
+}) {
+  const preset = validPreset(command);
+  if (!preset) {
+    return (
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 5, minWidth: 0 }}>
+        <View aria-hidden style={{ flexShrink: 0 }}>
+          <Icon name="TriangleAlert" size={iconSize} color={theme.colors.statusDanger} />
+        </View>
+        <Text numberOfLines={1} style={[styles.danger, { lineHeight, flexShrink: 1, minWidth: 0 }]}>
+          Preset has errors
+        </Text>
+      </View>
+    );
+  }
+  const separatorStyle = [styles.muted, { lineHeight, flexShrink: 0 }];
+  // Tokens don't shrink, so cap them to keep the provider/model visible: tighter when both share
+  // the row, so neither pushes the other off a narrow screen.
+  const maxWidth = preset.mode && preset.thinking ? ("35%" as const) : ("60%" as const);
+  const tokenStyle = [styles.muted, { lineHeight, flexShrink: 0, maxWidth }];
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 5, minWidth: 0 }}>
+      <View aria-hidden style={{ flexShrink: 0 }}>
+        <ProviderIcon
+          provider={preset.provider}
+          size={iconSize}
+          color={theme.colors.foregroundMuted}
+        />
+      </View>
+      {/* Native keeps both ends of a long ID; react-native-web ignores `ellipsizeMode` and cuts the end. */}
+      <Text
+        numberOfLines={1}
+        ellipsizeMode="middle"
+        style={[styles.muted, { lineHeight, flexShrink: 1, minWidth: 0 }]}
+      >
+        {presetSummary({ provider: preset.provider, model: preset.model })}
+      </Text>
+      {(["mode", "thinking"] as const).map((field) =>
+        preset[field] ? (
+          <Fragment key={field}>
+            <Text style={separatorStyle}>·</Text>
+            <Text numberOfLines={1} style={tokenStyle}>
+              {preset[field]}
+            </Text>
+          </Fragment>
+        ) : null,
+      )}
+    </View>
+  );
+}
+
+/** The row's second line: the arguments while typing them, otherwise the description (if any). */
+function rowDetail(description: string, parsed: PickerQuery): string {
+  if (parsed.mode !== "args") return collapseWhitespace(description);
   return parsed.args ? `Arguments: ${collapseWhitespace(parsed.args)}` : "No arguments";
 }
 
