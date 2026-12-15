@@ -354,10 +354,13 @@ function balancedBrackets(text: string): boolean {
   return depth === 0;
 }
 
+/** An anchor or alias inside a flow sequence: quoting `[&a x]` would orphan a later `*a`. */
+const FLOW_ANCHOR = /[[,\s][&*]/;
+
 /**
  * Returns any trailing comment on a simple inline scalar, or null if it can't be safely edited.
- * `bracketed` also accepts a plain `[…]` value whose brackets balance, since the writer replaces
- * the whole line.
+ * `bracketed` also accepts a plain `[…]` value whose brackets balance and that holds no anchor or
+ * alias, since the writer replaces the whole line.
  */
 function inlineComment(raw: string, bracketed = false): string | null {
   const quote = raw[0];
@@ -368,8 +371,9 @@ function inlineComment(raw: string, bracketed = false): string | null {
     return /^[ \t]*$|^[ \t]+#/.test(tail) ? tail.trimEnd() : null;
   }
   const plain = stripComment(raw);
-  if (YAML_INDICATOR.test(raw) && !(bracketed && raw.startsWith("[") && balancedBrackets(plain)))
-    return null;
+  const literalBrackets =
+    bracketed && raw.startsWith("[") && balancedBrackets(plain) && !FLOW_ANCHOR.test(plain);
+  if (YAML_INDICATOR.test(raw) && !literalBrackets) return null;
   return raw.slice(plain.length).trimEnd();
 }
 

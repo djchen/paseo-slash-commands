@@ -117,6 +117,12 @@ export function CommandPickerModal({
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- see the comment above
     [parsed.mode === "args" ? parsed.command : parsed],
   );
+  // A derived hint scans the whole template, so only when the command changes, not per keystroke.
+  const argsCommand = parsed.mode === "args" ? parsed.command : null;
+  const argumentHint = useMemo(
+    () => (argsCommand ? effectiveArgumentHint(argsCommand) : ""),
+    [argsCommand],
+  );
   // Catalog updates keep the highlighted command by name; if it's gone, or the same query now
   // means search instead of arguments (or the reverse), Enter needs fresh navigation.
   const modeChanged = parsed.mode !== search.mode;
@@ -140,7 +146,7 @@ export function CommandPickerModal({
   const updateQuery = (next: string) => setSearch(searchFor(commands, next));
   const pick = (name: string) => onPick(name, parsed.mode === "args" ? parsed.args : undefined);
   // Draft presets become future draft defaults, like manual settings changes. Intentionally no warning.
-  let helper = helperText(parsed, hasMessage, web);
+  let helper = helperText(parsed, argumentHint, hasMessage, web);
   if (!appliesPresets && commands.some((command) => command.preset)) {
     helper += " Presets skipped in existing agents.";
   }
@@ -553,11 +559,10 @@ function helperHint(hint: string): string {
 }
 
 /** The helper line below the search field: how arguments work in the current state. */
-function helperText(parsed: PickerQuery, hasMessage: boolean, web: boolean): string {
+function helperText(parsed: PickerQuery, hint: string, hasMessage: boolean, web: boolean): string {
   if (parsed.mode === "args") {
     // Missing arguments expand to empty text, so commands run without them unless the template is
     // only placeholders. A hint lists the arguments without promising either way.
-    const hint = effectiveArgumentHint(parsed.command);
     const text = hint ? `Arguments: ${helperHint(hint)}` : "Arguments are optional.";
     return hasMessage ? `${text} Your message will be replaced.` : text;
   }

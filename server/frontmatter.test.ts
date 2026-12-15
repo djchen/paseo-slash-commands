@@ -763,6 +763,8 @@ describe("argument-hint", () => {
     "[file",
     "[a] ]b[",
     "[a # b]",
+    "[&file src]",
+    "[a, *file]",
     "{a: b}",
     "&anchor x",
     "!tag x",
@@ -840,6 +842,9 @@ describe("argument-hint", () => {
   it("doesn't requote a hint it can't edit", () => {
     const header = "argument-hint: [file\nargument-hint: [file]";
     expect(write(header, "[file]", "C")).toBe(`---\n${header}\n---\nC\n`);
+    // Quoting would drop the anchor that `example` still refers to.
+    const anchored = "argument-hint: [&file src]\nexample: *file";
+    expect(write(anchored, "[&file src]", "C")).toBe(`---\n${anchored}\n---\nC\n`);
   });
 
   it("removes the line for an empty hint", () => {
