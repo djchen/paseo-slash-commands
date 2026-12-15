@@ -63,10 +63,6 @@ function searchCommands(commands: readonly Command[], query: string): CommandSea
   };
 }
 
-export function filterCommands(commands: readonly Command[], query: string): readonly Command[] {
-  return searchCommands(commands, query).matches;
-}
-
 /**
  * 0 for an exact name, 1 for a name prefix, 2 for another name match, 3 for a description match,
  * 4 (`TEMPLATE_RANK`) for a template match, -1 for none.

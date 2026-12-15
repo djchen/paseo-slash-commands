@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import type { Command } from "../shared/commands";
 import {
   disarmHighlight,
-  filterCommands,
   firstHighlight,
   moveHighlight,
   parsedMatches,
@@ -18,20 +17,24 @@ import {
 } from "./picker";
 import { pickerCmd } from "../test/fixtures";
 
+/** Search results; every query below reads as a search, not `/name arguments`. */
+const matchesFor = (commands: readonly Command[], query: string) =>
+  parsedMatches(parsePickerQuery(commands, query));
+
 describe("picker", () => {
   it("searches command names and displayed descriptions without regard to case", () => {
     const review = pickerCmd("review-change", "Look for  bugs");
     const audit = pickerCmd("audit");
     const commands = [review, audit];
-    expect(filterCommands(commands, "VIEW")).toEqual([review]);
+    expect(matchesFor(commands, "VIEW")).toEqual([review]);
     // Names are displayed as `/name`, so typed or pasted labels match too.
-    expect(filterCommands(commands, "/review-change")).toEqual([review]);
-    expect(filterCommands(commands, " /AUD")).toEqual([audit]);
-    expect(filterCommands(commands, "/view")).toEqual([]);
-    expect(filterCommands(commands, " FOR BUGS ")).toEqual([review]);
-    expect(filterCommands(commands, "no match")).toEqual([]);
-    expect(filterCommands(commands, " ")).toEqual(commands);
-    expect(filterCommands([], "audit")).toEqual([]);
+    expect(matchesFor(commands, "/review-change")).toEqual([review]);
+    expect(matchesFor(commands, " /AUD")).toEqual([audit]);
+    expect(matchesFor(commands, "/view")).toEqual([]);
+    expect(matchesFor(commands, " FOR BUGS ")).toEqual([review]);
+    expect(matchesFor(commands, "no match")).toEqual([]);
+    expect(matchesFor(commands, " ")).toEqual(commands);
+    expect(matchesFor([], "audit")).toEqual([]);
   });
 
   it("ranks exact names, then name prefixes, other name matches, and description matches", () => {
@@ -40,11 +43,11 @@ describe("picker", () => {
     const review = pickerCmd("review", "Inspect changes");
     const reviewChange = pickerCmd("review-change");
     const commands = [codeCheck, ponytail, review, reviewChange];
-    expect(filterCommands(commands, "review")).toEqual([review, reviewChange, ponytail, codeCheck]);
-    expect(filterCommands(commands, " /REVIEW ")).toEqual([review, reviewChange]);
+    expect(matchesFor(commands, "review")).toEqual([review, reviewChange, ponytail, codeCheck]);
+    expect(matchesFor(commands, " /REVIEW ")).toEqual([review, reviewChange]);
     // Catalog order within a rank.
-    expect(filterCommands(commands, "rev")).toEqual([review, reviewChange, ponytail, codeCheck]);
-    expect(filterCommands(commands, "/")).toEqual(commands);
+    expect(matchesFor(commands, "rev")).toEqual([review, reviewChange, ponytail, codeCheck]);
+    expect(matchesFor(commands, "/")).toEqual(commands);
   });
 
   describe("template search", () => {
@@ -58,9 +61,9 @@ describe("picker", () => {
       const described = withTemplate("beta", "Do it", "Error handling review");
       const named = withTemplate("error-handling", "Do it");
       const commands = [body, described, named];
-      expect(filterCommands(commands, "error handling")).toEqual([described, body]);
-      expect(filterCommands(commands, "  ERROR \n HANDLING ")).toEqual([described, body]);
-      expect(filterCommands(commands, "error-handling")).toEqual([named]);
+      expect(matchesFor(commands, "error handling")).toEqual([described, body]);
+      expect(matchesFor(commands, "  ERROR \n HANDLING ")).toEqual([described, body]);
+      expect(matchesFor(commands, "error-handling")).toEqual([named]);
       const parsed = parsePickerQuery(commands, "handling paths");
       expect(parsed).toEqual({
         mode: "search",
@@ -187,7 +190,7 @@ describe("picker", () => {
       // "İ" lowercases to two code units, so indices into the lowercase text don't map back.
       const template = `İ ${"x ".repeat(200)}needle`;
       const command = withTemplate("a", template);
-      expect(filterCommands([command], "needle")).toEqual([command]);
+      expect(matchesFor([command], "needle")).toEqual([command]);
       const excerpt = templateExcerpt(command, "needle");
       expect(excerpt.startsWith("İ x")).toBe(true);
       expect(excerpt.endsWith("…")).toBe(true);
@@ -197,7 +200,7 @@ describe("picker", () => {
       const template = `${"word ".repeat(52_000)}needle${" tail".repeat(400)}`;
       expect(template.length).toBeGreaterThan(256_000);
       const command = withTemplate("big", template);
-      expect(filterCommands([command], "needle")).toEqual([command]);
+      expect(matchesFor([command], "needle")).toEqual([command]);
       const excerpt = templateExcerpt(command, "needle");
       expect(excerpt).toContain("needle");
       expect(excerpt.length).toBeLessThanOrEqual(182);
