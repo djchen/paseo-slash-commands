@@ -85,8 +85,11 @@ function matchRank(command: Command, search: string): number {
 
 /** UTF-16 units in a template excerpt; the row shows one or two lines of it. */
 const EXCERPT_UNITS = 180;
-/** Units kept before the match, so it shows near the start of a one-line row. */
-const EXCERPT_LEAD = 30;
+/**
+ * Most units kept before the match in a two-line row, so it shows near the start of the row. A
+ * one-line row (a preset takes the other line) keeps less, so a narrow row still reaches the match.
+ */
+const EXCERPT_LEAD = { 1: 12, 2: 30 } as const;
 
 function isHighSurrogate(code: number): boolean {
   return code >= 0xd800 && code <= 0xdbff;
@@ -98,15 +101,24 @@ function isLowSurrogate(code: number): boolean {
 
 /**
  * A short, whitespace-collapsed window of the template around the first match of `query`, with
- * `…` at cut ends. Constant work per row, whatever the template's size. When lowercasing changed
- * the text's length (e.g. `İ`), match positions don't map back, so it starts at the beginning.
+ * `…` at cut ends, for a row showing `lines` lines of it. The context before the match starts at a
+ * word, and the window always reaches the end of the match, so a long query is never cut off.
+ * Otherwise constant work per row, whatever the template's size. When lowercasing changed the
+ * text's length (e.g. `İ`), match positions don't map back, so it starts at the beginning.
  */
-export function templateExcerpt(command: Command, query: string): string {
+export function templateExcerpt(command: Command, query: string, lines: 1 | 2 = 2): string {
   const { collapsed, lower } = templateText(command);
-  const found = lower.length === collapsed.length ? lower.indexOf(searchText(query)) : -1;
-  let start = Math.max(0, found - EXCERPT_LEAD);
+  const search = searchText(query);
+  const found = lower.length === collapsed.length ? lower.indexOf(search) : -1;
+  let start = Math.max(0, found - EXCERPT_LEAD[lines]);
   let end = Math.min(collapsed.length, start + EXCERPT_UNITS);
   start = Math.max(0, end - EXCERPT_UNITS);
+  if (found >= 0) end = Math.max(end, found + search.length);
+  if (start > 0 && collapsed[start - 1] !== " ") {
+    // Skip the partial word, but never into the match.
+    const space = collapsed.indexOf(" ", start);
+    if (space >= 0 && space < found) start = space + 1;
+  }
   // Never split a surrogate pair.
   if (start > 0 && isLowSurrogate(collapsed.charCodeAt(start))) start += 1;
   if (end < collapsed.length && isHighSurrogate(collapsed.charCodeAt(end - 1))) end -= 1;

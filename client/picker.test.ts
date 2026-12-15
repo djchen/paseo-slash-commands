@@ -111,6 +111,38 @@ describe("picker", () => {
       expect(start.endsWith("…")).toBe(true);
     });
 
+    it("keeps the whole match and its context for a long query", () => {
+      const before = "word ".repeat(40);
+      const match = Array.from({ length: 40 }, (_, i) => `term${i}`).join(" ");
+      const excerpt = templateExcerpt(
+        withTemplate("a", `${before}${match} tail ${"z ".repeat(100)}`),
+        match,
+      );
+      expect(match.length).toBeGreaterThan(180);
+      expect(excerpt).toContain(match);
+      expect(excerpt.startsWith("…word ")).toBe(true);
+      expect(excerpt.indexOf(match)).toBeGreaterThan(20);
+      expect(excerpt.endsWith("…")).toBe(true);
+    });
+
+    it("starts the context at a word and keeps less of it in a one-line row", () => {
+      const template = `${"alphabet ".repeat(30)}needle ${"y ".repeat(200)}`;
+      const two = templateExcerpt(withTemplate("a", template), "needle");
+      const one = templateExcerpt(withTemplate("a", template), "needle", 1);
+      for (const excerpt of [two, one]) expect(excerpt).toMatch(/^…alphabet /);
+      expect(two.indexOf("needle") - 1).toBeLessThanOrEqual(30);
+      expect(two.indexOf("needle") - 1).toBeGreaterThan(12);
+      expect(one.indexOf("needle") - 1).toBeLessThanOrEqual(12);
+      expect(one.indexOf("needle")).toBeGreaterThan(1);
+    });
+
+    it("keeps a partial word rather than skipping into the match", () => {
+      const template = `${"y ".repeat(50)}${"z".repeat(40)}needle${" w".repeat(100)}`;
+      const excerpt = templateExcerpt(withTemplate("a", template), "needle");
+      expect(excerpt).toMatch(/^…z+needle /);
+      expect(excerpt.indexOf("needle")).toBe(31);
+    });
+
     it("never splits a surrogate pair at either edge", () => {
       const emoji = "😀";
       for (let offset = 0; offset < 4; offset++) {

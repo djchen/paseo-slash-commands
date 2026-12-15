@@ -677,6 +677,23 @@ describe("command picker modal", () => {
       );
     });
 
+    it("keeps less context before the match in a one-line row", () => {
+      appliesPresets = true;
+      const template = `${"alphabet ".repeat(30)}needle${" tail".repeat(60)}`;
+      const commands = [
+        { ...pickerCmd("plain"), template },
+        { ...pickerCmd("preset"), template, preset: { values: { provider: "mock" }, errors: [] } },
+      ];
+      open(commands).type("needle");
+      const rows = render(commands).rows;
+      expect(rows.map((row) => row.lines)).toEqual([
+        [1, 2],
+        [1, 1],
+      ]);
+      expect(rows[0]!.detail).toMatch(/^…(alphabet ){3}needle tail/);
+      expect(rows[1]!.detail).toMatch(/^…alphabet needle tail/);
+    });
+
     it.each([
       [false, 2],
       [true, 1],
@@ -924,9 +941,17 @@ describe("command picker modal", () => {
       ["/pair ", "", "Arguments: [arg1] [arg2…]."],
       ["/pair a b", "fix it", "Arguments: [arg1] [arg2…]. Your message will be replaced."],
       ["/single ", "", "Arguments are optional."],
+      ["/dotted ", "", "Arguments: [file]..."],
+      ["/dotted ", "fix it", "Arguments: [file]... Your message will be replaced."],
+      ["/asking ", "", "Arguments: which file?"],
+      ["/long ", "", `Arguments: ${"[file] ".repeat(11)}[fi…`],
+      ["/long ", "fix it", `Arguments: ${"[file] ".repeat(11)}[fi… Your message will be replaced.`],
     ])("in arguments mode for %j with message %j, shows %j", (query, message, text) => {
       const hinted = [
         { ...pickerCmd("explicit"), template: "Review $1 $2", argumentHint: "[file]  [focus]" },
+        { ...pickerCmd("dotted"), template: "Fix $1", argumentHint: "[file]..." },
+        { ...pickerCmd("asking"), template: "Fix $1", argumentHint: "which file?" },
+        { ...pickerCmd("long"), template: "Fix $1", argumentHint: "[file] ".repeat(20).trim() },
         { ...pickerCmd("pair"), template: "Compare $1 with $2" },
         { ...pickerCmd("single"), template: "Fix $1" },
       ];

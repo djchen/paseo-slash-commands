@@ -407,7 +407,8 @@ export function CommandPickerModal({
                 renderItem={({ item: command, index }) => {
                   const { name, description } = command;
                   const showPreset = appliesPresets && command.preset !== undefined;
-                  const detail = rowDetail(command, parsed, query);
+                  const detailLines = showPreset ? 1 : 2;
+                  const detail = rowDetail(command, parsed, query, detailLines);
                   return (
                     <View
                       style={{
@@ -446,7 +447,7 @@ export function CommandPickerModal({
                           // oxlint-disable-next-line react/jsx-max-depth -- see above
                           <Text
                             style={[styles.muted, { lineHeight: metrics.detail }]}
-                            numberOfLines={showPreset ? 1 : 2}
+                            numberOfLines={detailLines}
                           >
                             {detail}
                           </Text>
@@ -538,12 +539,26 @@ function searchFor(commands: readonly Command[], query: string): SearchState {
   return { query, mode: parsed.mode, highlight: firstHighlight(parsedMatches(parsed)) };
 }
 
+/** Code points of a file's hint shown in the helper line, so a long one can't crowd out the list. */
+const HELPER_HINT_LENGTH = 80;
+
+/** The hint as the helper line shows it: shortened with `…`, then ended with a period if needed. */
+function helperHint(hint: string): string {
+  const points = Array.from(hint);
+  const shown =
+    points.length > HELPER_HINT_LENGTH
+      ? `${points.slice(0, HELPER_HINT_LENGTH).join("").trimEnd()}…`
+      : hint;
+  return ".…!?".includes(shown.slice(-1)) ? shown : `${shown}.`;
+}
+
 /** The helper line below the search field: how arguments work in the current state. */
 function helperText(parsed: PickerQuery, hasMessage: boolean, web: boolean): string {
   if (parsed.mode === "args") {
-    // Placeholder-only templates can need arguments, so a hint never promises they're optional.
+    // Missing arguments expand to empty text, so commands run without them unless the template is
+    // only placeholders. A hint lists the arguments without promising either way.
     const hint = effectiveArgumentHint(parsed.command);
-    const text = hint ? `Arguments: ${hint}.` : "Arguments are optional.";
+    const text = hint ? `Arguments: ${helperHint(hint)}` : "Arguments are optional.";
     return hasMessage ? `${text} Your message will be replaced.` : text;
   }
   if (hasMessage) return "Picking a command uses your message as its arguments.";
@@ -620,10 +635,10 @@ function PresetRow({
  * The row's second line: the arguments while typing them, an excerpt around the match when only
  * the template matches the search, otherwise the description (if any).
  */
-function rowDetail(command: Command, parsed: PickerQuery, query: string): string {
+function rowDetail(command: Command, parsed: PickerQuery, query: string, lines: 1 | 2): string {
   if (parsed.mode === "args")
     return parsed.args ? `Arguments: ${collapseWhitespace(parsed.args)}` : "No arguments";
-  if (parsed.templateOnly.has(command)) return templateExcerpt(command, query);
+  if (parsed.templateOnly.has(command)) return templateExcerpt(command, query, lines);
   return collapseWhitespace(command.description);
 }
 
