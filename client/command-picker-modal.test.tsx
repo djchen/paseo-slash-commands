@@ -508,10 +508,10 @@ describe("command picker modal", () => {
     empty.type("no such command");
     const spaced = render(commands);
     expect(spaced.empty).toBe(
-      "No matching commands. To add arguments, type the full name first, like /review src.",
+      "No matching commands. To add arguments, start with /name, like /review src.",
     );
     expect(spaced.status).toBe(
-      "No matching commands. To add arguments, type the full name first, like /review src.",
+      "No matching commands. To add arguments, start with /name, like /review src.",
     );
 
     spaced.type("");
@@ -1013,45 +1013,52 @@ describe("command picker modal", () => {
     });
 
     it("clears the highlight when a catalog update turns a search into arguments", () => {
+      const change = [pickerCmd("review-change")];
       const pair = [pickerCmd("review"), pickerCmd("review-change")];
-      open(pair, "keep my message").type("review ");
-      expect(render(pair, "keep my message").highlighted).toEqual(["/review"]);
+      open(change, "keep my message").type("/review ");
+      expect(render(change, "keep my message").highlighted).toEqual(["/review-change"]);
 
-      // Without /review-change, `review ` means /review with no arguments, which would replace the message.
-      const flipped = render([pickerCmd("review")], "keep my message");
+      // Once /review exists, `/review ` means it with no arguments, which would replace the message.
+      const flipped = render(pair, "keep my message");
+      expect(flipped.rows.map((row) => row.name)).toEqual(["/review"]);
       expect(flipped.highlighted).toEqual([]);
       expect(flipped.status).toBe("1 command. Use the arrow keys to choose one.");
       flipped.enter();
-      expect(render([pickerCmd("review")], "keep my message").highlighted).toEqual([]);
+      expect(render(pair, "keep my message").highlighted).toEqual([]);
       expect(onPick).not.toHaveBeenCalled();
 
-      render([pickerCmd("review")], "keep my message").key("ArrowDown");
-      const navigated = render([pickerCmd("review")], "keep my message");
+      render(pair, "keep my message").key("ArrowDown");
+      const navigated = render(pair, "keep my message");
       expect(navigated.highlighted).toEqual(["/review"]);
       navigated.enter();
       expect(onPick).toHaveBeenCalledExactlyOnceWith("review", "");
     });
 
     it("clears the highlight when a catalog update turns arguments into a search", () => {
-      open([pickerCmd("review")], "keep my message").type("review ");
-      expect(render([pickerCmd("review")], "keep my message").highlighted).toEqual(["/review"]);
-
-      // With /review-change, `review ` is a search again, and a pick would use the message as arguments.
       const pair = [pickerCmd("review"), pickerCmd("review-change")];
-      const flipped = render(pair, "keep my message");
+      const change = [pickerCmd("review-change")];
+      open(pair, "keep my message").type("/review ");
+      expect(render(pair, "keep my message").highlighted).toEqual(["/review"]);
+
+      // Without /review, `/review ` searches again, and a pick would use the message as arguments.
+      const flipped = render(change, "keep my message");
+      expect(flipped.rows.map((row) => row.name)).toEqual(["/review-change"]);
       expect(flipped.highlighted).toEqual([]);
-      expect(flipped.status).toBe("2 commands. Use the arrow keys to choose one.");
+      expect(flipped.status).toBe(
+        "/review is no longer available. 1 command. Use the arrow keys to choose one.",
+      );
       flipped.enter();
       expect(onPick).not.toHaveBeenCalled();
     });
 
     it("doesn't highlight a flipped query that had nothing highlighted", () => {
-      const pair = [pickerCmd("review"), pickerCmd("review-change")];
-      open(pair).type("review x");
-      expect(render(pair).highlighted).toEqual([]);
+      const audit = [pickerCmd("audit")];
+      const both = [pickerCmd("audit"), pickerCmd("review")];
+      open(audit).type("/review x");
+      expect(render(audit).highlighted).toEqual([]);
 
-      render([pickerCmd("review")]);
-      const flipped = render([pickerCmd("review")]);
+      render(both);
+      const flipped = render(both);
       expect(flipped.rows.map((row) => row.name)).toEqual(["/review"]);
       expect(flipped.highlighted).toEqual([]);
       flipped.enter();

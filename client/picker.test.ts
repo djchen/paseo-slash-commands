@@ -73,13 +73,20 @@ describe("picker", () => {
       expect(templateMatchLabel(parsePickerQuery(commands, "/alpha x"), body)).toBe("");
     });
 
-    it("still enters arguments mode for a unique name and a space", () => {
-      const commit = withTemplate("commit", "Write a commit message for $ARGUMENTS");
-      const other = withTemplate("other", "Do not commit");
-      expect(parsePickerQuery([commit, other], "commit fix")).toEqual({
+    it("finds a template phrase that starts with another command's name", () => {
+      const review = withTemplate("review", "Review $ARGUMENTS");
+      const audit = withTemplate("audit", "First review the diff carefully", "Audit");
+      const all = [review, audit];
+      expect(parsePickerQuery(all, "review the diff")).toEqual({
+        mode: "search",
+        matches: [audit],
+        templateOnly: new Set([audit]),
+        hasWhitespace: true,
+      });
+      expect(parsePickerQuery(all, "/review the diff")).toEqual({
         mode: "args",
-        command: commit,
-        args: "fix",
+        command: review,
+        args: "the diff",
       });
     });
 
@@ -294,7 +301,7 @@ describe("picker", () => {
     const review = pickerCmd("review");
     expect(
       pickerAnnouncement(search([review], "no such"), { name: null, lost: null }, [review]),
-    ).toBe("No matching commands. To add arguments, type the full name first, like /review src.");
+    ).toBe("No matching commands. To add arguments, start with /name, like /review src.");
     expect(
       pickerAnnouncement(search([review], "nosuch"), { name: null, lost: null }, [review]),
     ).toBe("No matching commands.");
@@ -370,7 +377,7 @@ describe("picker", () => {
     ).toBe("/gone is no longer available. 1 command. Use the arrow keys to choose one.");
   });
 
-  it("parses `/name arguments`, and a bare name only when no other name contains it", () => {
+  it("parses `/name arguments`, and searches bare text even when it starts with a name", () => {
     const [commit, review, ponytail, summarize] = [
       pickerCmd("commit"),
       pickerCmd("review"),
@@ -384,14 +391,23 @@ describe("picker", () => {
         "/ponytail-review uncommitted changes",
         { mode: "args", command: ponytail, args: "uncommitted changes" },
       ],
-      ["ponytail-review x", { mode: "args", command: ponytail, args: "x" }],
+      [
+        "ponytail-review x",
+        { mode: "search", matches: [], templateOnly: new Set(), hasWhitespace: true },
+      ],
       ["/review bugs", { mode: "args", command: review, args: "bugs" }],
       [
         "review bugs",
         { mode: "search", matches: [], templateOnly: new Set(), hasWhitespace: true },
       ],
-      ["commit fix typo", { mode: "args", command: commit, args: "fix typo" }],
-      ["commit ", { mode: "args", command: commit, args: "" }],
+      [
+        "commit fix typo",
+        { mode: "search", matches: [], templateOnly: new Set(), hasWhitespace: true },
+      ],
+      [
+        "commit ",
+        { mode: "search", matches: [commit], templateOnly: new Set(), hasWhitespace: false },
+      ],
       ["/commit ", { mode: "args", command: commit, args: "" }],
       [
         "/commit",
@@ -404,7 +420,11 @@ describe("picker", () => {
       ["/commit\tfix", { mode: "args", command: commit, args: "fix" }],
       ["/commit\nfix\n", { mode: "args", command: commit, args: "fix" }],
       [
-        "summarize   the  Last\nCommit ",
+        "summarize the last commit",
+        { mode: "search", matches: [], templateOnly: new Set(), hasWhitespace: true },
+      ],
+      [
+        "/summarize   the  Last\nCommit ",
         { mode: "args", command: summarize, args: "the  Last\nCommit" },
       ],
       ["", { mode: "search", matches: all, templateOnly: new Set(), hasWhitespace: false }],

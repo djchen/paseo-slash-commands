@@ -185,10 +185,9 @@ export function stepHighlight(
 }
 
 /**
- * The search field's text, read as either a search or `/name arguments`. A leading `/` always
- * selects the named command; a bare name does only when no other command's name contains it, so
- * `review bugs` stays a search while `ponytail-review` exists. Names match case-sensitively, like
- * a typed `/name` in Paseo (`parseInvocation`).
+ * The search field's text, read as either a search or `/name arguments`. Only a leading `/` selects
+ * a command, so bare text always searches and `review the diff` can find another command's
+ * template. Names match case-sensitively, like a typed `/name` in Paseo (`parseInvocation`).
  */
 export type PickerQuery =
   | {
@@ -201,16 +200,11 @@ export type PickerQuery =
   | { mode: "args"; command: Command; args: string };
 
 export function parsePickerQuery(commands: readonly Command[], query: string): PickerQuery {
-  const split = /^(\S+)\s+([\s\S]*)$/.exec(query.trimStart());
+  const split = /^\/(\S+)\s+([\s\S]*)$/.exec(query.trimStart());
   if (split) {
-    const [, head = "", rest = ""] = split;
-    const name = head.startsWith("/") ? head.slice(1) : head;
+    const [, name = "", rest = ""] = split;
     const command = commands.find((candidate) => candidate.name === name);
-    const lower = head.toLowerCase();
-    const unique =
-      head.startsWith("/") ||
-      !commands.some((other) => other !== command && other.name.toLowerCase().includes(lower));
-    if (command && unique) return { mode: "args", command, args: rest.trim() };
+    if (command) return { mode: "args", command, args: rest.trim() };
   }
   return {
     mode: "search",
@@ -229,7 +223,7 @@ export const NO_MATCHES = "No matching commands.";
 /** The empty list's text; a query with a space may have been meant as `/name arguments`. */
 export function emptyCommandsMessage(hasWhitespace: boolean): string {
   return hasWhitespace
-    ? `${NO_MATCHES} To add arguments, type the full name first, like /review src.`
+    ? `${NO_MATCHES} To add arguments, start with /name, like /review src.`
     : NO_MATCHES;
 }
 

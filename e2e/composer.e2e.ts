@@ -102,8 +102,7 @@ test("keyboard picker expands in new workspace without sending", async ({
     dialog.getByText(text, { exact: true }).and(page.locator(":not([role=status])"));
   await expect(emptyList("No matching commands.")).toBeVisible();
   await search.fill("no such command");
-  const hint =
-    "No matching commands. To add arguments, type the full name first, like /review src.";
+  const hint = "No matching commands. To add arguments, start with /name, like /review src.";
   await expect(status).toHaveText(hint);
   await expect(emptyList(hint)).toBeVisible();
   await page.keyboard.press("Enter");
@@ -163,8 +162,7 @@ test("keyboard picker expands in a workspace draft without sending", async ({
   await expect(search).toBeFocused();
   // The draft composer handles the empty list, Escape, and refocus on its own path.
   await search.fill("no such command");
-  const hint =
-    "No matching commands. To add arguments, type the full name first, like /review src.";
+  const hint = "No matching commands. To add arguments, start with /name, like /review src.";
   await expect(status).toHaveText(hint);
   await page.keyboard.press("Enter");
   await expect(status).toHaveText(hint);
@@ -272,7 +270,7 @@ test.describe("picker arguments", () => {
     await commands.write("summarize.md", commandMd("Summarize a change", "Summarize $ARGUMENTS"));
   });
 
-  test("/name arguments, a unique bare name, Tab, and → insert without sending", async ({
+  test("/name arguments, Tab, and → insert without sending", async ({
     page,
     daemon,
     openNewWorkspace,
@@ -299,23 +297,12 @@ test.describe("picker arguments", () => {
     await expect(search).toBeHidden();
     await expect(composer).toHaveValue(reviewChangeExpanded("some args"));
 
-    // A bare name works when no other name contains it.
-    await composer.fill("");
-    await open();
-    await search.fill("summarize some args");
-    await expect(SEL.slashCommandRow(page, "summarize")).toHaveAccessibleName(
-      "/summarize, arguments: some args",
-    );
-    await page.keyboard.press("Enter");
-    await expect(search).toBeHidden();
-    await expect(composer).toHaveValue("Summarize some args");
-
-    // `review` is also part of `review-change`, so `review bugs` stays a search.
+    // Without a slash, `review bugs` is a search too, and it matches nothing.
     await composer.fill("");
     await open();
     await search.fill("review bugs");
     await expect(status).toHaveText(
-      "No matching commands. To add arguments, type the full name first, like /review src.",
+      "No matching commands. To add arguments, start with /name, like /review src.",
     );
     await page.keyboard.press("Enter");
     await expect(search).toBeFocused();
@@ -348,6 +335,39 @@ test.describe("picker arguments", () => {
     await expect(composer).toHaveValue("Summarize via arrow");
 
     expect(new URL(page.url()).pathname).toBe("/new");
+    expect(await agentCount(daemon)).toBe(agentsBefore);
+  });
+
+  test("bare text that starts with a command name searches templates instead of adding arguments", async ({
+    page,
+    daemon,
+    commands,
+    openNewWorkspace,
+  }) => {
+    await commands.write(
+      "audit.md",
+      commandMd("Audit", "First summarize the change, then audit $ARGUMENTS"),
+    );
+    const agentsBefore = await agentCount(daemon);
+    const composer = await openNewWorkspace();
+    const search = SEL.slashCommandSearch(page);
+    const status = SEL.slashCommandStatus(page);
+
+    // A phrase starting with /summarize's name finds /audit's template and uses the composer
+    // message as its arguments.
+    await composer.fill("my message");
+    await composer.press("ControlOrMeta+Alt+Slash");
+    await expect(search).toBeFocused();
+    await search.fill("summarize the change");
+    await expect(SEL.slashCommandRow(page, "audit")).toHaveAccessibleName(
+      "/audit, Audit, matches template",
+    );
+    await expect(SEL.slashCommandRow(page, "summarize")).toHaveCount(0);
+    await expect(status).toHaveText("/audit, Audit, matches template, 1 of 1");
+    await page.keyboard.press("Enter");
+    await expect(search).toBeHidden();
+    await expect(composer).toHaveValue("First summarize the change, then audit my message");
+
     expect(await agentCount(daemon)).toBe(agentsBefore);
   });
 
