@@ -12,6 +12,7 @@ import {
   type Problem,
   type SaveInput,
   type Snapshot,
+  UNQUOTED_HINT_WARNING,
 } from "../shared/commands";
 import { errorMessage } from "../shared/errors";
 import { isReserved } from "../shared/reserved";
@@ -634,8 +635,14 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
     const mode = entry.stat.mode & 0o7777;
     const symlink = symlinkTarget !== undefined;
     const target = symlink ? decodeSavePath(symlinkTarget, label) : previousPath;
+    // A supplied hint rewrites an editable unquoted `[…]` hint so the renamed file gets its quotes.
+    const requotesHint =
+      input.argumentHint !== undefined &&
+      entry.command.argumentHintEditable !== false &&
+      entry.command.warnings.includes(UNQUOTED_HINT_WARNING);
     const keepContents =
       renamed &&
+      !requotesHint &&
       collapseWhitespace(input.description) === entry.command.description &&
       (input.argumentHint === undefined ||
         collapseWhitespace(input.argumentHint) === (entry.command.argumentHint ?? "")) &&
