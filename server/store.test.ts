@@ -795,12 +795,14 @@ describe("save", () => {
     expect(await read("mend.md")).toBe(original);
   });
 
-  it("quotes an unquoted argument hint through a renamed symlink", async () => {
+  it("renames a symlink with an unquoted argument hint without rewriting its shared target", async () => {
+    // e.g. a link to a Claude Code plugin file, which may be read-only or not valid UTF-8.
     const target = path.join(root, "target.md");
-    await fs.writeFile(target, "---\nargument-hint: [file]\n---\nFix $1\n");
+    const original = Buffer.from("---\nargument-hint: [file]\n---\nFix $1 \xff\n", "latin1");
+    await fs.writeFile(target, original);
     await fs.symlink("../target.md", path.join(dir, "fix.md"));
     const { revision, description, argumentHint, template } = await command("fix");
-    await store.save({
+    const saved = await store.save({
       name: "mend",
       previousName: "fix",
       revision,
@@ -810,6 +812,24 @@ describe("save", () => {
     });
     expect(await fs.readdir(dir)).toEqual(["mend.md"]);
     expect(await readLink(path.join(dir, "mend.md"))).toBe("../target.md");
+    expect(await fs.readFile(target)).toEqual(original);
+    expect(saved.revision).toBe(revision);
+  });
+
+  it("quotes an unquoted argument hint through a symlink saved in place", async () => {
+    const target = path.join(root, "target.md");
+    await fs.writeFile(target, "---\nargument-hint: [file]\n---\nFix $1\n");
+    await fs.symlink("../target.md", path.join(dir, "fix.md"));
+    const { revision, description, argumentHint, template } = await command("fix");
+    await store.save({
+      name: "fix",
+      previousName: "fix",
+      revision,
+      description,
+      argumentHint: argumentHint ?? "",
+      template,
+    });
+    expect(await readLink(path.join(dir, "fix.md"))).toBe("../target.md");
     expect(await fs.readFile(target, "utf8")).toBe('---\nargument-hint: "[file]"\n---\nFix $1\n');
   });
 

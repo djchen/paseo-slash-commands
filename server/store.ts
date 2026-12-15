@@ -635,8 +635,10 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
     const mode = entry.stat.mode & 0o7777;
     const symlink = symlinkTarget !== undefined;
     const target = symlink ? decodeSavePath(symlinkTarget, label) : previousPath;
-    // A supplied hint rewrites an editable unquoted `[…]` hint so the renamed file gets its quotes.
+    // A supplied hint rewrites an editable unquoted `[…]` hint so the saved file gets its quotes.
+    // Renaming a link otherwise unchanged stays a new link: never rewrite its shared target for this.
     const requotesHint =
+      !(renamed && symlink) &&
       input.argumentHint !== undefined &&
       entry.command.argumentHintEditable !== false &&
       entry.command.warnings.includes(UNQUOTED_HINT_WARNING);
