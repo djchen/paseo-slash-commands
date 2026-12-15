@@ -47,6 +47,8 @@ import {
   reconcileHighlight,
   rowMetrics,
   stepHighlight,
+  templateExcerpt,
+  templateMatchLabel,
   type Highlight,
   type PickerQuery,
 } from "./picker";
@@ -405,7 +407,7 @@ export function CommandPickerModal({
                 renderItem={({ item: command, index }) => {
                   const { name, description } = command;
                   const showPreset = appliesPresets && command.preset !== undefined;
-                  const detail = rowDetail(description, parsed);
+                  const detail = rowDetail(command, parsed, query);
                   return (
                     <View
                       style={{
@@ -420,7 +422,9 @@ export function CommandPickerModal({
                       <Pressable
                         accessibilityRole="button"
                         accessibilityLabel={
-                          rowLabel(name, description, parsed) + presetLabel(command, appliesPresets)
+                          rowLabel(name, description, parsed) +
+                          templateMatchLabel(parsed, command) +
+                          presetLabel(command, appliesPresets)
                         }
                         onPress={() => pick(name)}
                         style={{
@@ -612,10 +616,15 @@ function PresetRow({
   );
 }
 
-/** The row's second line: the arguments while typing them, otherwise the description (if any). */
-function rowDetail(description: string, parsed: PickerQuery): string {
-  if (parsed.mode !== "args") return collapseWhitespace(description);
-  return parsed.args ? `Arguments: ${collapseWhitespace(parsed.args)}` : "No arguments";
+/**
+ * The row's second line: the arguments while typing them, an excerpt around the match when only
+ * the template matches the search, otherwise the description (if any).
+ */
+function rowDetail(command: Command, parsed: PickerQuery, query: string): string {
+  if (parsed.mode === "args")
+    return parsed.args ? `Arguments: ${collapseWhitespace(parsed.args)}` : "No arguments";
+  if (parsed.templateOnly.has(command)) return templateExcerpt(command, query);
+  return collapseWhitespace(command.description);
 }
 
 /**

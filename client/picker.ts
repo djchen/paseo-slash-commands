@@ -1,33 +1,117 @@
-import { displayDescription, presetSummary, type Command } from "../shared/commands";
+import {
+  collapseWhitespace,
+  displayDescription,
+  presetSummary,
+  type Command,
+} from "../shared/commands";
 
 export const PICKER_ACTION = "picker.open";
 
-/**
- * Matches names as displayed (`/name`, so a leading slash is allowed) and displayed descriptions.
- * Exact names come first, then name prefixes, other name matches, and description-only matches,
- * keeping catalog order within each group, so typing a name highlights that command.
- */
-export function filterCommands(commands: readonly Command[], query: string): readonly Command[] {
-  const search = query.trim().toLowerCase();
-  if (!search) return commands;
-  const ranked: { command: Command; rank: number }[] = [];
-  for (const command of commands) {
-    const rank = matchRank(command, search);
-    if (rank >= 0) ranked.push({ command, rank });
-  }
-  // Array.prototype.sort is stable, which keeps catalog order within a rank.
-  return ranked.sort((a, b) => a.rank - b.rank).map(({ command }) => command);
+/** A template with whitespace collapsed, as searched and excerpted, and its lowercase form. */
+interface TemplateText {
+  collapsed: string;
+  lower: string;
 }
 
-/** 0 for an exact name, 1 for a name prefix, 2 for another name match, 3 for a description match, -1 for none. */
-function matchRank({ name, description }: Command, search: string): number {
+// Snapshots replace Command objects, so entries for old ones are collected with them.
+const templateTexts = new WeakMap<Command, TemplateText>();
+
+function templateText(command: Command): TemplateText {
+  let text = templateTexts.get(command);
+  if (!text) {
+    const collapsed = collapseWhitespace(command.template);
+    text = { collapsed, lower: collapsed.toLowerCase() };
+    templateTexts.set(command, text);
+  }
+  return text;
+}
+
+/** The search text: whitespace collapsed, so `fix  the` matches `fix the` across lines. */
+function searchText(query: string): string {
+  return collapseWhitespace(query).toLowerCase();
+}
+
+/** Matching commands, best first, and the ones that match only in their template. */
+interface CommandSearch {
+  matches: readonly Command[];
+  templateOnly: ReadonlySet<Command>;
+}
+
+const TEMPLATE_RANK = 4;
+
+/**
+ * Matches names as displayed (`/name`, so a leading slash is allowed), displayed descriptions, and
+ * templates. Exact names come first, then name prefixes, other name matches, description matches,
+ * and template-only matches, keeping catalog order within each group, so typing a name highlights
+ * that command.
+ */
+function searchCommands(commands: readonly Command[], query: string): CommandSearch {
+  const search = searchText(query);
+  if (!search) return { matches: commands, templateOnly: new Set() };
+  const ranked: { command: Command; rank: number }[] = [];
+  const templateOnly = new Set<Command>();
+  for (const command of commands) {
+    const rank = matchRank(command, search);
+    if (rank < 0) continue;
+    ranked.push({ command, rank });
+    if (rank === TEMPLATE_RANK) templateOnly.add(command);
+  }
+  // Array.prototype.sort is stable, which keeps catalog order within a rank.
+  return {
+    matches: ranked.sort((a, b) => a.rank - b.rank).map(({ command }) => command),
+    templateOnly,
+  };
+}
+
+export function filterCommands(commands: readonly Command[], query: string): readonly Command[] {
+  return searchCommands(commands, query).matches;
+}
+
+/**
+ * 0 for an exact name, 1 for a name prefix, 2 for another name match, 3 for a description match,
+ * 4 (`TEMPLATE_RANK`) for a template match, -1 for none.
+ */
+function matchRank(command: Command, search: string): number {
+  const { name, description } = command;
   const lower = name.toLowerCase();
   const shown = `/${lower}`;
   if (shown === search || lower === search) return 0;
   if (shown.startsWith(search) || lower.startsWith(search)) return 1;
   if (shown.includes(search)) return 2;
   if (displayDescription(name, description).toLowerCase().includes(search)) return 3;
+  if (templateText(command).lower.includes(search)) return TEMPLATE_RANK;
   return -1;
+}
+
+/** UTF-16 units in a template excerpt; the row shows one or two lines of it. */
+const EXCERPT_UNITS = 180;
+/** Units kept before the match, so it shows near the start of a one-line row. */
+const EXCERPT_LEAD = 30;
+
+function isHighSurrogate(code: number): boolean {
+  return code >= 0xd800 && code <= 0xdbff;
+}
+
+function isLowSurrogate(code: number): boolean {
+  return code >= 0xdc00 && code <= 0xdfff;
+}
+
+/**
+ * A short, whitespace-collapsed window of the template around the first match of `query`, with
+ * `…` at cut ends. Constant work per row, whatever the template's size. When lowercasing changed
+ * the text's length (e.g. `İ`), match positions don't map back, so it starts at the beginning.
+ */
+export function templateExcerpt(command: Command, query: string): string {
+  const { collapsed, lower } = templateText(command);
+  const found = lower.length === collapsed.length ? lower.indexOf(searchText(query)) : -1;
+  let start = Math.max(0, found - EXCERPT_LEAD);
+  let end = Math.min(collapsed.length, start + EXCERPT_UNITS);
+  start = Math.max(0, end - EXCERPT_UNITS);
+  // Never split a surrogate pair.
+  if (start > 0 && isLowSurrogate(collapsed.charCodeAt(start))) start += 1;
+  if (end < collapsed.length && isHighSurrogate(collapsed.charCodeAt(end - 1))) end -= 1;
+  const text = collapsed.slice(start, end).trim();
+  return `${start > 0 ? "…" : ""}${text}${end < collapsed.length ? "…" : ""}`;
 }
 
 /** Moves from `index` (`-1` for none) with wrapping; returns `-1` when there is nothing to move to. */
@@ -95,7 +179,13 @@ export function stepHighlight(
  * a typed `/name` in Paseo (`parseInvocation`).
  */
 export type PickerQuery =
-  | { mode: "search"; matches: readonly Command[]; hasWhitespace: boolean }
+  | {
+      mode: "search";
+      matches: readonly Command[];
+      /** Matches found only in their template, whose rows show an excerpt. */
+      templateOnly: ReadonlySet<Command>;
+      hasWhitespace: boolean;
+    }
   | { mode: "args"; command: Command; args: string };
 
 export function parsePickerQuery(commands: readonly Command[], query: string): PickerQuery {
@@ -112,7 +202,7 @@ export function parsePickerQuery(commands: readonly Command[], query: string): P
   }
   return {
     mode: "search",
-    matches: filterCommands(commands, query),
+    ...searchCommands(commands, query),
     hasWhitespace: /\s/.test(query.trim()),
   };
 }
@@ -129,6 +219,11 @@ export function emptyCommandsMessage(hasWhitespace: boolean): string {
   return hasWhitespace
     ? `${NO_MATCHES} To add arguments, type the full name first, like /review src.`
     : NO_MATCHES;
+}
+
+/** The spoken note for a row listed because its template matches. */
+export function templateMatchLabel(parsed: PickerQuery, command: Command): string {
+  return parsed.mode === "search" && parsed.templateOnly.has(command) ? ", matches template" : "";
 }
 
 /**
@@ -171,7 +266,7 @@ export function pickerAnnouncement(
   if (command) {
     const description = displayDescription(command.name, command.description);
     const detail = description === command.name ? "" : `, ${description}`;
-    return `/${command.name}${detail}${presetLabel(command, appliesPresets)}, ${index + 1} of ${matches.length}`;
+    return `/${command.name}${detail}${templateMatchLabel(parsed, command)}${presetLabel(command, appliesPresets)}, ${index + 1} of ${matches.length}`;
   }
   const lost = highlight.lost;
   const removed =

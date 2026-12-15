@@ -677,6 +677,48 @@ describe("command picker modal", () => {
       );
     });
 
+    it.each([
+      [false, 2],
+      [true, 1],
+    ])(
+      "shows a template excerpt for template-only matches (draft presets: %s)",
+      (draft, detailLines) => {
+        appliesPresets = draft;
+        const commands = [
+          { ...pickerCmd("audit", "Look for bugs"), template: "Check  error\nhandling paths" },
+          {
+            ...pickerCmd("review", "Error handling review"),
+            template: "Do it",
+            preset: { values: { provider: "mock" }, errors: [] },
+          },
+          {
+            ...pickerCmd("scan", "Scan"),
+            template: "Scan error handling",
+            preset: { values: { provider: "mock" }, errors: [] },
+          },
+        ];
+        open(commands).type("error  handling");
+        const rows = render(commands).rows;
+        expect(rows.map((row) => row.name)).toEqual(["/review", "/audit", "/scan"]);
+        expect(rows.map((row) => row.detail)).toEqual([
+          "Error handling review",
+          "Check error handling paths",
+          "Scan error handling",
+        ]);
+        const preset = draft ? ", preset: mock" : "";
+        expect(rows.map((row) => row.label)).toEqual([
+          `/review, Error handling review${preset}`,
+          "/audit, Look for bugs, matches template",
+          `/scan, Scan, matches template${preset}`,
+        ]);
+        expect(rows[1]!.lines).toEqual([1, 2]);
+        expect(rows[2]!.lines).toEqual([1, detailLines]);
+        expect(render(commands).status).toBe(`/review, Error handling review${preset}, 1 of 3`);
+        render(commands).key("ArrowDown");
+        expect(render(commands).status).toBe("/audit, Look for bugs, matches template, 2 of 3");
+      },
+    );
+
     it("omits the detail line in search mode when description is blank, but shows arguments mode", () => {
       const commands = [pickerCmd("audit"), pickerCmd("review", "   ")];
       const opened = open(commands);
