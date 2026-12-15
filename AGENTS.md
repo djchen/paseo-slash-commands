@@ -71,7 +71,7 @@ sends full snapshots. Define RPC schemas in `shared/commands.ts`.
 
 - Drafts apply presets before insertion. Lock by host + composer context, not mounted item (toolbar
   and compact sheet can coexist). Recheck scope, prompt and command revision before each step and insert.
-- Running agents apply only via **Use preset settings**. Lock by host + agent in the pill factory:
+- Running agents apply only via **Apply preset**. Lock by host + agent in the pill factory:
   the popover can unmount mid-apply. Track mounted pill/popover counts separately from live SDK reads
   (`client.composers({ agentId })[0]`; never select by focus): Apply requires both a mounted owner
   and a live handle invoking the same command revision (argument edits are fine). Post-send warnings

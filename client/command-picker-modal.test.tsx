@@ -62,6 +62,7 @@ vi.mock("@getpaseo/plugin/client/ui", () => ({
   Modal: Object.assign((props: { children?: ReactNode }) => props.children, {
     Content: "ModalContent",
   }),
+  ProviderIcon: "ProviderIcon",
   Shortcut: "Shortcut",
   TextInput: "TextInput",
 }));
@@ -81,7 +82,10 @@ vi.mock("./settings/ui", () => ({
   HoverPressable: "HoverPressable",
   IconButton: "IconButton",
   interfaceScale: (theme: Theme) => (theme.fontSize?.base ?? 14) / 14,
-  useStyles: () => ({}),
+  useStyles: (theme: Theme) => ({
+    danger: { color: theme.colors.statusDanger },
+    muted: { color: theme.colors.foregroundMuted },
+  }),
   visuallyHidden: {},
 }));
 
@@ -98,6 +102,10 @@ interface Props {
   role: string;
   nativeID: string;
   name: string;
+  provider: string;
+  size: number;
+  color: string;
+  ellipsizeMode: string;
   label: string;
   title: string;
   "aria-live": string;
@@ -129,17 +137,26 @@ interface Props {
   onOpenChange(open: boolean): void;
 }
 
+function directElements(node: ReactNode): ReactElement<Props>[] {
+  return Children.toArray(node).flatMap((child) => {
+    if (!isValidElement<Props>(child)) return [];
+    if (typeof child.type === "function")
+      return directElements((child.type as (props: Props) => ReactNode)(child.props));
+    return [child];
+  });
+}
+
 function elements(node: ReactNode): ReactElement<Props>[] {
-  return Children.toArray(node).flatMap((child) =>
-    isValidElement<Props>(child) ? [child, ...elements(child.props.children)] : [],
-  );
+  return directElements(node).flatMap((child) => [child, ...elements(child.props.children)]);
 }
 
 const onPick = vi.fn();
 const onOpenChange = vi.fn();
 const onManageCommands = vi.fn();
 /** The host theme; a test that changes it restores it. */
-let pickerTheme = { colors: {} } as Theme;
+let pickerTheme = {
+  colors: { foregroundMuted: "#muted", statusDanger: "#danger" },
+} as Theme;
 
 /** Renders the modal's tree, resetting the hook mocks' call order as a React render would. */
 /** Whether the rendered picker is a draft's (true) or a running agent's (false, the default). */
@@ -193,22 +210,40 @@ function render(commands: readonly Command[], message = "") {
   const list = content.find((element) => element.type === "FlatList")!.props;
   const rows = (list.data as Command[]).map((item, index) => {
     const row = list.renderItem({ item, index }) as ReactElement<Props>;
-    const parts = elements(row.props.children);
+    const parts = directElements(row.props.children);
     const button = parts.find((element) => element.type === "Pressable")!.props;
-    const texts = Children.toArray(button.children).filter(
-      (child): child is ReactElement<Props> =>
-        isValidElement<Props>(child) && child.type === "Text",
-    );
-    const note = elements(texts[0]!.props.children).find((element) => element.type === "Text");
+    const children = directElements(button.children);
+    const texts = children.filter((child) => child.type === "Text");
+    const presetView = children.find((child) => child.type === "View");
+    const presetParts = presetView ? elements(presetView.props.children) : [];
+    const presetTexts = presetParts.filter((element) => element.type === "Text");
+    const iconWrapper = presetParts.find((element) => element.type === "View");
+    const preset = presetView
+      ? {
+          providerIcon: presetParts.find((element) => element.type === "ProviderIcon")?.props,
+          icon: presetParts.find((element) => element.type === "Icon")?.props,
+          iconWrapper: iconWrapper
+            ? {
+                ariaHidden: iconWrapper.props["aria-hidden"],
+                style: flatStyle(iconWrapper.props.style),
+              }
+            : undefined,
+          texts: presetTexts.map((text) => text.props.children as string),
+          ellipsizeModes: presetTexts.map((text) => text.props.ellipsizeMode as string | undefined),
+          textStyles: presetTexts.map((text) => flatStyle(text.props.style)),
+          lines: presetTexts.map((text) => text.props.numberOfLines as number | undefined),
+          lineHeights: presetTexts.map((text) => flatStyle(text.props.style).lineHeight as number),
+          style: flatStyle(presetView.props.style),
+        }
+      : undefined;
     return {
       name: `/${item.name}`,
-      /** The muted preset summary beside the name. */
-      note: note?.props.children as string | undefined,
       label: button.accessibilityLabel as string,
-      detail: texts[1]!.props.children as string,
-      /** `numberOfLines` of the name and the detail. */
+      detail: texts[1]?.props.children as string | undefined,
+      preset,
+      /** `numberOfLines` of the name and optional detail. */
       lines: texts.map((text) => text.props.numberOfLines as number),
-      /** Explicit `lineHeight` of the name and the detail. */
+      /** Explicit `lineHeight` of the name and optional detail. */
       lineHeights: texts.map((text) => flatStyle(text.props.style).lineHeight as number),
       props: button,
       style: row.props.style,
@@ -496,10 +531,17 @@ describe("command picker modal", () => {
 
   describe("presets", () => {
     const withPresets: Command[] = [
-      pickerCmd("audit"),
+      pickerCmd("audit", "Audit code"),
       {
         ...pickerCmd("review", "Find bugs"),
-        preset: { values: { provider: "mock", model: "ten-second-stream", mode: "m" }, errors: [] },
+        preset: {
+          values: { provider: "mock", model: "ten-second-stream", mode: "m", thinking: "high" },
+          errors: [],
+        },
+      },
+      {
+        ...pickerCmd("provider-only"),
+        preset: { values: { provider: "mock" }, errors: [] },
       },
       {
         ...pickerCmd("scan"),
@@ -510,44 +552,142 @@ describe("command picker modal", () => {
       },
     ];
 
-    it("in a draft, shows a command's preset beside its name and in its label", () => {
+    it("in a draft, renders a dedicated preset line with provider icon and bare tokens", () => {
       appliesPresets = true;
       const opened = open(withPresets);
-      expect(opened.rows.map((row) => [row.label, row.note])).toEqual([
-        ["/audit", undefined],
-        [
-          "/review, Find bugs, preset: mock/ten-second-stream, mode m",
-          "  mock/ten-second-stream, mode m",
-        ],
-        ["/scan, Preset has errors", "  Preset has errors"],
+      expect(opened.rows.map((row) => row.label)).toEqual([
+        "/audit, Audit code",
+        "/review, Find bugs, preset: mock/ten-second-stream, mode m, thinking high",
+        "/provider-only, preset: mock",
+        "/scan, Preset has errors",
       ]);
+      expect(opened.rows[0]!.preset).toBeUndefined();
+      expect(opened.rows[0]!.detail).toBe("Audit code");
+      expect(opened.rows[0]!.lines).toEqual([1, 2]);
+
       expect(opened.rows[1]!.detail).toBe("Find bugs");
+      expect(opened.rows[1]!.lines).toEqual([1, 1]);
+      expect(opened.rows[1]!.preset).toMatchObject({
+        providerIcon: { provider: "mock", size: 14, color: "#muted" },
+        icon: undefined,
+        iconWrapper: { ariaHidden: true, style: { flexShrink: 0 } },
+        texts: ["mock/ten-second-stream", "·", "m", "·", "high"],
+        ellipsizeModes: ["middle", undefined, undefined, undefined, undefined],
+        textStyles: [
+          { color: "#muted", flexShrink: 1, minWidth: 0 },
+          { color: "#muted", flexShrink: 0 },
+          { color: "#muted", flexShrink: 0, maxWidth: "35%" },
+          { color: "#muted", flexShrink: 0 },
+          { color: "#muted", flexShrink: 0, maxWidth: "35%" },
+        ],
+        lines: [1, undefined, 1, undefined, 1],
+        style: { flexDirection: "row", minWidth: 0 },
+      });
+
+      expect(opened.rows[2]!.detail).toBeUndefined();
+      expect(opened.rows[2]!.lines).toEqual([1]);
+      expect(opened.rows[2]!.preset).toMatchObject({
+        providerIcon: { provider: "mock", size: 14, color: "#muted" },
+        icon: undefined,
+        iconWrapper: { ariaHidden: true, style: { flexShrink: 0 } },
+        texts: ["mock"],
+        ellipsizeModes: ["middle"],
+        textStyles: [{ color: "#muted", flexShrink: 1, minWidth: 0 }],
+        lines: [1],
+      });
+
+      expect(opened.rows[3]!.detail).toBeUndefined();
+      expect(opened.rows[3]!.preset).toMatchObject({
+        providerIcon: undefined,
+        icon: { name: "TriangleAlert", size: 14, color: "#danger" },
+        iconWrapper: { ariaHidden: true, style: { flexShrink: 0 } },
+        texts: ["Preset has errors"],
+        textStyles: [{ color: "#danger", flexShrink: 1, minWidth: 0 }],
+        lines: [1],
+        style: { flexDirection: "row", minWidth: 0 },
+      });
+
+      expect(opened.helper.children).toBe("Press Tab to add arguments.");
+      opened.type("/review x");
+      const argsView = render(withPresets);
+      expect(argsView.status).toBe(
+        "/review selected, preset: mock/ten-second-stream, mode m, thinking high. Type arguments, then press Enter.",
+      );
+      expect(argsView.rows[0]!.detail).toBe("Arguments: x");
+      expect(argsView.rows[0]!.lines).toEqual([1, 1]);
+      expect(argsView.rows[0]!.preset?.texts).toEqual([
+        "mock/ten-second-stream",
+        "·",
+        "m",
+        "·",
+        "high",
+      ]);
+    });
+
+    it("gives a lone mode or thinking token more room than two sharing the row", () => {
+      appliesPresets = true;
+      const opened = open([
+        {
+          ...pickerCmd("yolo"),
+          preset: { values: { provider: "claude", mode: "bypassPermissions" }, errors: [] },
+        },
+      ]);
+      expect(opened.rows[0]!.preset).toMatchObject({
+        texts: ["claude", "·", "bypassPermissions"],
+        textStyles: [
+          { flexShrink: 1, minWidth: 0 },
+          { flexShrink: 0 },
+          { flexShrink: 0, maxWidth: "60%" },
+        ],
+      });
+    });
+
+    it("in a draft, handles partial presets (mode without model, thinking without mode)", () => {
+      appliesPresets = true;
+      const partial: Command[] = [
+        {
+          ...pickerCmd("mode-only"),
+          preset: { values: { provider: "mock", mode: "plan" }, errors: [] },
+        },
+        {
+          ...pickerCmd("thinking-only"),
+          preset: { values: { provider: "mock", model: "m", thinking: "high" }, errors: [] },
+        },
+      ];
+      const opened = open(partial);
+      expect(opened.rows[0]!.preset?.texts).toEqual(["mock", "·", "plan"]);
+      expect(opened.rows[1]!.preset?.texts).toEqual(["mock/m", "·", "high"]);
+    });
+
+    it("in a running agent, explains skipped presets only in the helper", () => {
+      const opened = open(withPresets);
+      expect(opened.rows.map((row) => [row.label, row.preset])).toEqual([
+        ["/audit, Audit code", undefined],
+        ["/review, Find bugs", undefined],
+        ["/provider-only", undefined],
+        ["/scan", undefined],
+      ]);
+      expect(opened.rows[1]!.lines).toEqual([1, 2]);
       expect(opened.helper.children).toBe(
-        "Press Tab to add arguments. Applying a preset also saves settings as defaults for future drafts.",
+        "Press Tab to add arguments. Presets skipped in existing agents.",
       );
       opened.type("/review x");
       expect(render(withPresets).status).toBe(
-        "/review selected, preset: mock/ten-second-stream, mode m. Type arguments, then press Enter.",
+        "/review selected. Type arguments, then press Enter.",
       );
     });
 
-    it("in a running agent, says presets aren't applied", () => {
-      const opened = open(withPresets);
-      expect(opened.rows.map((row) => [row.label, row.note])).toEqual([
-        ["/audit", undefined],
-        [
-          "/review, Find bugs, preset not applied to this agent: mock/ten-second-stream, mode m",
-          "  mock/ten-second-stream, mode m",
-        ],
-        ["/scan, Preset has errors", "  Preset has errors"],
+    it("omits the detail line in search mode when description is blank, but shows arguments mode", () => {
+      const commands = [pickerCmd("audit"), pickerCmd("review", "   ")];
+      const opened = open(commands);
+      expect(opened.rows.map((row) => [row.detail, row.lines])).toEqual([
+        [undefined, [1]],
+        [undefined, [1]],
       ]);
-      expect(opened.helper.children).toBe(
-        "Press Tab to add arguments. Presets aren't applied to a running agent.",
-      );
-      opened.type("/review x");
-      expect(render(withPresets).status).toBe(
-        "/review selected, preset not applied to this agent: mock/ten-second-stream, mode m. Type arguments, then press Enter.",
-      );
+      opened.type("/audit ");
+      expect(render(commands).rows[0]!.detail).toBe("No arguments");
+      render(commands).type("/audit check this");
+      expect(render(commands).rows[0]!.detail).toBe("Arguments: check this");
     });
   });
 
@@ -848,6 +988,13 @@ describe("command picker modal", () => {
   });
   describe("manage commands", () => {
     const commands = [pickerCmd("audit"), pickerCmd("review")];
+    const geometryCommands: Command[] = [
+      pickerCmd("audit", "Audit the repo"),
+      {
+        ...pickerCmd("review", "Review changes"),
+        preset: { values: { provider: "mock", model: "m", mode: "plan" }, errors: [] },
+      },
+    ];
 
     it.each([
       ["search", ""],
@@ -874,9 +1021,10 @@ describe("command picker modal", () => {
       expect(footerIndex).toBeGreaterThan(listIndex);
     });
 
-    it("wraps details to two lines and bleeds rows and the footer to the title's edge", () => {
+    it("wraps details to two lines (or one above a preset) and bleeds rows and the footer to the title's edge", () => {
       // Paseo caps the desktop card at 520px, so one line truncates most descriptions.
-      const shown = open(commands);
+      appliesPresets = true;
+      const shown = open(geometryCommands);
       expect(shown.listAreaStyle.marginHorizontal).toBe(-12);
       // Everything in the bled area pads its text back to the title's edge; the divider stays
       // as wide as the search field.
@@ -885,38 +1033,50 @@ describe("command picker modal", () => {
       expect(shown.dividerStyle!.marginHorizontal).toBe(12);
       expect(shown.rows.map((row) => row.lines)).toEqual([
         [1, 2],
-        [1, 2],
+        [1, 1],
       ]);
       // Explicit line heights keep the text (18 + 2 × 16) inside the fixed row on any font.
       expect(shown.rows.map((row) => row.lineHeights)).toEqual([
         [18, 16],
         [18, 16],
       ]);
+      expect(shown.rows[1]!.preset!.providerIcon!.size).toBe(14);
+      expect(shown.rows[1]!.preset!.lineHeights).toEqual([16, 16, 16]);
+      expect(shown.rows[1]!.preset!.style.height).toBeUndefined();
       expect(shown.rows[0]!.style.height).toBe(64);
+      expect(shown.rows[1]!.style.height).toBe(64);
       expect(shown.itemLayout(1)).toEqual({ length: 64, offset: 64, index: 1 });
       shown.type("/audit a long argument");
-      expect(render(commands).rows.map((row) => [row.detail, row.lines])).toEqual([
+      expect(render(geometryCommands).rows.map((row) => [row.detail, row.lines])).toEqual([
         ["Arguments: a long argument", [1, 2]],
       ]);
-      render(commands).type("zzz");
-      const none = render(commands);
+      render(geometryCommands).type("zzz");
+      const none = render(geometryCommands);
       expect(none.empty).toBe("No matching commands.");
       expect(none.emptyStyle!.paddingHorizontal).toBe(12);
     });
 
     it("sizes rows and line heights from the Interface size and re-checks the highlight", () => {
       const defaults = pickerTheme;
+      appliesPresets = true;
       try {
-        open(commands);
+        open(geometryCommands);
         const keepVisible = () => layoutEffects.at(-1)!.deps;
         const before = keepVisible();
-        pickerTheme = { colors: {}, fontSize: { base: 21, sm: 18 } } as Theme;
-        const large = render(commands);
+        pickerTheme = {
+          colors: { foregroundMuted: "#muted", statusDanger: "#danger" },
+          fontSize: { base: 21, sm: 18 },
+        } as Theme;
+        const large = render(geometryCommands);
         expect(large.rows.map((row) => row.lineHeights)).toEqual([
           [27, 24],
           [27, 24],
         ]);
+        expect(large.rows[1]!.preset!.providerIcon!.size).toBe(21);
+        expect(large.rows[1]!.preset!.lineHeights).toEqual([24, 24, 24]);
+        expect(large.rows[1]!.preset!.style.height).toBeUndefined();
         expect(large.rows[0]!.style.height).toBe(89);
+        expect(large.rows[1]!.style.height).toBe(89);
         expect(large.itemLayout(1)).toEqual({ length: 89, offset: 89, index: 1 });
         // The web keep-visible effect runs again for a live size change.
         expect(keepVisible()).not.toEqual(before);

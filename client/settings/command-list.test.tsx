@@ -1648,6 +1648,10 @@ describe("command rows", () => {
     const documented: Command = {
       ...cmd("review", "Run it"),
       description: "Check diffs\n  for bugs",
+      preset: {
+        values: { provider: "mock", model: "ten-second-stream", mode: "build", thinking: "high" },
+        errors: [],
+      },
       warnings: ["Uses deprecated syntax"],
     };
     const plain = cmd("deploy", "Run it");
@@ -1688,6 +1692,10 @@ describe("command rows", () => {
     expect(textNodeFor("deploy").props).toMatchObject({ numberOfLines: 1, ellipsizeMode: "tail" });
 
     expect(textOf(elements(editReview))).not.toContain("Uses deprecated syntax");
+    expect(textOf(elements(editReview))).not.toContain("Preset:");
+    const presetLine = textNodeFor("Preset: mock/ten-second-stream, mode build, thinking high");
+    expect(presetLine.props.numberOfLines).toBeUndefined();
+    expect(presetLine.props.ellipsizeMode).toBeUndefined();
     expect(textNodeFor("Uses deprecated syntax").props.numberOfLines).toBeUndefined();
     expect(textNodeFor(problem.fileName).props.numberOfLines).toBeUndefined();
     expect(textNodeFor(problem.error).props.numberOfLines).toBeUndefined();

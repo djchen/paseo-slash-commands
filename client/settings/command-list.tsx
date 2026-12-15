@@ -719,11 +719,7 @@ function CommandRow({
       </View>
       {hasNotes ? (
         <View style={styles.compactNotes}>
-          {summary ? (
-            <Text numberOfLines={1} ellipsizeMode="tail" style={[styles.muted, styles.mono]}>
-              Preset: {summary}
-            </Text>
-          ) : null}
+          {summary ? <Text style={[styles.muted, styles.mono]}>Preset: {summary}</Text> : null}
           <Notes theme={theme} errors={errors} warnings={warnings} />
         </View>
       ) : null}

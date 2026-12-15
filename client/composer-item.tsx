@@ -197,6 +197,8 @@ export function createComposerItem(
      * lock Send, so a send mid-way launches with whatever is set by then. With `waitForTyping`,
      * text typed just before the press must publish first: unlike the synchronous plain Expand,
      * this path awaits the host, and a late publication could otherwise be overwritten.
+     * Paseo saves draft settings as defaults for future drafts, even if this one is never sent.
+     * That's intended: presets behave like manual changes, so neither this path nor the picker warns.
      */
     const applyPresetToDraft = async (
       command: Command,
@@ -371,7 +373,7 @@ function expandTitle(command: Command, context: PluginComposer["context"]): stri
   if (preset)
     return context === "agent"
       ? `Expand /${command.name}`
-      : `Apply preset and expand /${command.name} (save defaults: ${presetSummary(preset)})`;
+      : `Apply preset and expand /${command.name} (${presetSummary(preset)})`;
   return command.preset ? `Expand /${command.name} (preset has errors)` : `Expand /${command.name}`;
 }
 

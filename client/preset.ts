@@ -2,13 +2,7 @@
 // and comparing it with a running agent. Picking a command applies its preset to drafts only; a
 // running agent's settings change only when the user asks from the preset notice.
 import type { PluginComposer, PluginPaseoApi } from "@getpaseo/plugin/client";
-import {
-  PRESET_FIELDS,
-  presetSummary,
-  type Command,
-  type PresetField,
-  type PresetValues,
-} from "../shared/commands";
+import { PRESET_FIELDS, type PresetField, type PresetValues } from "../shared/commands";
 import { errorMessage } from "../shared/errors";
 
 type Providers = Pick<
@@ -376,13 +370,6 @@ export function listFields(fields: readonly PresetField[]): string {
   return fields.length <= 1
     ? (fields[0] ?? "")
     : `${fields.slice(0, -1).join(", ")} and ${fields.at(-1)}`;
-}
-
-/** What the picker's rows and announcements say about a command's preset, or null without one. */
-export function presetNote(command: Pick<Command, "preset">): string | null {
-  if (!command.preset) return null;
-  if (command.preset.errors.length) return "Preset has errors";
-  return presetSummary(command.preset.values);
 }
 
 /** A running agent's settings as Paseo reports them; null means the provider's default. */

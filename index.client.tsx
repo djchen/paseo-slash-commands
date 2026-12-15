@@ -43,7 +43,7 @@ export default function contribute(client: PluginClientContext) {
 
   const removeNoticePill = client.addComposerPillItem({
     id: "preset-notice",
-    title: "Preset not used",
+    title: "Command preset",
     Component: createPresetNoticePill(store, presetSends, agentCatalogs, client, () =>
       client.openSettings(SETTINGS_SCREEN_ID),
     ),

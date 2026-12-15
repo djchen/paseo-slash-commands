@@ -7,7 +7,13 @@ import {
   type PluginComposerPillPopoverProps,
   type PluginPaseoApi,
 } from "@getpaseo/plugin/client";
-import { ComposerPill, ScrollView, useToast, type ToastApi } from "@getpaseo/plugin/client/ui";
+import {
+  ComposerPill,
+  Icon,
+  ScrollView,
+  useToast,
+  type ToastApi,
+} from "@getpaseo/plugin/client/ui";
 import {
   type ComponentType,
   useEffect,
@@ -33,11 +39,12 @@ import {
 import {
   agentValue,
   catalogNeeded,
+  hasConfirmedDifference,
   presetWarning,
   sentSummary,
   warningKey,
+  warningLabel,
   warningSummary,
-  warningTitle,
   type CatalogState,
   type PresetSend,
   type PresetSends,
@@ -45,15 +52,36 @@ import {
 } from "./preset-notice";
 import { errorText } from "./settings/names";
 import { PRESET_FIELD_TITLES } from "./settings/preset-model";
-import { Button, Row, useStyles } from "./settings/ui";
+import { Button, interfaceScale, Row, useStyles } from "./settings/ui";
 
 const APPLY_BUSY = "This agent's preset settings are still being applied. Wait for it to finish.";
 
+// Ignores the host's icon color on purpose: the pill stays warning-colored in every state.
+function createWarningIcon(color: string) {
+  return function WarningIcon({ size }: { size: number }) {
+    return <Icon name="TriangleAlert" size={size} color={color} />;
+  };
+}
+
+/**
+ * A label column's style. Its minimum width follows the Interface size so labels line up, and it
+ * never shrinks, so a label too wide for it (e.g. at a large OS font scale) can't break mid-word.
+ */
+const labelColumn = (width: number, scale: number) => ({
+  minWidth: Math.round(width * scale),
+  flexShrink: 0,
+});
+
 /** One side of a difference: a muted label beside its value, which wraps on its own line. */
-function valueRow(styles: ReturnType<typeof useStyles>, label: string, value: string) {
+function valueRow(
+  styles: ReturnType<typeof useStyles>,
+  scale: number,
+  label: string,
+  value: string,
+) {
   return (
     <View style={{ flexDirection: "row", gap: 8 }}>
-      <Text style={[styles.muted, { width: 48 }]}>{label}</Text>
+      <Text style={[styles.muted, labelColumn(56, scale)]}>{label}</Text>
       <Text style={[styles.text, { flex: 1 }]}>{value}</Text>
     </View>
   );
@@ -252,6 +280,7 @@ export function createPresetNoticePill(
       dismiss: dismissWarning,
     } = useWarning(host.id, agentId);
     const styles = useStyles(theme);
+    const scale = interfaceScale(theme);
     const toast = useToast();
     const mounted = useRef(true);
     useEffect(() => {
@@ -270,13 +299,23 @@ export function createPresetNoticePill(
     let body: string;
     let canApply = false;
     if (warning.kind === "errors") {
-      body = `Its preset has errors. Fix it in Settings or the Markdown file.`;
+      body = "Sending uses current settings. Fix the preset in Settings or the Markdown file.";
     } else if (warning.differences.some(({ field }) => field === "provider")) {
       body = `This preset can't switch providers. Sending /${name} uses the agent's current provider. To use the preset, pick /${name} in a new agent.`;
     } else {
-      body = `Its preset is different. Send to run it anyway.`;
+      // Apply stays available when nothing is confirmed: it re-reads the catalog before any setter.
+      body = hasConfirmedDifference(warning.differences)
+        ? "Sending uses current settings. Applying the preset updates this agent."
+        : "Sending uses current settings. Paseo couldn't verify this agent's defaults. Apply the preset to set them explicitly.";
       canApply = true;
     }
+
+    const returnToComposer = () => {
+      close();
+      void liveComposer(host.id, agentId)
+        ?.focus()
+        .catch(() => {});
+    };
 
     const apply = async () => {
       if (warning.kind !== "mismatch" || !composer) return;
@@ -290,31 +329,28 @@ export function createPresetNoticePill(
         toast.error(errorText(caught));
         return;
       }
-      if (!mounted.current) return;
-      close();
-      // Back to the prompt, ready to send.
-      await liveComposer(host.id, agentId)
-        ?.focus()
-        .catch(() => {});
+      if (mounted.current) returnToComposer();
     };
 
     return (
       <ScrollView
-        style={layout.compact ? undefined : { maxWidth: 420 }}
+        style={layout.compact ? undefined : { width: 420, maxWidth: "100%" }}
         contentContainerStyle={[styles.stack, { padding: 12 }]}
       >
         <Text style={styles.title} accessibilityRole="header">
-          {warningTitle(warning)}
+          {`/${name} · ${warningLabel(warning)}`}
         </Text>
-        <Text style={styles.text}>{body}</Text>
+        <Text style={styles.muted}>{body}</Text>
         {warning.kind === "mismatch" ? (
           <View style={{ gap: 8, marginVertical: 4 }}>
             {warning.differences.map(({ field, actual }) => (
               <View key={field} style={{ flexDirection: "row", gap: 12 }}>
-                <Text style={[styles.title, { width: 72 }]}>{PRESET_FIELD_TITLES[field]}</Text>
+                <Text style={[styles.title, labelColumn(72, scale)]}>
+                  {PRESET_FIELD_TITLES[field]}
+                </Text>
                 <View style={{ flex: 1, gap: 2 }}>
-                  {valueRow(styles, "Preset", warning.preset[field] ?? "")}
-                  {valueRow(styles, "Agent", agentValue(actual))}
+                  {valueRow(styles, scale, "Current", agentValue(actual))}
+                  {valueRow(styles, scale, "Preset", warning.preset[field] ?? "")}
                 </View>
               </View>
             ))}
@@ -325,7 +361,7 @@ export function createPresetNoticePill(
             <Button
               theme={theme}
               primary
-              label={busy ? "Applying…" : "Use preset settings"}
+              label={busy ? "Applying…" : "Apply preset"}
               disabled={busy}
               onPress={() => void apply()}
             />
@@ -343,11 +379,11 @@ export function createPresetNoticePill(
           ) : null}
           <Button
             theme={theme}
-            label="Dismiss"
+            label="Keep current"
             disabled={busy}
             onPress={() => {
               dismissWarning();
-              close();
+              returnToComposer();
             }}
           />
         </Row>
@@ -355,7 +391,12 @@ export function createPresetNoticePill(
     );
   }
 
-  return function PresetNoticePill({ host, agentId, openPopover }: PluginComposerPillItemProps) {
+  return function PresetNoticePill({
+    host,
+    theme,
+    agentId,
+    openPopover,
+  }: PluginComposerPillItemProps) {
     const { paseo, warning } = useWarning(host.id, agentId);
     const toast = useToast();
     useEffect(
@@ -369,11 +410,13 @@ export function createPresetNoticePill(
         }),
       [paseo, host.id, agentId, toast],
     );
+    const warningColor = theme.colors.statusWarning;
+    const warningIcon = useMemo(() => createWarningIcon(warningColor), [warningColor]);
     if (!warning) return null;
     return (
       <ComposerPill
-        icon="TriangleAlert"
-        label="Preset not used"
+        icon={warningIcon}
+        label={warningLabel(warning)}
         title={warningSummary(warning)}
         onPress={() => openPopover(Details)}
       />

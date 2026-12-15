@@ -1,5 +1,4 @@
-import { displayDescription, type Command } from "../shared/commands";
-import { presetNote } from "./preset";
+import { displayDescription, presetSummary, type Command } from "../shared/commands";
 
 export const PICKER_ACTION = "picker.open";
 
@@ -134,25 +133,23 @@ export function emptyCommandsMessage(hasWhitespace: boolean): string {
 
 /**
  * The spoken preset part of a command's picker row and announcement: a summary's IDs need
- * context, but an error note already says "Preset". Empty when the command has no preset. Without
- * `applies` (a running agent's composer), a valid preset is named as not applied: the pick only
- * warns about it.
+ * context, but an error note already says "Preset". Empty when the command has no preset or when
+ * `applies` is false (running-agent pickers omit presets).
  */
 export function presetLabel(command: Pick<Command, "preset">, applies = true): string {
-  const note = presetNote(command);
-  if (!note) return "";
-  if (command.preset?.errors.length) return `, ${note}`;
-  return applies ? `, preset: ${note}` : `, preset not applied to this agent: ${note}`;
+  if (!applies || !command.preset) return "";
+  if (command.preset.errors.length) return ", Preset has errors";
+  return `, preset: ${presetSummary(command.preset.values)}`;
 }
 
 /**
  * A short status message for assistive tech: the highlighted command, or why there is none.
  * `arrowKeys` says whether the search field reports arrow keys and Enter (only on web; React
  * Native's `onKeyPress` doesn't report them on iOS or Android). `hasMessage` says whether a pick
- * replaces text in the composer. The highlighted command's preset is included, as in its row
- * label: in a draft, picking it changes the agent settings; without `appliesPresets` (a running
- * agent), it's named as not applied. In arguments mode the message never includes the arguments,
- * since the live region would re-announce it on every keystroke.
+ * replaces text in the composer. In a draft (`appliesPresets`), the highlighted command's preset
+ * is included, as in its row label, because picking it changes the agent settings; running-agent
+ * pickers omit presets. In arguments mode the message never includes the arguments, since the
+ * live region would re-announce it on every keystroke.
  */
 export function pickerAnnouncement(
   parsed: PickerQuery,
@@ -191,8 +188,9 @@ export function pickerAnnouncement(
 
 /**
  * Picker row geometry for an Interface size `scale` (`theme.fontSize.base / 14`) and the OS font
- * scale: explicit line heights, so a name and a two-line description fit the fixed row on every
- * font. Rendering, `getItemLayout`, scroll offsets, and the footer fit all use `row`.
+ * scale: explicit line heights, so a name and a two-line description (or a one-line description
+ * and a preset line) fit the fixed row on every font. Rendering, `getItemLayout`, scroll offsets,
+ * and the footer fit all use `row`.
  */
 export function rowMetrics(
   scale: number,
