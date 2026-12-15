@@ -112,10 +112,23 @@ describe("picker", () => {
       const end = templateExcerpt(withTemplate("a", `${"x ".repeat(200)}END`), "end");
       expect(end.startsWith("…")).toBe(true);
       expect(end.endsWith("END")).toBe(true);
-      expect(end.length).toBeLessThanOrEqual(181);
+      expect(end.indexOf("END")).toBeLessThanOrEqual(32);
       const start = templateExcerpt(withTemplate("a", `START ${"x ".repeat(200)}`), "start");
       expect(start.startsWith("START")).toBe(true);
       expect(start.endsWith("…")).toBe(true);
+    });
+
+    it("keeps the lead before a match near the end instead of backfilling the window", () => {
+      // A one-line row (with a preset) shows about 50 units, so the match must sit near the start.
+      const template = `${"word ".repeat(28)}needle${" z".repeat(2)}`;
+      expect(template.length).toBeLessThan(180);
+      const one = templateExcerpt(withTemplate("a", template), "needle", 1);
+      expect(one.startsWith("…")).toBe(true);
+      expect(one.indexOf("needle")).toBeLessThanOrEqual(13);
+      expect(one.endsWith("needle z z")).toBe(true);
+      const long = `${"word ".repeat(80)}needle tail`;
+      const two = templateExcerpt(withTemplate("a", long), "needle");
+      expect(two.indexOf("needle")).toBeLessThanOrEqual(31);
     });
 
     it("keeps the whole match and its context for a long query", () => {
@@ -254,12 +267,9 @@ describe("picker", () => {
   });
 
   function search(commands: readonly Command[], query: string): PickerQuery {
-    return {
-      mode: "search",
-      matches: filterCommands(commands, query),
-      templateOnly: new Set(),
-      hasWhitespace: /\s/.test(query.trim()),
-    };
+    const parsed = parsePickerQuery(commands, query);
+    if (parsed.mode !== "search") throw new Error(`${query} selects a command`);
+    return { ...parsed, templateOnly: new Set() };
   }
 
   it("announces the highlighted command, its position, or why nothing is highlighted", () => {
@@ -305,6 +315,13 @@ describe("picker", () => {
     expect(
       pickerAnnouncement(search([review], "nosuch"), { name: null, lost: null }, [review]),
     ).toBe("No matching commands.");
+    // A typed `/name` that matches no command, e.g. a typo or the wrong case.
+    for (const query of ["/revew src", "/Review src"])
+      expect(
+        pickerAnnouncement(search([review], query), { name: null, lost: null }, [review]),
+      ).toBe(
+        `No matching commands. No command is named ${query.split(" ")[0]}. Names are case-sensitive.`,
+      );
     // Deleting `/review` while typing `/review foo`: the user did type `/name` first.
     expect(pickerAnnouncement(search([], "/review foo"), { name: null, lost: "review" }, [])).toBe(
       "/review is no longer available. No matching commands.",
@@ -413,9 +430,27 @@ describe("picker", () => {
         "/commit",
         { mode: "search", matches: [commit], templateOnly: new Set(), hasWhitespace: false },
       ],
-      ["/Commit x", { mode: "search", matches: [], templateOnly: new Set(), hasWhitespace: true }],
+      [
+        "/Commit x",
+        {
+          mode: "search",
+          matches: [],
+          templateOnly: new Set(),
+          hasWhitespace: true,
+          unknownName: "Commit",
+        },
+      ],
       ["Commit x", { mode: "search", matches: [], templateOnly: new Set(), hasWhitespace: true }],
-      ["/unknown x", { mode: "search", matches: [], templateOnly: new Set(), hasWhitespace: true }],
+      [
+        "/unknown x",
+        {
+          mode: "search",
+          matches: [],
+          templateOnly: new Set(),
+          hasWhitespace: true,
+          unknownName: "unknown",
+        },
+      ],
       ["  /commit fix", { mode: "args", command: commit, args: "fix" }],
       ["/commit\tfix", { mode: "args", command: commit, args: "fix" }],
       ["/commit\nfix\n", { mode: "args", command: commit, args: "fix" }],

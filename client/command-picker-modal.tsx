@@ -400,7 +400,7 @@ export function CommandPickerModal({
                 ListEmptyComponent={
                   parsed.mode === "search" ? (
                     <Text style={[styles.muted, { paddingHorizontal: ROW_INSET }]}>
-                      {emptyCommandsMessage(parsed.hasWhitespace)}
+                      {emptyCommandsMessage(parsed)}
                     </Text>
                   ) : null
                 }

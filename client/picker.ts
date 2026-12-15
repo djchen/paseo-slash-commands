@@ -112,7 +112,6 @@ export function templateExcerpt(command: Command, query: string, lines: 1 | 2 = 
   const found = lower.length === collapsed.length ? lower.indexOf(search) : -1;
   let start = Math.max(0, found - EXCERPT_LEAD[lines]);
   let end = Math.min(collapsed.length, start + EXCERPT_UNITS);
-  start = Math.max(0, end - EXCERPT_UNITS);
   if (found >= 0) end = Math.max(end, found + search.length);
   if (start > 0 && collapsed[start - 1] !== " ") {
     // Skip the partial word, but never into the match.
@@ -196,20 +195,25 @@ export type PickerQuery =
       /** Matches found only in their template, whose rows show an excerpt. */
       templateOnly: ReadonlySet<Command>;
       hasWhitespace: boolean;
+      /** The name in a `/name arguments` query when no command has it. */
+      unknownName?: string;
     }
   | { mode: "args"; command: Command; args: string };
 
+type SearchQuery = Extract<PickerQuery, { mode: "search" }>;
+
 export function parsePickerQuery(commands: readonly Command[], query: string): PickerQuery {
   const split = /^\/(\S+)\s+([\s\S]*)$/.exec(query.trimStart());
+  const name = split?.[1];
   if (split) {
-    const [, name = "", rest = ""] = split;
     const command = commands.find((candidate) => candidate.name === name);
-    if (command) return { mode: "args", command, args: rest.trim() };
+    if (command) return { mode: "args", command, args: (split[2] ?? "").trim() };
   }
   return {
     mode: "search",
     ...searchCommands(commands, query),
     hasWhitespace: /\s/.test(query.trim()),
+    ...(name === undefined ? {} : { unknownName: name }),
   };
 }
 
@@ -220,8 +224,16 @@ export function parsedMatches(parsed: PickerQuery): readonly Command[] {
 
 export const NO_MATCHES = "No matching commands.";
 
-/** The empty list's text; a query with a space may have been meant as `/name arguments`. */
-export function emptyCommandsMessage(hasWhitespace: boolean): string {
+/**
+ * The empty list's text. A `/name arguments` query names a missing command; another query with a
+ * space may have been meant as one.
+ */
+export function emptyCommandsMessage({
+  hasWhitespace,
+  unknownName,
+}: Pick<SearchQuery, "hasWhitespace" | "unknownName">): string {
+  if (unknownName !== undefined)
+    return `${NO_MATCHES} No command is named /${unknownName}. Names are case-sensitive.`;
   return hasWhitespace
     ? `${NO_MATCHES} To add arguments, start with /name, like /review src.`
     : NO_MATCHES;
@@ -281,7 +293,7 @@ export function pickerAnnouncement(
       : "";
   if (matches.length === 0) {
     if (removed) return `${removed}${NO_MATCHES}`;
-    return emptyCommandsMessage(parsed.mode === "search" && parsed.hasWhitespace);
+    return emptyCommandsMessage(parsed.mode === "search" ? parsed : { hasWhitespace: false });
   }
   const count = matches.length === 1 ? "1 command" : `${matches.length} commands`;
   return `${removed}${count}. ${arrowKeys ? "Use the arrow keys to choose one." : "Tap one to choose it."}`;
