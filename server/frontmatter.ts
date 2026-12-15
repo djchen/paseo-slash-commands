@@ -53,7 +53,23 @@ function keyPattern(key: string, quoted = false): RegExp {
   return new RegExp(`^${name}[ \\t]*:([^\\r\\n]*)$`);
 }
 
-const KEY = keyPattern("description");
+/** A root key whose value is one line of text, read and written as a whole. */
+interface SimpleKey {
+  key: string;
+  pattern: RegExp;
+  /** The warning when the header sets the key more than once. */
+  duplicate: string;
+  /** The error when a change can't be written safely. */
+  locked: string;
+}
+
+const DESCRIPTION: SimpleKey = {
+  key: "description",
+  pattern: keyPattern("description"),
+  duplicate: "More than one description in the header; the last one is used",
+  locked:
+    "This description can't be safely changed in Paseo. Edit the description in the Markdown file.",
+};
 const PRESET_PATTERNS = Object.fromEntries(
   PRESET_FIELDS.map((field) => [field, keyPattern(PRESET_KEYS[field], true)]),
 ) as Record<PresetField, RegExp>;
@@ -169,7 +185,7 @@ function readEntry(lines: string[], start: number, rest: string): Entry {
   return { start, end: start + 1, value: "" };
 }
 
-function findEntries(header: string[], key = KEY): Entry[] {
+function findEntries(header: string[], key: RegExp): Entry[] {
   const entries: Entry[] = [];
   for (let i = 0; i < header.length; i++) {
     const match = key.exec(header[i]!);
@@ -281,17 +297,16 @@ function readPreset(header: string[], entries: PresetEntries): Preset | undefine
 export function parseCommandFile(text: string): ParsedFile {
   const split = splitFile(text);
   const header = split.header ?? [];
-  const entries = findEntries(header);
+  const description = readSimpleKey(header, DESCRIPTION);
   const presetEntries = findPresetEntries(header);
   const warnings: string[] = [];
   if (split.unclosed)
     warnings.push("Header has no closing --- line, so it is read as part of the template");
-  if (entries.length > 1)
-    warnings.push("More than one description in the header; the last one is used");
+  if (description.entries.length > 1) warnings.push(DESCRIPTION.duplicate);
   const preset = readPreset(header, presetEntries);
   return {
-    description: collapseWhitespace(entries.at(-1)?.value ?? ""),
-    descriptionEditable: editableDescriptionComment(header, entries) !== null,
+    description: description.value,
+    descriptionEditable: description.comment !== null,
     body: split.bodyLines.join("\n").trim(),
     warnings,
     ...(preset ? { preset } : {}),
@@ -330,9 +345,37 @@ function editableComment(header: string[], entries: Entry[], key: RegExp): strin
   return entry ? inlineComment(key.exec(header[entry.start]!)![1]!.trimStart()) : "";
 }
 
-/** A comment to preserve on edit, or null if a description change is unsafe. */
-function editableDescriptionComment(header: string[], entries: Entry[]): string | null {
-  return simpleRootMapping(header) ? editableComment(header, entries, KEY) : null;
+interface SimpleKeyRead {
+  entries: Entry[];
+  /** The last entry's value, whitespace collapsed; empty when missing. */
+  value: string;
+  /** The comment to preserve on edit ("" when the key is missing), or null if a change is unsafe. */
+  comment: string | null;
+}
+
+/** Reads a simple key: the last entry wins, and it is editable only on one line in a simple header. */
+function readSimpleKey(header: string[], key: SimpleKey): SimpleKeyRead {
+  const entries = findEntries(header, key.pattern);
+  return {
+    entries,
+    value: collapseWhitespace(entries.at(-1)?.value ?? ""),
+    comment: simpleRootMapping(header) ? editableComment(header, entries, key.pattern) : null,
+  };
+}
+
+/**
+ * The edit that sets a simple key to `next` (whitespace collapsed; empty removes it), or null when
+ * the value is unchanged. Throws when a change isn't safe to write.
+ */
+function simpleKeyEdit(key: SimpleKey, read: SimpleKeyRead, next: string): KeyEdit | null {
+  const value = collapseWhitespace(next);
+  if (value === read.value) return null;
+  if (read.comment === null) throw new Error(key.locked);
+  return {
+    entry: read.entries[0],
+    text: value ? `${key.key}: ${JSON.stringify(value)}` : null,
+    comment: read.comment,
+  };
 }
 
 /** Each preset key's comment to preserve on edit, or null if any preset key is unsafe to change. */
@@ -380,17 +423,24 @@ interface KeyEdit {
 const PRESET_LOCKED =
   "This preset can't be safely changed in Paseo. Edit the preset in the Markdown file.";
 
+export interface CommandFields {
+  description: string;
+  template: string;
+  /**
+   * Undefined keeps the preset keys as written; `null` removes them all; an object sets the keys it
+   * names and removes the others.
+   */
+  preset?: PresetValues | null;
+}
+
 /**
  * Replaces the template and copies the original header except for a safely editable description
- * and preset keys. `preset` undefined keeps the preset keys as written; `null` removes them all;
- * an object sets the keys it names and removes the others.
+ * and preset keys.
  */
 // oxlint-disable-next-line complexity -- one pass preserves BOM, CRLF, comments, and unknown keys
 export function writeCommandFile(
   original: string | null,
-  description: string,
-  template: string,
-  preset?: PresetValues | null,
+  { description, template, preset }: CommandFields,
 ): string {
   const split = original === null ? null : splitFile(original);
   const eol = split?.crlf ? "\r\n" : "\n";
@@ -400,22 +450,10 @@ export function writeCommandFile(
     original !== null && split?.header
       ? original.slice(bom.length).split(/(?<=\n)/, header.length + 2)
       : [FENCE + eol, FENCE + eol];
-  const entries = findEntries(header);
-  const value = collapseWhitespace(description);
+  const descriptionRead = readSimpleKey(header, DESCRIPTION);
   const edits: KeyEdit[] = [];
-  if (value !== collapseWhitespace(entries.at(-1)?.value ?? "")) {
-    const comment = editableDescriptionComment(header, entries);
-    if (comment === null) {
-      throw new Error(
-        "This description can't be safely changed in Paseo. Edit the description in the Markdown file.",
-      );
-    }
-    edits.push({
-      entry: entries[0],
-      text: value ? `description: ${JSON.stringify(value)}` : null,
-      comment,
-    });
-  }
+  const descriptionEdit = simpleKeyEdit(DESCRIPTION, descriptionRead, description);
+  if (descriptionEdit) edits.push(descriptionEdit);
 
   const presetEntries = findPresetEntries(header);
   const current = readPreset(header, presetEntries);
@@ -440,11 +478,11 @@ export function writeCommandFile(
   // header's end, since the reader may not see where a complex description ends.
   const output: (string | null)[] = [...rows];
   const inserted: string[] = [];
-  const descriptionEntry = entries.at(-1);
+  const descriptionEntry = descriptionRead.entries.at(-1);
   let anchor = rows.length - 1;
   if (!descriptionEntry) {
-    if (value) anchor = 1;
-  } else if (editableDescriptionComment(header, entries) !== null) {
+    if (descriptionEdit?.text) anchor = 1;
+  } else if (descriptionRead.comment !== null) {
     anchor = descriptionEntry.end + 1;
   }
   for (const edit of edits) {

@@ -115,8 +115,8 @@ describe("parseCommandFile: description values", () => {
   it("reads a next-line value without offering to rewrite it", () => {
     const original = "---\ndescription: # key note\n  # keep me\n\n  Old value\nmodel: x\n---\nB\n";
     expect(parse(original)).toMatchObject({ description: "Old value", descriptionEditable: false });
-    expect(writeCommandFile(original, "Old value", "B")).toBe(original);
-    expect(() => writeCommandFile(original, "New", "B")).toThrow(
+    expect(writeCommandFile(original, { description: "Old value", template: "B" })).toBe(original);
+    expect(() => writeCommandFile(original, { description: "New", template: "B" })).toThrow(
       "Edit the description in the Markdown file",
     );
   });
@@ -138,7 +138,7 @@ describe("parseCommandFile: description values", () => {
       description: "Review the diff",
       descriptionEditable: false,
     });
-    expect(() => writeCommandFile(original, "New", "B")).toThrow(
+    expect(() => writeCommandFile(original, { description: "New", template: "B" })).toThrow(
       "Edit the description in the Markdown file",
     );
   });
@@ -161,17 +161,19 @@ describe("parseCommandFile: description values", () => {
 
 describe("writeCommandFile", () => {
   const roundTrip = (description: string) =>
-    parse(writeCommandFile(null, description, "Body")).description;
+    parse(writeCommandFile(null, { description: description, template: "Body" })).description;
 
   it("writes a new file with a JSON-quoted description", () => {
-    expect(writeCommandFile(null, "Review it", "Body")).toBe(
+    expect(writeCommandFile(null, { description: "Review it", template: "Body" })).toBe(
       '---\ndescription: "Review it"\n---\nBody\n',
     );
   });
 
   it("starts the body on its own line after a closing fence with no newline", () => {
-    expect(writeCommandFile("---\nmodel: x\n---", "", "New")).toBe("---\nmodel: x\n---\nNew\n");
-    expect(writeCommandFile("---\r\nmodel: x\r\n---", "", "New")).toBe(
+    expect(writeCommandFile("---\nmodel: x\n---", { description: "", template: "New" })).toBe(
+      "---\nmodel: x\n---\nNew\n",
+    );
+    expect(writeCommandFile("---\r\nmodel: x\r\n---", { description: "", template: "New" })).toBe(
       "---\r\nmodel: x\r\n---\r\nNew\r\n",
     );
   });
@@ -183,12 +185,12 @@ describe("writeCommandFile", () => {
   });
 
   it("writes no header for an empty description", () => {
-    expect(writeCommandFile(null, "", "Body")).toBe("Body\n");
-    expect(writeCommandFile(null, "   ", "Body")).toBe("Body\n");
+    expect(writeCommandFile(null, { description: "", template: "Body" })).toBe("Body\n");
+    expect(writeCommandFile(null, { description: "   ", template: "Body" })).toBe("Body\n");
   });
 
   it("writes an empty header when the template starts with ---", () => {
-    const out = writeCommandFile(null, "", "---\nRule above");
+    const out = writeCommandFile(null, { description: "", template: "---\nRule above" });
     expect(out).toBe("---\n---\n---\nRule above\n");
     expect(parse(out).body).toBe("---\nRule above");
   });
@@ -200,7 +202,7 @@ describe("writeCommandFile", () => {
       description: "old # text",
       descriptionEditable: false,
     });
-    expect(() => writeCommandFile(original, "new", "New body")).toThrow(
+    expect(() => writeCommandFile(original, { description: "new", template: "New body" })).toThrow(
       "Edit the description in the Markdown file",
     );
   });
@@ -215,20 +217,24 @@ describe("writeCommandFile", () => {
       const header = `---\ndescription :  ${scalar}${suffix}`;
       const original = header + "Old body\n";
       expect(parse(original)).toMatchObject({ description, descriptionEditable: false });
-      expect(writeCommandFile(original, description, "New body")).toBe(header + "New body\n");
-      expect(() => writeCommandFile(original, "New", "New body")).toThrow(
-        "Edit the description in the Markdown file",
+      expect(writeCommandFile(original, { description: description, template: "New body" })).toBe(
+        header + "New body\n",
       );
+      expect(() =>
+        writeCommandFile(original, { description: "New", template: "New body" }),
+      ).toThrow("Edit the description in the Markdown file");
     },
   );
 
   it("keeps an empty header on a body-only edit", () => {
-    expect(writeCommandFile("---\n---\nOld\n", "", "New")).toBe("---\n---\nNew\n");
+    expect(writeCommandFile("---\n---\nOld\n", { description: "", template: "New" })).toBe(
+      "---\n---\nNew\n",
+    );
   });
 
   it("refuses to rewrite duplicate descriptions", () => {
     const original = "---\na: 1\ndescription: one\nb: 2\ndescription: two\n---\nB";
-    expect(() => writeCommandFile(original, "three", "B")).toThrow(
+    expect(() => writeCommandFile(original, { description: "three", template: "B" })).toThrow(
       "Edit the description in the Markdown file",
     );
   });
@@ -243,14 +249,14 @@ describe("writeCommandFile", () => {
       const original = `---\n${header}\n---\nB\n`;
       const { description, descriptionEditable } = parse(original);
       expect(descriptionEditable).toBe(false);
-      expect(writeCommandFile(original, description, "New body")).toBe(
+      expect(writeCommandFile(original, { description: description, template: "New body" })).toBe(
         `---\n${header}\n---\nNew body\n`,
       );
-      expect(() => writeCommandFile(original, "New description", "B")).toThrow(
-        "Edit the description in the Markdown file",
-      );
+      expect(() =>
+        writeCommandFile(original, { description: "New description", template: "B" }),
+      ).toThrow("Edit the description in the Markdown file");
       if (description)
-        expect(() => writeCommandFile(original, "", "B")).toThrow(
+        expect(() => writeCommandFile(original, { description: "", template: "B" })).toThrow(
           "Edit the description in the Markdown file",
         );
     },
@@ -258,29 +264,40 @@ describe("writeCommandFile", () => {
 
   it("removes an inline entry for an empty description, keeping other lines", () => {
     const original = "---\nagent: x\ndescription: one\n---\nB";
-    expect(writeCommandFile(original, "", "B")).toBe("---\nagent: x\n---\nB\n");
+    expect(writeCommandFile(original, { description: "", template: "B" })).toBe(
+      "---\nagent: x\n---\nB\n",
+    );
   });
 
   it("drops a header that only held the description", () => {
-    expect(writeCommandFile("---\ndescription: one\n---\nB", "", "B")).toBe("B\n");
+    expect(
+      writeCommandFile("---\ndescription: one\n---\nB", { description: "", template: "B" }),
+    ).toBe("B\n");
   });
 
   it("adds the description to a header that had none, at the top", () => {
-    expect(writeCommandFile("---\nmodel: x\n---\nB", "d", "B")).toBe(
+    expect(writeCommandFile("---\nmodel: x\n---\nB", { description: "d", template: "B" })).toBe(
       '---\ndescription: "d"\nmodel: x\n---\nB\n',
     );
   });
 
   it("adds a header to a file without one", () => {
-    expect(writeCommandFile("Old\n", "d", "New")).toBe('---\ndescription: "d"\n---\nNew\n');
+    expect(writeCommandFile("Old\n", { description: "d", template: "New" })).toBe(
+      '---\ndescription: "d"\n---\nNew\n',
+    );
   });
 
   it("keeps the BOM and the original header line endings", () => {
-    expect(writeCommandFile("\uFEFF---\r\nmodel: x\r\n---\r\nOld\r\n", "d", "Line 1\nLine 2")).toBe(
-      '\uFEFF---\r\ndescription: "d"\r\nmodel: x\r\n---\r\nLine 1\r\nLine 2\r\n',
-    );
+    expect(
+      writeCommandFile("\uFEFF---\r\nmodel: x\r\n---\r\nOld\r\n", {
+        description: "d",
+        template: "Line 1\nLine 2",
+      }),
+    ).toBe('\uFEFF---\r\ndescription: "d"\r\nmodel: x\r\n---\r\nLine 1\r\nLine 2\r\n');
     const header = "\uFEFF---\r\nmodel: x\ndescription: Read it\r\n---\n";
-    expect(writeCommandFile(header + "Old", "Read it", "New")).toBe(header + "New\r\n");
+    expect(writeCommandFile(header + "Old", { description: "Read it", template: "New" })).toBe(
+      header + "New\r\n",
+    );
   });
 
   it.each([
@@ -300,15 +317,17 @@ describe("writeCommandFile", () => {
       expect(parse(original).descriptionEditable).toBe(true);
       const edited = header.replace("description: Old", 'description: "New # literal"');
       const cleared = header.replace(/^description: Old.*\n/m, clearedLine);
-      expect(writeCommandFile(original, "New # literal", "New body")).toBe(
-        `---\n${edited}---\nNew body\n`,
+      expect(
+        writeCommandFile(original, { description: "New # literal", template: "New body" }),
+      ).toBe(`---\n${edited}---\nNew body\n`);
+      expect(writeCommandFile(original, { description: "", template: "New body" })).toBe(
+        `---\n${cleared}---\nNew body\n`,
       );
-      expect(writeCommandFile(original, "", "New body")).toBe(`---\n${cleared}---\nNew body\n`);
     },
   );
 
   it("treats an unclosed header as body when rewriting", () => {
-    expect(writeCommandFile("---\nmodel: x\nBody", "d", "Body")).toBe(
+    expect(writeCommandFile("---\nmodel: x\nBody", { description: "d", template: "Body" })).toBe(
       '---\ndescription: "d"\n---\nBody\n',
     );
   });
@@ -459,50 +478,68 @@ describe("writeCommandFile: presets", () => {
   };
 
   it("creates a header with the preset after the description", () => {
-    expect(writeCommandFile(null, "d", "B", full)).toBe(
+    expect(writeCommandFile(null, { description: "d", template: "B", preset: full })).toBe(
       '---\ndescription: "d"\npaseo-provider: mock\npaseo-model: ten-second-stream\npaseo-mode: approval-test\npaseo-thinking: high\n---\nB\n',
     );
-    expect(writeCommandFile(null, "", "B", { provider: "mock" })).toBe(
-      "---\npaseo-provider: mock\n---\nB\n",
-    );
-    expect(writeCommandFile("Old\n", "", "B", { provider: "mock" })).toBe(
-      "---\npaseo-provider: mock\n---\nB\n",
-    );
+    expect(
+      writeCommandFile(null, { description: "", template: "B", preset: { provider: "mock" } }),
+    ).toBe("---\npaseo-provider: mock\n---\nB\n");
+    expect(
+      writeCommandFile("Old\n", { description: "", template: "B", preset: { provider: "mock" } }),
+    ).toBe("---\npaseo-provider: mock\n---\nB\n");
   });
 
   it("quotes values that aren't plain IDs and round-trips them", () => {
     const values = { provider: "off", model: "a:b[1m]", mode: "#x", thinking: "1.5" };
-    const out = writeCommandFile(null, "", "B", values);
+    const out = writeCommandFile(null, { description: "", template: "B", preset: values });
     expect(out).toContain('paseo-provider: "off"\npaseo-model: "a:b[1m]"\n');
     expect(parse(out).preset).toEqual({ values, errors: [] });
-    expect(writeCommandFile(null, "", "B", { provider: "openai/gpt-5.4" })).toContain(
-      "paseo-provider: openai/gpt-5.4\n",
-    );
+    expect(
+      writeCommandFile(null, {
+        description: "",
+        template: "B",
+        preset: { provider: "openai/gpt-5.4" },
+      }),
+    ).toContain("paseo-provider: openai/gpt-5.4\n");
   });
 
   it("leaves every preset byte alone when preset is undefined", () => {
     const header = "---\npaseo-provider:   'mock' # pinned\npaseo-thinking: high\n---\n";
-    expect(writeCommandFile(header + "Old", "", "New")).toBe(header + "New\n");
+    expect(writeCommandFile(header + "Old", { description: "", template: "New" })).toBe(
+      header + "New\n",
+    );
   });
 
   it("leaves an unchanged preset alone, even when it isn't editable", () => {
     const header = "---\npaseo-provider: mock\n- item\n---\n";
-    expect(writeCommandFile(header + "Old", "", "New", { provider: "mock" })).toBe(
-      header + "New\n",
-    );
-    expect(writeCommandFile("---\nmodel: x\n---\nOld", "", "New", null)).toBe(
-      "---\nmodel: x\n---\nNew\n",
-    );
+    expect(
+      writeCommandFile(header + "Old", {
+        description: "",
+        template: "New",
+        preset: { provider: "mock" },
+      }),
+    ).toBe(header + "New\n");
+    expect(
+      writeCommandFile("---\nmodel: x\n---\nOld", {
+        description: "",
+        template: "New",
+        preset: null,
+      }),
+    ).toBe("---\nmodel: x\n---\nNew\n");
   });
 
   it("replaces lines in place, keeps comments, appends new keys after the description, and removes omitted ones", () => {
     const original =
       "---\nmodel: anthropic/x # opencode\ndescription: d\nagent: build\npaseo-model: old # why\npaseo-provider: mock\npaseo-mode: load-test # keep\n---\nB";
     expect(
-      writeCommandFile(original, "d", "B", {
-        provider: "mock",
-        model: "ten-second-stream",
-        thinking: "high",
+      writeCommandFile(original, {
+        description: "d",
+        template: "B",
+        preset: {
+          provider: "mock",
+          model: "ten-second-stream",
+          thinking: "high",
+        },
       }),
     ).toBe(
       "---\nmodel: anthropic/x # opencode\ndescription: d\npaseo-thinking: high\nagent: build\npaseo-model: ten-second-stream # why\npaseo-provider: mock\n# keep\n---\nB\n",
@@ -510,18 +547,30 @@ describe("writeCommandFile: presets", () => {
   });
 
   it("inserts a preset where a description cleared in the same save was", () => {
-    expect(writeCommandFile("---\ndescription: d\n---\nB", "", "B", { provider: "mock" })).toBe(
-      "---\npaseo-provider: mock\n---\nB\n",
-    );
     expect(
-      writeCommandFile("---\ndescription: d\nagent: build\n---\nB", "", "B", { provider: "mock" }),
+      writeCommandFile("---\ndescription: d\n---\nB", {
+        description: "",
+        template: "B",
+        preset: { provider: "mock" },
+      }),
+    ).toBe("---\npaseo-provider: mock\n---\nB\n");
+    expect(
+      writeCommandFile("---\ndescription: d\nagent: build\n---\nB", {
+        description: "",
+        template: "B",
+        preset: { provider: "mock" },
+      }),
     ).toBe("---\npaseo-provider: mock\nagent: build\n---\nB\n");
   });
 
   it("appends at the end of a header without a description", () => {
-    expect(writeCommandFile("---\nagent: build\n---\nB", "", "B", { provider: "mock" })).toBe(
-      "---\nagent: build\npaseo-provider: mock\n---\nB\n",
-    );
+    expect(
+      writeCommandFile("---\nagent: build\n---\nB", {
+        description: "",
+        template: "B",
+        preset: { provider: "mock" },
+      }),
+    ).toBe("---\nagent: build\npaseo-provider: mock\n---\nB\n");
   });
 
   it.each([
@@ -530,9 +579,13 @@ describe("writeCommandFile: presets", () => {
     ["|2+", ""],
   ])("appends a preset at the header's end after a %s description", (style, remainingHeader) => {
     const header = `---\ndescription: ${style}\n  hi\n\n${remainingHeader}`;
-    expect(writeCommandFile(`${header}---\nB\n`, "hi", "B", { provider: "mock" })).toBe(
-      `${header}paseo-provider: mock\n---\nB\n`,
-    );
+    expect(
+      writeCommandFile(`${header}---\nB\n`, {
+        description: "hi",
+        template: "B",
+        preset: { provider: "mock" },
+      }),
+    ).toBe(`${header}paseo-provider: mock\n---\nB\n`);
   });
 
   it.each([
@@ -545,9 +598,13 @@ describe("writeCommandFile: presets", () => {
     const original = `${header}---\nB\n`;
     expect(parse(original).description).toBe("Review # Notes Last");
     expect(parse(original).descriptionEditable).toBe(false);
-    expect(writeCommandFile(original, "Review # Notes Last", "B", { provider: "mock" })).toBe(
-      `${header}paseo-provider: mock\n---\nB\n`,
-    );
+    expect(
+      writeCommandFile(original, {
+        description: "Review # Notes Last",
+        template: "B",
+        preset: { provider: "mock" },
+      }),
+    ).toBe(`${header}paseo-provider: mock\n---\nB\n`);
   });
 
   it.each([
@@ -556,9 +613,9 @@ describe("writeCommandFile: presets", () => {
   ])("reads a preset key with %s in its comment and keeps one key on save", (_, separator) => {
     const original = `---\npaseo-provider: claude # a${separator}b\n---\nB\n`;
     expect(parse(original).preset).toEqual({ values: { provider: "claude" }, errors: [] });
-    expect(writeCommandFile(original, "", "B", { provider: "mock" })).toBe(
-      `---\npaseo-provider: mock # a${separator}b\n---\nB\n`,
-    );
+    expect(
+      writeCommandFile(original, { description: "", template: "B", preset: { provider: "mock" } }),
+    ).toBe(`---\npaseo-provider: mock # a${separator}b\n---\nB\n`);
   });
 
   it.each([
@@ -573,39 +630,57 @@ describe("writeCommandFile: presets", () => {
   });
 
   it("adds a new description at the top with the preset after it", () => {
-    expect(writeCommandFile("---\nagent: build\n---\nB", "d", "B", { provider: "mock" })).toBe(
-      '---\ndescription: "d"\npaseo-provider: mock\nagent: build\n---\nB\n',
-    );
+    expect(
+      writeCommandFile("---\nagent: build\n---\nB", {
+        description: "d",
+        template: "B",
+        preset: { provider: "mock" },
+      }),
+    ).toBe('---\ndescription: "d"\npaseo-provider: mock\nagent: build\n---\nB\n');
   });
 
   it("removes every key for null, dropping a header that held only the preset", () => {
     expect(
-      writeCommandFile("---\npaseo-provider: mock\npaseo-model: x\n---\nB", "", "B", null),
+      writeCommandFile("---\npaseo-provider: mock\npaseo-model: x\n---\nB", {
+        description: "",
+        template: "B",
+        preset: null,
+      }),
     ).toBe("B\n");
     expect(
-      writeCommandFile("---\ndescription: d\npaseo-provider: mock # c\n---\nB", "d", "B", null),
+      writeCommandFile("---\ndescription: d\npaseo-provider: mock # c\n---\nB", {
+        description: "d",
+        template: "B",
+        preset: null,
+      }),
     ).toBe("---\ndescription: d\n# c\n---\nB\n");
   });
 
   it("keeps a separator when removing a key after a block scalar", () => {
     const original = "---\nmodel: |-\n  x\npaseo-provider: mock\n  # comment\n---\nB";
-    expect(writeCommandFile(original, "", "B", null)).toBe(
+    expect(writeCommandFile(original, { description: "", template: "B", preset: null })).toBe(
       "---\nmodel: |-\n  x\n#\n  # comment\n---\nB\n",
     );
   });
 
   it("keeps the BOM and line endings, and edits the description and preset together", () => {
     const original = "\uFEFF---\r\ndescription: old\r\npaseo-provider: a\r\n---\r\nOld\r\n";
-    expect(writeCommandFile(original, "new", "Line 1\nLine 2", { provider: "b", mode: "m" })).toBe(
+    expect(
+      writeCommandFile(original, {
+        description: "new",
+        template: "Line 1\nLine 2",
+        preset: { provider: "b", mode: "m" },
+      }),
+    ).toBe(
       '\uFEFF---\r\ndescription: "new"\r\npaseo-mode: m\r\npaseo-provider: b\r\n---\r\nLine 1\r\nLine 2\r\n',
     );
   });
 
   it("repairs an editable preset with errors", () => {
     const original = "---\npaseo-provider: a b\npaseo-thinking: high\n---\nB";
-    expect(writeCommandFile(original, "", "B", { provider: "mock" })).toBe(
-      "---\npaseo-provider: mock\n---\nB\n",
-    );
+    expect(
+      writeCommandFile(original, { description: "", template: "B", preset: { provider: "mock" } }),
+    ).toBe("---\npaseo-provider: mock\n---\nB\n");
   });
 
   it.each([
@@ -614,12 +689,12 @@ describe("writeCommandFile: presets", () => {
     "- item\npaseo-provider: mock",
   ])("refuses to change a preset that isn't editable (%j)", (header) => {
     const original = `---\n${header}\n---\nB`;
-    expect(() => writeCommandFile(original, "", "B", { provider: "x" })).toThrow(
-      "Edit the preset in the Markdown file",
-    );
-    expect(() => writeCommandFile(original, "", "B", null)).toThrow(
-      "Edit the preset in the Markdown file",
-    );
+    expect(() =>
+      writeCommandFile(original, { description: "", template: "B", preset: { provider: "x" } }),
+    ).toThrow("Edit the preset in the Markdown file");
+    expect(() =>
+      writeCommandFile(original, { description: "", template: "B", preset: null }),
+    ).toThrow("Edit the preset in the Markdown file");
   });
 });
 

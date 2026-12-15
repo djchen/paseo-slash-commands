@@ -614,7 +614,7 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
     const filePath = filePathFor(input.name);
 
     if (input.previousName === undefined) {
-      const content = writeCommandFile(null, input.description, input.template, input.preset);
+      const content = writeCommandFile(null, input);
       requireFits(content);
       await ensureDir();
       if ((await createExclusive(filePath, content)) === "exists")
@@ -638,9 +638,7 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
       (input.template === entry.command.template ||
         normalizeTemplate(input.template) === entry.command.template) &&
       presetUnchanged(entry.command.preset, input.preset);
-    const content = keepContents
-      ? entry.raw
-      : writeCommandFile(entry.raw, input.description, input.template, input.preset);
+    const content = keepContents ? entry.raw : writeCommandFile(entry.raw, input);
     const unchangedLinkRename = renamed && symlink && content === entry.raw;
     if (!unchangedLinkRename && !entry.validUtf8)
       throw new Error(
