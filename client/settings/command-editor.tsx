@@ -8,7 +8,7 @@ import {
   TextInput,
   useToast,
 } from "@getpaseo/plugin/client/ui";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { Text, View } from "react-native";
 import {
   displayDescription,
@@ -149,7 +149,8 @@ export function CommandEditor({
 
   const descriptionEditable = original?.descriptionEditable !== false;
   const argumentHintEditable = original?.argumentHintEditable !== false;
-  const derivedHint = deriveArgumentHint(draft.template);
+  // Scans the whole template, so only when it changes, not on every keystroke in other fields.
+  const derivedHint = useMemo(() => deriveArgumentHint(draft.template), [draft.template]);
   // Any save quotes an unquoted `[…]` hint, so say so while the hint is as the file has it.
   const requotesHint =
     argumentHintEditable &&
@@ -164,8 +165,10 @@ export function CommandEditor({
     draft.preset === null ||
     replacesInvalid ||
     !samePreset(draft.preset, original?.preset?.values ?? {});
+  // A pending requote counts as a change so an untouched form can still save the quotes.
   const changed =
     !original ||
+    requotesHint ||
     draft.name !== original.name ||
     draft.description !== original.description ||
     draft.argumentHint !== (original.argumentHint ?? "") ||
@@ -432,7 +435,7 @@ export function CommandEditor({
         />
         <Button theme={theme} label="Cancel" disabled={saving} onPress={cancel} />
         {dirty ? <Text style={styles.muted}>Unsaved changes</Text> : null}
-        {!dirty && original ? <Text style={styles.muted}>No changes</Text> : null}
+        {!dirty && !changed ? <Text style={styles.muted}>No changes</Text> : null}
       </Row>
       <Modal
         title="Discard changes?"
@@ -463,7 +466,7 @@ export function CommandEditor({
 
 function argumentHintNote(editable: boolean, requotes: boolean): string {
   if (!editable)
-    return "This argument hint is multiline or uses advanced YAML. Edit it in the Markdown file.";
+    return "This file's header prevents editing the argument hint here. Edit it in the Markdown file.";
   const note =
     "Shown in autocomplete and the picker, like [file] [focus]. Leave empty to use the placeholder.";
   return requotes

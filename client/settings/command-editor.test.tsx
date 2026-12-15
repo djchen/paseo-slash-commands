@@ -1498,6 +1498,29 @@ describe("argument hint", () => {
     expect(hintRow(render()).props.hint).not.toContain("Saving adds quotes");
   });
 
+  it("saves an untouched form to quote an unquoted bracket hint, and closes without asking", async () => {
+    const command: Command = {
+      ...original,
+      argumentHint: "[file]",
+      warnings: ["Quote the argument-hint so other tools (like OpenCode) can read this file"],
+    };
+    const snapshot = { commands: [command], problems: [] };
+    const onClose = vi.fn();
+    const render = () =>
+      renderEditor(snapshot, { draft: draftOf(command), original: command }, onClose);
+    const nodes = render();
+    expect(controlIn(nodes, "Save").disabled).toBe(false);
+    expect(textIn(nodes)).not.toContain("No changes");
+    expect(textIn(nodes)).not.toContain("Unsaved changes");
+
+    controlIn(nodes, "Cancel").onPress!();
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(render().find(({ type }) => type === "Modal")).toBeUndefined();
+
+    await controlIn(render(), "Save").onPress!();
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({ argumentHint: "[file]" }));
+  });
+
   it("shows a hint it can't edit as read-only text and doesn't send it", async () => {
     const command: Command = {
       ...original,
@@ -1508,7 +1531,7 @@ describe("argument hint", () => {
     const render = () => renderEditor(snapshot, { draft: draftOf(command), original: command });
     const nodes = render();
     expect(hintRow(nodes).props.hint).toBe(
-      "This argument hint is multiline or uses advanced YAML. Edit it in the Markdown file.",
+      "This file's header prevents editing the argument hint here. Edit it in the Markdown file.",
     );
     const field = hintField(nodes);
     expect(field.type).toBe("Text");
