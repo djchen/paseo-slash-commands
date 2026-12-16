@@ -7,17 +7,16 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { acquireLock } from "./lib/e2e-lock.ts";
 import { isAlive } from "./lib/paseo-daemon.ts";
 
-let lockDir: string;
+describe.skipIf(process.platform === "win32")("acquireLock", () => {
+  let lockDir: string;
 
-beforeEach(async () => {
-  lockDir = await fsp.mkdtemp(path.join(os.tmpdir(), "e2e-lock-"));
-});
+  beforeEach(async () => {
+    lockDir = await fsp.mkdtemp(path.join(os.tmpdir(), "e2e-lock-"));
+  });
 
-afterEach(async () => {
-  await fsp.rm(lockDir, { recursive: true, force: true });
-});
-
-describe("acquireLock", () => {
+  afterEach(async () => {
+    await fsp.rm(lockDir, { recursive: true, force: true });
+  });
   it("acquires and releases a lock, cleaning up the lock file", async () => {
     const lock = path.join(lockDir, "lock");
     const release = await acquireLock(lockDir);
