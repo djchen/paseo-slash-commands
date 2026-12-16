@@ -29,8 +29,8 @@ sends full snapshots. Define RPC schemas in `shared/commands.ts`.
   or declare exact runtime `dependencies` installed by the `paseo-plugin.json` build step. The only
   one is `yaml`, imported by `server/` alone (`!yaml` in the server lint group).
 - SDK bumps: `paseo-sdk.test.ts` checks the manifest minimum, README install version, SDK ranges
-  for React, React Native, React types and Zod, and that CI, `CONTRIBUTING.md`, `AGENTS.md` and
-  `react-native`/`vitest` Node minimums stay aligned. Also check `@getpaseo/cli`'s `engines.node`
+  for React, React Native, React types and Zod, and that documented Node minimums match CI.
+  CI checks dependency compatibility with `npm ci --engine-strict`. Check `@getpaseo/cli`'s `engines.node`
   when bumping Paseo. Keep the `i18next` TypeScript override for npm 10. Keep lint/Knip exceptions
   narrow and documented.
 - `OVERVIEW.md` is the registry listing, written to help someone decide whether to install the
@@ -45,7 +45,7 @@ sends full snapshots. Define RPC schemas in `shared/commands.ts`.
 
 ## Browser tests and screenshots
 
-- Linux/macOS, Node 24+, `npx playwright install chromium`, `paseo` on PATH or `PASEO_BIN`.
+- Linux/macOS, Node 24.3+ or 26+, `npx playwright install chromium`, `paseo` on PATH or `PASEO_BIN`.
   Match `requirements.paseo` for PR CI; weekly E2E runs against latest.
 - Use `npm run test:e2e` or `npm run test:e2e -- e2e/composer.e2e.ts`. The wrapper supplies
   `PASEO_E2E_STATE`; `--list` skips daemon startup. Restart `npm run test:e2e:ui` after plugin
