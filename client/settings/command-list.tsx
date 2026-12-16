@@ -1,9 +1,7 @@
 import { useHosts, usePaseo, useRpc, type PluginSurfaceProps } from "@getpaseo/plugin/client";
 import {
-  Icon,
   Loading,
   Modal,
-  ProviderIcon,
   SettingsCard,
   SettingsSection,
   TextInput,
@@ -24,7 +22,6 @@ import {
 import {
   AccessibilityInfo,
   Platform,
-  StyleSheet,
   Text,
   View,
   type TextInput as NativeTextInput,
@@ -33,16 +30,12 @@ import {
   addExamples,
   collapseWhitespace,
   deleteCommand,
-  displayDescription,
-  presetSummary,
-  previewLabel,
   validPreset,
   type Command,
   type ExampleResult,
   type Problem,
   type Snapshot,
 } from "../../shared/commands";
-import { isReserved } from "../../shared/reserved";
 import {
   lastGoodSnapshot,
   loadNotice,
@@ -52,21 +45,14 @@ import {
 } from "../command-store";
 import { NO_MATCHES } from "../picker";
 import { CommandEditor, draftOf, type EditorTarget } from "./command-editor";
-import {
-  analyzeChecks,
-  checkProviders,
-  type CheckReport,
-  type ProviderCheck,
-  type ProviderReport,
-} from "./conflicts";
+import { CommandRow, ProblemRow } from "./command-row";
+import { analyzeChecks, checkProviders, type ProviderCheck } from "./conflicts";
 import { copyName, errorText, formatCommandNames, inlineReason } from "./names";
+import { ProviderChecks } from "./provider-checks";
 import {
   Button,
-  HoverPressable,
-  IconButton,
   Notes,
   Row,
-  fontSizes,
   ANNOUNCE_DELAY_MS,
   DIALOG_EXIT_MS,
   useStyles,
@@ -636,133 +622,6 @@ function CommandList({
   );
 }
 
-function CommandRow({
-  theme,
-  command,
-  disabled,
-  conflicts,
-  onEdit,
-  onDuplicate,
-  onDelete,
-}: {
-  theme: Theme;
-  command: Command;
-  disabled: boolean;
-  conflicts: string[];
-  onEdit(): void;
-  onDuplicate(): void;
-  onDelete(): void;
-}) {
-  const styles = useStyles(theme);
-  const description = displayDescription(command.name, command.description);
-  const hasDescription = command.description.trim().length > 0;
-  const errors = isReserved(command.name)
-    ? [`/${command.name} is reserved by Paseo, so this command won't run. Rename it.`]
-    : [];
-  for (const error of command.preset?.errors ?? []) errors.push(`Preset: ${error.message}`);
-  const warnings = [...command.warnings, ...conflicts];
-  // Outside the Edit button, whose label screen readers read in place of its content.
-  const summary = command.preset ? presetSummary(command.preset.values) : "";
-  const hasNotes = errors.length > 0 || warnings.length > 0 || summary !== "";
-  const editLabel = `Edit /${command.name}`;
-  // Screen readers replace the button's content with its label, and users can turn hints off, so
-  // include the description in the label, capped like the one-line visible preview (the editor
-  // shows it in full).
-  return (
-    <View style={styles.compactItem}>
-      <View testID="slash-command-row" style={styles.compactRow}>
-        <HoverPressable
-          theme={theme}
-          title={editLabel}
-          accessibilityLabel={
-            hasDescription ? `${editLabel}, ${previewLabel(description)}` : editLabel
-          }
-          disabled={disabled}
-          onPress={onEdit}
-          style={styles.compactEdit}
-        >
-          {(active) => (
-            <Fragment>
-              <View style={styles.compactText}>
-                <Text numberOfLines={1} ellipsizeMode="tail" style={[styles.title, styles.mono]}>
-                  /{command.name}
-                </Text>
-                <Text
-                  numberOfLines={1}
-                  ellipsizeMode="tail"
-                  style={hasDescription ? styles.muted : [styles.muted, styles.placeholder]}
-                >
-                  {description}
-                </Text>
-              </View>
-              <Icon
-                name="Pencil"
-                size={16}
-                color={active ? theme.colors.foreground : theme.colors.foregroundMuted}
-              />
-            </Fragment>
-          )}
-        </HoverPressable>
-        <IconButton
-          theme={theme}
-          name="Copy"
-          label={`Duplicate /${command.name}`}
-          disabled={disabled}
-          onPress={onDuplicate}
-        />
-        <IconButton
-          theme={theme}
-          name="Trash2"
-          label={`Delete /${command.name}`}
-          danger
-          disabled={disabled}
-          onPress={onDelete}
-        />
-      </View>
-      {hasNotes ? (
-        <View style={styles.compactNotes}>
-          {summary ? <Text style={[styles.muted, styles.mono]}>Preset: {summary}</Text> : null}
-          <Notes theme={theme} errors={errors} warnings={warnings} />
-        </View>
-      ) : null}
-    </View>
-  );
-}
-
-function ProblemRow({
-  theme,
-  problem,
-  disabled,
-  onDelete,
-}: {
-  theme: Theme;
-  problem: Problem;
-  disabled: boolean;
-  onDelete(): void;
-}) {
-  const styles = useStyles(theme);
-  return (
-    <View style={styles.compactItem}>
-      <View style={styles.compactRow}>
-        <Text style={[styles.title, styles.mono, styles.problemName]}>{problem.fileName}</Text>
-        {problem.deletable === true ? (
-          <IconButton
-            theme={theme}
-            name="Trash2"
-            label={`Delete ${problem.fileName}`}
-            danger
-            disabled={disabled}
-            onPress={onDelete}
-          />
-        ) : null}
-      </View>
-      <View style={styles.compactNotes}>
-        <Notes theme={theme} errors={[problem.error]} />
-      </View>
-    </View>
-  );
-}
-
 function normalizeSearch(text: string): string {
   return collapseWhitespace(text).toLowerCase();
 }
@@ -778,163 +637,4 @@ function notifyExampleResults(toast: ToastApi, results: readonly ExampleResult[]
     toast.show("Example commands already added", { variant: "info" });
   }
   // Failures without additions are reported inline only.
-}
-
-const chipStyles = StyleSheet.create({
-  chip: {
-    minHeight: 44,
-    maxWidth: "100%",
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderWidth: 1,
-    borderRadius: 6,
-  },
-  label: { fontWeight: "500", flexShrink: 1, minWidth: 0 },
-  fixed: { flexShrink: 0 },
-  status: { flexDirection: "row", alignItems: "center", gap: 2, flexShrink: 0 },
-  count: { fontWeight: "500" },
-});
-
-function ProviderChecks({
-  theme,
-  compact,
-  report,
-  failure,
-  checking,
-  expandedProvider,
-  onToggle,
-  onDismiss,
-}: {
-  theme: Theme;
-  compact: boolean;
-  report: CheckReport;
-  failure: string | null;
-  checking: boolean;
-  expandedProvider: string | null;
-  onToggle(provider: string): void;
-  onDismiss(): void;
-}) {
-  const styles = useStyles(theme);
-  const { providers, headline, projectNote } = report;
-  const expanded = providers.find((check) => check.provider === expandedProvider);
-  const padding = compact ? 8 : styles.panel.padding;
-  // Keeps the dismiss button's hover fill 4px inside the panel's border and rounded corner.
-  const buttonMargin = 4 - padding;
-  return (
-    <View
-      style={[styles.panel, { padding }, checking ? { opacity: 0.6 } : null]}
-      aria-busy={checking}
-    >
-      {/* Negative margins on the row, not the button, pull it into the panel's padding while keeping
-          the whole 44×44 hit area inside its parent (native drops touches outside it). */}
-      <View
-        style={{
-          flexDirection: "row",
-          alignItems: "center",
-          gap: 8,
-          marginTop: buttonMargin,
-          marginRight: buttonMargin,
-        }}
-      >
-        <Text style={[styles[headline.tone], styles.heading, { flex: 1, minWidth: 0 }]}>
-          {headline.indicator ? <Text aria-hidden>{headline.indicator} </Text> : null}
-          {headline.text}
-        </Text>
-        {/* Disabled while checking: the pending result would reappear right after. */}
-        <IconButton
-          theme={theme}
-          name="X"
-          label="Dismiss conflict results"
-          disabled={checking}
-          onPress={onDismiss}
-        />
-      </View>
-      {failure !== null ? (
-        <Text style={styles.warning}>
-          Couldn&apos;t refresh: {failure} — showing results from the previous check.
-        </Text>
-      ) : null}
-      {projectNote ? <Text style={styles.muted}>{projectNote}</Text> : null}
-      {providers.length > 0 ? (
-        <Row>
-          {providers.map((check) => (
-            <ProviderChip
-              key={check.provider}
-              theme={theme}
-              check={check}
-              expanded={check.provider === expandedProvider}
-              onPress={() => onToggle(check.provider)}
-            />
-          ))}
-        </Row>
-      ) : null}
-      {/* Directly under the chips: it describes the expanded one. */}
-      {expanded ? (
-        <Text style={expanded.status.tone === "warning" ? styles.warning : styles.muted}>
-          {expanded.detail}
-        </Text>
-      ) : null}
-    </View>
-  );
-}
-
-/** The name (label and status) is the accessible name and the detail its tooltip (web) or hint
- * (native), so the icons and count need no labels. */
-function ProviderChip({
-  theme,
-  check,
-  expanded,
-  onPress,
-}: {
-  theme: Theme;
-  check: ProviderReport;
-  expanded: boolean;
-  onPress(): void;
-}) {
-  const styles = useStyles(theme);
-  const { colors } = theme;
-  const fontSize = fontSizes(theme).sm;
-  return (
-    <HoverPressable
-      theme={theme}
-      title={check.detail}
-      accessibilityLabel={check.name}
-      // Native has no tooltip, so the hint carries the detail; on web the title already describes it.
-      accessibilityHint={Platform.OS === "web" ? undefined : check.detail}
-      expanded={expanded}
-      onPress={onPress}
-      style={[
-        chipStyles.chip,
-        { borderColor: check.status.tone === "warning" ? colors.statusWarning : colors.border },
-      ]}
-    >
-      {() => (
-        <Fragment>
-          {/* Host provider icons may ignore `color`, so dim skipped ones with opacity. */}
-          <View style={[chipStyles.fixed, check.skipped ? { opacity: 0.5 } : null]}>
-            <ProviderIcon provider={check.provider} size={14} color={colors.foreground} />
-          </View>
-          <Text
-            style={[
-              chipStyles.label,
-              { color: check.skipped ? colors.foregroundMuted : colors.foreground, fontSize },
-            ]}
-          >
-            {check.label}
-          </Text>
-          <View style={chipStyles.status}>
-            <Icon name={check.status.icon} size={14} color={styles[check.status.tone].color} />
-            {check.status.count !== undefined ? (
-              <Text style={[styles[check.status.tone], chipStyles.count, { fontSize }]}>
-                {check.status.count}
-              </Text>
-            ) : null}
-          </View>
-        </Fragment>
-      )}
-    </HoverPressable>
-  );
 }
