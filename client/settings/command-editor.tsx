@@ -312,7 +312,7 @@ export function CommandEditor({
           hint={
             descriptionEditable
               ? "Shown in autocomplete and the picker. Leave empty to use the name."
-              : "This description is multiline or uses advanced YAML. Edit it in the Markdown file."
+              : "This file's header prevents editing the description here. Edit it in the Markdown file."
           }
         >
           {descriptionEditable ? (

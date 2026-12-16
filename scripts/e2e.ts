@@ -121,7 +121,7 @@ async function main(): Promise<number> {
       log: (msg) => console.log(msg),
     });
 
-    console.log("Installing the packed plugin");
+    console.log("Installing the packed plugin from a Git source");
     await daemon.installPlugin(await daemon.packPlugin(REPO_ROOT));
     const repoPath = await daemon.createDemoRepo();
     const workspaceId = await daemon.createWorkspace(repoPath);

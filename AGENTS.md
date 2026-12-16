@@ -12,8 +12,11 @@ sends full snapshots. Define RPC schemas in `shared/commands.ts`.
 - Plugin and unit tests (including harness tests) must run on Node 22.13. UI tests mock hooks and
   inspect element trees without a DOM. In `scripts/` and `e2e/` use erasable TS, `import type` and
   explicit `.ts` relative imports. Only `scripts/screenshots.ts` gets a separate DOM typecheck.
-- `paseo plugin install .` once, then `paseo plugin reload slash-commands` after code changes.
-  The daemon bundles source and watches command Markdown. E2E installs the packed plugin instead:
+- `npm ci`, `paseo plugin install .` once, then `paseo plugin reload slash-commands` after code
+  or dependency changes. Directory installs (and screenshots) skip the manifest `build` and use the
+  checkout's `node_modules/`. The daemon bundles source and watches command Markdown. E2E commits
+  the packed plugin plus `package-lock.json` to a throwaway Git repo and installs its `file://` URL,
+  so Paseo runs `npm ci --omit=dev` from an isolated home (needs registry access).
   `packaging.test.ts` checks `npm pack --dry-run --json` against runtime files, manifest assets,
   test exclusions, `OVERVIEW.md` listing rules, and Hermes-unsafe regex/`instanceof` usage.
 - Even for type imports: no Node/server in `client/`, no React/client in `server/`, only
@@ -22,7 +25,8 @@ sends full snapshots. Define RPC schemas in `shared/commands.ts`.
   `index.client.tsx`. Lint, `tsconfig.{client,shared}.json`, and `packaging.test.ts` enforce these
   rules. Use Paseo's
   [host modules](https://github.com/getpaseo/paseo/blob/v0.21.3/public-docs/plugins/reference.md#runtime-modules)
-  or declare runtime `dependencies` and a `paseo-plugin.json` build step.
+  or declare exact runtime `dependencies` installed by the `paseo-plugin.json` build step. The only
+  one is `yaml`, imported by `server/` alone (`!yaml` in the server lint group).
 - SDK bumps: `paseo-sdk.test.ts` checks the manifest minimum, README install version and SDK ranges
   for React, React Native, React types and Zod. Keep the `i18next` TypeScript override for npm 10.
   Keep lint/Knip exceptions narrow and documented.
@@ -100,7 +104,17 @@ sends full snapshots. Define RPC schemas in `shared/commands.ts`.
 - `server/watch.ts` compares `(fileName, revision)`; every command change must affect that pair.
   Revisions hash raw bytes and resolved link targets. Keep polling alongside `fs.watch` for
   symlink-target edits and replaced directories.
-- `server/frontmatter.ts` preserves unknown keys, comments, BOM and CRLF. Only rewrite simple,
-  single-line root entries. One unsafe `paseo-*` field locks the whole preset. On save, omitted
-  `preset` preserves its bytes, `null` removes it and an object replaces it. In Settings, use
-  `undefined` for “Don't change” — `default` can be a real ID.
+- `server/frontmatter.ts` reads with `yaml`'s `parseDocument` (`uniqueKeys: false`); parse and
+  write share one `readHeader`. States: `editable`, `readOnly` (valid but unsafe: indented root,
+  root props, markers, row-leading BOMs, merge or non-scalar keys) and `malformed` (any document
+  error or a plain scalar like `description:foo` for a known key). Never repair malformed YAML
+  or let it authorize edits or presets: malformed headers yield no fields. Use physical ranges
+  up to `valueEnd`, never `toJS()`.
+- The writer replaces only single rows: a plain column-zero key whose value is empty, a plain or
+  quoted scalar, or (for `argument-hint`) a one-line flow list without anchors, aliases or tagged
+  collections. It preserves unknown keys, comments, BOM and CRLF. One unsafe `paseo-*` field locks the whole
+  preset. On save, omitted `preset` preserves its bytes, `null` removes it and an object replaces
+  it. In Settings, use `undefined` for “Don't change” — `default` can be a real ID.
+- `server/store.ts` caches `ParsedFile` by revision per store. Only a scan accepted by
+  `readAfterMutations` publishes its fresh map; standalone reads use it without growing it. Copy
+  warnings and preset values/errors out of the cache.

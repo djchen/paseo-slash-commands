@@ -24,6 +24,7 @@ import {
   parseCommandFile,
   presetUnchanged,
   writeCommandFile,
+  type ParsedFile,
 } from "./frontmatter";
 
 export const MAX_FILE_BYTES = 256 * 1024;
@@ -173,8 +174,13 @@ export interface StoreOptions {
   log?: (message: string) => void;
 }
 
+/** Parsed headers by revision. Only pure parse results: never paths, metadata, handles or ASTs. */
+type ParseCache = Map<string, ParsedFile>;
+
 export function createCommandStore(dir: string, options: StoreOptions = {}): CommandStore {
   let mutationTail: Promise<unknown> = Promise.resolve();
+  /** The last accepted scan's parses, so unchanged files aren't parsed again on every poll. */
+  let parseCache: ParseCache = new Map();
 
   /** Keeps mutation revision checks and writes together. */
   function serialize<T>(fn: () => Promise<T>): Promise<T> {
@@ -212,8 +218,18 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
     }
   }
 
+  /**
+   * The parse for `revision`, from the last accepted scan or this one. `next` is the cache a scan is
+   * building; standalone inspections read the cache without growing it.
+   */
+  function parsedFor(revision: string, raw: string, next: ParseCache | undefined): ParsedFile {
+    const parsed = parseCache.get(revision) ?? next?.get(revision) ?? parseCommandFile(raw);
+    next?.set(revision, parsed);
+    return parsed;
+  }
+
   // oxlint-disable-next-line complexity -- one lstat/stat/read pass classifies each entry
-  async function inspect(fileName: string): Promise<Entry | null> {
+  async function inspect(fileName: string, next?: ParseCache): Promise<Entry | null> {
     const filePath = path.join(dir, fileName);
     const name = fileName.slice(0, -".md".length);
     let entryStat: Stats | undefined;
@@ -296,7 +312,7 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
         revision,
       );
     }
-    const parsed = parseCommandFile(raw);
+    const parsed = parsedFor(revision, raw, next);
     if (!parsed.body) {
       return problem("Template is empty", revision);
     }
@@ -321,7 +337,15 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
         argumentHintEditable: parsed.argumentHintEditable,
         template: parsed.body,
         warnings,
-        ...(parsed.preset ? { preset: parsed.preset } : {}),
+        // Copies, so a caller mutating the command can't change the cached parse.
+        ...(parsed.preset
+          ? {
+              preset: {
+                values: { ...parsed.preset.values },
+                errors: parsed.preset.errors.map((error) => ({ ...error })),
+              },
+            }
+          : {}),
         presetEditable: parsed.presetEditable,
       },
     };
@@ -346,16 +370,26 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
     }
   }
 
-  async function readSnapshot(): Promise<Snapshot> {
+  /** Reads every file, returning the parses it used for `scan` to keep if the result is accepted. */
+  async function readSnapshot(): Promise<{ snapshot: Snapshot; cache: ParseCache }> {
     const names = await listNames();
     names.sort();
-    const entries = await Promise.all(names.map(inspect));
+    // A fresh map per attempt; names.map(inspect) would pass each index as the cache.
+    const cache: ParseCache = new Map();
+    const entries = await Promise.all(names.map((name) => inspect(name, cache)));
     const snapshot: Snapshot = { commands: [], problems: [] };
     for (const entry of entries) {
       if (!entry) continue;
       if (entry.kind === "command") snapshot.commands.push(entry.command);
       else snapshot.problems.push(entry.problem);
     }
+    return { snapshot, cache };
+  }
+
+  async function scan(): Promise<Snapshot> {
+    const { snapshot, cache } = await readAfterMutations(readSnapshot);
+    // Only an accepted scan replaces the cache, which also drops parses of removed revisions.
+    parseCache = cache;
     return snapshot;
   }
 
@@ -825,7 +859,7 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
 
   return {
     ensureDir,
-    scan: () => readAfterMutations(readSnapshot),
+    scan,
     get,
     save: afterMutation(save),
     remove: afterMutation(remove),

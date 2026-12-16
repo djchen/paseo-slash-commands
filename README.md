@@ -38,7 +38,7 @@ Requires Paseo 0.21.3+ with **Settings → Plugins → Enable plugins** turned o
 daemon:
 
 ```sh
-paseo plugin add git:djchen/paseo-slash-commands
+paseo plugin add djchen/slash-commands
 ```
 
 Update with `paseo plugin update slash-commands`.
@@ -92,10 +92,10 @@ For example, with `Check $1. Focus on $2.`, `/check src/auth.ts "error handling"
 
 Without an `argument-hint`, a template whose highest placeholder is `$2` or `$3` shows
 `[arg1] [arg2…]` or `[arg1] [arg2] [arg3…]`; `…` marks the placeholder that takes the rest. Other
-templates show no hint. Quote the hint: OpenCode skips a file with an unquoted
-`argument-hint: [file] [focus]`, as Claude Code plugins often write it. Paseo still reads that
-form, warns about it, and adds the quotes to a single-line hint when you save the command in
-Settings.
+templates show no hint.
+
+Quote hints containing brackets: `argument-hint: "[file] [focus]"`. Without the quotes in this
+example, Paseo ignores the header and OpenCode skips the file.
 
 - **Names:** lowercase letters, digits, and dashes, starting with a letter. `/exit`, `/quit`, `/q`,
   `/clear`, and `/new` are reserved by Paseo.
@@ -133,11 +133,17 @@ Explain $ARGUMENTS in plain language. Give one concrete example.
 | `paseo-mode`     | Optional. Omit to keep the current mode.                                  |
 | `paseo-thinking` | Optional; needs `paseo-model`, since thinking levels depend on the model. |
 
-Values are exact, case-sensitive Paseo IDs (as `paseo inspect` shows them), not labels, each on
-one line. Double-quoted values use JSON escapes. Quoted keys must spell the name literally (for
-example, `"paseo-mode"`); keys with escapes aren't recognized. Edit presets with quoted keys in
-their Markdown files. Pick IDs from the Preset pills in Settings to avoid typos. A preset with
-errors is shown in Settings and isn't applied anywhere.
+Pick IDs in Settings or use the exact, case-sensitive IDs from `paseo inspect`, one per line.
+If in doubt, quote the ID. Settings flags invalid presets, and Paseo won't apply them.
+
+### YAML headers
+
+YAML headers are optional. Use `key: value` (with a space) and quote values with special characters.
+
+Settings preserves comments and unrelated fields. Edit read-only fields in Markdown.
+Valid read-only presets still apply.
+
+Paseo warns you and ignores invalid headers. You can still run and edit the prompt.
 
 ## Running commands
 
@@ -190,7 +196,7 @@ one with the command.
 
 Open **Settings → Plugins → Slash Commands** to create, edit, duplicate, rename, or delete
 commands. The list flags invalid files. You can edit the prompt, a single-line `description`,
-an `argument-hint`, and the [agent preset](#agent-presets). Saving preserves other header fields.
+an `argument-hint`, and the [agent preset](#agent-presets).
 
 Under **Preset**, click **Provider**, **Model**, **Mode**, or **Thinking** to see the options
 available on your host. You can filter the model list by typing. If a saved option is unavailable,

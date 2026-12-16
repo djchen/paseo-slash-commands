@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { PRESET_ID } from "../shared/commands";
+import { PRESET_ID, validPreset } from "../shared/commands";
 import { parseCommandFile, writeCommandFile } from "./frontmatter";
 
 const parse = parseCommandFile;
 const desc = (text: string) => parse(text).description;
+const HINT_WARNING = "Quote the argument-hint so other tools (like OpenCode) can read this file";
+const MALFORMED_WARNING =
+  "Header isn't valid YAML. Edit the Markdown file to change its metadata or preset.";
 
 describe("parseCommandFile: header detection", () => {
   it("reads a file with no header as all template", () => {
@@ -71,8 +74,11 @@ describe("parseCommandFile: header detection", () => {
 });
 
 describe("parseCommandFile: description values", () => {
-  it("reads a plain value with colons", () => {
-    expect(desc("---\ndescription: Review: the diff, now\n---\nB")).toBe("Review: the diff, now");
+  it("reads nothing from a plain value with colons, which isn't valid YAML", () => {
+    expect(expectLockedHeader("description: Review: the diff, now")).toMatchObject({
+      description: "",
+      warnings: [MALFORMED_WARNING],
+    });
   });
 
   it("ends a plain value at a comment", () => {
@@ -98,8 +104,11 @@ describe("parseCommandFile: description values", () => {
     expect(desc("---\ndescription: 'a # b' # comment\n---\nB")).toBe("a # b");
   });
 
-  it("keeps the first-line fallback for an unclosed quote", () => {
-    expect(desc('---\ndescription: "First # note\n  second\nmodel: x\n---\nB')).toBe('"First');
+  it("reads nothing from an unclosed quote", () => {
+    expect(expectLockedHeader('description: "First # note\n  second\nmodel: x')).toMatchObject({
+      description: "",
+      warnings: [MALFORMED_WARNING],
+    });
   });
 
   it("reads > and | blocks with indicators and comments", () => {
@@ -291,6 +300,19 @@ describe("writeCommandFile", () => {
     );
   });
 
+  it.each([
+    ["\n", "\r\n"],
+    ["\r\n", "\n"],
+  ])("uses the adjacent header ending after a %j fence", (fence, eol) => {
+    const original = `---${fence}description: x${eol}---${eol}B${eol}`;
+    const saved = writeCommandFile(original, {
+      description: "N",
+      template: "B",
+      preset: { provider: "mock" },
+    });
+    expect(saved).toContain(`description: "N"${eol}paseo-provider: mock${eol}---`);
+  });
+
   it("keeps the BOM and the original header line endings", () => {
     expect(
       writeCommandFile("\uFEFF---\r\nmodel: x\r\n---\r\nOld\r\n", {
@@ -400,26 +422,27 @@ describe("parseCommandFile: presets", () => {
     ["paseo-provider: plan\u2028", "can't contain spaces"],
     ["paseo-provider: \u00a0plan", "can't contain spaces"],
     ["paseo-provider: plan\u00a0# note", "can't contain spaces"],
-    ["paseo-provider: 'plan'\u00a0", "must be a single ID"],
-    ['paseo-provider: "\\mock"', "must use JSON escapes in double quotes"],
-    ["paseo-provider: 'mock' extra", "must be a single ID"],
-    ["paseo-provider: 'mock", "has no closing quote"],
     ["paseo-provider: [mock]", "must be a plain ID"],
     ["paseo-provider: {a: b}", "must be a plain ID"],
     ["paseo-provider: &anchor mock", "must be a plain ID"],
     ["paseo-provider: !tag mock", "must be a plain ID"],
-    ["paseo-provider: |\n  mock", "must be a value on one line"],
-    ["paseo-provider: >-\n  mock", "must be a value on one line"],
-    ["paseo-provider:\n  mock", "must be a value on one line"],
-    ["paseo-provider:\n  id: mock", "must be a value on one line"],
-    ["paseo-provider: mock\n  continued", "must be a value on one line"],
-    ["paseo-provider: 'mock\n  continued'", "must be a value on one line"],
-    ["paseo-provider: - mock", "must be a plain ID"],
+    ["paseo-provider: &anchor", "must be a plain ID"],
+    ["paseo-provider: !tag", "must be a plain ID"],
+    ["paseo-provider: *alias", "must be a plain ID"],
+    ["? paseo-provider\n: mock", "paseo-provider and its value must be on the same line"],
+    ["paseo-provider: |\n  mock", "must be on the same line"],
+    ["paseo-provider: >-\n  mock", "must be on the same line"],
+    ["paseo-provider:\n  mock", "must be on the same line"],
+    ["paseo-provider:\n  id: mock", "must be on the same line"],
+    ["paseo-provider: mock\n  continued", "must be on the same line"],
+    ["paseo-provider: 'mock\n  continued'", "must be on the same line"],
+    // Physical rows count, even when an escaped line break decodes to one ID.
+    ['paseo-provider: "mo\\\n  ck"', "must be on the same line"],
     ["paseo-provider: null", 'quote it ("null")'],
     ["paseo-provider: 1e3 # note", 'quote it ("1e3")'],
     ["paseo-provider: .inf", 'quote it (".inf")'],
-    ["paseo-provider: mock:", 'quote it ("mock:")'],
-    ["paseo-provider:mock", "needs a space after the colon"],
+    ["paseo-provider: true", 'is a YAML keyword here; quote it ("true")'],
+    ["paseo-provider: ~", 'quote it ("~")'],
   ])("rejects %j", (header, message) => {
     const result = preset(header)!;
     expect(result.errors).toEqual([
@@ -454,9 +477,18 @@ describe("parseCommandFile: presets", () => {
     "paseo-provider: 'mock\n  continued'",
     "paseo-provider: [mock]",
     "- item\npaseo-provider: mock",
-    'paseo-provider: mock\n"quoted": key',
+    '"paseo-mode": plan\npaseo-provider: mock',
+    "paseo-provider: &a mock",
   ])("makes the whole preset read-only for %j", (header) => {
     expect(parse(`---\n${header}\n---\nB`).presetEditable).toBe(false);
+  });
+
+  it("doesn't lock the preset for an unrelated quoted key", () => {
+    expect(parse('---\npaseo-provider: mock\n"quoted": key\n---\nB')).toMatchObject({
+      preset: { values: { provider: "mock" }, errors: [] },
+      presetEditable: true,
+      descriptionEditable: true,
+    });
   });
 
   it("keeps the description rules: last wins with a warning, independent of the preset", () => {
@@ -515,7 +547,11 @@ describe("writeCommandFile: presets", () => {
   });
 
   it("leaves an unchanged preset alone, even when it isn't editable", () => {
-    const header = "---\npaseo-provider: mock\n- item\n---\n";
+    const header = '---\n"paseo-provider": mock\n---\n';
+    expect(parse(header + "Old")).toMatchObject({
+      preset: { values: { provider: "mock" }, errors: [] },
+      presetEditable: false,
+    });
     expect(
       writeCommandFile(header + "Old", {
         description: "",
@@ -687,19 +723,18 @@ describe("writeCommandFile: presets", () => {
     ).toBe("---\npaseo-provider: mock\n---\nB\n");
   });
 
-  it.each([
-    "paseo-provider: mock\npaseo-provider: other",
-    "paseo-provider: |\n  mock",
-    "- item\npaseo-provider: mock",
-  ])("refuses to change a preset that isn't editable (%j)", (header) => {
-    const original = `---\n${header}\n---\nB`;
-    expect(() =>
-      writeCommandFile(original, { description: "", template: "B", preset: { provider: "x" } }),
-    ).toThrow("Edit the preset in the Markdown file");
-    expect(() =>
-      writeCommandFile(original, { description: "", template: "B", preset: null }),
-    ).toThrow("Edit the preset in the Markdown file");
-  });
+  it.each(["paseo-provider: mock\npaseo-provider: other", "paseo-provider: |\n  mock"])(
+    "refuses to change a preset that isn't editable (%j)",
+    (header) => {
+      const original = `---\n${header}\n---\nB`;
+      expect(() =>
+        writeCommandFile(original, { description: "", template: "B", preset: { provider: "x" } }),
+      ).toThrow("Edit the preset in the Markdown file");
+      expect(() =>
+        writeCommandFile(original, { description: "", template: "B", preset: null }),
+      ).toThrow("Edit the preset in the Markdown file");
+    },
+  );
 });
 
 describe("PRESET_ID", () => {
@@ -747,17 +782,23 @@ describe("argument-hint", () => {
     }
   });
 
-  it.each(["[file]", "[file] [focus]", "[a, b]", "[file] [focus] # note"])(
-    "keeps unquoted brackets literal, editable, with a warning (%s)",
-    (value) => {
-      const parsed = hint(`argument-hint: ${value}`);
-      expect(parsed.argumentHint).toBe(value.replace(/ # note$/, ""));
-      expect(parsed.argumentHintEditable).toBe(true);
-      expect(parsed.warnings).toEqual([
-        "Quote the argument-hint so other tools (like OpenCode) can read this file",
-      ]);
-    },
-  );
+  it.each([
+    "[file]",
+    "[a, b]",
+    "[file] # note",
+    "[glob *.md]",
+    "[a & b]",
+    "[a &b]",
+    "[x, a * b]",
+    "[!tag x]",
+  ])("keeps a valid unquoted list literal, editable, with a warning (%s)", (value) => {
+    const parsed = hint(`argument-hint: ${value}`);
+    expect(parsed.argumentHint).toBe(value.replace(/ # note$/, ""));
+    expect(parsed.argumentHintEditable).toBe(true);
+    expect(parsed.warnings).toEqual([
+      "Quote the argument-hint so other tools (like OpenCode) can read this file",
+    ]);
+  });
 
   it.each([
     "[file",
@@ -803,7 +844,7 @@ describe("argument-hint", () => {
       "argument_hint: x",
       "argumentHint: x",
       "meta:\n  argument-hint: x",
-      '"argument-hint": x',
+      "Argument-Hint: x",
     ])
       expect(hint(header)).not.toHaveProperty("argumentHint");
   });
@@ -827,13 +868,13 @@ describe("argument-hint", () => {
   });
 
   it("requotes an unchanged unquoted bracket hint on save", () => {
-    const original = "---\nargument-hint: [file] [focus] # c\n---\nB\n";
+    const original = "---\nargument-hint: [file, focus] # c\n---\nB\n";
     const out = writeCommandFile(original, {
       description: "",
       template: "C",
-      argumentHint: "[file] [focus]",
+      argumentHint: "[file, focus]",
     });
-    expect(out).toBe('---\nargument-hint: "[file] [focus]" # c\n---\nC\n');
+    expect(out).toBe('---\nargument-hint: "[file, focus]" # c\n---\nC\n');
     expect(parse(out).warnings).toEqual([]);
     // Quoted and plain hints are left as written.
     expect(write("argument-hint: file", "file", "C")).toBe("---\nargument-hint: file\n---\nC\n");
@@ -841,7 +882,7 @@ describe("argument-hint", () => {
 
   it("doesn't requote a hint it can't edit", () => {
     const header = "argument-hint: [file\nargument-hint: [file]";
-    expect(write(header, "[file]", "C")).toBe(`---\n${header}\n---\nC\n`);
+    expect(write(header, "", "C")).toBe(`---\n${header}\n---\nC\n`);
     // Quoting would drop the anchor that `example` still refers to.
     const anchored = "argument-hint: [&file src]\nexample: *file";
     expect(write(anchored, "[&file src]", "C")).toBe(`---\n${anchored}\n---\nC\n`);
@@ -882,5 +923,364 @@ describe("argument-hint", () => {
   it("can't edit a hint in a header it can't map", () => {
     const parsed = hint("- item\nargument-hint: x");
     expect(parsed.argumentHintEditable).toBe(false);
+  });
+});
+
+const LOCKED = {
+  description: "Edit the description in the Markdown file",
+  argumentHint: "Edit the argument-hint in the Markdown file",
+  preset: "Edit the preset in the Markdown file",
+};
+
+/** Asserts that metadata is locked, including inserting missing keys, and that template saves keep every header byte. */
+function expectLockedHeader(header: string) {
+  const original = `---\n${header}\n---\nB\n`;
+  const parsed = parse(original);
+  expect(parsed).toMatchObject({
+    descriptionEditable: false,
+    argumentHintEditable: false,
+    presetEditable: false,
+  });
+  const same = {
+    description: parsed.description,
+    template: "New body",
+    argumentHint: parsed.argumentHint ?? "",
+  };
+  // Even an older client that supplies the displayed hint keeps the header.
+  expect(writeCommandFile(original, same)).toBe(`---\n${header}\n---\nNew body\n`);
+  expect(writeCommandFile(original, { description: parsed.description, template: "C" })).toBe(
+    `---\n${header}\n---\nC\n`,
+  );
+  expect(() => writeCommandFile(original, { ...same, description: "Changed" })).toThrow(
+    LOCKED.description,
+  );
+  expect(() => writeCommandFile(original, { ...same, argumentHint: "[changed]" })).toThrow(
+    LOCKED.argumentHint,
+  );
+  expect(() => writeCommandFile(original, { ...same, preset: { provider: "changed" } })).toThrow(
+    LOCKED.preset,
+  );
+  return parsed;
+}
+
+describe("YAML headers: argument-hint lists", () => {
+  const file = (header: string) => `---\n${header}\n---\nB\n`;
+  const save = (header: string, argumentHint: string) =>
+    writeCommandFile(file(header), { description: "", template: "C", argumentHint });
+
+  it.each([
+    ["[glob *.md]", 'argument-hint: "[glob *.md]"'],
+    ["[a & b]", 'argument-hint: "[a & b]"'],
+    ["[a &b]", 'argument-hint: "[a &b]"'],
+    ["[x, a * b]", 'argument-hint: "[x, a * b]"'],
+    ["[!tag x]", 'argument-hint: "[!tag x]"'],
+    ["[file] # note", 'argument-hint: "[file]" # note'],
+    ["[file]   #  spaced note  ", 'argument-hint: "[file]" #  spaced note  '],
+  ])("requotes the editable list %s on save and re-reads it", (value, row) => {
+    const header = `argument-hint: ${value}`;
+    expect(parse(file(header))).toMatchObject({
+      argumentHintEditable: true,
+      warnings: [HINT_WARNING],
+    });
+    const displayed = parse(file(header)).argumentHint!;
+    const out = save(header, displayed);
+    expect(out).toBe(`---\n${row}\n---\nC\n`);
+    expect(parse(out)).toMatchObject({ argumentHint: displayed, warnings: [] });
+  });
+
+  it("keeps quoted bracket strings and bracketed comments free of the warning", () => {
+    for (const header of [
+      'argument-hint: "[file] [focus]"',
+      "argument-hint: '[a] [b]'",
+      "argument-hint: file # [x]",
+    ])
+      expect(parse(file(header)).warnings).toEqual([]);
+  });
+
+  it.each(["[{&a x: y}]", '[{"k":&a v}]', "[{&a x}]", "[{x: [&a y]}]", '[{"k":*a}]', "[{*a : y}]"])(
+    "locks the valid list %s that holds an anchor or alias, still warning",
+    (value) => {
+      const header = `argument-hint: ${value}`;
+      const parsed = parse(file(header));
+      expect(parsed).toMatchObject({
+        argumentHint: value,
+        argumentHintEditable: false,
+        descriptionEditable: true,
+        presetEditable: true,
+        warnings: [HINT_WARNING],
+      });
+      expect(save(header, value)).toBe(`---\n${header}\n---\nC\n`);
+      expect(() => save(header, "[other]")).toThrow(LOCKED.argumentHint);
+    },
+  );
+
+  it.each(["[{&a x: y}]", "[!!pairs [&a {b: c}]]", "[!!omap [&a {b: c}]]"])(
+    "never requotes an anchored hint %s that a later alias uses",
+    (argumentHint) => {
+      const header = `argument-hint: ${argumentHint}\nexample: *a`;
+      expect(save(header, argumentHint)).toBe(`---\n${header}\n---\nC\n`);
+      expect(() => save(header, "[other]")).toThrow(LOCKED.argumentHint);
+      // Other fields stay editable.
+      expect(
+        writeCommandFile(file(header), {
+          description: "New",
+          template: "C",
+          argumentHint,
+        }),
+      ).toBe(`---\ndescription: "New"\n${header}\n---\nC\n`);
+    },
+  );
+
+  it("keeps an unrelated anchor and alias when editing a valid hint", () => {
+    const header = "a: &x 1\nb: *x\nargument-hint: [file]";
+    expect(save(header, "[file] [focus]")).toBe(
+      '---\na: &x 1\nb: *x\nargument-hint: "[file] [focus]"\n---\nC\n',
+    );
+  });
+});
+
+describe("YAML headers: keys", () => {
+  it("decodes quoted and escaped known keys, locking just that field", () => {
+    expect(
+      parse('---\n"paseo\\x2dmode": plan\npaseo-provider: mock\ndescription: d\n---\nB'),
+    ).toMatchObject({
+      description: "d",
+      descriptionEditable: true,
+      preset: { values: { provider: "mock", mode: "plan" }, errors: [] },
+      presetEditable: false,
+    });
+    expect(parse("---\n'description': Quoted\n---\nB")).toMatchObject({
+      description: "Quoted",
+      descriptionEditable: false,
+      presetEditable: true,
+    });
+    expect(parse('---\n"argument-hint": x\n---\nB')).toMatchObject({
+      argumentHint: "x",
+      argumentHintEditable: false,
+      descriptionEditable: true,
+    });
+  });
+
+  it("counts a quoted duplicate as a duplicate", () => {
+    expect(parse('---\ndescription: one\n"description": two\n---\nB')).toMatchObject({
+      description: "two",
+      descriptionEditable: false,
+      warnings: ["More than one description in the header; the last one is used"],
+    });
+  });
+
+  it("leaves unrelated quoted keys alone", () => {
+    const original = '---\n"other": x\ndescription: d\n---\nB\n';
+    expect(parse(original).descriptionEditable).toBe(true);
+    expect(writeCommandFile(original, { description: "e", template: "B" })).toBe(
+      '---\n"other": x\ndescription: "e"\n---\nB\n',
+    );
+  });
+
+  it("reads an explicit key without a false bracket warning, and doesn't rewrite it", () => {
+    const original = "---\n? argument-hint # a: [x]\n: hi\n---\nB\n";
+    expect(parse(original)).toMatchObject({
+      argumentHint: "hi",
+      argumentHintEditable: false,
+      descriptionEditable: true,
+      warnings: [],
+    });
+  });
+
+  it.each(["paseo-provider-extra", '"paseo-provider:mock"'])("ignores the custom key %s", (key) => {
+    const parsed = parse(`---\n${key}: x\ndescription: d\n---\nB`);
+    expect(parsed).toMatchObject({
+      description: "d",
+      descriptionEditable: true,
+      presetEditable: true,
+      warnings: [],
+    });
+    expect(parsed).not.toHaveProperty("preset");
+  });
+});
+
+describe("YAML headers: document shapes", () => {
+  const file = (header: string) => `---\n${header}\n---\nB\n`;
+
+  it.each([
+    ["an indented root map", "  description: d\n  paseo-provider: mock"],
+    ["a tagged root", "!!map\ndescription: d\npaseo-provider: mock"],
+    ["an anchored root", "&root\ndescription: d\npaseo-provider: mock"],
+    ["a document end marker", "description: d\npaseo-provider: mock\n..."],
+    [
+      "a directive with a start marker",
+      "%YAML 1.2\n--- # start\ndescription: d\npaseo-provider: mock",
+    ],
+    ["a merge key", "<<: *base\ndescription: d\npaseo-provider: mock"],
+    ["an explicit merge", "!!merge <<: *base\ndescription: d\npaseo-provider: mock"],
+    ["a quoted merge", '!!merge "<<": *base\ndescription: d\npaseo-provider: mock'],
+    ["a non-scalar key", "[a]: b\ndescription: d\npaseo-provider: mock"],
+    ["an alias key", "*a : b\ndescription: d\npaseo-provider: mock"],
+  ])("reads %s but keeps it read-only", (_, header) => {
+    const parsed = expectLockedHeader(header);
+    expect(parsed).toMatchObject({
+      description: "d",
+      preset: { values: { provider: "mock" }, errors: [] },
+      warnings: [],
+    });
+  });
+
+  it.each(["\uFEFF", "\uFEFF# note", "# a\n\uFEFF# note"])(
+    "locks an otherwise empty header with a row-leading BOM: %j",
+    (header) => {
+      expect(expectLockedHeader(header).warnings).toEqual([]);
+    },
+  );
+
+  it("keeps a header BOM from moving into or out of the first position", () => {
+    const row = "\uFEFFpaseo-provider: mock";
+    expect(expectLockedHeader(row).preset?.values.provider).toBe("mock");
+    const header = `description: d\n${row}`;
+    expect(expectLockedHeader(header).preset).toBeUndefined();
+    expect(() => writeCommandFile(file(header), { description: "", template: "B" })).toThrow(
+      LOCKED.description,
+    );
+  });
+
+  it("edits a column-zero map whose first key has an anchor", () => {
+    const header = "&a model: x\ndescription: d";
+    expect(parse(file(header)).descriptionEditable).toBe(true);
+    expect(writeCommandFile(file(header), { description: "e", template: "B" })).toBe(
+      '---\n&a model: x\ndescription: "e"\n---\nB\n',
+    );
+  });
+
+  it.each([
+    "{description: d}",
+    "[a, b]",
+    "just text",
+    '"hello\ndescription:foo"',
+    '"hello\npaseo-mode:plan"',
+  ])("reads nothing from the non-mapping root %j, and writes nothing", (header) => {
+    const parsed = expectLockedHeader(header);
+    expect(parsed).toMatchObject({ description: "", warnings: [] });
+  });
+
+  it("shows tagged quoted values as text, and objects as written", () => {
+    expect(parse(file('description: !!null ""')).description).toBe("");
+    expect(parse(file('description: !!bool "true"')).description).toBe("true");
+    expect(parse(file('description: !!timestamp "2020-01-01"')).description).toBe('"2020-01-01"');
+    expect(parse(file("description: !!timestamp 2020-01-01")).description).toBe("2020-01-01");
+    expect(parse(file("description: [a, b]")).description).toBe("[a, b]");
+    expect(parse(file("description: 1e3")).description).toBe("1e3");
+    expect(parse(file("description: &a x")).description).toBe("x");
+    for (const header of ['description: !!null ""', "description: &a x", "description: [a]"])
+      expect(parse(file(header)).descriptionEditable).toBe(false);
+  });
+
+  it("rewrites an empty value, keeping its comment", () => {
+    const header = "description:   # note\nmodel: x";
+    expect(parse(file(header))).toMatchObject({ description: "", descriptionEditable: true });
+    expect(writeCommandFile(file(header), { description: "New", template: "B" })).toBe(
+      '---\ndescription: "New" # note\nmodel: x\n---\nB\n',
+    );
+  });
+
+  it("inserts missing fields into an editable header", () => {
+    expect(
+      writeCommandFile(file("model: x # c"), {
+        description: "d",
+        template: "B",
+        argumentHint: "[file]",
+        preset: { provider: "mock" },
+      }),
+    ).toBe(
+      '---\ndescription: "d"\nargument-hint: "[file]"\npaseo-provider: mock\nmodel: x # c\n---\nB\n',
+    );
+  });
+});
+
+describe("YAML headers: malformed", () => {
+  it.each([
+    "argument-hint: [file] [focus]",
+    "argument-hint: [file] [focus] # note",
+    "argument-hint: [a # b]",
+    "argument-hint: [file",
+    "argument-hint: [&a file] [focus]\nexample: *a",
+    "argument-hint: [file]\nbroken: [unclosed",
+    "- item\nargument-hint: x",
+    "description: Review: the diff, now",
+    "description: a\ndescription: b\nbroken: [unclosed",
+    'description: "unclosed\nmodel: x',
+    "description:foo",
+    "description:Review: the diff",
+    "paseo-provider:mock: x",
+    "paseo-provider: mock\npaseo-model:fast: x",
+    "description:http://x",
+    "argument-hint:[a]",
+    "paseo-provider:mock",
+    "description: d\npaseo-provider:mock",
+    "paseo-provider:mock\ndescription: d",
+    '"paseo-provider":mock',
+    "paseo-provider: 'mock",
+    'paseo-provider: "mock',
+    'paseo-provider: "\\mock"',
+    "paseo-provider: mock:",
+    "paseo-provider: a b:",
+    "paseo-provider: 'plan'\u00a0",
+    'paseo-provider: "a"#note',
+    "paseo-provider: 'mock' extra",
+    "paseo-provider: - mock",
+    "paseo-provider: 'mo\n  ck\nbroken: [",
+    "paseo-provider: mock\npaseo-model: a\npaseo-model: 'b\npaseo-mode: plan",
+    "paseo-provider: mock\nargument-hint: [file] [focus]",
+    "argument-hint: [file] [focus]\npaseo-provider: mock",
+    "paseo-provider: mock\n- item",
+    "- item\npaseo-provider: mock",
+    "%YAML 1.2\ndescription: d",
+    "--- description: d",
+    '"desc\\x72iption": hi\nbroken: [',
+    '"desc\\x72iption": hi\n"paseo\\x2dprovider": mock\nbroken: [',
+  ])("reads no fields from %j and keeps it as written", (header) => {
+    const parsed = expectLockedHeader(header);
+    expect(parsed).toMatchObject({ description: "", warnings: [MALFORMED_WARNING] });
+    expect(parsed).not.toHaveProperty("argumentHint");
+    expect(parsed).not.toHaveProperty("preset");
+    // A save that clears every field changes nothing, since there's nothing to clear.
+    const original = `---\n${header}\n---\nB\n`;
+    expect(
+      writeCommandFile(original, {
+        description: "",
+        template: "New",
+        argumentHint: "",
+        preset: null,
+      }),
+    ).toBe(`---\n${header}\n---\nNew\n`);
+  });
+
+  it("never applies a preset from a malformed header", () => {
+    expect(validPreset(parse("---\npaseo-provider: mock\n- item\n---\nB"))).toBeNull();
+  });
+
+  it.each([
+    ["paseo-provider: mock\nargument-hint: [file]", { provider: "mock" }],
+    ['"paseo-provider": mock', { provider: "mock" }],
+  ])("lets a valid header's preset apply (%j)", (header, values) => {
+    expect(validPreset(parse(`---\n${header}\n---\nB`))).toEqual(values);
+  });
+
+  it.each([
+    [
+      "the whole header",
+      "x: " + "[".repeat(2000) + "]".repeat(2000) + "\ndescription: d\npaseo-provider: mock",
+    ],
+    ["one broken row", 'x: "unclosed\ndescription: ' + "[".repeat(3000) + "\npaseo-provider: mock"],
+  ])("gives up on %s past the parser's limits, keeping the template", (_, header) => {
+    const original = `---\n${header}\n---\nB\n`;
+    const parsed = expectLockedHeader(header);
+    expect(parsed).toEqual({
+      description: "",
+      descriptionEditable: false,
+      argumentHintEditable: false,
+      presetEditable: false,
+      body: "B",
+      warnings: [MALFORMED_WARNING],
+    });
+    expect(writeCommandFile(original, { description: "", template: "B" })).toBe(original);
   });
 });

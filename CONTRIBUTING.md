@@ -20,7 +20,9 @@ Run `npm run format` to fix formatting.
 
 ## Try local changes in Paseo
 
-Run `paseo plugin install .` once from the repository root. After each code change, run
+Run `npm ci`, then `paseo plugin install .` once from the repository root. A directory install
+skips the manifest's `build` step and uses your local `node_modules/` for the runtime dependency
+(`yaml`), so run `npm ci` again after dependency changes. After each code change, run
 `paseo plugin reload slash-commands`.
 
 ## Run browser tests and capture screenshots
@@ -30,8 +32,12 @@ Both tasks require Linux or macOS, Node.js 24+, and [Paseo](README.md#install). 
 `npx playwright install chromium`.
 
 - `npm run test:e2e` starts a temporary daemon with a mock provider. No credentials are needed.
+  It installs the packed plugin (plus `package-lock.json`) as a local Git source, so Paseo runs
+  the manifest build (`npm ci --omit=dev`) in a fresh, isolated home with an empty npm cache, so
+  every run needs registry access.
 - `npm run screenshots` updates `docs/images/` and `docs/listing/`. To capture a single image, run
-  `npm run screenshots -- --only <name>`.
+  `npm run screenshots -- --only <name>`. It installs your checkout as a directory, so run `npm ci`
+  first.
 
 The `autocomplete` and `listing-run` screenshots share one short Claude Haiku turn using your
 Claude Code login, `CLAUDE_CODE_OAUTH_TOKEN`, or `ANTHROPIC_API_KEY`. To skip both, run

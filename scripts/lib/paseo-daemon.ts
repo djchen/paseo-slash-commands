@@ -119,10 +119,17 @@ export interface DaemonClient {
 }
 
 export interface Daemon extends DaemonClient {
-  /** `npm pack`s repoDir into <tmp>/pack and extracts it; returns the extracted `package/` directory. */
+  /**
+   * `npm pack`s repoDir into <tmp>/pack, extracts it, adds repoDir's `package-lock.json` (which
+   * `npm pack` omits), and commits the extracted `package/` directory as a new Git repository.
+   * Returns its `file://` URL, so installing it runs the manifest's `build` like a Git install.
+   */
   packPlugin(repoDir: string): Promise<string>;
-  /** Installs a plugin directory and waits for PLUGIN_ID to be `running`; throws with its logs otherwise. */
-  installPlugin(dir: string): Promise<PluginEntry>;
+  /**
+   * Installs a plugin source (a directory, or a Git URL such as packPlugin's) and waits for
+   * PLUGIN_ID to be `running`; throws with its logs otherwise. Directory installs skip `build`.
+   */
+  installPlugin(source: string): Promise<PluginEntry>;
   /** Creates a committed git repo `<tmp>/demo-app` with DEMO_FILES and returns its real path. */
   createDemoRepo(): Promise<string>;
   /** Creates a local workspace titled `main` for repoPath and returns its id. */
@@ -888,6 +895,33 @@ export async function startThrowawayDaemon(options: ThrowawayDaemonOptions): Pro
     return ok;
   }
 
+  /** Initializes a Git repository in dir and commits everything in it on `main`. */
+  async function commitAll(dir: string, message: string): Promise<void> {
+    // No password or credentials for git; fixed identity and dates keep the repo reproducible.
+    const gitEnv = {
+      ...childEnv,
+      GIT_AUTHOR_DATE: "2026-01-01T12:00:00Z",
+      GIT_COMMITTER_DATE: "2026-01-01T12:00:00Z",
+    };
+    const git = (...args: string[]) =>
+      runner.run(
+        "git",
+        [
+          "-c",
+          "commit.gpgsign=false",
+          "-c",
+          "user.name=demo",
+          "-c",
+          "user.email=demo@example.com",
+          ...args,
+        ],
+        { env: gitEnv, cwd: dir },
+      );
+    await git("init", "-q", "-b", "main");
+    await git("add", ".");
+    await git("commit", "-q", "-m", message);
+  }
+
   const daemon: Daemon = {
     ...client,
 
@@ -907,11 +941,19 @@ export async function startThrowawayDaemon(options: ThrowawayDaemonOptions): Pro
         env: childEnv,
         timeoutMs: 60_000,
       });
-      return path.join(packDir, "package");
+      const pkgDir = path.join(packDir, "package");
+      // Paseo's build runs `npm ci`, which needs the lockfile; a missing one fails setup here.
+      await fsp.copyFile(
+        path.join(repoDir, "package-lock.json"),
+        path.join(pkgDir, "package-lock.json"),
+      );
+      await commitAll(pkgDir, "Packed plugin");
+      return pathToFileURL(pkgDir).href;
     },
 
-    async installPlugin(dir) {
-      await client.paseo(["plugin", "install", dir], { timeoutMs: 180_000 });
+    async installPlugin(source) {
+      // Git installs run the manifest build (`npm ci`), so allow time for the registry.
+      await client.paseo(["plugin", "install", source], { timeoutMs: 300_000 });
       pluginInstalled = true;
       const entry = await waitFor(
         async () => {
@@ -939,29 +981,7 @@ export async function startThrowawayDaemon(options: ThrowawayDaemonOptions): Pro
       await fsp.mkdir(repo);
       for (const [file, content] of Object.entries(DEMO_FILES))
         await fsp.writeFile(path.join(repo, file), content);
-      // No password or credentials for git; fixed identity and dates keep the repo reproducible.
-      const gitEnv = {
-        ...childEnv,
-        GIT_AUTHOR_DATE: "2026-01-01T12:00:00Z",
-        GIT_COMMITTER_DATE: "2026-01-01T12:00:00Z",
-      };
-      const git = (...args: string[]) =>
-        runner.run(
-          "git",
-          [
-            "-c",
-            "commit.gpgsign=false",
-            "-c",
-            "user.name=demo",
-            "-c",
-            "user.email=demo@example.com",
-            ...args,
-          ],
-          { env: gitEnv, cwd: repo },
-        );
-      await git("init", "-q", "-b", "main");
-      await git("add", ".");
-      await git("commit", "-q", "-m", "Initial commit");
+      await commitAll(repo, "Initial commit");
       return fs.realpathSync(repo);
     },
 

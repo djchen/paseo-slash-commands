@@ -36,6 +36,9 @@
     "test:e2e:ui": "node scripts/e2e.ts --ui",
     "screenshots": "node scripts/screenshots.ts"
   },
+  "dependencies": {
+    "yaml": "2.9.1"
+  },
   "devDependencies": {
     "@getpaseo/plugin": "0.21.3",
     "@playwright/test": "^1.65.2",
