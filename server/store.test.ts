@@ -724,9 +724,9 @@ describe("save", () => {
   });
 
   it("reads, writes, and requotes the argument hint", async () => {
-    await write("fix.md", "---\nargument-hint: [file]  [focus]\n---\nFix $1 $2\n");
+    await write("fix.md", "---\nargument-hint: [file,  focus]\n---\nFix $1 $2\n");
     const before = await command("fix");
-    expect(before).toMatchObject({ argumentHint: "[file] [focus]", argumentHintEditable: true });
+    expect(before).toMatchObject({ argumentHint: "[file, focus]", argumentHintEditable: true });
     expect(before.warnings).toEqual([
       "Quote the argument-hint so other tools (like OpenCode) can read this file",
     ]);
@@ -735,11 +735,11 @@ describe("save", () => {
       previousName: "fix",
       revision: before.revision,
       description: "",
-      argumentHint: "[file] [focus]",
+      argumentHint: "[file, focus]",
       template: "Fix $1, then $2",
     });
     expect(await read("fix.md")).toBe(
-      '---\nargument-hint: "[file] [focus]"\n---\nFix $1, then $2\n',
+      '---\nargument-hint: "[file, focus]"\n---\nFix $1, then $2\n',
     );
     await store.save({
       name: "fix",
@@ -764,18 +764,80 @@ describe("save", () => {
   });
 
   it("quotes an unquoted argument hint on a rename that supplies it unchanged", async () => {
-    await write("fix.md", "---\nargument-hint: [file] [focus]\n---\nFix $1 $2\n");
+    await write("fix.md", "---\nargument-hint: [file]\n---\nFix $1 $2\n");
     const { revision, description, template } = await command("fix");
     await store.save({
       name: "mend",
       previousName: "fix",
       revision,
       description,
-      argumentHint: " [file]   [focus] ",
+      argumentHint: " [file] ",
       template,
     });
-    expect(await read("mend.md")).toBe('---\nargument-hint: "[file] [focus]"\n---\nFix $1 $2\n');
+    expect(await read("mend.md")).toBe('---\nargument-hint: "[file]"\n---\nFix $1 $2\n');
     expect((await command("mend")).warnings).not.toContain(UNQUOTED_HINT_WARNING);
+  });
+
+  describe("a malformed argument hint", () => {
+    const header = "---\nargument-hint: [file] [focus] # note\npaseo-provider: mock\n---\n";
+
+    it("is shown locked without its values, and a template edit keeps the header", async () => {
+      await write("fix.md", header + "Fix $1 $2\n");
+      const before = await command("fix");
+      expect(before).toMatchObject({
+        description: "",
+        argumentHintEditable: false,
+        descriptionEditable: false,
+        presetEditable: false,
+        warnings: [
+          "Header isn't valid YAML. Edit the Markdown file to change its metadata or preset.",
+        ],
+      });
+      expect(before).not.toHaveProperty("argumentHint");
+      expect(before).not.toHaveProperty("preset");
+      await store.save({
+        name: "fix",
+        previousName: "fix",
+        revision: before.revision,
+        description: before.description,
+        argumentHint: before.argumentHint,
+        template: "Fix $1, then $2",
+      });
+      expect(await read("fix.md")).toBe(header + "Fix $1, then $2\n");
+    });
+
+    it("keeps the bytes on a rename that supplies an empty hint", async () => {
+      await write("fix.md", header + "Fix $1 $2\n");
+      const { revision, description, template } = await command("fix");
+      await store.save({
+        name: "mend",
+        previousName: "fix",
+        revision,
+        description,
+        argumentHint: "",
+        template,
+      });
+      expect(await read("mend.md")).toBe(header + "Fix $1 $2\n");
+    });
+
+    it("refuses a metadata change", async () => {
+      await write("fix.md", header + "Fix $1 $2\n");
+      const { revision, template } = await command("fix");
+      await expect(
+        store.save({
+          name: "fix",
+          previousName: "fix",
+          revision,
+          description: "",
+          argumentHint: "[file]",
+          template,
+        }),
+      ).rejects.toThrow("Edit the argument-hint in the Markdown file");
+      await expect(
+        store.save({ name: "fix", previousName: "fix", revision, description: "New", template }),
+      ).rejects.toThrow("Edit the description in the Markdown file");
+      expect(await read("fix.md")).toBe(header + "Fix $1 $2\n");
+    });
   });
 
   it("keeps the bytes on a rename when the unquoted argument hint is locked", async () => {

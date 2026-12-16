@@ -131,17 +131,19 @@ function checkSource(path: string, code: string, targets: Set<string>): string[]
 }
 
 describe("packaging, listing, and Hermes compatibility", () => {
-  it("packs runtime sources, manifest metadata, and local media without tests or runtime deps", () => {
+  it("packs runtime sources, manifest metadata, and local media; builds the pinned runtime dep", () => {
     const pkg = JSON.parse(readProjectFile("package.json")) as {
       dependencies?: Record<string, string>;
     };
     const manifest = JSON.parse(readProjectFile("paseo-plugin.json")) as {
       icon?: string;
       media?: string[];
+      build?: string[][];
     };
 
-    // Adding runtime dependencies requires a paseo-plugin.json build step.
-    expect(pkg.dependencies).toBeUndefined();
+    // Runtime dependencies are exact pins that Paseo installs with the manifest's build step.
+    expect(pkg.dependencies).toEqual({ yaml: "2.9.1" });
+    expect(manifest.build).toEqual([["npm", "ci", "--omit=dev", "--ignore-scripts"]]);
 
     const packedFiles = listPackedFiles();
     const packed = new Set(packedFiles);

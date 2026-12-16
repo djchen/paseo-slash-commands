@@ -333,7 +333,7 @@ it("keeps a complex description read-only and saves template edits with the orig
     nodes.some(
       ({ props }) =>
         props.hint ===
-        "This description is multiline or uses advanced YAML. Edit it in the Markdown file.",
+        "This file's header prevents editing the description here. Edit it in the Markdown file.",
     ),
   ).toBe(true);
   expect(descriptionIn(nodes)).toEqual({
@@ -1354,7 +1354,7 @@ describe("preset", () => {
     expect(pills(nodes)).toEqual({});
     expect(textIn(nodes)).not.toContain("Remove preset");
     expect(deepTextIn(nodes)).toContain(
-      "Settings can only edit single-line paseo-* values. Edit this preset in review.md.",
+      "This file's header prevents editing the preset here. Edit it in review.md.",
     );
     expect(deepTextIn(nodes)).toContain("Model x");
     expect(textIn(nodes)).toContain("paseo-provider appears more than once");

@@ -106,6 +106,52 @@ test("Settings edits the argument hint and quotes a bracket hint on save", async
   await expect.poll(() => commands.read("e2e-hint.md")).toBe("---\n# keep\n---\nFix $1 then $2\n");
 });
 
+test("Settings edits the template of a malformed header without touching it", async ({
+  settingsPage: page,
+  commands,
+}) => {
+  const header = "---\nargument-hint: [a # b]\npaseo-provider: mock\n---\n";
+  await commands.write("e2e-broken.md", header + "Fix $1\n");
+  await expect(
+    page.getByText(
+      "Header isn't valid YAML. Edit the Markdown file to change its metadata or preset.",
+      { exact: true },
+    ),
+  ).toBeVisible();
+  await editButton(page, "e2e-broken").click();
+  await expect(
+    page.getByText(
+      "This file's header prevents editing the description here. Edit it in the Markdown file.",
+      { exact: true },
+    ),
+  ).toBeVisible();
+  await expect(
+    page.getByText(
+      "This file's header prevents editing the argument hint here. Edit it in the Markdown file.",
+      { exact: true },
+    ),
+  ).toBeVisible();
+  await expect(
+    page.getByText(
+      "This file's header prevents editing the preset here. Edit it in e2e-broken.md.",
+      {
+        exact: true,
+      },
+    ),
+  ).toBeVisible();
+  // No header values are read: the read-only argument hint (`$1` derives none) and the locked
+  // preset both show None, and the preset has no controls.
+  await expect(page.getByText("None", { exact: true })).toHaveCount(2);
+  await expect(button(page, "Add preset")).toHaveCount(0);
+  await expect(button(page, "Remove preset")).toHaveCount(0);
+  await expect(page.getByLabel("Command description")).toHaveCount(0);
+  await expect(page.getByLabel("Argument hint")).toHaveCount(0);
+  await page.getByLabel("Command template").fill("Fix $1 now");
+  await button(page, "Save").click();
+  await expect(page.getByText("Saved /e2e-broken", { exact: true })).toBeVisible();
+  await expect.poll(() => commands.read("e2e-broken.md")).toBe(header + "Fix $1 now\n");
+});
+
 test("Cancel asks before discarding unsaved changes", async ({ settingsPage: page, commands }) => {
   const keepMd = commandMd("Keep", "Keep $ARGUMENTS");
   await commands.write("e2e-keep.md", keepMd);

@@ -380,8 +380,8 @@ export function PresetEditor({
       <View style={{ flexDirection: "row", gap: 6, alignItems: "flex-start" }}>
         <Icon name="Lock" size={14} color={colors.foregroundMuted} />
         <Text style={[styles.muted, { flexShrink: 1 }]}>
-          Settings can only edit single-line <Text style={styles.mono}>paseo-*</Text> values. Edit
-          this preset in {fileName ?? "the Markdown file"}.
+          This file&apos;s header prevents editing the preset here. Edit it in{" "}
+          {fileName ?? "the Markdown file"}.
         </Text>
       </View>,
     );

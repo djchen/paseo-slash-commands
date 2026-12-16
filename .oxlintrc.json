@@ -161,6 +161,9 @@
                   "*",
                   "!node:*",
                   "!zod",
+                  // The frontmatter reader's YAML parser: a pinned runtime dependency that the
+                  // manifest build installs. Server only; client and shared bundles can't load it.
+                  "!yaml",
                   "*/**",
                   "!./**",
                   "!../**",

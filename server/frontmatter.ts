@@ -1,7 +1,19 @@
-// A hand-written reader for the subset of OpenCode's Markdown command header that Paseo uses: the
-// top-level `description` and `argument-hint` keys and the `paseo-*` preset keys. Everything else in the header is kept
-// as written.
+// Reads the subset of OpenCode's Markdown command header that Paseo uses, with the `yaml` document
+// parser: the root `description` and `argument-hint` keys and the `paseo-*` preset keys. The writer
+// edits single header rows in place, so everything else in the header is kept as written. A header
+// that isn't valid YAML yields no fields: only its template is used, and its bytes are kept.
 
+import {
+  isAlias,
+  isMap,
+  isScalar,
+  isSeq,
+  parseDocument,
+  visit,
+  type Node,
+  type Pair,
+  type ParsedNode,
+} from "yaml";
 import {
   PRESET_FIELDS,
   PRESET_ID,
@@ -50,247 +62,307 @@ function splitFile(text: string): Split {
   return { header: lines.slice(1, end), bodyLines: lines.slice(end + 1), unclosed: false, crlf };
 }
 
-function keyPattern(key: string, quoted = false): RegExp {
-  const plain = key.replace(/[.-]/g, "\\$&");
-  const name = quoted ? `(?:${plain}|"${plain}"|'${plain}')` : plain;
-  // `.` skips U+2028 and U+2029, which YAML reads as ordinary characters within a line.
-  return new RegExp(`^${name}[ \\t]*:([^\\r\\n]*)$`);
-}
-
-/** A root key whose value is one line of text, read and written as a whole. */
-interface SimpleKey {
-  key: string;
-  pattern: RegExp;
-  /** The warning when the header sets the key more than once. */
-  duplicate: string;
-  /** The error when a change can't be written safely. */
-  locked: string;
-  /**
-   * Allows editing an unquoted value that starts with `[` and balances its brackets on the line,
-   * like Claude Code's `argument-hint: [file] [focus]`, which YAML would read as a list or reject.
-   */
-  bracketed?: boolean;
-}
-
-const DESCRIPTION: SimpleKey = {
-  key: "description",
-  pattern: keyPattern("description"),
-  duplicate: "More than one description in the header; the last one is used",
-  locked:
-    "This description can't be safely changed in Paseo. Edit the description in the Markdown file.",
-};
-
-const ARGUMENT_HINT: SimpleKey = {
-  key: "argument-hint",
-  pattern: keyPattern("argument-hint"),
-  duplicate:
-    "More than one argument-hint in the header; the last one is used. Other tools may skip this file.",
-  locked:
-    "This argument hint can't be safely changed in Paseo. Edit the argument-hint in the Markdown file.",
-  bracketed: true,
-};
-const PRESET_PATTERNS = Object.fromEntries(
-  PRESET_FIELDS.map((field) => [field, keyPattern(PRESET_KEYS[field], true)]),
-) as Record<PresetField, RegExp>;
-/** A block scalar header, after any anchor and tag properties (`&a !!str |`). */
-const BLOCK = /^(?:[&!][^ \t]*[ \t]+){0,2}[|>][+-]?([1-9])?[+-]?(?:[ \t]+#[^\r\n]*)?[ \t]*$/;
-
-interface Entry {
-  start: number;
-  /** Exclusive. Ends after the key and its value, if present. */
-  end: number;
-  value: string;
-  /** The value's first line as written, from its first non-space character; empty when missing. */
-  raw: string;
-}
-
-/** Stops at comments less indented than the scalar. Undefined infers block indentation. */
-function continuationEnd(
-  lines: string[],
-  start: number,
-  commentIndent: number | undefined,
-): number {
-  let end = start + 1;
-  for (let i = start + 1; i < lines.length; i++) {
-    const line = lines[i]!;
-    const content = line.trimStart();
-    if (content === "") continue;
-    if (!/^[ \t]/.test(line)) break;
-    const indent = line.length - content.length;
-    commentIndent ??= indent;
-    if (content.startsWith("#") && indent < commentIndent) break;
-    end = i + 1;
-  }
-  return end;
-}
-
-function stripComment(plain: string): string {
-  if (plain.startsWith("#")) return "";
-  const match = /[ \t]#/.exec(plain);
-  return match ? plain.slice(0, match.index) : plain;
-}
-
-const ESCAPES: Record<string, string> = {
-  '"': '"',
-  "\\": "\\",
-  "/": "/",
-  b: "\b",
-  f: "\f",
-  n: "\n",
-  r: "\r",
-  t: "\t",
-  "0": "\0",
-};
-
-/** Reads through the closing delimiter, honoring each quote style's escapes. */
-function readQuoted(raw: string, quote: string): { value: string; close: number } | null {
-  let value = "";
-  for (let i = 1; i < raw.length; i++) {
-    const char = raw[i]!;
-    if (char === quote) {
-      if (quote !== "'" || raw[i + 1] !== "'") return { value, close: i };
-      value += "'";
-      i += 1;
-      continue;
-    }
-    if (quote !== '"' || char !== "\\") {
-      value += char;
-      continue;
-    }
-    const next = raw[i + 1];
-    if (next === undefined) return null;
-    if (next === "u" && /^[0-9a-fA-F]{4}$/.test(raw.slice(i + 2, i + 6))) {
-      value += String.fromCharCode(parseInt(raw.slice(i + 2, i + 6), 16));
-      i += 5;
-      continue;
-    }
-    if (next !== "\n") value += ESCAPES[next] ?? next;
-    i += 1;
-  }
-  return null;
-}
-
-function readScalar(lines: string[], start: number, raw: string): Pick<Entry, "end" | "value"> {
-  const quote = raw[0];
-  if (quote === '"' || quote === "'") {
-    const end = continuationEnd(lines, start, 0);
-    const source = [raw, ...lines.slice(start + 1, end).map((line) => line.trimStart())].join("\n");
-    const quoted = readQuoted(source, quote);
-    if (!quoted) return { end, value: stripComment(raw) };
-    const lineCount = source.slice(0, quoted.close).split("\n").length;
-    return { end: start + lineCount, value: quoted.value };
-  }
-
-  const block = BLOCK.exec(raw.trimEnd());
-  const blockIndent = block?.[1];
-  const commentIndent = blockIndent ? Number(blockIndent) : undefined;
-  const end = continuationEnd(lines, start, block ? commentIndent : Infinity);
-  const continuation = lines.slice(start + 1, end).map((line) => line.trimStart());
-  const value = block
-    ? continuation.join("\n")
-    : [raw, ...continuation].map(stripComment).join(" ");
-  return { end, value };
-}
-
-function readEntry(lines: string[], start: number, rest: string): Entry {
-  const raw = rest.trimStart();
-  if (raw && !raw.startsWith("#")) return { start, raw, ...readScalar(lines, start, raw) };
-
-  for (let i = start + 1; i < lines.length; i++) {
-    const line = lines[i]!;
-    const candidate = line.trimStart();
-    if (!candidate || candidate.startsWith("#")) continue;
-    if (!/^[ \t]/.test(line)) break;
-    return { start, raw: candidate, ...readScalar(lines, i, candidate) };
-  }
-  return { start, end: start + 1, value: "", raw: "" };
-}
-
-function findEntries(header: string[], key: RegExp): Entry[] {
-  const entries: Entry[] = [];
-  for (let i = 0; i < header.length; i++) {
-    const match = key.exec(header[i]!);
-    if (!match) continue;
-    const entry = readEntry(header, i, match[1]!);
-    entries.push(entry);
-    i = entry.end - 1;
-  }
-  return entries;
-}
-
 export function normalizeTemplate(template: string): string {
   return template.trim().replace(/\r\n/g, "\n");
 }
 
-type PresetEntries = Record<PresetField, Entry[]>;
+// ---------------------------------------------------------------------------
+// Reading the header
 
-function findPresetEntries(header: string[]): PresetEntries {
-  return Object.fromEntries(
-    PRESET_FIELDS.map((field) => [field, findEntries(header, PRESET_PATTERNS[field])]),
-  ) as PresetEntries;
+const DESCRIPTION = "description";
+const ARGUMENT_HINT = "argument-hint";
+const PRESET_FIELD_BY_KEY: ReadonlyMap<string, PresetField> = new Map(
+  PRESET_FIELDS.map((field) => [PRESET_KEYS[field], field]),
+);
+const KNOWN_KEYS: ReadonlySet<string> = new Set([
+  DESCRIPTION,
+  ARGUMENT_HINT,
+  ...PRESET_FIELD_BY_KEY.keys(),
+]);
+
+const DESCRIPTION_DUPLICATE = "More than one description in the header; the last one is used";
+const ARGUMENT_HINT_DUPLICATE =
+  "More than one argument-hint in the header; the last one is used. Other tools may skip this file.";
+const DESCRIPTION_LOCKED =
+  "This description can't be safely changed in Paseo. Edit the description in the Markdown file.";
+const ARGUMENT_HINT_LOCKED =
+  "This argument hint can't be safely changed in Paseo. Edit the argument-hint in the Markdown file.";
+const PRESET_LOCKED =
+  "This preset can't be safely changed in Paseo. Edit the preset in the Markdown file.";
+const MALFORMED_WARNING =
+  "Header isn't valid YAML. Edit the Markdown file to change its metadata or preset.";
+
+/**
+ * `editable`: a plain root mapping whose simple rows can be rewritten. `readOnly`: valid YAML the
+ * reader understands but can't safely rewrite. `malformed`: not valid YAML; no fields are read and
+ * nothing in it is written.
+ */
+type HeaderState = "editable" | "readOnly" | "malformed";
+
+type PresetRead = { value: string } | { error: string };
+
+/** A known root key, in source order. */
+interface Entry {
+  /** The exact, decoded key. */
+  key: string;
+  /** The header row the key starts on. */
+  row: number;
+  /** The value as shown, whitespace not yet collapsed. */
+  display: string;
+  /** The hint is an unquoted `[…]` that other tools read as a list or reject. */
+  brackets: boolean;
+  /** For preset keys: the ID, or why it isn't one. */
+  preset?: PresetRead;
+  /** The trailing comment to keep when rewriting the row ("" for none), or null when locked. */
+  comment: string | null;
 }
 
-const YAML_CORE_KEYWORD = /^(?:~|null|Null|NULL|true|True|TRUE|false|False|FALSE)$/;
-/** YAML 1.2 core schema ints and floats, which other readers wouldn't see as string IDs. */
-const YAML_CORE_NUMBER =
-  /^(?:[-+]?(?:\.[0-9]+|[0-9]+(?:\.[0-9]*)?)(?:[eE][-+]?[0-9]+)?|0o[0-7]+|0x[0-9a-fA-F]+|[-+]?\.(?:inf|Inf|INF)|\.(?:nan|NaN|NAN))$/;
-const YAML_INDICATOR = /^[!&*|>[\]{},%`@]|^[-:?](?:[ \t]|$)/;
-
-/** Strips the spaces and tabs YAML treats as separation, unlike `trim()`'s Unicode whitespace. */
-function trimYamlSpace(text: string): string {
-  return text.replace(/^[ \t]+|[ \t]+$/g, "");
+interface Header {
+  state: HeaderState;
+  entries: Entry[];
 }
+
+/** The header text joined with LF, and where each row starts in it. */
+interface Source {
+  text: string;
+  lines: string[];
+  starts: number[];
+}
+
+function toSource(lines: string[]): Source {
+  const starts: number[] = [];
+  let offset = 0;
+  for (const line of lines) {
+    starts.push(offset);
+    offset += line.length + 1;
+  }
+  return { text: lines.join("\n"), lines, starts };
+}
+
+function rowAt(source: Source, offset: number): number {
+  let low = 0;
+  let high = source.starts.length - 1;
+  while (low < high) {
+    const mid = (low + high + 1) >> 1;
+    if (source.starts[mid]! <= offset) low = mid;
+    else high = mid - 1;
+  }
+  return low;
+}
+
+function rowEnd(source: Source, row: number): number {
+  return source.starts[row]! + source.lines[row]!.length;
+}
+
+/** A known key with no space after the colon, which YAML reads as one plain scalar. */
+function missingKeySpace(node: Node | null): boolean {
+  if (!isScalar(node) || node.type !== "PLAIN") return false;
+  const match = /^([^:]+):[^ \t]/.exec(node.source ?? "");
+  return match !== null && KNOWN_KEYS.has(match[1]!);
+}
+
+function readHeader(lines: string[] | null): Header {
+  if (!lines || lines.length === 0) return { state: "editable", entries: [] };
+  const source = toSource(lines);
+  try {
+    const doc = parseDocument(source.text, { uniqueKeys: false, prettyErrors: false });
+    const root = doc.contents;
+    if (doc.errors.length > 0 || missingKeySpace(root)) return { state: "malformed", entries: [] };
+    if (root === null) return { state: "editable", entries: [] };
+    if (!isMap(root) || root.flow) return { state: "readOnly", entries: [] };
+    const firstKey = root.items[0]?.key as ParsedNode | null | undefined;
+    const locked =
+      Boolean(doc.directives?.docStart || doc.directives?.docEnd || root.tag || root.anchor) ||
+      // Adding or removing a row can turn a leading BOM into part of a key, or vice versa.
+      lines.some((line) => line.startsWith("\uFEFF")) ||
+      !firstKey ||
+      /^[ \t]/.test(source.lines[rowAt(source, firstKey.range[0])]!) ||
+      root.items.some((pair) => !isScalar(pair.key) || isMerge(pair));
+    return readMap(root.items as Pair<ParsedNode, ParsedNode | null>[], source, !locked);
+  } catch {
+    // Resource limits, or anything else the parser or traversal throws: show the template only.
+    return { state: "malformed", entries: [] };
+  }
+}
+
+/** A `<<` merge key: never evaluated, so the header can't be safely rewritten. */
+function isMerge(pair: Pair): boolean {
+  const { key, value } = pair;
+  return (
+    isScalar(key) &&
+    (key.tag === "tag:yaml.org,2002:merge" || (key.type === "PLAIN" && key.value === "<<")) &&
+    (isAlias(value) || isMap(value) || isSeq(value))
+  );
+}
+
+function readMap(
+  pairs: Pair<ParsedNode, ParsedNode | null>[],
+  source: Source,
+  editable: boolean,
+): Header {
+  const entries: Entry[] = [];
+  for (const pair of pairs) {
+    // A later ": " makes YAML read "description:Review" as the mapping key.
+    if (missingKeySpace(pair.key)) return { state: "malformed", entries: [] };
+    const entry = readPair(pair, source, editable);
+    if (entry) entries.push(entry);
+  }
+  return { state: editable ? "editable" : "readOnly", entries };
+}
+
+function readPair(
+  pair: Pair<ParsedNode, ParsedNode | null>,
+  source: Source,
+  editable: boolean,
+): Entry | null {
+  const { key, value } = pair;
+  if (!isScalar(key) || typeof key.value !== "string" || !KNOWN_KEYS.has(key.value)) return null;
+  const name = key.value;
+  const field = PRESET_FIELD_BY_KEY.get(name);
+  return {
+    key: name,
+    row: rowAt(source, key.range[0]),
+    display: displayValue(value, source),
+    brackets:
+      name === ARGUMENT_HINT && isSeq(value) && value.flow === true && !value.tag && !value.anchor,
+    ...(field ? { preset: readPresetValue(field, key, value, source) } : {}),
+    comment: editable ? rewriteComment(name, key, value, source) : null,
+  };
+}
+
+/** The value as shown: plain scalars as spelled, quoted and block scalars decoded, others as written. */
+function displayValue(value: ParsedNode | null, source: Source): string {
+  if (!value) return "";
+  if (isScalar(value)) {
+    if (value.type === "PLAIN") return value.source ?? "";
+    const decoded = value.value;
+    if (decoded === null || decoded === undefined) return "";
+    if (typeof decoded !== "object") return String(decoded);
+  }
+  return source.text.slice(value.range[0], value.range[1]);
+}
+
+/** Tagged collections such as !!pairs can hide anchors when the parser unwraps their items. */
+function hasUnsafeHintNode(node: Node): boolean {
+  let found = false;
+  visit(node, {
+    Node(_, child) {
+      if (!isAlias(child) && !child.anchor && (!child.tag || isScalar(child))) return undefined;
+      found = true;
+      return visit.BREAK;
+    },
+  });
+  return found;
+}
+
+/** A value the writer may replace: an untagged, unanchored plain or quoted scalar, or a hint list. */
+function rewritableValue(name: string, value: ParsedNode): boolean {
+  if (value.tag || value.anchor) return false;
+  if (isScalar(value)) return value.type === "PLAIN" || value.type?.startsWith("QUOTE_") === true;
+  return name === ARGUMENT_HINT && isSeq(value) && value.flow === true && !hasUnsafeHintNode(value);
+}
+
+/** A row's trailing space, tabs and optional comment. `[^]` keeps U+2028 and U+2029. */
+const ROW_SUFFIX = /^[ \t]*(#[^]*)?$/;
+
+/**
+ * The trailing comment to keep ("" for none) when the key's whole entry is one row the writer can
+ * replace: a plain key at column zero, its colon, an optional simple value and comment. Else null.
+ */
+function rewriteComment(
+  name: string,
+  key: ParsedNode,
+  value: ParsedNode | null,
+  source: Source,
+): string | null {
+  if (!isScalar(key) || key.type !== "PLAIN" || key.tag || key.anchor) return null;
+  const row = rowAt(source, key.range[0]);
+  const end = rowEnd(source, row);
+  if (source.starts[row] !== key.range[0] || source.lines[row]!.includes("\r")) return null;
+  const colon = /^[ \t]*:/.exec(source.text.slice(key.range[1], end));
+  if (!colon) return null;
+  let valueEnd = key.range[1] + colon[0].length;
+  if (value && value.range[0] !== value.range[1]) {
+    if (!rewritableValue(name, value) || value.range[0] < valueEnd || value.range[1] > end)
+      return null;
+    valueEnd = value.range[1];
+  } else if (value && (value.tag || value.anchor)) {
+    return null;
+  }
+  const suffix = ROW_SUFFIX.exec(source.text.slice(valueEnd, end));
+  return suffix ? (suffix[1] ?? "") : null;
+}
+
+const notOneLine = (key: string) => `${key} and its value must be on the same line`;
 
 /** Reads a preset value: one plain or quoted ID on the key's own line, or an error message. */
 function readPresetValue(
-  header: string[],
   field: PresetField,
-  entry: Entry,
-): { value: string } | { error: string } {
-  const key = PRESET_KEYS[field];
-  const rest = PRESET_PATTERNS[field].exec(header[entry.start]!)![1]!;
-  // YAML reads `key:value` as one plain scalar, not a key, so other readers would see no preset.
-  if (/^[^ \t]/.test(rest)) return { error: `${key} needs a space after the colon` };
-  // Only YAML's own padding: other whitespace is part of the value and fails PRESET_ID below.
-  const raw = trimYamlSpace(rest);
-  if (entry.end !== entry.start + 1) return { error: `${key} must be a value on one line` };
-  if (!raw || raw.startsWith("#")) return { error: `${key} is empty` };
-  let value: string;
-  const quote = raw[0];
-  if (quote === '"' || quote === "'") {
-    const quoted = readQuoted(raw, quote);
-    if (!quoted) return { error: `${key} has no closing quote` };
-    if (!/^(?:[ \t]+#[^\r\n]*)?$/.test(raw.slice(quoted.close + 1)))
-      return { error: `${key} must be a single ID` };
-    value = quoted.value;
-    if (quote === '"') {
-      // The writer uses JSON escapes; the description reader tolerates unknown escapes.
-      try {
-        value = JSON.parse(raw.slice(0, quoted.close + 1));
-      } catch {
-        return { error: `${key} must use JSON escapes in double quotes` };
-      }
-    }
-  } else {
-    if (YAML_INDICATOR.test(raw))
-      return { error: `${key} must be a plain ID, not a list, block, tag, or anchor` };
-    value = trimYamlSpace(stripComment(raw));
-    // Every YAML version reads these as null or a boolean. The writer also quotes YAML 1.1's
-    // yes/no/on/off/y/n, but those stay IDs here, as YAML 1.2 reads them.
-    if (YAML_CORE_KEYWORD.test(value))
-      return { error: `${key} is a YAML keyword here; quote it ("${value}") to use it as an ID` };
-    if (YAML_CORE_NUMBER.test(value))
-      return { error: `${key} is a YAML number here; quote it ("${value}") to use it as an ID` };
-    // YAML reads a plain scalar ending in a colon as a mapping key, so the file doesn't parse.
-    if (value.endsWith(":"))
-      return { error: `${key} ends with a colon; quote it ("${value}") to use it as an ID` };
+  key: ParsedNode,
+  value: ParsedNode | null,
+  source: Source,
+): PresetRead {
+  const name = PRESET_KEYS[field];
+  const empty = !value || value.range[0] === value.range[1];
+  if (isScalar(value) && (value.type === "BLOCK_LITERAL" || value.type === "BLOCK_FOLDED"))
+    return { error: notOneLine(name) };
+  // Physical rows, so an escaped or folded line break that decodes to one ID still counts.
+  if (value && !empty && /[\r\n]/.test(source.text.slice(key.range[0], value.range[1])))
+    return { error: notOneLine(name) };
+  if (value && (!isScalar(value) || value.tag || value.anchor))
+    return { error: `${name} must be a plain ID, not a list, block, tag, or anchor` };
+  if (!value || empty) return { error: `${name} is empty` };
+  const decoded = value.value;
+  if (typeof decoded !== "string") {
+    const spelled = value.source ?? String(decoded);
+    // YAML 1.2 reads these as numbers, null or booleans. The writer also quotes YAML 1.1's
+    // yes/no/on/off/y/n, but those stay IDs here.
+    const kind = typeof decoded === "number" ? "number" : "keyword";
+    return { error: `${name} is a YAML ${kind} here; quote it ("${spelled}") to use it as an ID` };
   }
-  if (!value) return { error: `${key} is empty` };
-  if (!PRESET_ID.test(value)) return { error: `${key} can't contain spaces or control characters` };
-  return { value };
+  if (decoded === "") return { error: `${name} is empty` };
+  if (!PRESET_ID.test(decoded))
+    return { error: `${name} can't contain spaces or control characters` };
+  return { value: decoded };
 }
 
-function readPreset(header: string[], entries: PresetEntries): Preset | undefined {
+// ---------------------------------------------------------------------------
+// Fields
+
+interface KeyRead {
+  entries: Entry[];
+  /** The last entry's value, whitespace collapsed; empty when missing. */
+  value: string;
+  /** The comment to keep on edit ("" when the key is missing), or null if a change is unsafe. */
+  comment: string | null;
+}
+
+function editableComment(header: Header, entries: Entry[]): string | null {
+  if (header.state !== "editable" || entries.length > 1) return null;
+  return entries.length === 0 ? "" : entries[0]!.comment;
+}
+
+function readKey(header: Header, key: string): KeyRead {
+  const entries = header.entries.filter((entry) => entry.key === key);
+  return {
+    entries,
+    value: collapseWhitespace(entries.at(-1)?.display ?? ""),
+    comment: editableComment(header, entries),
+  };
+}
+
+type PresetEntries = Record<PresetField, Entry[]>;
+
+function presetEntries(header: Header): PresetEntries {
+  return Object.fromEntries(
+    PRESET_FIELDS.map((field) => [
+      field,
+      header.entries.filter((entry) => entry.key === PRESET_KEYS[field]),
+    ]),
+  ) as PresetEntries;
+}
+
+function readPreset(entries: PresetEntries): Preset | undefined {
   if (PRESET_FIELDS.every((field) => entries[field].length === 0)) return undefined;
   const values: Preset["values"] = {};
   const errors: PresetError[] = [];
@@ -301,7 +373,7 @@ function readPreset(header: string[], entries: PresetEntries): Preset | undefine
       errors.push({ field, message: `${PRESET_KEYS[field]} appears more than once` });
       continue;
     }
-    const read = readPresetValue(header, field, found[0]!);
+    const read = found[0]!.preset!;
     if ("error" in read) errors.push({ field, message: read.error });
     else values[field] = read.value;
   }
@@ -315,19 +387,34 @@ function readPreset(header: string[], entries: PresetEntries): Preset | undefine
   return { values, errors };
 }
 
+/** Each preset key's comment to preserve on edit, or null if any preset key is unsafe to change. */
+function editablePresetComments(
+  header: Header,
+  entries: PresetEntries,
+): Record<PresetField, string> | null {
+  const comments: Partial<Record<PresetField, string>> = {};
+  for (const field of PRESET_FIELDS) {
+    const comment = editableComment(header, entries[field]);
+    if (comment === null) return null;
+    comments[field] = comment;
+  }
+  return comments as Record<PresetField, string>;
+}
+
 export function parseCommandFile(text: string): ParsedFile {
   const split = splitFile(text);
-  const header = split.header ?? [];
-  const description = readSimpleKey(header, DESCRIPTION);
-  const presetEntries = findPresetEntries(header);
+  const header = readHeader(split.header);
+  const description = readKey(header, DESCRIPTION);
+  const argumentHint = readKey(header, ARGUMENT_HINT);
+  const entries = presetEntries(header);
+  const preset = readPreset(entries);
   const warnings: string[] = [];
   if (split.unclosed)
     warnings.push("Header has no closing --- line, so it is read as part of the template");
-  if (description.entries.length > 1) warnings.push(DESCRIPTION.duplicate);
-  const argumentHint = readSimpleKey(header, ARGUMENT_HINT);
-  if (argumentHint.entries.length > 1) warnings.push(ARGUMENT_HINT.duplicate);
-  if (argumentHint.entries.some(unquotedBrackets)) warnings.push(UNQUOTED_HINT_WARNING);
-  const preset = readPreset(header, presetEntries);
+  if (description.entries.length > 1) warnings.push(DESCRIPTION_DUPLICATE);
+  if (argumentHint.entries.length > 1) warnings.push(ARGUMENT_HINT_DUPLICATE);
+  if (argumentHint.entries.some((entry) => entry.brackets)) warnings.push(UNQUOTED_HINT_WARNING);
+  if (header.state === "malformed") warnings.push(MALFORMED_WARNING);
   return {
     description: description.value,
     descriptionEditable: description.comment !== null,
@@ -336,124 +423,33 @@ export function parseCommandFile(text: string): ParsedFile {
     body: split.bodyLines.join("\n").trim(),
     warnings,
     ...(preset ? { preset } : {}),
-    presetEditable: editablePresetComments(header, presetEntries) !== null,
+    presetEditable: editablePresetComments(header, entries) !== null,
   };
 }
 
-function unquotedBrackets(entry: Entry): boolean {
-  return entry.raw.startsWith("[");
-}
-
-/** Whether `[` and `]` pair up, never closing more than they open. */
-function balancedBrackets(text: string): boolean {
-  let depth = 0;
-  for (const char of text) {
-    if (char === "[") depth += 1;
-    else if (char === "]" && --depth < 0) return false;
-  }
-  return depth === 0;
-}
-
-/** An anchor or alias inside a flow sequence: quoting `[&a x]` would orphan a later `*a`. */
-const FLOW_ANCHOR = /[[,\s][&*]/;
+// ---------------------------------------------------------------------------
+// Writing
 
 /**
- * Returns any trailing comment on a simple inline scalar, or null if it can't be safely edited.
- * `bracketed` also accepts a plain `[…]` value whose brackets balance and that holds no anchor or
- * alias, since the writer replaces the whole line.
+ * The edit that sets a key to `next` (whitespace collapsed; empty removes it), or null when the
+ * value is unchanged. `rewrite` rewrites an unchanged value too, when that's safe. Throws when a
+ * change isn't safe to write.
  */
-function inlineComment(raw: string, bracketed = false): string | null {
-  const quote = raw[0];
-  if (quote === '"' || quote === "'") {
-    const quoted = readQuoted(raw, quote);
-    if (!quoted) return null;
-    const tail = raw.slice(quoted.close + 1);
-    return /^[ \t]*$|^[ \t]+#/.test(tail) ? tail.trimEnd() : null;
-  }
-  const plain = stripComment(raw);
-  const literalBrackets =
-    bracketed && raw.startsWith("[") && balancedBrackets(plain) && !FLOW_ANCHOR.test(plain);
-  if (YAML_INDICATOR.test(raw) && !literalBrackets) return null;
-  return raw.slice(plain.length).trimEnd();
-}
-
-/** Whether every root line is a simple `key:` line, so single-line entries can be rewritten. */
-function simpleRootMapping(header: string[]): boolean {
-  // shortcut: only rewrite keys in simple root mappings; use YAML source ranges if more styles need editing.
-  const keys = header.filter((line) => line.trim() && !line.trimStart().startsWith("#"));
-  const rootKey = /^[\w.-]+[ \t]*:(?:[ \t]|$)/;
-  return !(
-    (keys.length > 0 && !rootKey.test(keys[0]!)) ||
-    keys.some((line) => !/^[ \t]/.test(line) && !rootKey.test(line))
-  );
-}
-
-/** The comment to preserve on edit ("" when the key is missing), or null if a change is unsafe. */
-function editableComment(
-  header: string[],
-  entries: Entry[],
-  key: RegExp,
-  bracketed = false,
-): string | null {
-  const entry = entries[0];
-  if (entries.length > 1 || (entry && entry.end !== entry.start + 1)) return null;
-  return entry ? inlineComment(key.exec(header[entry.start]!)![1]!.trimStart(), bracketed) : "";
-}
-
-interface SimpleKeyRead {
-  entries: Entry[];
-  /** The last entry's value, whitespace collapsed; empty when missing. */
-  value: string;
-  /** The comment to preserve on edit ("" when the key is missing), or null if a change is unsafe. */
-  comment: string | null;
-}
-
-/** Reads a simple key: the last entry wins, and it is editable only on one line in a simple header. */
-function readSimpleKey(header: string[], key: SimpleKey): SimpleKeyRead {
-  const entries = findEntries(header, key.pattern);
-  return {
-    entries,
-    value: collapseWhitespace(entries.at(-1)?.value ?? ""),
-    comment: simpleRootMapping(header)
-      ? editableComment(header, entries, key.pattern, key.bracketed)
-      : null,
-  };
-}
-
-/**
- * The edit that sets a simple key to `next` (whitespace collapsed; empty removes it), or null when
- * the value is unchanged. `rewrite` rewrites an unchanged value too, when that's safe. Throws when
- * a change isn't safe to write.
- */
-function simpleKeyEdit(
-  key: SimpleKey,
-  read: SimpleKeyRead,
+function keyEdit(
+  key: string,
+  locked: string,
+  read: KeyRead,
   next: string,
   rewrite = false,
 ): KeyEdit | null {
   const value = collapseWhitespace(next);
   if (value === read.value && !(rewrite && read.comment !== null)) return null;
-  if (read.comment === null) throw new Error(key.locked);
+  if (read.comment === null) throw new Error(locked);
   return {
     entry: read.entries[0],
-    text: value ? `${key.key}: ${JSON.stringify(value)}` : null,
+    text: value ? `${key}: ${JSON.stringify(value)}` : null,
     comment: read.comment,
   };
-}
-
-/** Each preset key's comment to preserve on edit, or null if any preset key is unsafe to change. */
-function editablePresetComments(
-  header: string[],
-  entries: PresetEntries,
-): Record<PresetField, string> | null {
-  if (!simpleRootMapping(header)) return null;
-  const comments: Partial<Record<PresetField, string>> = {};
-  for (const field of PRESET_FIELDS) {
-    const comment = editableComment(header, entries[field], PRESET_PATTERNS[field]);
-    if (comment === null) return null;
-    comments[field] = comment;
-  }
-  return comments as Record<PresetField, string>;
 }
 
 const PLAIN_ID = /^[A-Za-z_][\w./-]*$/;
@@ -482,9 +478,6 @@ interface KeyEdit {
   /** A trailing comment to keep. */
   comment: string;
 }
-
-const PRESET_LOCKED =
-  "This preset can't be safely changed in Paseo. Edit the preset in the Markdown file.";
 
 export interface CommandFields {
   description: string;
@@ -518,29 +511,31 @@ export function writeCommandFile(
     original !== null && split?.header
       ? original.slice(bom.length).split(/(?<=\n)/, header.length + 2)
       : [FENCE + eol, FENCE + eol];
-  const descriptionRead = readSimpleKey(header, DESCRIPTION);
+  const read = readHeader(split?.header ?? null);
+  const descriptionRead = readKey(read, DESCRIPTION);
   const edits: KeyEdit[] = [];
-  const descriptionEdit = simpleKeyEdit(DESCRIPTION, descriptionRead, description);
+  const descriptionEdit = keyEdit(DESCRIPTION, DESCRIPTION_LOCKED, descriptionRead, description);
   if (descriptionEdit) edits.push(descriptionEdit);
   if (argumentHint !== undefined) {
-    const read = readSimpleKey(header, ARGUMENT_HINT);
-    const edit = simpleKeyEdit(
+    const hintRead = readKey(read, ARGUMENT_HINT);
+    const edit = keyEdit(
       ARGUMENT_HINT,
-      read,
+      ARGUMENT_HINT_LOCKED,
+      hintRead,
       argumentHint,
-      read.entries.some(unquotedBrackets),
+      hintRead.entries.some((entry) => entry.brackets),
     );
     if (edit) edits.push(edit);
   }
 
-  const presetEntries = findPresetEntries(header);
-  const current = readPreset(header, presetEntries);
+  const entries = presetEntries(read);
+  const current = readPreset(entries);
   if (!presetUnchanged(current, preset)) {
-    const comments = editablePresetComments(header, presetEntries);
+    const comments = editablePresetComments(read, entries);
     if (comments === null) throw new Error(PRESET_LOCKED);
     for (const field of PRESET_FIELDS) {
       const next = preset?.[field];
-      const entry = presetEntries[field][0];
+      const entry = entries[field][0];
       if (next === undefined && !entry) continue;
       if (next !== undefined && current?.values[field] === next) continue;
       edits.push({
@@ -561,22 +556,24 @@ export function writeCommandFile(
   if (!descriptionEntry) {
     if (descriptionEdit?.text) anchor = 1;
   } else if (descriptionRead.comment !== null) {
-    anchor = descriptionEntry.end + 1;
+    anchor = descriptionEntry.row + 2;
   }
+  // Prefer an adjacent header row over the opening fence in mixed-ending files.
+  const neighbor = anchor === 1 && header.length > 0 ? rows[1]! : rows[anchor - 1]!;
+  const insertEol = neighbor.endsWith("\r\n") ? "\r\n" : "\n";
   for (const edit of edits) {
     if (!edit.entry) {
       if (edit.text === null) continue;
-      const lineEnding = rows[0]!.endsWith("\r\n") ? "\r\n" : "\n";
-      inserted.push(edit.text + lineEnding);
+      inserted.push(edit.text + insertEol);
       continue;
     }
-    const row = edit.entry.start + 1;
+    const row = edit.entry.row + 1;
     const lineEnding = rows[row]!.endsWith("\r\n") ? "\r\n" : "\n";
     const comment = edit.comment.trimStart();
     let line = edit.text === null ? comment : edit.text + (comment ? " " + comment : "");
     // Keep a root-level separator if removing the key could extend a preceding block scalar.
     const following = header[row];
-    if (!line && edit.entry.start > 0 && following !== undefined && /^[ \t]|^$/.test(following))
+    if (!line && edit.entry.row > 0 && following !== undefined && /^[ \t]|^$/.test(following))
       line = "#";
     output[row] = line ? line + lineEnding : null;
   }
