@@ -9,9 +9,10 @@ sends full snapshots. Define RPC schemas in `shared/commands.ts`.
 - After `npm ci`: `npm test`, `npm run typecheck`, `npm run format:check`, `npm run lint`,
   `npm run knip`. Format with `npm run format` (`oxfmt`). One suite:
   `npm test -- server/store.test.ts`. Vitest doesn't type-check tests.
-- Plugin and unit tests (including harness tests) must run on Node 22.13. UI tests mock hooks and
-  inspect element trees without a DOM. In `scripts/` and `e2e/` use erasable TS, `import type` and
-  explicit `.ts` relative imports. Only `scripts/screenshots.ts` gets a separate DOM typecheck.
+- Plugin and unit tests (including harness tests) must run on Node 22.16 (Paseo's minimum). UI
+  tests mock hooks and inspect element trees without a DOM. In `scripts/` and `e2e/` use erasable
+  TS, `import type` and explicit `.ts` relative imports. Only `scripts/screenshots.ts` gets a
+  separate DOM typecheck.
 - `npm ci`, `paseo plugin install .` once, then `paseo plugin reload slash-commands` after code
   or dependency changes. Directory installs (and screenshots) skip the manifest `build` and use the
   checkout's `node_modules/`. The daemon bundles source and watches command Markdown. E2E commits
@@ -27,9 +28,11 @@ sends full snapshots. Define RPC schemas in `shared/commands.ts`.
   [host modules](https://github.com/getpaseo/paseo/blob/v0.21.3/public-docs/plugins/reference.md#runtime-modules)
   or declare exact runtime `dependencies` installed by the `paseo-plugin.json` build step. The only
   one is `yaml`, imported by `server/` alone (`!yaml` in the server lint group).
-- SDK bumps: `paseo-sdk.test.ts` checks the manifest minimum, README install version and SDK ranges
-  for React, React Native, React types and Zod. Keep the `i18next` TypeScript override for npm 10.
-  Keep lint/Knip exceptions narrow and documented.
+- SDK bumps: `paseo-sdk.test.ts` checks the manifest minimum, README install version, SDK ranges
+  for React, React Native, React types and Zod, and that documented Node minimums match CI.
+  CI checks dependency compatibility with `npm ci --engine-strict`. Check `@getpaseo/cli`'s `engines.node`
+  when bumping Paseo. Keep the `i18next` TypeScript override for npm 10. Keep lint/Knip exceptions
+  narrow and documented.
 - `OVERVIEW.md` is the registry listing, written to help someone decide whether to install the
   plugin. Update it when `README.md` changes what the plugin does, its setup or requirements, its
   data access or its limitations, not for finer UI details (individual buttons, menus, previews).
@@ -42,7 +45,7 @@ sends full snapshots. Define RPC schemas in `shared/commands.ts`.
 
 ## Browser tests and screenshots
 
-- Linux/macOS, Node 24+, `npx playwright install chromium`, `paseo` on PATH or `PASEO_BIN`.
+- Linux/macOS, Node 24.3+ or 26+, `npx playwright install chromium`, `paseo` on PATH or `PASEO_BIN`.
   Match `requirements.paseo` for PR CI; weekly E2E runs against latest.
 - Use `npm run test:e2e` or `npm run test:e2e -- e2e/composer.e2e.ts`. The wrapper supplies
   `PASEO_E2E_STATE`; `--list` skips daemon startup. Restart `npm run test:e2e:ui` after plugin

@@ -8,7 +8,7 @@ description: Update or regenerate the README screenshots in docs/images/ (autoco
 1. Run `npm run screenshots` from the repo root. Add `-- --skip-agent` if the user wants to avoid
    provider usage (skips `autocomplete` and `listing-run`), or `-- --only <name>` for a single
    image. Listing shots are named `listing-run`, `listing-pick`, and `listing-write`. Needs
-   `paseo` on PATH and `npx playwright install chromium` once, and Node 24+. `editor` and
+   `paseo` on PATH and `npx playwright install chromium` once, and Node 24.3+ or 26+. `editor` and
    `listing-write` need the Claude CLI installed (no credentials) to resolve the demo's Opus 5.5
    preset. Without it, these shots are skipped with a warning and their old images are kept;
    requesting either explicitly with `--only` fails.
