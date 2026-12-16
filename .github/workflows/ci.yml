@@ -43,7 +43,7 @@ jobs:
       matrix:
         os: [ubuntu-latest]
         # CONTRIBUTING.md documents the supported minimums; keep this in sync.
-        node: ["22.13", 24, 26]
+        node: ["22.16", 24, 26]
         include:
           - os: macos-latest
             node: 24

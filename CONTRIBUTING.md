@@ -5,7 +5,7 @@ deeper implementation notes, see [AGENTS.md](AGENTS.md).
 
 ## Run local checks
 
-Use Node.js 22.13+, 24.3+, or 26+. Install dependencies and run the checks from the repository root:
+Use Node.js 22.16+, 24.3+, or 26+. Install dependencies and run the checks from the repository root:
 
 ```sh
 npm ci
@@ -27,8 +27,8 @@ skips the manifest's `build` step and uses your local `node_modules/` for the ru
 
 ## Run browser tests and capture screenshots
 
-Both tasks require Linux or macOS, Node.js 24+, and [Paseo](README.md#install). Put `paseo` on your
-`PATH` or set `PASEO_BIN` to the executable path. Install Chromium once with
+Both tasks require Linux or macOS, Node.js 24.3+ or 26+, and [Paseo](README.md#install). Put
+`paseo` on your `PATH` or set `PASEO_BIN` to the executable path. Install Chromium once with
 `npx playwright install chromium`.
 
 - `npm run test:e2e` starts a temporary daemon with a mock provider. No credentials are needed.
