@@ -70,6 +70,7 @@ vi.mock("react-native", () => ({
   AccessibilityInfo: { announceForAccessibility: announce },
   Platform: platform,
   Pressable: "Pressable",
+  StyleSheet: { hairlineWidth: 0.5 },
   Text: "Text",
   View: "View",
   useWindowDimensions: () => ({ fontScale: 1, width: 800 }),
@@ -212,9 +213,17 @@ function render(commands: readonly Command[], message = "") {
     const row = list.renderItem({ item, index }) as ReactElement<Props>;
     const parts = directElements(row.props.children);
     const button = parts.find((element) => element.type === "Pressable")!.props;
-    const children = directElements(button.children);
+    const [first, ...rest] = directElements(button.children);
+    // A pinned row's title is a View holding the name and the pin icon.
+    const titleRow = first?.type === "View" ? first : undefined;
+    const titleParts = titleRow ? directElements(titleRow.props.children) : [];
+    const children = titleRow
+      ? [...titleParts.filter((part) => part.type === "Text"), ...rest]
+      : [first!, ...rest];
     const texts = children.filter((child) => child.type === "Text");
     const presetView = children.find((child) => child.type === "View");
+    const pinWrapper = titleParts.find((part) => part.type === "View");
+    const pinIcon = pinWrapper ? directElements(pinWrapper.props.children)[0]?.props : undefined;
     const presetParts = presetView ? elements(presetView.props.children) : [];
     const presetTexts = presetParts.filter((element) => element.type === "Text");
     const iconWrapper = presetParts.find((element) => element.type === "View");
@@ -241,6 +250,9 @@ function render(commands: readonly Command[], message = "") {
       label: button.accessibilityLabel as string,
       detail: texts[1]?.props.children as string | undefined,
       preset,
+      pin: pinIcon
+        ? { icon: pinIcon, ariaHidden: pinWrapper!.props["aria-hidden"] as boolean }
+        : undefined,
       /** `numberOfLines` of the name and optional detail. */
       lines: texts.map((text) => text.props.numberOfLines as number),
       /** Explicit `lineHeight` of the name and optional detail. */
@@ -396,6 +408,39 @@ describe("command picker modal", () => {
       expect(badge!.props.action).toBe("picker.open");
     },
   );
+
+  it("lists pinned commands first with a muted pin icon and a divider before the rest", () => {
+    const commands = [
+      pickerCmd("audit"),
+      { ...pickerCmd("deploy", "Ship it"), pinned: true as const },
+      pickerCmd("review"),
+    ];
+    const opened = open(commands);
+    expect(opened.rows.map((row) => row.name)).toEqual(["/deploy", "/audit", "/review"]);
+    expect(opened.highlighted).toEqual(["/deploy"]);
+    expect(opened.status).toBe("/deploy, Ship it, pinned, 1 of 3");
+    const [deploy, audit, review] = opened.rows;
+    expect(deploy!.label).toBe("/deploy, Ship it, pinned");
+    expect(deploy!.pin).toEqual({
+      icon: expect.objectContaining({ name: "Pin", color: "#muted" }),
+      ariaHidden: true,
+    });
+    expect(deploy!.detail).toBe("Ship it");
+    expect(deploy!.lines).toEqual([1, 2]);
+    expect(audit!.pin).toBeUndefined();
+    expect(audit!.label).toBe("/audit");
+    // A hairline inside the fixed row height, so layout math is unchanged.
+    expect(audit!.style).toMatchObject({ borderTopWidth: 0.5, height: deploy!.style.height });
+    expect(deploy!.style).not.toHaveProperty("borderTopWidth");
+    expect(review!.style).not.toHaveProperty("borderTopWidth");
+
+    // Searching keeps match order and the icon, without the divider.
+    opened.type("e");
+    const searched = render(commands);
+    expect(searched.rows.map((row) => row.name)).toEqual(["/deploy", "/review"]);
+    expect(searched.rows[0]!.pin).toBeDefined();
+    expect(searched.rows.some((row) => "borderTopWidth" in row.style)).toBe(false);
+  });
 
   it("keeps the implicitly highlighted first result when a catalog update reorders matches", () => {
     const opened = open([pickerCmd("beta", "Second"), pickerCmd("gamma")]);

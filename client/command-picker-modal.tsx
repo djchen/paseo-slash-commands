@@ -20,6 +20,7 @@ import {
   AccessibilityInfo,
   Platform,
   Pressable,
+  StyleSheet,
   Text,
   View,
   useWindowDimensions,
@@ -43,9 +44,11 @@ import {
   parsePickerQuery,
   PICKER_ACTION,
   pickerAnnouncement,
+  pinnedLabel,
   presetLabel,
   reconcileHighlight,
   rowMetrics,
+  startsUnpinned,
   stepHighlight,
   templateExcerpt,
   templateMatchLabel,
@@ -415,6 +418,18 @@ export function CommandPickerModal({
                   const showPreset = appliesPresets && command.preset !== undefined;
                   const detailLines = showPreset ? 1 : 2;
                   const detail = rowDetail(command, parsed, query, detailLines);
+                  const title = (
+                    <Text
+                      style={[
+                        styles.title,
+                        { lineHeight: metrics.title },
+                        command.pinned ? { flexShrink: 1, minWidth: 0 } : null,
+                      ]}
+                      numberOfLines={1}
+                    >
+                      /{name}
+                    </Text>
+                  );
                   return (
                     <View
                       style={{
@@ -424,6 +439,15 @@ export function CommandPickerModal({
                         borderRadius: 6,
                         backgroundColor:
                           index === highlighted ? theme.colors.surface2 : "transparent",
+                        // Inside the fixed height, so getItemLayout and scrolling are unchanged.
+                        ...(startsUnpinned(parsed, index)
+                          ? {
+                              borderTopWidth: StyleSheet.hairlineWidth,
+                              borderTopColor: theme.colors.border,
+                              borderTopLeftRadius: 0,
+                              borderTopRightRadius: 0,
+                            }
+                          : {}),
                       }}
                     >
                       <Pressable
@@ -431,6 +455,7 @@ export function CommandPickerModal({
                         accessibilityLabel={
                           rowLabel(name, description, parsed) +
                           templateMatchLabel(parsed, command) +
+                          pinnedLabel(command) +
                           presetLabel(command, appliesPresets)
                         }
                         onPress={() => pick(name)}
@@ -442,13 +467,30 @@ export function CommandPickerModal({
                           paddingHorizontal: ROW_INSET,
                         }}
                       >
-                        {/* oxlint-disable-next-line react/jsx-max-depth -- row markup carries the a11y the element-tree tests cover */}
-                        <Text
-                          style={[styles.title, { lineHeight: metrics.title }]}
-                          numberOfLines={1}
-                        >
-                          /{name}
-                        </Text>
+                        {command.pinned ? (
+                          // oxlint-disable-next-line react/jsx-max-depth -- row markup carries the a11y the element-tree tests cover
+                          <View
+                            style={{
+                              flexDirection: "row",
+                              alignItems: "center",
+                              gap: 5,
+                              minWidth: 0,
+                            }}
+                          >
+                            {title}
+                            {/* oxlint-disable-next-line react/jsx-max-depth -- see above */}
+                            <View aria-hidden style={{ flexShrink: 0 }}>
+                              {/* oxlint-disable-next-line react/jsx-max-depth -- see above */}
+                              <Icon
+                                name="Pin"
+                                size={iconSize}
+                                color={theme.colors.foregroundMuted}
+                              />
+                            </View>
+                          </View>
+                        ) : (
+                          title
+                        )}
                         {detail ? (
                           // oxlint-disable-next-line react/jsx-max-depth -- see above
                           <Text

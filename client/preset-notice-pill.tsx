@@ -305,7 +305,7 @@ export function createPresetNoticePill(
     } else {
       // Apply stays available when nothing is confirmed: it re-reads the catalog before any setter.
       body = hasConfirmedDifference(warning.differences)
-        ? "Sending uses current settings. Applying the preset updates this agent."
+        ? "Sending uses current settings. Apply the preset to update this agent."
         : "Sending uses current settings. Paseo couldn't verify this agent's defaults. Apply the preset to set them explicitly.";
       canApply = true;
     }

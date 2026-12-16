@@ -90,6 +90,7 @@ function presetInput(draft: PresetDraft | null): PresetValues | null {
 export function CommandEditor({
   theme,
   hostId,
+  hostLabel,
   snapshot,
   canWrite,
   target,
@@ -99,6 +100,8 @@ export function CommandEditor({
   theme: Theme;
   /** The settings host, whose provider catalog backs the preset selects. */
   hostId: string;
+  /** The settings host's name, for agent profile messages. */
+  hostLabel: string;
   /** For collision and on-disk checks; null while the list isn't ready. */
   snapshot: Snapshot | null;
   /**
@@ -214,11 +217,12 @@ export function CommandEditor({
   }, [onDisk]);
 
   // Every preset edit replaces the undo state: a reset note makes it undoable, anything else clears it.
+  // Removing the preset, or filling it from an agent profile, replaces the file's preset.
   const changePreset = useCallback(
-    (preset: PresetDraft | null, note: string | null) => {
+    (preset: PresetDraft | null, note: string | null, options?: { replace?: boolean }) => {
       if (savePending.current) return;
       setUndo(note ? { preset: draft.preset, replaced, note } : null);
-      if (preset === null) setReplaced(true);
+      if (preset === null || options?.replace) setReplaced(true);
       update({ preset });
     },
     [draft.preset, replaced, update],
@@ -473,6 +477,7 @@ export function CommandEditor({
       <PresetEditor
         theme={theme}
         hostId={hostId}
+        hostLabel={hostLabel}
         value={draft.preset}
         saved={original?.preset}
         editable={presetEditable}

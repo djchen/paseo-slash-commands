@@ -7,9 +7,11 @@ import {
   parsedMatches,
   parsePickerQuery,
   pickerAnnouncement,
+  pinnedLabel,
   presetLabel,
   reconcileHighlight,
   rowMetrics,
+  startsUnpinned,
   stepHighlight,
   templateExcerpt,
   templateMatchLabel,
@@ -471,6 +473,69 @@ describe("picker", () => {
       expect(args(query), JSON.stringify(query)).toEqual(expected);
     expect(parsedMatches(args("/review x"))).toEqual([review]);
     expect(parsedMatches(args("revi"))).toEqual([review, ponytail]);
+  });
+});
+
+describe("pinned commands", () => {
+  const pinned = (name: string, description = ""): Command => ({
+    ...pickerCmd(name, description),
+    pinned: true,
+  });
+
+  it("lists pinned commands first for an empty query, in catalog order within each group", () => {
+    const audit = pickerCmd("audit");
+    const deploy = pinned("deploy");
+    const review = pickerCmd("review");
+    const zap = pinned("zap");
+    const commands = [audit, deploy, review, zap];
+    for (const query of ["", "  "]) {
+      const parsed = parsePickerQuery(commands, query);
+      expect(parsedMatches(parsed)).toEqual([deploy, zap, audit, review]);
+      expect(firstHighlight(parsedMatches(parsed)).name).toBe("deploy");
+      expect([0, 1, 2, 3].map((index) => startsUnpinned(parsed, index))).toEqual([
+        false,
+        false,
+        true,
+        false,
+      ]);
+    }
+  });
+
+  it("keeps match-rank order while searching, with no divider", () => {
+    const review = pickerCmd("review");
+    const reviewer = pinned("reviewer");
+    const parsed = parsePickerQuery([reviewer, review], "review");
+    expect(parsedMatches(parsed)).toEqual([review, reviewer]);
+    expect(startsUnpinned(parsed, 1)).toBe(false);
+  });
+
+  it("draws no divider when only one group exists", () => {
+    const all = [pinned("a"), pinned("b")];
+    const none = [pickerCmd("a"), pickerCmd("b")];
+    expect(parsedMatches(parsePickerQuery(none, ""))).toBe(none);
+    for (const commands of [all, none]) {
+      const parsed = parsePickerQuery(commands, "");
+      expect([0, 1, 2].some((index) => startsUnpinned(parsed, index))).toBe(false);
+    }
+    expect(startsUnpinned(parsePickerQuery(all, "/a x"), 0)).toBe(false);
+  });
+
+  it("says a command is pinned in its label and announcement, before the preset", () => {
+    const deploy = {
+      ...pinned("deploy", "Ship it"),
+      preset: { values: { provider: "mock" }, errors: [] },
+    };
+    expect(pinnedLabel(deploy)).toBe(", pinned");
+    expect(pinnedLabel(pickerCmd("audit"))).toBe("");
+    const commands = [pickerCmd("audit"), deploy];
+    const parsed = parsePickerQuery(commands, "");
+    expect(pickerAnnouncement(parsed, firstHighlight(parsedMatches(parsed)), commands)).toBe(
+      "/deploy, Ship it, pinned, preset: mock, 1 of 2",
+    );
+    const searched = parsePickerQuery(commands, "ship");
+    expect(pickerAnnouncement(searched, firstHighlight(parsedMatches(searched)), commands)).toBe(
+      "/deploy, Ship it, pinned, preset: mock, 1 of 1",
+    );
   });
 });
 

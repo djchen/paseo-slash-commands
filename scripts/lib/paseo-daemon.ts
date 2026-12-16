@@ -527,6 +527,19 @@ export function buildConfig(
       listen: "127.0.0.1:0",
       relay: { enabled: false },
       auth: { password: passwordHash },
+      agentProfiles: opts.mockProvider
+        ? [
+            {
+              id: "mock-reviewer",
+              name: "Mock reviewer",
+              provider: "mock",
+              model: "ten-second-stream",
+              modeId: "approval-test",
+              thinkingOptionId: "high",
+              systemPrompt: "This prompt must stay out of the command.",
+            },
+          ]
+        : undefined,
       ...(opts.usage === false ? { usage: { enabled: false } } : {}),
     },
     pluginsEnabled: true,

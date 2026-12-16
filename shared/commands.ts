@@ -91,6 +91,10 @@ const CommandSchema = z.object({
   preset: PresetSchema.optional(),
   /** Whether the writer can safely change the preset keys in this file. */
   presetEditable: z.boolean().optional(),
+  /** `paseo-pinned: true`, which lists the command first in the Commands picker; omitted otherwise. */
+  pinned: z.literal(true).optional(),
+  /** Whether the writer can safely change `paseo-pinned` in this file. */
+  pinnedEditable: z.boolean().optional(),
 });
 export type Command = z.infer<typeof CommandSchema>;
 
@@ -150,6 +154,20 @@ export const deleteCommand = defineRpc({
   name: "commands.delete",
   input: z.object({ fileName: FileNameSchema, revision: z.string() }),
   output: z.object({ ok: z.literal(true) }),
+});
+
+const SetPinnedInputSchema = z.object({
+  name: NameSchema,
+  revision: z.string(),
+  pinned: z.boolean(),
+});
+export type SetPinnedInput = z.infer<typeof SetPinnedInputSchema>;
+
+/** Sets or removes `paseo-pinned: true`, changing nothing else in the file. */
+export const setPinnedCommand = defineRpc({
+  name: "commands.set-pinned",
+  input: SetPinnedInputSchema,
+  output: z.object({ revision: z.string() }),
 });
 
 const ExampleResultSchema = z.object({

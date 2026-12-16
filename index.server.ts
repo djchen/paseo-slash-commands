@@ -4,6 +4,7 @@ import {
   deleteCommand,
   getCommand,
   saveCommand,
+  setPinnedCommand,
   watchCommands,
 } from "./shared/commands";
 import { errorMessage } from "./shared/errors";
@@ -39,6 +40,7 @@ export default function contribute(server: PluginServerContext) {
     await store.remove(input);
     return { ok: true as const };
   });
+  server.handle(setPinnedCommand, (input) => store.setPinned(input));
   server.handle(addExamples, async () => ({ results: await store.addExamples() }));
 
   return () => watcher.close();

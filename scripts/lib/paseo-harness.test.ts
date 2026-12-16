@@ -181,9 +181,10 @@ describe("buildConfig", () => {
     expect(buildConfig("$2b$hash", { usage: true })).toEqual(buildConfig("$2b$hash"));
   });
 
-  it("adds the mock provider alongside the fixed invariants", () => {
+  it("adds the mock provider and its profile alongside the fixed invariants", () => {
     expect(buildConfig("$2b$hash", { mockProvider: true })).toEqual({
       ...fixed,
+      daemon: { ...fixed.daemon, agentProfiles: [expect.objectContaining({ provider: "mock" })] },
       agents: { providers: { mock: { options: { mockAssistantResponse: "ok" } } }, skills },
     });
   });
