@@ -332,7 +332,7 @@ describe("preset notice pill", () => {
     const details = renderDetails();
     expect(text(details)).toContain(
       "/review · Preset differs" +
-        "Sending uses current settings. Applying the preset updates this agent." +
+        "Sending uses current settings. Apply the preset to update this agent." +
         "ModeCurrentbuildPresetplan",
     );
     button(details, "Apply preset")!.props.onPress();

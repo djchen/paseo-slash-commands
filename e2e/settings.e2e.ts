@@ -1,5 +1,6 @@
 import { readBuiltinClientCommands } from "../scripts/lib/paseo-daemon.ts";
 import { RESERVED_NAMES } from "../shared/reserved.ts";
+import { openPluginSettings } from "../scripts/lib/paseo-ui.ts";
 import { SEL, commandMd, expect, test } from "./fixtures.ts";
 
 const editButton = (page: import("@playwright/test").Page, name: string, description?: string) =>
@@ -85,6 +86,44 @@ test("Settings changes reach the disk", async ({ settingsPage: page, commands })
   await button(page, "Delete").click();
   await expect(page.getByText("Deleted /e2e-greet-2", { exact: true })).toBeVisible();
   await expect.poll(() => commands.exists("e2e-greet-2.md")).toBe(false);
+});
+
+test("Settings pins a command, which the picker lists first until a search", async ({
+  settingsPage: page,
+  daemon,
+  commands,
+  openNewWorkspace,
+}) => {
+  const zulu = commandMd("Zulu", "Zulu $ARGUMENTS");
+  await commands.write("e2e-alpha.md", commandMd("Alpha", "Alpha $ARGUMENTS"));
+  await commands.write("e2e-zulu.md", zulu);
+  const pin = button(page, "Pin /e2e-zulu");
+  // Icon must render: an unknown Lucide name renders nothing.
+  await expect(pin.locator("svg")).toHaveCount(1);
+  await pin.click();
+  await expect
+    .poll(() => commands.read("e2e-zulu.md"))
+    .toBe("---\ndescription: Zulu\npaseo-pinned: true\n---\nZulu $ARGUMENTS\n");
+  await expect(button(page, "Unpin /e2e-zulu")).toBeEnabled();
+  await expect(button(page, "Unpin /e2e-zulu").locator("svg")).toHaveCount(1);
+
+  await openNewWorkspace();
+  await SEL.commandsButton(page).click();
+  const status = SEL.slashCommandStatus(page);
+  await expect(status).toHaveText("/e2e-zulu, Zulu, pinned, 1 of 2");
+  const rows = page
+    .getByRole("dialog")
+    .filter({ has: SEL.slashCommandSearch(page) })
+    .getByRole("button", { name: /^\/e2e-/ });
+  await expect(rows).toHaveText([/\/e2e-zulu/, /\/e2e-alpha/]);
+  await SEL.slashCommandSearch(page).fill("e2e");
+  await expect(rows).toHaveText([/\/e2e-alpha/, /\/e2e-zulu/]);
+  await page.keyboard.press("Escape");
+
+  await openPluginSettings(page, daemon.state);
+  await button(page, "Unpin /e2e-zulu").click();
+  await expect.poll(() => commands.read("e2e-zulu.md")).toBe(zulu);
+  await expect(button(page, "Pin /e2e-zulu")).toBeEnabled();
 });
 
 test("Settings edits the argument hint and quotes a bracket hint on save", async ({
@@ -382,6 +421,31 @@ test("a preset edited through the pills reaches the disk", async ({
   await expect(
     page.getByText("Preset: mock/ten-second-stream, mode approval-test, thinking high"),
   ).toBeVisible();
+});
+
+test("Fill from agent profiles saves only the four preset fields", async ({
+  settingsPage: page,
+  commands,
+}) => {
+  await commands.write("preset-fill.md", commandMd("Fill", "Fill $ARGUMENTS"));
+  await editButton(page, "preset-fill").click();
+  const fill = button(page, "Fill from agent profiles");
+  await expect(fill).toHaveAttribute("aria-expanded", "false");
+  await fill.click();
+  const dialog = page.getByRole("dialog").filter({ hasText: "Later changes to the profile" });
+  const reviewer = dialog.getByRole("button", { name: /^Mock reviewer,/ });
+  await expect(reviewer).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(fill).toBeFocused();
+  await fill.click();
+  await reviewer.click();
+  await button(page, "Save").click();
+  await expect
+    .poll(() => commands.read("preset-fill.md"))
+    .toBe(
+      "---\ndescription: Fill\npaseo-provider: mock\npaseo-model: ten-second-stream\npaseo-mode: approval-test\npaseo-thinking: high\n---\nFill $ARGUMENTS\n",
+    );
 });
 
 test("preset pickers work by keyboard and return focus", async ({

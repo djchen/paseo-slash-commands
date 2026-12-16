@@ -31,6 +31,7 @@ import {
   addExamples,
   collapseWhitespace,
   deleteCommand,
+  setPinnedCommand,
   validPreset,
   type Command,
   type ExampleResult,
@@ -302,6 +303,7 @@ export function SlashCommandsSettings({
       <CommandEditor
         theme={theme}
         hostId={host.id}
+        hostLabel={hostLabel}
         snapshot={current}
         // New and Duplicate create a file, and the server rejects collisions, so only an edit
         // needs the list.
@@ -422,6 +424,7 @@ function CommandList({
   // The row whose action bar is open, so only one is open at a time.
   const [menuFile, setExpandedMenuFile] = useMenuFile(snapshot);
   const { moreRef, focusAfterDialog, cancelFocus } = useRowFocus(searchRef);
+  const pins = usePinToggle(canWrite, toast);
 
   // The query has whitespace collapsed, so collapse it in what we match against too. Problem
   // filenames can contain runs of spaces; descriptions are shown collapsed.
@@ -602,8 +605,10 @@ function CommandList({
                   conflicts={warningsByName?.get(command.name) ?? []}
                   menuOpen={menuFile === command.fileName}
                   moreRef={moreRef(command.fileName)}
+                  pinPending={pins.pending.has(command.fileName)}
                   onEdit={() => edit(command)}
                   onRename={() => edit(command, "name")}
+                  onTogglePin={() => pins.toggle(command)}
                   onToggleMenu={() => toggleMenu(command.fileName)}
                   onCopyTemplate={() => copyRowTemplate(command)}
                   onDuplicate={() => duplicate(command)}
@@ -725,6 +730,30 @@ function useRowFocus(searchRef: RefObject<NativeTextInput | null>) {
     [buttons, cancelFocus, searchRef],
   );
   return { moreRef, focusAfterDialog, cancelFocus };
+}
+
+function usePinToggle(canWrite: boolean, toast: ToastApi) {
+  const savePin = useRpc(setPinnedCommand);
+  // Files with a request in flight, so a double tap from one render can't send two writes.
+  const inFlight = useRef(new Set<string>());
+  const [pending, setPending] = useState(() => new Set<string>());
+
+  const toggle = async (command: Command) => {
+    const { fileName, name, revision } = command;
+    if (!canWrite || command.pinnedEditable === false) return;
+    if (inFlight.current.has(fileName)) return;
+    inFlight.current.add(fileName);
+    setPending(new Set(inFlight.current));
+    try {
+      await savePin({ name, revision, pinned: command.pinned !== true });
+    } catch (error) {
+      toast.error(errorText(error));
+    } finally {
+      inFlight.current.delete(fileName);
+      setPending(new Set(inFlight.current));
+    }
+  };
+  return { pending, toggle };
 }
 
 function normalizeSearch(text: string): string {

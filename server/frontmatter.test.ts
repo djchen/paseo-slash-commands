@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { PRESET_ID, validPreset } from "../shared/commands";
-import { parseCommandFile, writeCommandFile } from "./frontmatter";
+import { parseCommandFile, setPinnedInFile, writeCommandFile } from "./frontmatter";
 
 const parse = parseCommandFile;
 const desc = (text: string) => parse(text).description;
@@ -15,6 +15,8 @@ describe("parseCommandFile: header detection", () => {
       descriptionEditable: true,
       argumentHintEditable: true,
       presetEditable: true,
+      pinned: false,
+      pinnedEditable: true,
       body: "Review this.",
       warnings: [],
     });
@@ -27,6 +29,8 @@ describe("parseCommandFile: header detection", () => {
       descriptionEditable: true,
       argumentHintEditable: true,
       presetEditable: true,
+      pinned: false,
+      pinnedEditable: true,
       body: "Line 1\nLine 2",
       warnings: [],
     });
@@ -38,6 +42,8 @@ describe("parseCommandFile: header detection", () => {
       descriptionEditable: true,
       argumentHintEditable: true,
       presetEditable: true,
+      pinned: false,
+      pinnedEditable: true,
       body: "Body",
       warnings: [],
     });
@@ -46,6 +52,8 @@ describe("parseCommandFile: header detection", () => {
       descriptionEditable: true,
       argumentHintEditable: true,
       presetEditable: true,
+      pinned: false,
+      pinnedEditable: true,
       body: "Body",
       warnings: [],
     });
@@ -1278,9 +1286,236 @@ describe("YAML headers: malformed", () => {
       descriptionEditable: false,
       argumentHintEditable: false,
       presetEditable: false,
+      pinned: false,
+      pinnedEditable: false,
       body: "B",
       warnings: [MALFORMED_WARNING],
     });
     expect(writeCommandFile(original, { description: "", template: "B" })).toBe(original);
+  });
+});
+
+describe("paseo-pinned: reading", () => {
+  const INVALID = "paseo-pinned must be true or false";
+
+  it.each(["true", "True", "TRUE", "true # first"])("pins for %j", (value) => {
+    expect(parse(`---\npaseo-pinned: ${value}\n---\nB`)).toMatchObject({
+      pinned: true,
+      pinnedEditable: true,
+      warnings: [],
+    });
+  });
+
+  it("reads false or a missing key as unpinned, without a warning", () => {
+    expect(parse("---\npaseo-pinned: false\n---\nB")).toMatchObject({
+      pinned: false,
+      warnings: [],
+    });
+    expect(parse("---\ndescription: d\n---\nB")).toMatchObject({ pinned: false, warnings: [] });
+    expect(parse("B")).toMatchObject({ pinned: false, pinnedEditable: true, warnings: [] });
+  });
+
+  it.each([
+    '"true"',
+    "'true'",
+    "yes",
+    "on",
+    "",
+    "1",
+    "[true]",
+    "!!bool true",
+    "&a true",
+    "|\n  true",
+  ])("warns and doesn't pin for %j", (value) => {
+    expect(parse(`---\npaseo-pinned: ${value}\n---\nB`)).toMatchObject({
+      pinned: false,
+      warnings: [INVALID],
+    });
+  });
+
+  it("warns about a duplicate and doesn't pin, and the pin can't be changed", () => {
+    expect(parse("---\npaseo-pinned: true\npaseo-pinned: true\n---\nB")).toMatchObject({
+      pinned: false,
+      pinnedEditable: false,
+      warnings: ["More than one paseo-pinned in the header; the command isn't pinned"],
+    });
+  });
+
+  it("reads paseo-pinned:true (no space) as a malformed header", () => {
+    expect(parse("---\npaseo-pinned:true\n---\nB")).toMatchObject({
+      pinned: false,
+      pinnedEditable: false,
+      warnings: [MALFORMED_WARNING],
+    });
+  });
+
+  it("still pins from a read-only header, which can't change the pin", () => {
+    expect(parse("---\n  paseo-pinned: true\n---\nB")).toMatchObject({
+      pinned: true,
+      pinnedEditable: false,
+    });
+    expect(parse('---\n"paseo-pinned": true\n---\nB')).toMatchObject({
+      pinned: true,
+      pinnedEditable: false,
+    });
+  });
+
+  it("never affects the preset's editability", () => {
+    for (const header of ['"paseo-pinned": true', "paseo-pinned: true\npaseo-pinned: true"]) {
+      expect(parse(`---\npaseo-provider: mock\n${header}\n---\nB`)).toMatchObject({
+        presetEditable: true,
+        preset: { values: { provider: "mock" }, errors: [] },
+        pinnedEditable: false,
+      });
+    }
+    expect(parse("---\npaseo-pinned: true\n---\nB")).not.toHaveProperty("preset");
+  });
+
+  it("keeps the pin when an editor save rewrites the header, but not on a fresh file", () => {
+    const saved = writeCommandFile("---\ndescription: a\npaseo-pinned: true\n---\nOld\n", {
+      description: "b",
+      template: "New",
+      preset: { provider: "mock" },
+    });
+    expect(saved).toBe(
+      '---\ndescription: "b"\npaseo-provider: mock\npaseo-pinned: true\n---\nNew\n',
+    );
+    expect(parse(saved).pinned).toBe(true);
+    expect(parse(writeCommandFile(null, { description: "b", template: "New" })).pinned).toBe(false);
+  });
+});
+
+describe("paseo-pinned: setPinnedInFile", () => {
+  it("adds a header to a file without one, and removes it again", () => {
+    const original = "Review\n$ARGUMENTS  \n";
+    const pinned = setPinnedInFile(original, true);
+    expect(pinned).toBe("---\npaseo-pinned: true\n---\nReview\n$ARGUMENTS  \n");
+    expect(parse(pinned)).toMatchObject({ pinned: true, body: "Review\n$ARGUMENTS" });
+    expect(setPinnedInFile(pinned, false)).toBe(original);
+  });
+
+  it("keeps a BOM and uses CRLF when the file has any", () => {
+    const original = "\uFEFFLine 1\r\nLine 2\nLine 3";
+    const pinned = setPinnedInFile(original, true);
+    expect(pinned).toBe("\uFEFF---\r\npaseo-pinned: true\r\n---\r\nLine 1\r\nLine 2\nLine 3");
+    expect(parse(pinned).pinned).toBe(true);
+    expect(setPinnedInFile(pinned, false)).toBe(original);
+  });
+
+  it("closes an unclosed header before it, so the template keeps its text", () => {
+    const original = "---\ndescription: x\nBody\n";
+    expect(parse(original).warnings).toHaveLength(1);
+    const pinned = setPinnedInFile(original, true);
+    expect(pinned).toBe("---\npaseo-pinned: true\n---\n---\ndescription: x\nBody\n");
+    expect(parse(pinned)).toMatchObject({
+      pinned: true,
+      body: "---\ndescription: x\nBody",
+      warnings: [],
+    });
+    // The body opens with ---, so unpinning keeps an empty header.
+    const unpinned = setPinnedInFile(pinned, false);
+    expect(unpinned).toBe("---\n---\n---\ndescription: x\nBody\n");
+    expect(parse(unpinned)).toMatchObject({ pinned: false, body: "---\ndescription: x\nBody" });
+  });
+
+  it("keeps an empty header on unpin when the body starts with a BOM", () => {
+    const fenced = "---\npaseo-pinned: true\n---\n\uFEFF---\npaseo-provider: claude\n---\nReview\n";
+    const before = parse(fenced);
+    const unpinnedFenced = setPinnedInFile(fenced, false);
+    expect(unpinnedFenced).toBe("---\n---\n\uFEFF---\npaseo-provider: claude\n---\nReview\n");
+    expect(parse(unpinnedFenced)).toMatchObject({
+      pinned: false,
+      body: before.body,
+      warnings: [],
+    });
+    expect(parse(unpinnedFenced)).not.toHaveProperty("preset");
+
+    const plain = "---\npaseo-pinned: true\n---\n\uFEFFReview\n";
+    const unpinnedPlain = setPinnedInFile(plain, false);
+    expect(unpinnedPlain).toBe("---\n---\n\uFEFFReview\n");
+    expect(setPinnedInFile(unpinnedPlain, true)).toBe(plain);
+  });
+
+  it("inserts after an editable description, else at the header's end", () => {
+    expect(setPinnedInFile("---\ndescription: d\nx: 1\n---\nB\n", true)).toBe(
+      "---\ndescription: d\npaseo-pinned: true\nx: 1\n---\nB\n",
+    );
+    expect(setPinnedInFile("---\nx: 1 # note\n---\nB\n", true)).toBe(
+      "---\nx: 1 # note\npaseo-pinned: true\n---\nB\n",
+    );
+    expect(setPinnedInFile("---\ndescription: >\n  folded\nx: 1\n---\nB\n", true)).toBe(
+      "---\ndescription: >\n  folded\nx: 1\npaseo-pinned: true\n---\nB\n",
+    );
+    expect(setPinnedInFile("---\n---\nB", true)).toBe("---\npaseo-pinned: true\n---\nB");
+  });
+
+  it("rewrites another value as true, keeping its comment", () => {
+    expect(setPinnedInFile("---\npaseo-pinned: false # off for now\n---\nB\n", true)).toBe(
+      "---\npaseo-pinned: true # off for now\n---\nB\n",
+    );
+    expect(setPinnedInFile('---\npaseo-pinned: "true"\n---\nB\n', true)).toBe(
+      "---\npaseo-pinned: true\n---\nB\n",
+    );
+  });
+
+  it("removes the row on unpin, keeping its comment and other keys", () => {
+    expect(setPinnedInFile("---\ndescription: d\npaseo-pinned: true # pin\n---\nB\n", false)).toBe(
+      "---\ndescription: d\n# pin\n---\nB\n",
+    );
+    expect(setPinnedInFile("---\npaseo-pinned: true\nx: 1\n---\nB\n", false)).toBe(
+      "---\nx: 1\n---\nB\n",
+    );
+  });
+
+  it("keeps a separator so removing the row can't extend a block scalar above it", () => {
+    const original = "---\nx: |\n  line\npaseo-pinned: true\n\n---\nB\n";
+    const unpinned = setPinnedInFile(original, false);
+    expect(unpinned).toBe("---\nx: |\n  line\n#\n\n---\nB\n");
+    expect(parse(unpinned).warnings).toEqual([]);
+  });
+
+  it("pins after a trailing block scalar at the header's end", () => {
+    const pinned = setPinnedInFile("---\nx: |\n  line\n---\nB\n", true);
+    expect(pinned).toBe("---\nx: |\n  line\npaseo-pinned: true\n---\nB\n");
+    expect(parse(pinned).pinned).toBe(true);
+  });
+
+  it("keeps each row's line ending in a mixed-ending header", () => {
+    expect(setPinnedInFile("---\r\ndescription: d\r\nx: 1\n---\nB\r\n", true)).toBe(
+      "---\r\ndescription: d\r\npaseo-pinned: true\r\nx: 1\n---\nB\r\n",
+    );
+    expect(setPinnedInFile("---\r\ndescription: d\r\npaseo-pinned: true\n---\nB", false)).toBe(
+      "---\r\ndescription: d\r\n---\nB",
+    );
+  });
+
+  it("keeps the body byte for byte: trailing spaces, mixed endings, a leading ---", () => {
+    const body = "\n  Review  \r\n---\n\ttabs\t\n\n\n";
+    const original = `---\ndescription: d\n---${"\n"}${body}`;
+    const pinned = setPinnedInFile(original, true);
+    expect(pinned).toBe(`---\ndescription: d\npaseo-pinned: true\n---\n${body}`);
+    expect(setPinnedInFile(pinned, false)).toBe(original);
+    expect(setPinnedInFile("---\n---", true)).toBe("---\npaseo-pinned: true\n---");
+  });
+
+  it("returns the file unchanged when the pin already matches", () => {
+    for (const original of ["---\npaseo-pinned: true\n---\nB", "B", "---\nx: 1\n---\nB"]) {
+      expect(setPinnedInFile(original, parse(original).pinned)).toBe(original);
+    }
+  });
+
+  it.each([
+    ["a duplicate key", "---\npaseo-pinned: true\npaseo-pinned: true\n---\nB"],
+    ["a malformed header", "---\nx: [\npaseo-pinned: true\n---\nB"],
+    ["a read-only header", "---\n  paseo-pinned: true\n---\nB"],
+    ["a quoted key", '---\n"paseo-pinned": true\n---\nB'],
+    ["a multi-line value", "---\npaseo-pinned: |\n  true\n---\nB"],
+    ["a tag", "---\npaseo-pinned: !!bool true\n---\nB"],
+  ])("throws for %s", (_, original) => {
+    const pinned = parse(original).pinned;
+    expect(parse(original).pinnedEditable).toBe(false);
+    expect(() => setPinnedInFile(original, !pinned)).toThrow(
+      "This pin can't be safely changed in Paseo. Edit paseo-pinned in the Markdown file.",
+    );
   });
 });

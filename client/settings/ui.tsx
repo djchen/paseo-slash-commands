@@ -324,6 +324,7 @@ export function IconButton({
   focusable,
   danger,
   expanded,
+  hint,
   ref,
 }: {
   theme: Theme;
@@ -335,6 +336,8 @@ export function IconButton({
   danger?: boolean;
   /** Whether the menu or panel the button toggles is open; sets `aria-expanded`. */
   expanded?: boolean;
+  /** Why the button is disabled, say: the accessibility hint, and the tooltip in place of the label. */
+  hint?: string;
   ref?: Ref<View>;
 }) {
   const { colors } = theme;
@@ -342,7 +345,9 @@ export function IconButton({
   return (
     <HoverPressable
       theme={theme}
-      title={label}
+      title={hint ?? label}
+      accessibilityLabel={label}
+      accessibilityHint={hint}
       disabled={disabled}
       focusable={focusable}
       expanded={expanded}

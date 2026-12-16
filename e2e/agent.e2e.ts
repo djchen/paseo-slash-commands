@@ -410,7 +410,7 @@ test("typed /cmd with a preset warns before and after sending and can apply the 
   );
   expect(width).toBeGreaterThanOrEqual(390);
   await expect(
-    page.getByText("Sending uses current settings. Applying the preset updates this agent.", {
+    page.getByText("Sending uses current settings. Apply the preset to update this agent.", {
       exact: true,
     }),
   ).toBeVisible();

@@ -196,7 +196,17 @@ function renderEditor(
   stateIndex = 0;
   effectIndex = 0;
   effects.length = 0;
-  return elements(CommandEditor({ theme, hostId: "host", snapshot, canWrite, target, onClose }));
+  return elements(
+    CommandEditor({
+      theme,
+      hostId: "host",
+      hostLabel: "Host",
+      snapshot,
+      canWrite,
+      target,
+      onClose,
+    }),
+  );
 }
 
 /** Renders Settings; seed `hookStates[0]` (its editor state) to open the editor. */
@@ -680,7 +690,10 @@ describe("preset", () => {
     vi.stubGlobal("cancelAnimationFrame", () => {});
   });
 
-  function useHost(readSnapshot = vi.fn(async () => ({ entries: [MOCK, OFF] }))) {
+  function useHost(
+    readSnapshot = vi.fn(async () => ({ entries: [MOCK, OFF] })),
+    config?: { get?: () => Promise<unknown> },
+  ) {
     const client = vi.fn(async () => ({
       providers: {
         snapshot: readSnapshot,
@@ -688,6 +701,7 @@ describe("preset", () => {
         listModels: vi.fn(),
         listModes: vi.fn(),
       },
+      ...(config ? { config } : {}),
     }));
     paseo.value = { hosts: { client } };
     return { client, readSnapshot };
@@ -748,6 +762,195 @@ describe("preset", () => {
     all(nodes).find(({ type }) => type === "Modal")?.props as
       | (PickerProps & { title: string; onOpenChange(open: boolean): void })
       | undefined;
+
+  describe("fill from agent profiles", () => {
+    const FILL = "Fill from agent profiles";
+    const PROFILES = [
+      {
+        id: "p1",
+        name: "Reviewer",
+        provider: "mock",
+        model: "ten-second-stream",
+        modeId: "approval-test",
+        thinkingOptionId: "high",
+        systemPrompt: "Be terse",
+      },
+      { id: "p2", name: "Quick", provider: "mock", thinkingOptionId: "low" },
+      { id: "p3", name: "Broken", provider: "has space" },
+    ];
+    const REVIEWER =
+      "Reviewer, mock/ten-second-stream, mode approval-test, thinking high, Its system prompt isn't copied.";
+    const configGet = () =>
+      vi.fn(async () => ({
+        requestId: "1",
+        config: { agentProfiles: PROFILES, providers: { mock: { env: { KEY: "secret" } } } },
+      }));
+    const newTarget = () => ({
+      draft: { name: "x", description: "", argumentHint: "", template: "T", preset: {} },
+    });
+    const has = (nodes: ReactElement<UiProps>[], label: string) =>
+      nodes.some(({ props }) => props.accessibilityLabel === label);
+
+    it("reads profiles only on the first press, then keeps them for the editor", async () => {
+      const get = configGet();
+      useHost(undefined, { get });
+      const target = newTarget();
+      const render = () => renderEditor(null, target);
+      let nodes = await loaded(render);
+      expect(get).not.toHaveBeenCalled();
+      expect(controlIn(nodes, FILL)["aria-expanded"]).toBe(false);
+      controlIn(nodes, FILL).onPress!();
+      nodes = render();
+      expect(modal(nodes)!.title).toBe(FILL);
+      expect(controlIn(nodes, FILL)["aria-expanded"]).toBe(true);
+      expect(textIn(nodes)).toContain("Reading agent profiles on Host…");
+      expect(textIn(nodes)).toContain("Later changes to the profile don't update it.");
+      await flush();
+      nodes = render();
+      expect(has(nodes, REVIEWER)).toBe(true);
+      expect(
+        has(
+          nodes,
+          "Quick, mock, Thinking low isn't copied: a preset needs a model to set thinking.",
+        ),
+      ).toBe(true);
+      expect(textIn(nodes)).not.toContain("Broken");
+      expect(JSON.stringify(hookStates)).not.toContain("secret");
+      modal(nodes)!.onOpenChange(false);
+      expect(modal(render())).toBeUndefined();
+      controlIn(render(), FILL).onPress!();
+      expect(has(render(), REVIEWER)).toBe(true);
+      expect(get).toHaveBeenCalledOnce();
+    });
+
+    it("fills the preset with an undoable note", async () => {
+      useHost(undefined, { get: configGet() });
+      const target = newTarget();
+      const render = () => renderEditor(null, target);
+      await loaded(render);
+      controlIn(render(), FILL).onPress!();
+      await flush();
+      controlIn(render(), REVIEWER).onPress!();
+      let nodes = await loaded(render);
+      expect(modal(nodes)).toBeUndefined();
+      expect(
+        Object.fromEntries(Object.entries(pills(nodes)).map(([k, v]) => [k, v.value])),
+      ).toEqual({ provider: "Mock", model: "10s", mode: "Approval Test", thinking: "High" });
+      expect(textIn(nodes)).toContain("Filled from Reviewer.");
+      controlIn(nodes, "Undo").onPress!();
+      nodes = render();
+      expect(pills(nodes)).toEqual({});
+      expect(textIn(nodes)).not.toContain("Filled from Reviewer.");
+    });
+
+    it("flags an ID the host doesn't list, as for any saved preset", async () => {
+      useHost(undefined, {
+        get: vi.fn(async () => ({
+          requestId: "1",
+          config: { agentProfiles: [{ id: "a", name: "Gone", provider: "mock", model: "gone" }] },
+        })),
+      });
+      const target = newTarget();
+      const render = () => renderEditor(null, target);
+      await loaded(render);
+      controlIn(render(), FILL).onPress!();
+      await flush();
+      controlIn(render(), "Gone, mock/gone").onPress!();
+      const nodes = await loaded(render);
+      expect(pills(nodes).model!.accessibilityLabel).toContain("not on this host");
+    });
+
+    it("shows a failed or missing read in the picker with Retry, which reads again", async () => {
+      const get = vi.fn(async (): Promise<unknown> => {
+        throw new Error("KEY=secret");
+      });
+      useHost(undefined, { get });
+      const target = newTarget();
+      const render = () => renderEditor(null, target);
+      await loaded(render);
+      controlIn(render(), FILL).onPress!();
+      await flush();
+      let nodes = render();
+      expect(textIn(nodes)).toContain("Couldn't read agent profiles on Host.");
+      expect(textIn(nodes)).not.toContain("secret");
+      get.mockResolvedValueOnce({ requestId: "2", config: { agentProfiles: [] } });
+      controlIn(nodes, "Retry").onPress!();
+      await flush();
+      nodes = render();
+      expect(get).toHaveBeenCalledTimes(2);
+      expect(textIn(nodes)).toContain("No agent profiles with a provider on Host.");
+      // Still a usable editor.
+      expect(controlIn(nodes, "Command template")).toBeDefined();
+    });
+
+    it("treats a host without config reads as a failed read", async () => {
+      useHost();
+      const target = newTarget();
+      const render = () => renderEditor(null, target);
+      await loaded(render);
+      controlIn(render(), FILL).onPress!();
+      await flush();
+      expect(textIn(render())).toContain("Couldn't read agent profiles on Host.");
+    });
+
+    it("replaces a saved preset with errors even when the readable values match", async () => {
+      useHost(undefined, {
+        get: vi.fn(async () => ({
+          requestId: "1",
+          config: { agentProfiles: [{ id: "a", name: "Plain", provider: "mock" }] },
+        })),
+      });
+      const command: Command = {
+        ...original,
+        preset: {
+          values: { provider: "mock" },
+          errors: [{ field: "mode", message: "paseo-mode can't be null" }],
+        },
+        presetEditable: true,
+      };
+      const target = { draft: draftOf(command), original: command };
+      const render = () => renderEditor({ commands: [command], problems: [] }, target);
+      expect(textIn(await loaded(render))).toContain("No changes");
+      controlIn(render(), FILL).onPress!();
+      await flush();
+      controlIn(render(), "Plain, mock").onPress!();
+      let nodes = await loaded(render);
+      expect(textIn(nodes)).toContain("Unsaved changes");
+      expect(textIn(nodes)).toContain(
+        "Saving removes the paseo-mode line, since its value couldn't be read.",
+      );
+      // Undo restores whether the file's preset was being replaced.
+      controlIn(nodes, "Undo").onPress!();
+      expect(textIn(render())).toContain("No changes");
+      controlIn(render(), FILL).onPress!();
+      controlIn(render(), "Plain, mock").onPress!();
+      nodes = await loaded(render);
+      save.mockResolvedValueOnce({ revision: "r2" });
+      await controlIn(nodes, "Save").onPress!();
+      expect(save.mock.lastCall![0]).toMatchObject({ preset: { provider: "mock" } });
+    });
+
+    it("is offered only for an editable preset with a loaded catalog", async () => {
+      useHost(undefined, { get: configGet() });
+      const locked: Command = { ...original, presetEditable: false };
+      const lockedTarget = { draft: draftOf(locked), original: locked };
+      const lockedNodes = await loaded(() =>
+        renderEditor({ commands: [locked], problems: [] }, lockedTarget),
+      );
+      expect(has(lockedNodes, FILL)).toBe(false);
+
+      useHost(
+        vi.fn(async () => Promise.reject(new Error("down"))),
+        { get: configGet() },
+      );
+      hookStates.length = 0;
+      ranDeps.length = 0;
+      const target = newTarget();
+      const failed = await loaded(() => renderEditor(null, target));
+      expect(textIn(failed)).toContain("Couldn't load this host's providers");
+      expect(has(failed, FILL)).toBe(false);
+    });
+  });
 
   it("+ Add preset opens the Provider picker, which offers No preset and the enabled providers", async () => {
     const { client } = useHost(
@@ -1433,6 +1636,7 @@ it.each([
       CommandEditor({
         theme: { colors: {}, fontSize } as Theme,
         hostId: "host",
+        hostLabel: "Host",
         snapshot: null,
         canWrite: true,
         target: { draft: draftOf(original) },

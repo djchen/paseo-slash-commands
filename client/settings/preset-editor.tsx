@@ -1,6 +1,6 @@
 import { usePaseo } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { AccessibilityInfo, Platform, Pressable, Text, View } from "react-native";
 import {
   PRESET_KEYS,
@@ -19,6 +19,8 @@ import {
   type ProvidersSnapshot,
 } from "../preset";
 import { errorText } from "./names";
+import { FILL_FROM_PROFILES, ProfilePicker, type ProfilesState } from "./profile-picker";
+import { readAgentProfiles, type ProfilePreset } from "./profiles";
 import { PresetPicker } from "./preset-picker";
 import { PresetPill } from "./preset-pill";
 import {
@@ -161,13 +163,14 @@ function useCatalog(hostId: string, provider: string | undefined) {
       pending: !current,
     };
   }
-  return { catalog, retry };
+  return { catalog, retry, api: loaded?.api ?? null };
 }
 
 let idCounter = 0;
 const ADD = "add";
+const FILL = "fill";
 
-type Opener = PresetField | "add";
+type Opener = PresetField | "add" | "fill";
 type Note = { text: string; tone: "error" | "warning" | "muted"; fields: PresetField[] };
 
 /**
@@ -180,6 +183,7 @@ type Note = { text: string; tone: "error" | "warning" | "muted"; fields: PresetF
 export function PresetEditor({
   theme,
   hostId,
+  hostLabel,
   value,
   saved,
   editable,
@@ -194,6 +198,8 @@ export function PresetEditor({
 }: {
   theme: Theme;
   hostId: string;
+  /** The settings host's name, for agent profile messages. */
+  hostLabel: string;
   value: PresetDraft | null;
   /** The file's preset, for its errors. */
   saved: Preset | undefined;
@@ -209,13 +215,16 @@ export function PresetEditor({
   generation: number;
   /** The file's preset was removed and added again, so saving rewrites it even with the same values. */
   replaced?: boolean;
-  /** `note` describes what the edit reset, for Undo; null clears it. */
-  onChange(next: PresetDraft | null, note: string | null): void;
+  /**
+   * `note` describes what the edit reset, for Undo; null clears it. `replace` (a fill from an agent
+   * profile) replaces the file's preset, so saving rewrites it even with the same values.
+   */
+  onChange(next: PresetDraft | null, note: string | null, options?: { replace?: boolean }): void;
   onUndo(): void;
 }) {
   const styles = useStyles(theme);
   const { colors } = theme;
-  const { catalog, retry } = useCatalog(hostId, value?.provider);
+  const { catalog, retry, api } = useCatalog(hostId, value?.provider);
   const [baseId] = useState(() => `slash-preset-${++idCounter}`);
   const [picker, setPicker] = useState<{
     field: PresetField;
@@ -238,6 +247,11 @@ export function PresetEditor({
       pending.clear();
     };
   }, []);
+  // Agent profiles, read on the first Fill from agent profiles and kept for this host client, so a
+  // reconnect or Retry of the catalog reads them again.
+  const [profiles, setProfiles] = useState<{ api: HostClient; state: ProfilesState } | null>(null);
+  // The generation the profile picker opened in; a reload closes it.
+  const [profilesOpenedIn, setProfilesOpenedIn] = useState<number | null>(null);
   const later = (ms: number, run: () => void) => {
     const timer = setTimeout(() => {
       timers.current.delete(timer);
@@ -275,6 +289,44 @@ export function PresetEditor({
   const draft = value ?? {};
   const empty = !hasValues(value);
   const removing = value === null;
+
+  const cachedProfiles = api && profiles?.api === api ? profiles.state : null;
+  const profilesShown = profilesOpenedIn === generation && cachedProfiles !== null;
+  const canFill = editable && !disabled && ready !== null;
+  const loadProfiles = (retrying: boolean) => {
+    if (!api || (cachedProfiles && !retrying)) return;
+    const loading: ProfilesState = { status: "loading" };
+    setProfiles({ api, state: loading });
+    void readAgentProfiles(api).then((state) =>
+      setProfiles((prev) => (prev?.state === loading ? { api, state } : prev)),
+    );
+  };
+  const openProfiles = () => {
+    if (!canFill || !api) return;
+    picked.current = false;
+    focusTurn.current += 1;
+    setProfilesOpenedIn(generation);
+    loadProfiles(false);
+  };
+  const closeProfiles = () => {
+    if (!profilesShown) return;
+    setProfilesOpenedIn(null);
+    const focus = focusLater();
+    later(DIALOG_EXIT_MS, () => focus(FILL, "provider", ADD));
+  };
+  const fill = (profile: ProfilePreset) => {
+    if (!profilesShown || picked.current) return;
+    picked.current = true;
+    setProfilesOpenedIn(null);
+    // Always undoable: filling overwrites whatever the preset had.
+    const note = `Filled from ${profile.name}.`;
+    onChange({ ...profile.values }, note, { replace: true });
+    const focus = focusLater();
+    later(DIALOG_EXIT_MS, () => {
+      focus("provider", FILL);
+      announce(note);
+    });
+  };
 
   const openPicker = (field: PresetField, opener: Opener) => {
     picked.current = false;
@@ -446,17 +498,36 @@ export function PresetEditor({
 
   return (
     <View style={styles.stack}>
-      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+      <View
+        style={{
+          flexDirection: "row",
+          flexWrap: "wrap",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 8,
+        }}
+      >
         <Text style={styles.title}>Preset</Text>
-        {canRemove ? (
-          <LinkButton
-            theme={theme}
-            label="Remove preset"
-            muted
-            disabled={disabled}
-            onPress={remove}
-          />
-        ) : null}
+        <View style={{ flexDirection: "row", flexWrap: "wrap", maxWidth: "100%", gap: 12 }}>
+          {canFill ? (
+            <LinkButton
+              theme={theme}
+              ref={nodeRef(FILL)}
+              label={FILL_FROM_PROFILES}
+              expanded={profilesShown}
+              onPress={openProfiles}
+            />
+          ) : null}
+          {canRemove ? (
+            <LinkButton
+              theme={theme}
+              label="Remove preset"
+              muted
+              disabled={disabled}
+              onPress={remove}
+            />
+          ) : null}
+        </View>
       </View>
       <Text style={styles.muted}>
         Sets up a new agent before expanding the prompt. Running agents keep their settings.
@@ -500,6 +571,16 @@ export function PresetEditor({
           onClose={closePicker}
         />
       ) : null}
+      {profilesShown ? (
+        <ProfilePicker
+          theme={theme}
+          hostLabel={hostLabel}
+          state={cachedProfiles}
+          onPick={fill}
+          onRetry={() => loadProfiles(true)}
+          onClose={closeProfiles}
+        />
+      ) : null}
     </View>
   );
 }
@@ -512,21 +593,29 @@ function pillTone(state: PillState): "error" | "warning" | undefined {
 /** A text button: accent and underlined, or muted for Remove preset. */
 function LinkButton({
   theme,
+  ref,
   label,
   muted = false,
   disabled = false,
+  expanded,
   onPress,
 }: {
   theme: Theme;
+  ref?: Ref<View>;
   label: string;
   muted?: boolean;
   disabled?: boolean;
+  /** Whether the dialog it opens is open; sets `aria-expanded`. */
+  expanded?: boolean;
   onPress(): void;
 }) {
   const styles = useStyles(theme);
   const { colors } = theme;
   return (
     <Pressable
+      ref={ref}
+      // react-native-web reads aria-expanded, not accessibilityState.expanded.
+      aria-expanded={expanded}
       accessibilityRole="button"
       accessibilityLabel={label}
       accessibilityState={{ disabled }}

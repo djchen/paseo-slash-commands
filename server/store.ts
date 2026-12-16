@@ -11,6 +11,7 @@ import {
   type ExampleResult,
   type Problem,
   type SaveInput,
+  type SetPinnedInput,
   type Snapshot,
   UNQUOTED_HINT_WARNING,
 } from "../shared/commands";
@@ -22,6 +23,7 @@ import { describeFsError, errorCode, FsFailure, fsFailureReason } from "./fs-err
 import {
   parseCommandFile,
   presetUnchanged,
+  setPinnedInFile,
   writeCommandFile,
   type ParsedFile,
 } from "./frontmatter";
@@ -41,16 +43,18 @@ export function displayDir(dir: string): string {
   return relative ? path.join("~", relative) : "~";
 }
 
+interface CommandEntry {
+  kind: "command";
+  command: Command;
+  raw: string;
+  validUtf8: boolean;
+  source: Stats;
+  symlinkTarget?: Buffer;
+  stat: Stats;
+}
+
 type Entry =
-  | {
-      kind: "command";
-      command: Command;
-      raw: string;
-      validUtf8: boolean;
-      source: Stats;
-      symlinkTarget?: Buffer;
-      stat: Stats;
-    }
+  | CommandEntry
   | { kind: "problem"; problem: Problem; source?: Stats; symlinkTarget?: Buffer; stat?: Stats };
 
 function sameMetadata(before: Stats, after: Stats): boolean {
@@ -164,6 +168,7 @@ export interface CommandStore {
   get(name: string): Promise<Command | null>;
   save(input: SaveInput): Promise<{ revision: string }>;
   remove(input: { fileName: string; revision: string }): Promise<void>;
+  setPinned(input: SetPinnedInput): Promise<{ revision: string }>;
   addExamples(): Promise<ExampleResult[]>;
 }
 
@@ -346,6 +351,8 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
             }
           : {}),
         presetEditable: parsed.presetEditable,
+        ...(parsed.pinned ? { pinned: true as const } : {}),
+        pinnedEditable: parsed.pinnedEditable,
       },
     };
   }
@@ -631,6 +638,54 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
     }
   }
 
+  /**
+   * Checks that `fileName` is still the entry `entry` read: the same revision, directory entry,
+   * mode, and symlink target. `checkBeforeWrite` also compares metadata just before a write.
+   */
+  function sourceChecks(fileName: string, label: string, entry: CommandEntry) {
+    const filePath = path.join(dir, fileName);
+    const { source, symlinkTarget } = entry;
+    async function checkSource(expected: string | undefined, expectedMode?: number) {
+      const checked = await requireCurrent(fileName, expected, label);
+      if (
+        checked.kind !== "command" ||
+        checked.source.ino !== source.ino ||
+        checked.source.dev !== source.dev ||
+        checked.source.mode !== source.mode ||
+        (expectedMode !== undefined && (checked.stat.mode & 0o7777) !== expectedMode) ||
+        (symlinkTarget !== undefined && !checked.symlinkTarget?.equals(symlinkTarget))
+      ) {
+        throw changedError(label);
+      }
+      return checked;
+    }
+    async function checkBeforeWrite(expected: string | undefined, expectedMode?: number) {
+      const checked = await checkSource(expected, expectedMode);
+      await checkMetadata(filePath, checked, () => changedError(label));
+    }
+    return { checkSource, checkBeforeWrite };
+  }
+
+  /**
+   * Atomically replaces a command's file, or a symlink's resolved target (the link stays), keeping
+   * its mode, after checking that it's still at `revision`.
+   */
+  async function replaceInPlace(
+    fileName: string,
+    revision: string | undefined,
+    label: string,
+    entry: CommandEntry,
+    content: string,
+  ): Promise<void> {
+    const mode = entry.stat.mode & 0o7777;
+    const target =
+      entry.symlinkTarget !== undefined
+        ? decodeSavePath(entry.symlinkTarget, label)
+        : path.join(dir, fileName);
+    const { checkBeforeWrite } = sourceChecks(fileName, label, entry);
+    await replaceFile(target, content, mode, () => checkBeforeWrite(revision, mode));
+  }
+
   function save(input: SaveInput): Promise<{ revision: string }> {
     const label = `/${input.previousName ?? input.name}`;
     return explainFsErrors(
@@ -664,10 +719,8 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
     if (entry.kind !== "command")
       throw new Error(`${label} can't be edited: ${entry.problem.error}`);
     const renamed = previousPath !== filePath;
-    const { source, symlinkTarget } = entry;
-    const mode = entry.stat.mode & 0o7777;
+    const { symlinkTarget } = entry;
     const symlink = symlinkTarget !== undefined;
-    const target = symlink ? decodeSavePath(symlinkTarget, label) : previousPath;
     // A supplied hint rewrites an editable unquoted `[…]` hint so the saved file gets its quotes.
     // Renaming a link otherwise unchanged stays a new link: never rewrite its shared target for this.
     const requotesHint =
@@ -693,25 +746,15 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
     if (!keepContents) requireFits(content);
     const revision = unchangedLinkRename ? entry.command.revision : hash(content, symlinkTarget);
 
-    async function checkSource(expected = input.revision, expectedMode?: number) {
-      const checked = await requireCurrent(previousFile, expected, label);
-      if (
-        checked.kind !== "command" ||
-        checked.source.ino !== source.ino ||
-        checked.source.dev !== source.dev ||
-        checked.source.mode !== source.mode ||
-        (expectedMode !== undefined && (checked.stat.mode & 0o7777) !== expectedMode) ||
-        (symlink && !checked.symlinkTarget?.equals(symlinkTarget))
-      ) {
-        throw changedError(label);
-      }
-      return checked;
+    if (!renamed) {
+      await replaceInPlace(previousFile, input.revision, label, entry, content);
+      return { revision };
     }
 
-    async function checkSourceBeforeWrite(expectedMode?: number) {
-      const checked = await checkSource(input.revision, expectedMode);
-      await checkMetadata(previousPath, checked, () => changedError(label));
-    }
+    const mode = entry.stat.mode & 0o7777;
+    const { checkSource, checkBeforeWrite } = sourceChecks(previousFile, label, entry);
+    const checkSourceBeforeWrite = (expectedMode?: number) =>
+      checkBeforeWrite(input.revision, expectedMode);
 
     async function checkRename(
       sourceRevision: string | undefined,
@@ -754,9 +797,7 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
     }
 
     try {
-      if (!renamed) {
-        await replaceFile(target, content, mode, () => checkSourceBeforeWrite(mode));
-      } else if (!symlink) {
+      if (!symlink) {
         if (
           (await createExclusive(filePath, content, mode, () => checkSourceBeforeWrite(mode))) ===
           "exists"
@@ -769,6 +810,7 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
         if (unchangedLinkRename) {
           await publishLink(link);
         } else {
+          const target = decodeSavePath(symlinkTarget, label);
           await replaceFile(target, content, mode, async () => {
             // Claim the new name before changing the shared target.
             await publishLink(link, mode);
@@ -777,12 +819,10 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
         }
       }
 
-      if (renamed) {
-        const old = await checkRename(symlink ? revision : input.revision, revision);
-        // shortcut: lstat and unlink aren't atomic, revisit if conditional unlink becomes available.
-        if (!sameMetadata(old.source, await fs.lstat(previousPath))) throw changedError(label);
-        await fs.unlink(previousPath);
-      }
+      const old = await checkRename(symlink ? revision : input.revision, revision);
+      // shortcut: lstat and unlink aren't atomic, revisit if conditional unlink becomes available.
+      if (!sameMetadata(old.source, await fs.lstat(previousPath))) throw changedError(label);
+      await fs.unlink(previousPath);
     } catch (error) {
       if (!published) throw error;
       options.log?.(`couldn't finish renaming ${previousPath}: ${errorMessage(error)}`);
@@ -818,6 +858,31 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
         await checkMetadata(filePath, entry, () => deleteChangedError(label));
         // Removes a symlink itself, not its target.
         await fs.unlink(filePath);
+      },
+    );
+  }
+
+  function setPinned(input: SetPinnedInput): Promise<{ revision: string }> {
+    const label = `/${input.name}`;
+    const verb = input.pinned ? "pin" : "unpin";
+    return explainFsErrors(
+      verb,
+      () => label,
+      async () => {
+        const fileName = path.basename(filePathFor(input.name));
+        const entry = await requireCurrent(fileName, input.revision, label);
+        if (entry.kind !== "command")
+          throw new Error(`${label} can't be ${verb}ned: ${entry.problem.error}`);
+        if ((entry.command.pinned === true) === input.pinned) return { revision: input.revision };
+        if (!entry.validUtf8)
+          throw new Error(
+            `${label} can't be ${verb}ned: file contents are not valid UTF-8. Edit the file in a text editor.`,
+          );
+        // Throws when the pin can't be safely changed (pinnedEditable is false).
+        const content = setPinnedInFile(entry.raw, input.pinned);
+        requireFits(content);
+        await replaceInPlace(fileName, input.revision, label, entry, content);
+        return { revision: hash(content, entry.symlinkTarget) };
       },
     );
   }
@@ -862,6 +927,7 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
     get,
     save: afterMutation(save),
     remove: afterMutation(remove),
+    setPinned: afterMutation(setPinned),
     addExamples: afterMutation(addExamples),
   };
 }

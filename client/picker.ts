@@ -34,7 +34,10 @@ function searchText(query: string): string {
 /** Matching commands, best first, and the ones that match only in their template. */
 interface CommandSearch {
   matches: readonly Command[];
+  /** Matches found only in their template, whose rows show an excerpt. */
   templateOnly: ReadonlySet<Command>;
+  /** With an empty query, how many pinned commands lead the list; omitted when none do. */
+  pinnedCount?: number;
 }
 
 const TEMPLATE_RANK = 4;
@@ -43,11 +46,11 @@ const TEMPLATE_RANK = 4;
  * Matches names as displayed (`/name`, so a leading slash is allowed), displayed descriptions, and
  * templates. Exact names come first, then name prefixes, other name matches, description matches,
  * and template-only matches, keeping catalog order within each group, so typing a name highlights
- * that command.
+ * that command. An empty query lists pinned commands first; searching ignores pins.
  */
 function searchCommands(commands: readonly Command[], query: string): CommandSearch {
   const search = searchText(query);
-  if (!search) return { matches: commands, templateOnly: new Set() };
+  if (!search) return pinnedFirst(commands);
   const ranked: { command: Command; rank: number }[] = [];
   const templateOnly = new Set<Command>();
   for (const command of commands) {
@@ -60,6 +63,17 @@ function searchCommands(commands: readonly Command[], query: string): CommandSea
   return {
     matches: ranked.sort((a, b) => a.rank - b.rank).map(({ command }) => command),
     templateOnly,
+  };
+}
+
+/** Pinned commands, then the rest, each in catalog order. */
+function pinnedFirst(commands: readonly Command[]): CommandSearch {
+  const pinned = commands.filter((command) => command.pinned === true);
+  if (pinned.length === 0) return { matches: commands, templateOnly: new Set() };
+  return {
+    matches: [...pinned, ...commands.filter((command) => command.pinned !== true)],
+    templateOnly: new Set(),
+    pinnedCount: pinned.length,
   };
 }
 
@@ -185,15 +199,12 @@ export function stepHighlight(
  * template. Names match case-sensitively, like a typed `/name` in Paseo (`parseInvocation`).
  */
 export type PickerQuery =
-  | {
+  | (CommandSearch & {
       mode: "search";
-      matches: readonly Command[];
-      /** Matches found only in their template, whose rows show an excerpt. */
-      templateOnly: ReadonlySet<Command>;
       hasWhitespace: boolean;
       /** The name in a `/name arguments` query when no command has it. */
       unknownName?: string;
-    }
+    })
   | { mode: "args"; command: Command; args: string };
 
 type SearchQuery = Extract<PickerQuery, { mode: "search" }>;
@@ -233,6 +244,20 @@ export function emptyCommandsMessage({
   return hasWhitespace
     ? `${NO_MATCHES} To add arguments, start with /name, like /review src.`
     : NO_MATCHES;
+}
+
+/**
+ * Whether the row at `index` is the first unpinned one after pinned rows in the unfiltered list,
+ * which draws a divider above it.
+ */
+export function startsUnpinned(parsed: PickerQuery, index: number): boolean {
+  if (parsed.mode !== "search" || parsed.pinnedCount === undefined) return false;
+  return index === parsed.pinnedCount && index < parsed.matches.length;
+}
+
+/** The spoken note for a pinned command's row and announcement. */
+export function pinnedLabel(command: Pick<Command, "pinned">): string {
+  return command.pinned === true ? ", pinned" : "";
 }
 
 /** The spoken note for a row listed because its template matches. */
@@ -280,7 +305,7 @@ export function pickerAnnouncement(
   if (command) {
     const description = displayDescription(command.name, command.description);
     const detail = description === command.name ? "" : `, ${description}`;
-    return `/${command.name}${detail}${templateMatchLabel(parsed, command)}${presetLabel(command, appliesPresets)}, ${index + 1} of ${matches.length}`;
+    return `/${command.name}${detail}${templateMatchLabel(parsed, command)}${pinnedLabel(command)}${presetLabel(command, appliesPresets)}, ${index + 1} of ${matches.length}`;
   }
   const lost = highlight.lost;
   const removed =

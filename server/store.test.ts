@@ -2131,6 +2131,130 @@ describe("remove", () => {
   });
 });
 
+describe("setPinned", () => {
+  const pin = (name: string, revision: string, pinned = true) =>
+    store.setPinned({ name, revision, pinned });
+
+  it("pins and unpins, changing only the header row and reporting the new revision", async () => {
+    const original = "---\ndescription: d # keep\nx: 1\n---\nReview  \r\n\n";
+    await write("review.md", original);
+    const before = await command("review");
+    expect(before).not.toHaveProperty("pinned");
+    expect(before.pinnedEditable).toBe(true);
+    const mutationsBefore = mutations;
+    const { revision } = await pin("review", before.revision);
+    expect(await read("review.md")).toBe(
+      "---\ndescription: d # keep\npaseo-pinned: true\nx: 1\n---\nReview  \r\n\n",
+    );
+    expect(mutations).toBe(mutationsBefore + 1);
+    const pinned = await command("review");
+    expect(pinned).toMatchObject({ pinned: true, revision });
+    const unpinned = await pin("review", revision, false);
+    expect(await read("review.md")).toBe(original);
+    expect(unpinned.revision).toBe(before.revision);
+  });
+
+  it("returns the current revision without writing when the pin already matches", async () => {
+    await write("review.md", "---\npaseo-pinned: true\n---\nB");
+    await write("plain.md", "B");
+    const pinned = await command("review");
+    const plain = await command("plain");
+    const rename = vi.spyOn(fs, "rename");
+    expect(await pin("review", pinned.revision)).toEqual({ revision: pinned.revision });
+    expect(await pin("plain", plain.revision, false)).toEqual({ revision: plain.revision });
+    expect(rename).not.toHaveBeenCalled();
+  });
+
+  it("rejects a stale or deleted revision", async () => {
+    await write("review.md", "B");
+    const { revision } = await command("review");
+    await write("review.md", "Changed");
+    await expect(pin("review", revision)).rejects.toThrow(
+      "/review changed since you opened it. Reload and try again.",
+    );
+    await fs.unlink(path.join(dir, "review.md"));
+    await expect(pin("review", revision)).rejects.toThrow(
+      "/review was deleted since you opened it",
+    );
+    expect(await fs.readdir(dir)).toEqual([]);
+  });
+
+  it("rewrites a symlink's target and keeps the link", async () => {
+    const target = path.join(root, "target.md");
+    await fs.writeFile(target, "Fix $1\n");
+    await fs.symlink("../target.md", path.join(dir, "fix.md"));
+    const { revision } = await command("fix");
+    const result = await pin("fix", revision);
+    expect(await readLink(path.join(dir, "fix.md"))).toBe("../target.md");
+    expect(await fs.readFile(target, "utf8")).toBe("---\npaseo-pinned: true\n---\nFix $1\n");
+    expect(await command("fix")).toMatchObject({ pinned: true, revision: result.revision });
+    expect(result.revision).toMatch(/^s:/);
+  });
+
+  it.skipIf(process.platform === "win32")("keeps the file's mode", async () => {
+    await write("review.md", "B");
+    await fs.chmod(path.join(dir, "review.md"), 0o640);
+    const { revision } = await command("review");
+    await pin("review", revision);
+    expect((await fs.stat(path.join(dir, "review.md"))).mode & 0o7777).toBe(0o640);
+  });
+
+  it("rejects a result over the size limit", async () => {
+    const original = "x".repeat(MAX_FILE_BYTES - 5);
+    await write("big.md", original);
+    const { revision } = await command("big");
+    await expect(pin("big", revision)).rejects.toThrow("Too large to save: over 256 KB");
+    expect(await read("big.md")).toBe(original);
+  });
+
+  it("rejects a file that isn't valid UTF-8", async () => {
+    const original = Buffer.from("Fix \xff\n", "latin1");
+    await fs.writeFile(path.join(dir, "fix.md"), original);
+    const { revision } = await command("fix");
+    await expect(pin("fix", revision)).rejects.toThrow(
+      "/fix can't be pinned: file contents are not valid UTF-8. Edit the file in a text editor.",
+    );
+    expect(await fs.readFile(path.join(dir, "fix.md"))).toEqual(original);
+  });
+
+  it("rejects a problem entry", async () => {
+    await write("empty.md", "---\ndescription: d\n---\n");
+    const { revision } = await problem("empty.md");
+    await expect(pin("empty", revision)).rejects.toThrow(
+      "/empty can't be pinned: Template is empty",
+    );
+  });
+
+  it("rejects a pin it can't safely change", async () => {
+    const original = "---\npaseo-pinned: true\npaseo-pinned: true\n---\nB";
+    await write("review.md", original);
+    const before = await command("review");
+    expect(before).toMatchObject({ pinnedEditable: false });
+    expect(before).not.toHaveProperty("pinned");
+    await expect(pin("review", before.revision)).rejects.toThrow(
+      "This pin can't be safely changed in Paseo. Edit paseo-pinned in the Markdown file.",
+    );
+    expect(await read("review.md")).toBe(original);
+  });
+
+  it("explains file-system failures", async () => {
+    await write("review.md", "B");
+    const { revision } = await command("review");
+    vi.spyOn(fs, "rename").mockRejectedValueOnce(errno("EACCES"));
+    await expect(pin("review", revision)).rejects.toThrow(/^Couldn't pin \/review: /);
+    expect(await read("review.md")).toBe("B");
+    expect((await fs.readdir(dir)).filter((name) => name.endsWith(".tmp"))).toEqual([]);
+  });
+
+  it("keeps the pin across a rename", async () => {
+    await write("old.md", "---\npaseo-pinned: true\n---\nBody");
+    const { revision } = await command("old");
+    await edit("old", revision, "Body", "renamed");
+    expect(await command("renamed")).toMatchObject({ pinned: true });
+    expect(await read("renamed.md")).toBe("---\npaseo-pinned: true\n---\nBody");
+  });
+});
+
 describe("addExamples", () => {
   it("adds every example", async () => {
     await fs.rmdir(dir);

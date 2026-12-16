@@ -93,6 +93,10 @@ sends full snapshots. Define RPC schemas in `shared/commands.ts`.
   the agent cache. Failed directory reads stop explicit Apply. Drafts and Settings still use host
   defaults. In `client/preset.ts` bound reads, dispose host clients and wait only for the requested
   provider via `snapshot()`.
+- **Fill from agent profiles** (`client/settings/profiles.ts`) calls `config.get()` only on the
+  first press, cached per `useCatalog` host client. It returns the whole daemon config, provider
+  env and keys included: map `agentProfiles` in the same `.then`, and never keep, log or show the
+  rest or a raw error. Fills pass `replace: true` and an Undo note.
 - Validate IDs against that catalog first: setters can accept unknown IDs or silently fall back.
   Await provider → model → mode → thinking, skipping matches (even resetting the same provider
   resets the model). Re-read `composer.agent` and verify earlier fields after each setter.
@@ -115,9 +119,16 @@ sends full snapshots. Define RPC schemas in `shared/commands.ts`.
   up to `valueEnd`, never `toJS()`.
 - The writer replaces only single rows: a plain column-zero key whose value is empty, a plain or
   quoted scalar, or (for `argument-hint`) a one-line flow list without anchors, aliases or tagged
-  collections. It preserves unknown keys, comments, BOM and CRLF. One unsafe `paseo-*` field locks the whole
-  preset. On save, omitted `preset` preserves its bytes, `null` removes it and an object replaces
+  collections. It preserves unknown keys, comments, BOM and CRLF. One unsafe preset field locks the
+  whole preset. On save, omitted `preset` preserves its bytes, `null` removes it and an object replaces
   it. In Settings, use `undefined` for “Don't change” — `default` can be a real ID.
+- `paseo-pinned` is in `KNOWN_KEYS` but is not a preset key: keep it out of `PRESET_*` and the
+  preset lock. Pinned only by one untagged, unanchored boolean `true`. `setPinnedInFile` writes the
+  literal row `paseo-pinned: true` (never `keyEdit`, which JSON-quotes), removes the row to unpin,
+  and keeps every byte after the closing fence verbatim (no `normalizeTemplate`); it shares
+  `headerRows`/`editRows` with `writeCommandFile`. `commands.set-pinned` reuses the in-place save
+  transaction (`sourceChecks` + `replaceInPlace`) and returns the current revision for a no-op.
+  RPC names must match the SDK's `^[a-z][a-z0-9._-]*$`.
 - `server/store.ts` caches `ParsedFile` by revision per store. Only a scan accepted by
   `readAfterMutations` publishes its fresh map; standalone reads use it without growing it. Copy
   warnings and preset values/errors out of the cache.

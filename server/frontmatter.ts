@@ -1,7 +1,8 @@
 // Reads the subset of OpenCode's Markdown command header that Paseo uses, with the `yaml` document
-// parser: the root `description` and `argument-hint` keys and the `paseo-*` preset keys. The writer
-// edits single header rows in place, so everything else in the header is kept as written. A header
-// that isn't valid YAML yields no fields: only its template is used, and its bytes are kept.
+// parser: the root `description` and `argument-hint` keys, the four preset keys (`paseo-provider`,
+// `paseo-model`, `paseo-mode`, `paseo-thinking`) and `paseo-pinned`, which isn't part of the preset.
+// The writers edit single header rows in place, so everything else in the header is kept as written.
+// A header that isn't valid YAML yields no fields: only its template is used, and its bytes are kept.
 
 import {
   LineCounter,
@@ -42,6 +43,9 @@ export interface ParsedFile {
   /** Present when the header sets any preset key. */
   preset?: Preset;
   presetEditable: boolean;
+  /** `paseo-pinned: true`, set once. */
+  pinned: boolean;
+  pinnedEditable: boolean;
 }
 
 interface Split {
@@ -72,9 +76,12 @@ const ARGUMENT_HINT = "argument-hint";
 const PRESET_FIELD_BY_KEY: ReadonlyMap<string, PresetField> = new Map(
   PRESET_FIELDS.map((field) => [PRESET_KEYS[field], field]),
 );
+/** Pins the command in the Commands picker. Not a preset key: it never locks or unlocks the preset. */
+const PINNED = "paseo-pinned";
 const KNOWN_KEYS: ReadonlySet<string> = new Set([
   DESCRIPTION,
   ARGUMENT_HINT,
+  PINNED,
   ...PRESET_FIELD_BY_KEY.keys(),
 ]);
 
@@ -85,6 +92,10 @@ const DESCRIPTION_LOCKED =
   "This description can't be safely changed in Paseo. Edit the description in the Markdown file.";
 const ARGUMENT_HINT_LOCKED =
   "This argument hint can't be safely changed in Paseo. Edit the argument-hint in the Markdown file.";
+const PINNED_INVALID = "paseo-pinned must be true or false";
+const PINNED_DUPLICATE = "More than one paseo-pinned in the header; the command isn't pinned";
+const PINNED_LOCKED =
+  "This pin can't be safely changed in Paseo. Edit paseo-pinned in the Markdown file.";
 const PRESET_LOCKED =
   "This preset can't be safely changed in Paseo. Edit the preset in the Markdown file.";
 const MALFORMED_WARNING =
@@ -111,6 +122,8 @@ interface Entry {
   brackets: boolean;
   /** For preset keys: the ID, or why it isn't one. */
   preset?: PresetRead;
+  /** For `paseo-pinned`: the decoded boolean, or `invalid` for anything else. */
+  flag?: boolean | "invalid";
   /** The trailing comment to keep when rewriting the row ("" for none), or null when locked. */
   comment: string | null;
 }
@@ -206,6 +219,7 @@ function readPair(
     brackets:
       name === ARGUMENT_HINT && isSeq(value) && value.flow === true && !value.tag && !value.anchor,
     ...(field ? { preset: readPresetValue(field, key, value, source) } : {}),
+    ...(name === PINNED ? { flag: readFlag(value) } : {}),
     comment: editable ? rewriteComment(name, key, value, source, row) : null,
   };
 }
@@ -307,6 +321,12 @@ function readPresetValue(
   return { value: decoded };
 }
 
+/** A YAML 1.2 core boolean (`true`, `True`, `TRUE`, …) in an untagged, unanchored scalar. */
+function readFlag(value: ParsedNode | null): boolean | "invalid" {
+  if (!isScalar(value) || value.tag || value.anchor) return "invalid";
+  return typeof value.value === "boolean" ? value.value : "invalid";
+}
+
 // ---------------------------------------------------------------------------
 // Fields
 
@@ -382,6 +402,14 @@ function editablePresetComments(
   return comments as Record<PresetField, string>;
 }
 
+/** Pinned only by exactly one `paseo-pinned: true`; a warning for any other value or a duplicate. */
+function readPinned(read: KeyRead): { pinned: boolean; warning?: string } {
+  if (read.entries.length > 1) return { pinned: false, warning: PINNED_DUPLICATE };
+  const flag = read.entries[0]?.flag;
+  if (flag === "invalid") return { pinned: false, warning: PINNED_INVALID };
+  return { pinned: flag === true };
+}
+
 export function parseCommandFile(text: string): ParsedFile {
   const split = splitFile(text);
   const header = readHeader(split.header);
@@ -389,12 +417,15 @@ export function parseCommandFile(text: string): ParsedFile {
   const argumentHint = readKey(header, ARGUMENT_HINT);
   const entries = presetEntries(header);
   const preset = readPreset(entries);
+  const pinnedRead = readKey(header, PINNED);
+  const pin = readPinned(pinnedRead);
   const warnings: string[] = [];
   if (split.unclosed)
     warnings.push("Header has no closing --- line, so it is read as part of the template");
   if (description.entries.length > 1) warnings.push(DESCRIPTION_DUPLICATE);
   if (argumentHint.entries.length > 1) warnings.push(ARGUMENT_HINT_DUPLICATE);
   if (argumentHint.entries.some((entry) => entry.brackets)) warnings.push(UNQUOTED_HINT_WARNING);
+  if (pin.warning) warnings.push(pin.warning);
   if (header.state === "malformed") warnings.push(MALFORMED_WARNING);
   return {
     description: description.value,
@@ -405,6 +436,8 @@ export function parseCommandFile(text: string): ParsedFile {
     warnings,
     ...(preset ? { preset } : {}),
     presetEditable: editablePresetComments(header, entries) !== null,
+    pinned: pin.pinned,
+    pinnedEditable: pinnedRead.comment !== null,
   };
 }
 
@@ -475,70 +508,46 @@ export interface CommandFields {
   preset?: PresetValues | null;
 }
 
-/**
- * Replaces the template and copies the original header except for a safely editable description,
- * argument hint, and preset keys.
- */
-// oxlint-disable-next-line complexity -- one pass preserves BOM, CRLF, comments, and unknown keys
-export function writeCommandFile(
-  original: string | null,
-  { description, template, argumentHint, preset }: CommandFields,
-): string {
+/** A file's header as rows the writers edit, each keeping its line ending. */
+interface HeaderRows {
+  split: Split | null;
+  read: Header;
+  bom: string;
+  eol: string;
+  /** The opening fence, the header lines, then the closing fence; two new fences without a header. */
+  rows: string[];
+  /** The original after the closing fence (or all of it after a BOM, without a header). */
+  rest: string;
+}
+
+function headerRows(original: string | null): HeaderRows {
   const split = original === null ? null : splitFile(original);
   const eol = split?.crlf ? "\r\n" : "\n";
   const bom = original?.startsWith("\uFEFF") ? "\uFEFF" : "";
-  const header = split?.header ?? [];
+  const source = original?.slice(bom.length) ?? "";
   const rows =
-    original !== null && split?.header
-      ? original.slice(bom.length).split(/(?<=\n)/, header.length + 2)
+    split?.header != null
+      ? source.split(/(?<=\n)/, split.header.length + 2)
       : [FENCE + eol, FENCE + eol];
-  const read = readHeader(split?.header ?? null);
-  const descriptionRead = readKey(read, DESCRIPTION);
-  const edits: KeyEdit[] = [];
-  const descriptionEdit = keyEdit(DESCRIPTION, DESCRIPTION_LOCKED, descriptionRead, description);
-  if (descriptionEdit) edits.push(descriptionEdit);
-  if (argumentHint !== undefined) {
-    const hintRead = readKey(read, ARGUMENT_HINT);
-    const edit = keyEdit(
-      ARGUMENT_HINT,
-      ARGUMENT_HINT_LOCKED,
-      hintRead,
-      argumentHint,
-      hintRead.entries.some((entry) => entry.brackets),
-    );
-    if (edit) edits.push(edit);
-  }
+  const rest = split?.header != null ? source.slice(rows.join("").length) : source;
+  return { split, read: readHeader(split?.header ?? null), bom, eol, rows, rest };
+}
 
-  const entries = presetEntries(read);
-  const current = readPreset(entries);
-  if (!presetUnchanged(current, preset)) {
-    const comments = editablePresetComments(read, entries);
-    if (comments === null) throw new Error(PRESET_LOCKED);
-    for (const field of PRESET_FIELDS) {
-      const next = preset?.[field];
-      const entry = entries[field][0];
-      if (next === undefined && !entry) continue;
-      if (next !== undefined && current?.values[field] === next) continue;
-      edits.push({
-        entry,
-        text: next === undefined ? null : `${PRESET_KEYS[field]}: ${formatPresetValue(next)}`,
-        comment: comments[field],
-      });
-    }
-  }
+/**
+ * Where new keys go: after an editable description, or at the top of the header for a new
+ * description, or else at the header's end, since the reader may not see where a complex
+ * description ends.
+ */
+function insertAnchor(rows: string[], description: KeyRead, newDescription: boolean): number {
+  const entry = description.entries.at(-1);
+  if (!entry) return newDescription ? 1 : rows.length - 1;
+  return description.comment !== null ? entry.row + 2 : rows.length - 1;
+}
 
-  // Rows are the opening fence, the header lines, then the closing fence. New keys go after an
-  // editable description, or at the top of the header for a new description, or else at the
-  // header's end, since the reader may not see where a complex description ends.
+/** Applies `edits` to `rows`, inserting new keys at `anchor` and dropping removed rows. */
+function editRows(rows: string[], header: string[], edits: KeyEdit[], anchor: number): string[] {
   const output: (string | null)[] = [...rows];
   const inserted: string[] = [];
-  const descriptionEntry = descriptionRead.entries.at(-1);
-  let anchor = rows.length - 1;
-  if (!descriptionEntry) {
-    if (descriptionEdit?.text) anchor = 1;
-  } else if (descriptionRead.comment !== null) {
-    anchor = descriptionEntry.row + 2;
-  }
   // Prefer an adjacent header row over the opening fence in mixed-ending files.
   const neighbor = anchor === 1 && header.length > 0 ? rows[1]! : rows[anchor - 1]!;
   const insertEol = neighbor.endsWith("\r\n") ? "\r\n" : "\n";
@@ -560,16 +569,94 @@ export function writeCommandFile(
   }
   // Splice before filtering, so removed rows don't shift the anchor.
   output.splice(anchor, 0, ...inserted);
-  const lines = output.filter((line): line is string => Boolean(line));
+  return output.filter((line): line is string => Boolean(line));
+}
 
+/**
+ * Whether `body` needs an empty header before it so dropping the header won't turn a leading `---`
+ * into a header or promote a body-leading BOM into the file's BOM.
+ */
+function needsHeader(body: string): boolean {
+  return body.startsWith("\uFEFF") || /^---(?:\r?\n|$)/.test(body);
+}
+
+/**
+ * Replaces the template and copies the original header except for a safely editable description,
+ * argument hint, and preset keys.
+ */
+export function writeCommandFile(
+  original: string | null,
+  { description, template, argumentHint, preset }: CommandFields,
+): string {
+  const { split, read, bom, eol, rows } = headerRows(original);
+  const descriptionRead = readKey(read, DESCRIPTION);
+  const edits: KeyEdit[] = [];
+  const descriptionEdit = keyEdit(DESCRIPTION, DESCRIPTION_LOCKED, descriptionRead, description);
+  if (descriptionEdit) edits.push(descriptionEdit);
+  if (argumentHint !== undefined) {
+    const hintRead = readKey(read, ARGUMENT_HINT);
+    const edit = keyEdit(
+      ARGUMENT_HINT,
+      ARGUMENT_HINT_LOCKED,
+      hintRead,
+      argumentHint,
+      hintRead.entries.some((entry) => entry.brackets),
+    );
+    if (edit) edits.push(edit);
+  }
+  edits.push(...presetEdits(read, preset));
+
+  const anchor = insertAnchor(rows, descriptionRead, Boolean(descriptionEdit?.text));
+  const lines = editRows(rows, split?.header ?? [], edits, anchor);
   const body = normalizeTemplate(template);
-  // A template that opens with `---` needs a header so it isn't read as one.
   const writeHeader =
-    (edits.length === 0 && split?.header != null) ||
-    lines.length > 2 ||
-    body.split("\n")[0] === FENCE;
+    (edits.length === 0 && split?.header != null) || lines.length > 2 || needsHeader(body);
   const prefix = writeHeader ? lines.join("") : "";
   return (
     bom + prefix + (prefix && !prefix.endsWith("\n") ? eol : "") + body.replace(/\n/g, eol) + eol
   );
+}
+
+/** The edits that save `preset` (see `CommandFields`); none when it leaves the keys as they are. */
+function presetEdits(read: Header, preset: PresetValues | null | undefined): KeyEdit[] {
+  const entries = presetEntries(read);
+  const current = readPreset(entries);
+  if (presetUnchanged(current, preset)) return [];
+  const comments = editablePresetComments(read, entries);
+  if (comments === null) throw new Error(PRESET_LOCKED);
+  const edits: KeyEdit[] = [];
+  for (const field of PRESET_FIELDS) {
+    const next = preset?.[field];
+    const entry = entries[field][0];
+    if (next === undefined && !entry) continue;
+    if (next !== undefined && current?.values[field] === next) continue;
+    edits.push({
+      entry,
+      text: next === undefined ? null : `${PRESET_KEYS[field]}: ${formatPresetValue(next)}`,
+      comment: comments[field],
+    });
+  }
+  return edits;
+}
+
+/**
+ * Pins (`paseo-pinned: true`) or unpins (removes the row) a command, changing only that header row:
+ * the rest of the file, template included, is kept byte for byte. A file without a header (or with
+ * an unclosed one) gets a new header; one left empty by unpinning is dropped. Throws when the row
+ * can't be safely changed.
+ */
+export function setPinnedInFile(original: string, pinned: boolean): string {
+  const { split, read, bom, eol, rows, rest } = headerRows(original);
+  const pin = readKey(read, PINNED);
+  const entry = pin.entries[0];
+  if (pinned ? pin.entries.length === 1 && entry?.flag === true : pin.entries.length === 0)
+    return original;
+  if (pin.comment === null) throw new Error(PINNED_LOCKED);
+  const edit: KeyEdit = { entry, text: pinned ? `${PINNED}: true` : null, comment: pin.comment };
+  const anchor = insertAnchor(rows, readKey(read, DESCRIPTION), false);
+  const lines = editRows(rows, split?.header ?? [], [edit], anchor);
+  const keepHeader = lines.length > 2 || needsHeader(rest);
+  // A closing fence at the very end has no line ending; it only needs one before more text.
+  const prefix = keepHeader ? lines.join("") : "";
+  return bom + prefix + (prefix && rest && !prefix.endsWith("\n") ? eol : "") + rest;
 }

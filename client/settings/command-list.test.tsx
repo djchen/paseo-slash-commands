@@ -13,25 +13,36 @@ import {
   elements as walkElements,
 } from "../../test/fixtures";
 
-const { usePaseo, remove, addExampleCommands, copyText, toast, modal, platform, announce, hosts } =
-  vi.hoisted(() => ({
-    copyText: vi.fn(),
-    hosts: { value: [] as { serverId: string; label: string; status: string }[] },
-    platform: { OS: "web" },
-    announce: vi.fn(),
-    modal: {
-      lastProps: null as {
-        title?: string;
-        open?: boolean;
-        onOpenChange?: (open: boolean) => void;
-        children?: ReactNode;
-      } | null,
-    },
-    usePaseo: vi.fn(),
-    remove: vi.fn(),
-    addExampleCommands: vi.fn(),
-    toast: { show: vi.fn(), error: vi.fn() },
-  }));
+const {
+  usePaseo,
+  remove,
+  addExampleCommands,
+  setPinned,
+  copyText,
+  toast,
+  modal,
+  platform,
+  announce,
+  hosts,
+} = vi.hoisted(() => ({
+  copyText: vi.fn(),
+  hosts: { value: [] as { serverId: string; label: string; status: string }[] },
+  platform: { OS: "web" },
+  announce: vi.fn(),
+  modal: {
+    lastProps: null as {
+      title?: string;
+      open?: boolean;
+      onOpenChange?: (open: boolean) => void;
+      children?: ReactNode;
+    } | null,
+  },
+  usePaseo: vi.fn(),
+  remove: vi.fn(),
+  addExampleCommands: vi.fn(),
+  setPinned: vi.fn(),
+  toast: { show: vi.fn(), error: vi.fn() },
+}));
 const hookStates: unknown[] = [];
 const refs: { current: unknown }[] = [];
 // Mounted effects by hook index. Only SlashCommandsSettings uses effects, and it calls its hooks
@@ -61,6 +72,7 @@ beforeEach(() => {
   refs.length = 0;
   remove.mockReset();
   addExampleCommands.mockReset();
+  setPinned.mockReset();
   copyText.mockReset();
   toast.show.mockReset();
   toast.error.mockReset();
@@ -110,8 +122,11 @@ vi.mock("react", async (importOriginal) => ({
 vi.mock("@getpaseo/plugin/client", () => ({
   useHosts: () => hosts.value,
   usePaseo,
-  useRpc: (contract: { name?: string }) =>
-    contract?.name === "commands.delete" ? remove : addExampleCommands,
+  useRpc: (contract: { name?: string }) => {
+    if (contract?.name === "commands.delete") return remove;
+    if (contract?.name === "commands.set-pinned") return setPinned;
+    return addExampleCommands;
+  },
 }));
 vi.mock("@getpaseo/plugin/client/ui", () => ({
   copyText,
@@ -1764,8 +1779,10 @@ describe("command rows", () => {
 
     expect(nodes.filter(({ type }) => type === "Icon").map(({ props }) => props.name)).toEqual([
       "Pencil",
+      "Pin",
       "Ellipsis",
       "Pencil",
+      "Pin",
       "Ellipsis",
       "Trash2",
     ]);
@@ -1913,6 +1930,7 @@ describe("row actions", () => {
         .map(({ props }) => props.accessibilityLabel),
     ).toEqual([
       "Edit /audit",
+      "Pin /audit",
       "More actions for /audit",
       "Copy template of /audit",
       "Duplicate /audit",
@@ -2054,6 +2072,83 @@ describe("row actions", () => {
         ({ type }) => type === "CommandEditor",
       ),
     ).toBe(false);
+  });
+
+  it("blocks double taps during a pin and releases the button without a list update", async () => {
+    const save = deferred<{ revision: string }>();
+    setPinned.mockReturnValueOnce(save.promise);
+    let current = snapshot;
+    const render = () => renderSettings({ status: "ready", snapshot: current });
+    const pin = controlIn(render(), "Pin /review");
+    expect(pin.disabled).toBe(false);
+    const pressed = pin.onPress!();
+    // The same stale handler, and a fresh render, both do nothing while it's in flight.
+    void pin.onPress!();
+    expect(controlIn(render(), "Pin /review").disabled).toBe(true);
+    void controlIn(render(), "Pin /review").onPress!();
+    expect(setPinned).toHaveBeenCalledExactlyOnceWith({
+      name: "review",
+      revision: "r",
+      pinned: true,
+    });
+    save.resolve({ revision: "r2" });
+    await pressed;
+    // The watcher may skip the saved revision if the file is immediately restored.
+    expect(controlIn(render(), "Pin /review").disabled).toBe(false);
+    expect(toast.show).not.toHaveBeenCalled();
+    current = {
+      ...snapshot,
+      commands: [audit, { ...review, revision: "r2", pinned: true as const }],
+    };
+    const unpin = controlIn(render(), "Unpin /review");
+    expect(unpin.disabled).toBe(false);
+    expect(render().some(({ type, props }) => type === "Icon" && props.name === "PinOff")).toBe(
+      true,
+    );
+    setPinned.mockResolvedValueOnce({ revision: "r3" });
+    await unpin.onPress!();
+    expect(setPinned).toHaveBeenLastCalledWith({ name: "review", revision: "r2", pinned: false });
+  });
+
+  it("releases the button when the server makes no change", async () => {
+    setPinned.mockResolvedValueOnce({ revision: "r" });
+    const render = () => renderSettings({ status: "ready", snapshot });
+    await controlIn(render(), "Pin /audit").onPress!();
+    expect(controlIn(render(), "Pin /audit").disabled).toBe(false);
+  });
+
+  it("toasts a failed pin and lets it be retried", async () => {
+    setPinned.mockRejectedValueOnce(
+      new Error("Request failed: /review changed since you opened it. Reload and try again."),
+    );
+    const render = () => renderSettings({ status: "ready", snapshot });
+    await controlIn(render(), "Pin /review").onPress!();
+    expect(toast.error).toHaveBeenCalledExactlyOnceWith(
+      "/review changed since you opened it. Reload and try again.",
+    );
+    expect(controlIn(render(), "Pin /review").disabled).toBe(false);
+  });
+
+  it("disables Pin offline and for a pin the header can't change, explaining why", async () => {
+    const offline = renderSettings(offlineState);
+    expect(controlIn(offline, "Pin /review").disabled).toBe(true);
+    await controlIn(offline, "Pin /review").onPress!();
+    const locked = { ...review, pinned: true as const, pinnedEditable: false };
+    const nodes = renderSettings({
+      status: "ready",
+      snapshot: { commands: [audit, locked], problems: [] },
+    });
+    const unpin = controlIn(nodes, "Unpin /review");
+    expect(unpin.disabled).toBe(true);
+    const hint =
+      "This file's header prevents pinning here. Edit paseo-pinned in the Markdown file.";
+    expect(unpin.accessibilityHint).toBe(hint);
+    const setAttribute = vi.fn();
+    unpin.ref!({ setAttribute });
+    expect(setAttribute).toHaveBeenCalledExactlyOnceWith("title", hint);
+    expect(controlIn(nodes, "Pin /audit").accessibilityHint).toBeUndefined();
+    await unpin.onPress!();
+    expect(setPinned).not.toHaveBeenCalled();
   });
 
   it("names the host in the section description", () => {

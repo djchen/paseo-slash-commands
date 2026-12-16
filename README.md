@@ -16,7 +16,7 @@ See [Coming from OpenCode?](#coming-from-opencode) for details.
       <a href="docs/listing/run.png"><img src="docs/images/autocomplete.png" alt="Typing /review shows /ponytail-review and /review-panel alongside Claude Code skills"></a>
     </td>
     <td width="50%" valign="middle">
-      <a href="docs/listing/pick.png"><img src="docs/images/new-agent.png" alt="Commands picker with /review-panel selected, showing Claude Opus 5.5 and high thinking, and /ponytail-review without saved settings"></a>
+      <a href="docs/listing/pick.png"><img src="docs/images/new-agent.png" alt="Commands picker with a pinned /review-panel selected, showing Claude Opus 5.5 and high thinking, and /ponytail-review without saved settings"></a>
     </td>
   </tr>
   <tr>
@@ -136,6 +136,14 @@ Explain $ARGUMENTS in plain language. Give one concrete example.
 Pick IDs in Settings or use the exact, case-sensitive IDs from `paseo inspect`, one per line.
 If in doubt, quote the ID. Settings flags invalid presets, and Paseo won't apply them.
 
+### Pinned commands
+
+In Settings, click the pin next to a command to show it at the top of the **Commands** picker.
+Click again to unpin it. Pinning doesn't affect search results or `/` autocomplete.
+
+Pinning adds `paseo-pinned: true` to the command's YAML header. Unpinning removes that line.
+Values other than `true` or `false` trigger a warning and leave the command unpinned.
+
 ### YAML headers
 
 YAML headers are optional. Use `key: value` (with a space) and quote values with special characters.
@@ -157,7 +165,8 @@ Paseo won't run a slash command with attachments.
 
 ### Use the Commands picker
 
-Click **Commands** in the composer toolbar. The keyboard shortcut is **⌘⌥/** on macOS and
+Click **Commands** in the composer toolbar. [Pinned commands](#pinned-commands) appear first
+when the picker opens. The keyboard shortcut is **⌘⌥/** on macOS and
 **Ctrl+Alt+/** elsewhere. You can change it in **Settings → Shortcuts**.
 
 - **Use text already in the composer:** Search by name, description, or template text and press
@@ -198,8 +207,9 @@ Open **Settings → Plugins → Slash Commands** to create, edit, duplicate, ren
 commands on the connected host. The list flags invalid files. You can edit the prompt, a
 single-line `description`, an `argument-hint`, and the [agent preset](#agent-presets).
 
-Click a command to edit it. Its **…** button opens **Copy template**, **Duplicate** and
-**Delete**. **Copy template** also works while the host is offline, from the last list loaded.
+Click a command to edit it or the pin icon to [pin or unpin it](#pinned-commands).
+The **…** menu offers **Copy template**, **Duplicate**, and **Delete**. When the host is
+offline, **Copy template** uses the last list loaded.
 A command whose name is reserved by Paseo or matches a provider command (see **Check conflicts**
 below) shows a **Rename…** button that opens the editor on the name.
 
@@ -214,9 +224,12 @@ the editor keeps its ID and shows a ⚠ with an explanation.
 - **Don't change** leaves the field out of the preset, so the agent keeps its current setting.
 - **Default** explicitly selects the provider's default for that field.
 - **Remove preset** or **No preset** in the **Provider** picker clears the preset when you save.
+- **Fill from agent profiles** reads the host's Paseo configuration so you can choose a profile.
+  It copies only the provider, model, mode, and thinking level into the preset. Later changes to
+  the profile don't affect the command.
 - **Undo** restores settings that an edit reset.
 
-<img src="docs/images/settings.png" width="90%" alt="Settings listing /ponytail-audit, /ponytail-review, and /review-panel with its saved model and thinking level">
+<img src="docs/images/settings.png" width="90%" alt="Settings listing /ponytail-audit, /ponytail-review, and a pinned /review-panel with its saved model and thinking level">
 
 Click **Check conflicts** to see which of your commands share a name with a provider's command
 or skill. When names match, your command runs instead.
@@ -235,7 +248,7 @@ OpenCode ignores `argument-hint`, so files that set one still work there.
 Check for three differences:
 
 - **Agent settings:** The plugin preserves OpenCode headers like `agent`, `model`, and `variant`
-  but ignores them. Use a [`paseo-*` preset](#agent-presets) to set agent preferences in Paseo.
+  but ignores them. Use a [preset](#agent-presets) to set agent preferences in Paseo.
 - **File references:** The plugin sends `@file` as plain text instead of inserting the file's contents.
 - **Shell commands:** Remove shell blocks like `` !`cmd` `` before running the command. The plugin
   rejects any template that contains one.

@@ -11,8 +11,11 @@ import {
 import { isReserved } from "../../shared/reserved";
 import { Button, HoverPressable, IconButton, Notes, Row, useStyles, type Theme } from "./ui";
 
+const PIN_LOCKED_HINT =
+  "This file's header prevents pinning here. Edit paseo-pinned in the Markdown file.";
+
 /**
- * A command in the Settings list. `disabled` (changes can't be saved) turns off Edit, Rename,
+ * A command in the Settings list. `disabled` (changes can't be saved) turns off Edit, Rename, Pin,
  * Duplicate and Delete; More actions stays enabled so Copy template works from the last list.
  */
 export function CommandRow({
@@ -22,8 +25,10 @@ export function CommandRow({
   conflicts,
   menuOpen,
   moreRef,
+  pinPending,
   onEdit,
   onRename,
+  onTogglePin,
   onToggleMenu,
   onCopyTemplate,
   onDuplicate,
@@ -37,9 +42,12 @@ export function CommandRow({
   menuOpen: boolean;
   /** More actions, where focus returns after the Delete dialog is cancelled. */
   moreRef?: Ref<View>;
+  /** A pin change is being saved. */
+  pinPending: boolean;
   onEdit(): void;
   /** Opens the editor with the name focused. */
   onRename(): void;
+  onTogglePin(): void;
   onToggleMenu(): void;
   onCopyTemplate(): void;
   onDuplicate(): void;
@@ -61,6 +69,8 @@ export function CommandRow({
   const hasNotes =
     errors.length > 0 || command.warnings.length > 0 || conflicts.length > 0 || summary !== "";
   const editLabel = `Edit /${name}`;
+  const pinned = command.pinned === true;
+  const pinLocked = command.pinnedEditable === false;
   // Screen readers replace the button's content with its label, and users can turn hints off, so
   // include the description in the label, capped like the one-line visible preview (the editor
   // shows it in full).
@@ -99,6 +109,15 @@ export function CommandRow({
             </Fragment>
           )}
         </HoverPressable>
+        {/* The label and icon say whether it's pinned; a pressed state would read as "Unpin, pressed". */}
+        <IconButton
+          theme={theme}
+          name={pinned ? "PinOff" : "Pin"}
+          label={`${pinned ? "Unpin" : "Pin"} /${name}`}
+          disabled={disabled || pinLocked || pinPending}
+          {...(pinLocked ? { hint: PIN_LOCKED_HINT } : {})}
+          onPress={onTogglePin}
+        />
         <IconButton
           theme={theme}
           name="Ellipsis"

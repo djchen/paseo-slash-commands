@@ -72,6 +72,7 @@ description: Review changes with two agents
 paseo-provider: claude
 paseo-model: claude-opus-5-5
 paseo-thinking: high
+paseo-pinned: true
 ---
 
 Review these Git changes: $ARGUMENTS
