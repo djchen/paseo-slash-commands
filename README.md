@@ -138,14 +138,12 @@ If in doubt, quote the ID. Settings flags invalid presets, and Paseo won't apply
 
 ### YAML headers
 
-In the optional YAML header, put a space after each colon and quote values that contain
-special characters.
+YAML headers are optional. Use `key: value` (with a space) and quote values with special characters.
 
-Settings preserves comments and unrelated fields. If a field is read-only in Settings, edit it
-in the Markdown file. Valid read-only presets still apply.
+Settings preserves comments and unrelated fields. Edit read-only fields in Markdown.
+Valid read-only presets still apply.
 
-If the header is invalid, Paseo warns you and ignores the description, argument hint, and preset
-until you fix it. You can still run and edit the prompt without changing the header.
+Paseo warns you and ignores invalid headers. You can still run and edit the prompt.
 
 ## Running commands
 
