@@ -59,6 +59,8 @@ const HINTS = [
 
 /** At Paseo's default Interface size; scaled with it to keep about the same number of lines. */
 const TEMPLATE_HEIGHT = 280;
+// Sample arguments can span lines, as a typed command's can; grow to a few before scrolling.
+const SAMPLE_MAX_HEIGHT = 120;
 
 // Paseo's SettingsRow sizes the control slot to its child, so give both fields a fixed width that
 // fits a typical description; maxWidth keeps compact rows (control wrapped under the label) in the card.
@@ -143,12 +145,13 @@ export function CommandEditor({
   // Ephemeral, not part of the draft: trying arguments never makes the form dirty.
   const [sampleOpen, setSampleOpen] = useState(false);
   const [sampleArgs, setSampleArgs] = useState("");
-  // Expanding a long template on every keystroke would lag typing.
+  // Expanding a long template on every keystroke would lag typing. The name only words errors
+  // the preview never shows, so it isn't passed: typing a name doesn't re-expand.
   const previewTemplate = useDeferredValue(draft.template);
   const previewArgs = useDeferredValue(sampleArgs);
   const preview = useMemo(
-    () => (sampleOpen ? samplePreview(draft.name, previewTemplate, previewArgs) : null),
-    [sampleOpen, draft.name, previewTemplate, previewArgs],
+    () => (sampleOpen ? samplePreview(previewTemplate, previewArgs) : null),
+    [sampleOpen, previewTemplate, previewArgs],
   );
 
   const onDisk = original
@@ -451,11 +454,17 @@ export function CommandEditor({
           <>
             <TextInput
               accessibilityLabel="Sample arguments"
+              multiline
               autoCapitalize="none"
               autoCorrect={false}
+              textAlignVertical="top"
               placeholder={draft.argumentHint.trim() || derivedHint || "Arguments"}
               placeholderTextColor={theme.colors.foregroundMuted}
-              style={[styles.input, styles.mono]}
+              style={[
+                styles.input,
+                styles.mono,
+                { maxHeight: Math.round(SAMPLE_MAX_HEIGHT * interfaceScale(theme)) },
+              ]}
               value={sampleArgs}
               onChangeText={setSampleArgs}
             />

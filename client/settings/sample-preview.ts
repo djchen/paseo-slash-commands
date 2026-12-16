@@ -18,7 +18,7 @@ export type SamplePreview =
  * What the template expands to with `args`, or why it can't run. Messages are decided here rather
  * than read from `expand()`'s errors, which are worded for a typed command.
  */
-export function samplePreview(name: string, template: string, args: string): SamplePreview {
+export function samplePreview(template: string, args: string): SamplePreview {
   // Previews what saving sends: the server trims the template and normalizes its line endings.
   const body = normalizeTemplate(template);
   if (!body) return { kind: "note", tone: "muted", text: "Write a template first." };
@@ -40,7 +40,8 @@ export function samplePreview(name: string, template: string, args: string): Sam
   }
   let text: string;
   try {
-    text = expand(name || "command", body, trimmed);
+    // The name only words `expand()`'s errors, which are replaced below.
+    text = expand("command", body, trimmed);
   } catch {
     // With shell blocks and oversized results ruled out, the only failure is an empty result.
     return {

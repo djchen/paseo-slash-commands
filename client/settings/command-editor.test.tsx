@@ -99,6 +99,7 @@ type UiProps = {
   editable?: boolean;
   hint?: string;
   label?: string;
+  multiline?: boolean;
   selectable?: boolean;
   value?: string;
   onPress?: () => Promise<void> | void;
@@ -1660,6 +1661,13 @@ describe("sample arguments", () => {
     expect(controlIn(nodes, "Sample arguments")).toMatchObject({
       placeholder: "[arg1] [arg2…]",
     });
+  });
+
+  it("takes multiline arguments, as a typed command does", () => {
+    const render = setup("Review $1 for $2. All: $ARGUMENTS");
+    expect(controlIn(render(), "Sample arguments").multiline).toBe(true);
+    controlIn(render(), "Sample arguments").onChangeText!("a.ts\nedge\ncases");
+    expect(textIn(render())).toContain("Review a.ts for edge cases. All: a.ts\nedge\ncases");
   });
 
   it.each([
