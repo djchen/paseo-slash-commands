@@ -1,8 +1,9 @@
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import type { BrowserContext, Locator, Page } from "@playwright/test";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -853,6 +854,74 @@ else if (args[0] === "plugin" && args[1] === "logs") {
     expect(fs.existsSync(path.join(logDir, "plugin-slash-commands.log"))).toBe(false);
     expect(fs.existsSync(eventsFile)).toBe(false);
     expect(await tmpEntries(prefix)).toEqual([]);
+  });
+
+  /** A tiny npm package: packed files, an unpacked sentinel, and (optionally) a lockfile. */
+  async function writePackageFixture(dir: string, lockfile: boolean): Promise<string | null> {
+    await fsp.mkdir(path.join(dir, "lib"));
+    await fsp.writeFile(
+      path.join(dir, "package.json"),
+      JSON.stringify({ name: "fixture", version: "1.0.0", files: ["lib/"] }, null, 2) + "\n",
+    );
+    await fsp.writeFile(path.join(dir, "lib", "index.js"), "export const x = 1;\n");
+    await fsp.writeFile(path.join(dir, "sentinel.txt"), "not packed\n");
+    if (!lockfile) return null;
+    const lock = '{\n  "name": "fixture",\n  "lockfileVersion": 3,\n  "packages": {}\n}\n';
+    await fsp.writeFile(path.join(dir, "package-lock.json"), lock);
+    return lock;
+  }
+
+  async function startFakeDaemon(work: string, name: string) {
+    const paseo = await writeFakePaseo(
+      work,
+      withDaemonStop(fakeDaemonRun(fakeSupervisor({ checkAuth: true }))),
+    );
+    return startThrowawayDaemon({
+      paseo,
+      tmpPrefix: uniquePrefix(name),
+      signal: new AbortController().signal,
+    });
+  }
+
+  it("packs the plugin into a committed Git source with the lockfile", async () => {
+    const work = await makeTempDir();
+    const repo = path.join(work, "repo");
+    await fsp.mkdir(repo);
+    const lock = await writePackageFixture(repo, true);
+    const daemon = await startFakeDaemon(work, "pack");
+    try {
+      const source = await daemon.packPlugin(repo);
+      expect(source.startsWith("file://")).toBe(true);
+      const pkgDir = fileURLToPath(source);
+      expect(pkgDir.startsWith(daemon.state.tmp + path.sep)).toBe(true);
+      const git = (...args: string[]) =>
+        execFileSync("git", args, { cwd: pkgDir, encoding: "utf8" }).trim();
+      expect(git("rev-parse", "--show-toplevel")).toBe(fs.realpathSync(pkgDir));
+      expect(git("status", "--porcelain")).toBe("");
+      expect(git("ls-tree", "-r", "--name-only", "HEAD").split("\n").sort()).toEqual([
+        "lib/index.js",
+        "package-lock.json",
+        "package.json",
+      ]);
+      expect(git("show", "HEAD:package-lock.json") + "\n").toBe(lock);
+      // The developer's checkout is untouched.
+      expect(fs.existsSync(path.join(repo, ".git"))).toBe(false);
+    } finally {
+      await daemon.stop();
+    }
+  });
+
+  it("fails packPlugin when the repository has no lockfile", async () => {
+    const work = await makeTempDir();
+    const repo = path.join(work, "repo");
+    await fsp.mkdir(repo);
+    await writePackageFixture(repo, false);
+    const daemon = await startFakeDaemon(work, "nolock");
+    try {
+      await expect(daemon.packPlugin(repo)).rejects.toThrow(/package-lock\.json/);
+    } finally {
+      await daemon.stop();
+    }
   });
 
   it("ignores the startup signal in installPlugin and does not kill daemon stop on abort()", async () => {
