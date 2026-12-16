@@ -4,7 +4,11 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createCommandStore, displayDir, MAX_FILE_BYTES, type CommandStore } from "./store";
+import { parseCommandFile } from "./frontmatter";
 import { UNQUOTED_HINT_WARNING } from "../shared/commands";
+
+// Spies on the real parser, so tests can count parses.
+vi.mock("./frontmatter", { spy: true });
 
 let root: string;
 let dir: string;
@@ -367,6 +371,161 @@ describe("scan", () => {
     expect(found.warnings).toEqual([
       "Has a shell block (!`cmd`), which Paseo doesn't run, so this command won't run",
     ]);
+  });
+});
+
+describe("parse cache", () => {
+  const parses = vi.mocked(parseCommandFile);
+  const PRESET_MD = "---\nagent: x\npaseo-provider: mock\npaseo-model: a b\n---\nRun $1\n";
+  const names = (snapshot: Awaited<ReturnType<CommandStore["scan"]>>) =>
+    snapshot.commands.map(({ name }) => name);
+
+  beforeEach(() => {
+    parses.mockClear();
+  });
+
+  it("parses identical files once and skips unchanged files on later scans", async () => {
+    await write("one.md", PRESET_MD);
+    await write("two.md", PRESET_MD);
+    expect(names(await store.scan())).toEqual(["one", "two"]);
+    expect(parses).toHaveBeenCalledTimes(1);
+    await store.scan();
+    await store.scan();
+    expect(parses).toHaveBeenCalledTimes(1);
+  });
+
+  it("lets get read the cache without growing it", async () => {
+    await write("one.md", PRESET_MD);
+    await store.get("one");
+    await store.get("one");
+    expect(parses).toHaveBeenCalledTimes(2);
+    await store.scan();
+    expect(parses).toHaveBeenCalledTimes(3);
+    await store.get("one");
+    expect(parses).toHaveBeenCalledTimes(3);
+  });
+
+  it("parses an edit on the next read, and drops revisions that are gone", async () => {
+    await write("one.md", "One\n");
+    const { revision } = (await store.scan()).commands[0]!;
+    await edit("one", revision, "Edited");
+    parses.mockClear();
+    expect((await store.scan()).commands[0]!.template).toBe("Edited");
+    expect(parses).toHaveBeenCalledTimes(1);
+
+    // Reverting parses again: the previous scan no longer held the old revision.
+    await write("one.md", "One\n");
+    expect((await store.scan()).commands[0]!.template).toBe("One");
+    expect(parses).toHaveBeenCalledTimes(2);
+
+    await fs.unlink(path.join(dir, "one.md"));
+    expect(names(await store.scan())).toEqual([]);
+    await write("one.md", "One\n");
+    expect(names(await store.scan())).toEqual(["one"]);
+    expect(parses).toHaveBeenCalledTimes(3);
+  });
+
+  it("caches a file with an empty template", async () => {
+    await write("empty.md", "---\ndescription: x\n---\n");
+    expect((await store.scan()).problems[0]!.error).toBe("Template is empty");
+    await store.scan();
+    expect(parses).toHaveBeenCalledTimes(1);
+  });
+
+  it("parses again when a symlink is retargeted to identical bytes", async () => {
+    await fs.writeFile(path.join(root, "a.md"), PRESET_MD);
+    await fs.writeFile(path.join(root, "b.md"), PRESET_MD);
+    const link = path.join(dir, "linked.md");
+    await fs.symlink(path.join(root, "a.md"), link);
+    const before = (await store.scan()).commands[0]!.revision;
+    await fs.unlink(link);
+    await fs.symlink(path.join(root, "b.md"), link);
+    const after = (await store.scan()).commands[0]!.revision;
+    expect(after).not.toBe(before);
+    expect(parses).toHaveBeenCalledTimes(2);
+  });
+
+  it("returns copies that callers can't use to change the cache", async () => {
+    await write(
+      "one.md",
+      "---\nargument-hint: [file]\npaseo-provider: mock\npaseo-model: a b\n---\nRun\n",
+    );
+    const first = (await store.scan()).commands[0]!;
+    first.warnings.push("extra");
+    first.preset!.values.provider = "changed";
+    first.preset!.errors[0]!.message = "changed";
+    first.preset!.errors.push({ field: "mode", message: "extra" });
+    const again = (await store.scan()).commands[0]!;
+    const fetched = (await store.get("one"))!;
+    for (const loaded of [again, fetched]) {
+      expect(loaded.warnings).toEqual([UNQUOTED_HINT_WARNING]);
+      expect(loaded.preset).toEqual({
+        values: { provider: "mock" },
+        errors: [
+          { field: "model", message: "paseo-model can't contain spaces or control characters" },
+        ],
+      });
+    }
+    expect(parses).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the cache after a failed scan", async () => {
+    await write("one.md", "One\n");
+    await store.scan();
+    vi.spyOn(fs, "readdir").mockRejectedValueOnce(errno("EIO"));
+    await expect(store.scan()).rejects.toThrow();
+    expect(names(await store.scan())).toEqual(["one"]);
+    expect(parses).toHaveBeenCalledTimes(1);
+  });
+
+  it("publishes only the accepted attempt of an overlapping scan", async () => {
+    await write("one.md", "One\n");
+    let save: ReturnType<CommandStore["save"]> | undefined;
+    const { revision } = (await store.get("one"))!;
+    parses.mockClear();
+    const readdir = fs.readdir.bind(fs);
+    vi.spyOn(fs, "readdir").mockImplementationOnce(async (...args) => {
+      const result = await readdir(...(args as Parameters<typeof readdir>));
+      // A mutation queued mid-read makes the scan retry; the first attempt is discarded.
+      save = edit("one", revision, "Edited");
+      return result as never;
+    });
+    try {
+      expect((await store.scan()).commands[0]!.template).toBe("Edited");
+    } finally {
+      await save;
+    }
+    // The accepted attempt parsed only the edited file, and holds it.
+    const attempts = parses.mock.calls.length;
+    await store.scan();
+    expect(parses).toHaveBeenCalledTimes(attempts);
+    // The discarded attempt's parse of the old revision wasn't kept.
+    await write("one.md", "One\n");
+    await store.scan();
+    expect(parses).toHaveBeenCalledTimes(attempts + 1);
+  });
+
+  it("loads healthy commands beside a pathological header", async () => {
+    const deep = "[".repeat(MAX_FILE_BYTES / 2 - 64);
+    await write("deep.md", `---\ndescription: ${deep}\nx: "unclosed\n---\nDeep\n`);
+    await write(
+      "aliases.md",
+      `---\na: &a [x]\n${"b: [*a, *a, *a]\n".repeat(10_000)}---\nAliases\n`,
+    );
+    await write("ok.md", "---\ndescription: Fine\n---\nOK\n");
+    const snapshot = await store.scan();
+    expect(names(snapshot)).toEqual(["aliases", "deep", "ok"]);
+    expect(snapshot.commands.find(({ name }) => name === "ok")).toMatchObject({
+      description: "Fine",
+      descriptionEditable: true,
+    });
+    expect(snapshot.commands.find(({ name }) => name === "deep")).toMatchObject({
+      description: "",
+      descriptionEditable: false,
+      warnings: [
+        "Header isn't valid YAML. Edit the Markdown file to change its metadata or preset.",
+      ],
+    });
   });
 });
 
