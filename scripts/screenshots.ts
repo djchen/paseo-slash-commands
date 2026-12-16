@@ -766,9 +766,9 @@ const captures: Record<ShotName, (page: Page) => Promise<void>> = {
     await template.evaluate((el) => {
       el.style.height = "auto";
       el.style.setProperty("field-sizing", "content");
-      // Omit the five template hints from the README shot only.
+      // Omit the template hints from the README shot only.
       const hints = el.parentElement?.querySelectorAll("textarea ~ *");
-      if (hints?.length !== 5) throw new Error("Expected five template hints");
+      if (hints?.length !== 1) throw new Error("Expected one template hints block");
       for (const hint of hints) hint.setAttribute("style", "display: none");
     });
     await save.scrollIntoViewIfNeeded();
