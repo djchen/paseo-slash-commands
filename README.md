@@ -196,8 +196,7 @@ one with the command.
 
 Open **Settings → Plugins → Slash Commands** to create, edit, duplicate, rename, or delete
 commands. The list flags invalid files. You can edit the prompt, a single-line `description`,
-an `argument-hint`, and the [agent preset](#agent-presets). Some [YAML header](#yaml-headers)
-fields are read-only in Settings.
+an `argument-hint`, and the [agent preset](#agent-presets).
 
 Under **Preset**, click **Provider**, **Model**, **Mode**, or **Thinking** to see the options
 available on your host. You can filter the model list by typing. If a saved option is unavailable,
