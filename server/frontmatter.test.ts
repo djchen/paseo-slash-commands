@@ -1125,6 +1125,13 @@ describe("YAML headers: document shapes", () => {
     });
   });
 
+  it.each(["\uFEFF", "\uFEFF# note", "# a\n\uFEFF# note"])(
+    "locks an otherwise empty header with a row-leading BOM: %j",
+    (header) => {
+      expect(expectLockedHeader(header).warnings).toEqual([]);
+    },
+  );
+
   it("keeps a header BOM from moving into or out of the first position", () => {
     const row = "\uFEFFpaseo-provider: mock";
     expect(expectLockedHeader(row).preset?.values.provider).toBe("mock");

@@ -4,6 +4,7 @@
 // that isn't valid YAML yields no fields: only its template is used, and its bytes are kept.
 
 import {
+  LineCounter,
   isAlias,
   isMap,
   isScalar,
@@ -126,32 +127,11 @@ interface Header {
 interface Source {
   text: string;
   lines: string[];
-  starts: number[];
-}
-
-function toSource(lines: string[]): Source {
-  const starts: number[] = [];
-  let offset = 0;
-  for (const line of lines) {
-    starts.push(offset);
-    offset += line.length + 1;
-  }
-  return { text: lines.join("\n"), lines, starts };
+  lineCounter: LineCounter;
 }
 
 function rowAt(source: Source, offset: number): number {
-  let low = 0;
-  let high = source.starts.length - 1;
-  while (low < high) {
-    const mid = (low + high + 1) >> 1;
-    if (source.starts[mid]! <= offset) low = mid;
-    else high = mid - 1;
-  }
-  return low;
-}
-
-function rowEnd(source: Source, row: number): number {
-  return source.starts[row]! + source.lines[row]!.length;
+  return source.lineCounter.linePos(offset).line - 1;
 }
 
 /** A known key with no space after the colon, which YAML reads as one plain scalar. */
@@ -163,18 +143,20 @@ function missingKeySpace(node: Node | null): boolean {
 
 function readHeader(lines: string[] | null): Header {
   if (!lines || lines.length === 0) return { state: "editable", entries: [] };
-  const source = toSource(lines);
+  const lineCounter = new LineCounter();
+  const source = { text: lines.join("\n"), lines, lineCounter };
   try {
-    const doc = parseDocument(source.text, { uniqueKeys: false, prettyErrors: false });
+    const doc = parseDocument(source.text, { uniqueKeys: false, prettyErrors: false, lineCounter });
     const root = doc.contents;
     if (doc.errors.length > 0 || missingKeySpace(root)) return { state: "malformed", entries: [] };
-    if (root === null) return { state: "editable", entries: [] };
+    // Adding or removing a row can turn a leading BOM into part of a key, or vice versa.
+    const bomRow = lines.some((line) => line.startsWith("\uFEFF"));
+    if (root === null) return { state: bomRow ? "readOnly" : "editable", entries: [] };
     if (!isMap(root) || root.flow) return { state: "readOnly", entries: [] };
     const firstKey = root.items[0]?.key as ParsedNode | null | undefined;
     const locked =
       Boolean(doc.directives?.docStart || doc.directives?.docEnd || root.tag || root.anchor) ||
-      // Adding or removing a row can turn a leading BOM into part of a key, or vice versa.
-      lines.some((line) => line.startsWith("\uFEFF")) ||
+      bomRow ||
       !firstKey ||
       /^[ \t]/.test(source.lines[rowAt(source, firstKey.range[0])]!) ||
       root.items.some((pair) => !isScalar(pair.key) || isMerge(pair));
@@ -219,14 +201,15 @@ function readPair(
   if (!isScalar(key) || typeof key.value !== "string" || !KNOWN_KEYS.has(key.value)) return null;
   const name = key.value;
   const field = PRESET_FIELD_BY_KEY.get(name);
+  const row = rowAt(source, key.range[0]);
   return {
     key: name,
-    row: rowAt(source, key.range[0]),
+    row,
     display: displayValue(value, source),
     brackets:
       name === ARGUMENT_HINT && isSeq(value) && value.flow === true && !value.tag && !value.anchor,
     ...(field ? { preset: readPresetValue(field, key, value, source) } : {}),
-    comment: editable ? rewriteComment(name, key, value, source) : null,
+    comment: editable ? rewriteComment(name, key, value, source, row) : null,
   };
 }
 
@@ -274,11 +257,12 @@ function rewriteComment(
   key: ParsedNode,
   value: ParsedNode | null,
   source: Source,
+  row: number,
 ): string | null {
   if (!isScalar(key) || key.type !== "PLAIN" || key.tag || key.anchor) return null;
-  const row = rowAt(source, key.range[0]);
-  const end = rowEnd(source, row);
-  if (source.starts[row] !== key.range[0] || source.lines[row]!.includes("\r")) return null;
+  const line = source.lines[row]!;
+  if (source.lineCounter.lineStarts[row] !== key.range[0] || line.includes("\r")) return null;
+  const end = key.range[0] + line.length;
   const colon = /^[ \t]*:/.exec(source.text.slice(key.range[1], end));
   if (!colon) return null;
   let valueEnd = key.range[1] + colon[0].length;
