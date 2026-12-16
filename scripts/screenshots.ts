@@ -763,13 +763,18 @@ const captures: Record<ShotName, (page: Page) => Promise<void>> = {
     const clipped = await description.evaluate((el) => el.scrollWidth > el.clientWidth);
     if (clipped) throw new Error("Command description is clipped in the editor; widen the field");
     const template = page.getByRole("textbox", { name: "Command template", exact: true });
+    // Omit the sample arguments section from the README shot only.
+    await page
+      .getByRole("button", { name: "Test with sample arguments", exact: true })
+      .locator("..")
+      .evaluate((el) => el.setAttribute("style", "display: none"));
     await template.evaluate((el) => {
       el.style.height = "auto";
       el.style.setProperty("field-sizing", "content");
-      // Omit the five template hints from the README shot only.
+      // Omit the template hints from the README shot only.
       const hints = el.parentElement?.querySelectorAll("textarea ~ *");
-      if (hints?.length !== 5) throw new Error("Expected five template hints");
-      for (const hint of hints) hint.setAttribute("style", "display: none");
+      if (hints?.length !== 1) throw new Error("Expected one template hints block");
+      hints[0]!.setAttribute("style", "display: none");
     });
     await save.scrollIntoViewIfNeeded();
     const saveBox = await save.boundingBox();

@@ -25,6 +25,7 @@ import { copyTemplate } from "./clipboard";
 import { errorText, inlineReason, nameError, normalizeNameInput } from "./names";
 import { PresetEditor, presetDraftProblem, type PresetDraft } from "./preset-editor";
 import { samplePreview } from "./sample-preview";
+import { TemplateHints } from "./template-hints";
 import { Button, HoverPressable, Notes, Row, interfaceScale, useStyles, type Theme } from "./ui";
 
 export interface Draft {
@@ -48,14 +49,6 @@ export interface EditorTarget {
   /** A field to focus on open: `name` for Rename. */
   focus?: "name";
 }
-
-const HINTS = [
-  "$ARGUMENTS is replaced with what you type after the command.",
-  "$1, $2, … are replaced with single words or quoted phrases; the highest one takes the rest.",
-  "Without $ARGUMENTS or $1, $2, …, what you type is appended after a blank line.",
-  "Shell blocks (!`cmd`) aren't run; a command that has one won't run.",
-  "@file is sent as plain text.",
-];
 
 /** At Paseo's default Interface size; scaled with it to keep about the same number of lines. */
 const TEMPLATE_HEIGHT = 280;
@@ -418,11 +411,7 @@ export function CommandEditor({
           errors={(draft.template || edited.template) && templateProblem ? [templateProblem] : []}
           warnings={templateWarnings}
         />
-        {HINTS.map((hint) => (
-          <Text key={hint} style={styles.muted}>
-            {hint}
-          </Text>
-        ))}
+        <TemplateHints theme={theme} />
       </View>
       <View style={styles.stack}>
         <HoverPressable
