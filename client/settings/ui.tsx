@@ -142,9 +142,15 @@ export function useStyles(theme: Theme) {
   }, [theme]);
 }
 
-function buttonColors(colors: Theme["colors"], primary?: boolean, danger?: boolean) {
+function buttonColors(
+  colors: Theme["colors"],
+  primary?: boolean,
+  danger?: boolean,
+  dangerText?: boolean,
+) {
   if (primary) return { background: colors.accent, foreground: colors.accentForeground };
   if (danger) return { background: colors.statusDanger, foreground: colors.surface0 };
+  if (dangerText) return { background: "transparent", foreground: colors.statusDanger };
   return { background: "transparent", foreground: colors.foreground };
 }
 
@@ -154,20 +160,27 @@ const pressedOpacity = (pressed: boolean) => (pressed ? 0.75 : 1);
 export function Button({
   theme,
   label,
+  accessibilityLabel,
   onPress,
   disabled,
   primary,
   danger,
+  dangerText,
   ref,
   describedBy,
   minHeight,
 }: {
   theme: Theme;
   label: string;
+  /** Replaces `label` for screen readers, e.g. to name what an action applies to. */
+  accessibilityLabel?: string;
   onPress(): void;
   disabled?: boolean;
   primary?: boolean;
+  /** Filled red, for the confirmation of a destructive action. */
   danger?: boolean;
+  /** Red text on the plain button, for a destructive action that still asks to confirm. */
+  dangerText?: boolean;
   ref?: Ref<View>;
   /** The `nativeID` of text describing the button; sets `aria-describedby` on web. */
   describedBy?: string;
@@ -175,12 +188,12 @@ export function Button({
   minHeight?: number;
 }) {
   const { colors } = theme;
-  const { background, foreground } = buttonColors(colors, primary, danger);
+  const { background, foreground } = buttonColors(colors, primary, danger, dangerText);
   return (
     <Pressable
       ref={ref}
       accessibilityRole="button"
-      accessibilityLabel={label}
+      accessibilityLabel={accessibilityLabel ?? label}
       accessibilityState={{ disabled: !!disabled }}
       {...describedByProps(describedBy)}
       disabled={disabled}
@@ -216,6 +229,11 @@ function useWebTitleRef(title: string) {
   );
 }
 
+function setRef<T>(ref: Ref<T> | undefined, node: T | null): void {
+  if (typeof ref === "function") ref(node);
+  else if (ref) ref.current = node;
+}
+
 /**
  * A borderless button that highlights on hover or press. `title` is the web tooltip and, unless
  * `accessibilityLabel` is given, the label. Omit `title` when visible text already says it, so
@@ -234,6 +252,7 @@ export function HoverPressable({
   onPress,
   style,
   children,
+  ref,
 }: (
   | { title: string; accessibilityLabel?: string }
   | { title?: undefined; accessibilityLabel: string }
@@ -247,6 +266,8 @@ export function HoverPressable({
   onPress(): void;
   style: StyleProp<ViewStyle>;
   children(active: boolean): ReactNode;
+  /** For moving focus to the control; the web tooltip keeps working. */
+  ref?: Ref<View>;
 }) {
   const { colors } = theme;
   const [hoverState, setHovered] = useState(false);
@@ -254,9 +275,17 @@ export function HoverPressable({
   if (disabled && hoverState) setHovered(false);
   const hovered = hoverState && !disabled;
   const titleRef = useWebTitleRef(title ?? "");
+  const hasTitle = title !== undefined;
+  const mergedRef = useCallback(
+    (node: View | null) => {
+      if (hasTitle) titleRef(node);
+      setRef(ref, node);
+    },
+    [hasTitle, titleRef, ref],
+  );
   return (
     <Pressable
-      ref={title === undefined ? undefined : titleRef}
+      ref={hasTitle || ref ? mergedRef : undefined}
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel ?? title}
       accessibilityHint={accessibilityHint}
@@ -294,6 +323,8 @@ export function IconButton({
   disabled = false,
   focusable,
   danger,
+  expanded,
+  ref,
 }: {
   theme: Theme;
   name: string;
@@ -302,6 +333,9 @@ export function IconButton({
   disabled?: boolean;
   focusable?: boolean;
   danger?: boolean;
+  /** Whether the menu or panel the button toggles is open; sets `aria-expanded`. */
+  expanded?: boolean;
+  ref?: Ref<View>;
 }) {
   const { colors } = theme;
   const activeColor = danger ? colors.statusDanger : colors.foreground;
@@ -311,8 +345,10 @@ export function IconButton({
       title={label}
       disabled={disabled}
       focusable={focusable}
+      expanded={expanded}
       onPress={onPress}
       style={base.iconButton}
+      ref={ref}
     >
       {(active) => (
         <Icon name={name} size={16} color={active ? activeColor : colors.foregroundMuted} />

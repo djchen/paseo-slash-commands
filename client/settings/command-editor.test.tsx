@@ -15,8 +15,10 @@ import { SlashCommandsSettings } from "./command-list";
 import type { Theme } from "./ui";
 import { controlIn, deferred, flatStyle, elements as walkElements } from "../../test/fixtures";
 
-const { save, hosts, paseo, effects, ranDeps } = vi.hoisted(() => ({
+const { save, copyText, toast, hosts, paseo, effects, ranDeps } = vi.hoisted(() => ({
   save: vi.fn(),
+  copyText: vi.fn(),
+  toast: { show: vi.fn(), error: vi.fn() },
   hosts: { value: [] as { serverId: string; label: string; status: string }[] },
   paseo: { value: {} as unknown },
   effects: [] as (() => void)[],
@@ -40,6 +42,7 @@ vi.mock("react", async (importOriginal) => ({
       effect();
     });
   },
+  useDeferredValue: <T,>(value: T) => value,
   useMemo: (factory: () => unknown) => factory(),
   useRef: vi.fn((initial: unknown) => ({ current: initial })),
   useState: vi.fn((initial: unknown) => {
@@ -61,6 +64,7 @@ vi.mock("@getpaseo/plugin/client", () => ({
   useRpc: () => save,
 }));
 vi.mock("@getpaseo/plugin/client/ui", () => ({
+  copyText,
   FlatList: "FlatList",
   Icon: "Icon",
   Modal: Object.assign(
@@ -73,7 +77,7 @@ vi.mock("@getpaseo/plugin/client/ui", () => ({
   SettingsRow: "SettingsRow",
   SettingsSection: "SettingsSection",
   TextInput: "TextInput",
-  useToast: () => ({ show: vi.fn() }),
+  useToast: () => toast,
 }));
 vi.mock("react-native", () => ({
   AccessibilityInfo: { announceForAccessibility: vi.fn() },
@@ -88,6 +92,9 @@ vi.mock("react-native", () => ({
 type UiProps = {
   children?: ReactNode;
   accessibilityLabel?: string;
+  autoFocus?: boolean;
+  placeholder?: string;
+  "aria-expanded"?: boolean;
   disabled?: boolean;
   editable?: boolean;
   hint?: string;
@@ -162,6 +169,9 @@ beforeEach(() => {
   ranDeps.length = 0;
   paseo.value = {};
   save.mockReset();
+  copyText.mockReset();
+  toast.show.mockReset();
+  toast.error.mockReset();
   hosts.value = [];
 });
 
@@ -1555,5 +1565,114 @@ describe("argument hint", () => {
     expect(Children.toArray(hintField(nodes).props.children).join("")).toBe(
       "[arg1] [arg2] [arg3…]",
     );
+  });
+});
+
+describe("copy template", () => {
+  const copies = (nodes: ReturnType<typeof renderEditor>) =>
+    nodes.filter(({ props }) => props.accessibilityLabel === "Copy template");
+
+  it("copies the draft's template beside the Template title, and is off while it's empty", async () => {
+    copyText.mockResolvedValue(undefined);
+    const target = { draft: draftOf(original), original };
+    const render = () => renderEditor({ commands: [original], problems: [] }, target);
+    const [button] = copies(render());
+    expect(copies(render())).toHaveLength(1);
+    expect(button!.props.disabled).toBe(false);
+    controlIn(render(), "Command template").onChangeText!("Unsaved edit");
+    await copies(render())[0]!.props.onPress!();
+    await vi.waitFor(() =>
+      expect(toast.show).toHaveBeenCalledWith("Copied template", { variant: "success" }),
+    );
+    expect(copyText).toHaveBeenCalledExactlyOnceWith("Unsaved edit");
+
+    controlIn(render(), "Command template").onChangeText!("");
+    expect(copies(render())[0]!.props.disabled).toBe(true);
+  });
+
+  it("toasts a failure and leaves the draft alone", async () => {
+    copyText.mockRejectedValue(new Error("Clipboard unavailable."));
+    const target = { draft: draftOf(original), original };
+    const render = () => renderEditor({ commands: [original], problems: [] }, target);
+    await copies(render())[0]!.props.onPress!();
+    await vi.waitFor(() =>
+      expect(toast.error).toHaveBeenCalledExactlyOnceWith(
+        "Couldn't copy template: Clipboard unavailable",
+      ),
+    );
+    expect(toast.show).not.toHaveBeenCalled();
+    expect(controlIn(render(), "Command template").value).toBe("Review this");
+    expect(textIn(render())).not.toContain("Unsaved changes");
+  });
+
+  it.each<[string, Snapshot]>([
+    ["changed", { commands: [{ ...original, revision: "new" }], problems: [] }],
+    [
+      "unreadable",
+      {
+        commands: [],
+        problems: [{ fileName: "review.md", revision: "x", name: "review", error: "empty" }],
+      },
+    ],
+    ["deleted", { commands: [], problems: [] }],
+  ])("is also offered with the warning when the file was %s", (_state, snapshot) => {
+    const nodes = renderEditor(snapshot, { draft: draftOf(original), original });
+    expect(textIn(nodes)).toContain("so saving will fail");
+    expect(copies(nodes)).toHaveLength(2);
+  });
+});
+
+it.each([
+  [{ focus: "name" as const }, true],
+  [{}, false],
+])("focuses the name field for Rename (%o)", (extra, focused) => {
+  const nodes = renderEditor(null, { draft: draftOf(original), original, ...extra });
+  expect(controlIn(nodes, "Command name").autoFocus).toBe(focused);
+});
+
+describe("sample arguments", () => {
+  const toggle = "Test with sample arguments";
+  const setup = (template: string) => {
+    const target = {
+      draft: { ...draftOf(original), template },
+      original: { ...original, template },
+    };
+    const render = () => renderEditor({ commands: [target.original], problems: [] }, target);
+    controlIn(render(), toggle).onPress!();
+    return render;
+  };
+
+  it("starts collapsed", () => {
+    const nodes = renderEditor(null, { draft: draftOf(original), original });
+    expect(controlIn(nodes, toggle)["aria-expanded"]).toBe(false);
+    expect(nodes.some(({ props }) => props.accessibilityLabel === "Sample arguments")).toBe(false);
+  });
+
+  it("previews the expansion without making the form dirty", () => {
+    const render = setup("Review $1 for $2");
+    expect(controlIn(render(), toggle)["aria-expanded"]).toBe(true);
+    controlIn(render(), "Sample arguments").onChangeText!('a.ts "edge cases"');
+    const nodes = render();
+    expect(textIn(nodes)).toContain("Review a.ts for edge cases");
+    expect(textIn(nodes)).toContain("No changes");
+    expect(textIn(nodes)).not.toContain("Unsaved changes");
+    // The placeholder is the hint autocomplete shows: here, the derived one.
+    expect(controlIn(nodes, "Sample arguments")).toMatchObject({
+      placeholder: "[arg1] [arg2…]",
+    });
+  });
+
+  it.each([
+    ["   ", "", "Write a template first."],
+    ["   ", "stray", "Write a template first."],
+    ["Run !`ls` $ARGUMENTS", "x", "This template has a shell block, so it won't run."],
+    ["$ARGUMENTS", "", "Needs arguments: the template is empty without them."],
+    ["$1", '""', "Expands to an empty prompt."],
+  ])("explains %j with %j", (template, args, message) => {
+    const render = setup(template);
+    controlIn(render(), "Sample arguments").onChangeText!(args);
+    const text = textIn(render());
+    expect(text).toContain(message);
+    if (args.trim() && message === "Write a template first.") expect(text).not.toContain(args);
   });
 });

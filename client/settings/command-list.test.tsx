@@ -4,7 +4,7 @@ import { SnapshotSchema, type Command, type ExampleResult } from "../../shared/c
 import type { CommandStoreState } from "../command-store";
 import type { EditorTarget } from "./command-editor";
 import { SlashCommandsSettings } from "./command-list";
-import type { Theme } from "./ui";
+import { DIALOG_EXIT_MS, type Theme } from "./ui";
 import {
   cmd,
   controlIn,
@@ -13,8 +13,9 @@ import {
   elements as walkElements,
 } from "../../test/fixtures";
 
-const { usePaseo, remove, addExampleCommands, toast, modal, platform, announce, hosts } =
+const { usePaseo, remove, addExampleCommands, copyText, toast, modal, platform, announce, hosts } =
   vi.hoisted(() => ({
+    copyText: vi.fn(),
     hosts: { value: [] as { serverId: string; label: string; status: string }[] },
     platform: { OS: "web" },
     announce: vi.fn(),
@@ -60,6 +61,7 @@ beforeEach(() => {
   refs.length = 0;
   remove.mockReset();
   addExampleCommands.mockReset();
+  copyText.mockReset();
   toast.show.mockReset();
   toast.error.mockReset();
   modal.lastProps = null;
@@ -93,7 +95,9 @@ vi.mock("react", async (importOriginal) => ({
   },
   useState: (initial: unknown) => {
     const index = stateIndex++;
-    if (index === hookStates.length) hookStates.push(initial);
+    // Like React, call a lazy initializer once.
+    if (index === hookStates.length)
+      hookStates.push(typeof initial === "function" ? initial() : initial);
     return [
       hookStates[index],
       (next: unknown) => {
@@ -110,6 +114,7 @@ vi.mock("@getpaseo/plugin/client", () => ({
     contract?.name === "commands.delete" ? remove : addExampleCommands,
 }));
 vi.mock("@getpaseo/plugin/client/ui", () => ({
+  copyText,
   Icon: "Icon",
   Loading: "Loading",
   ProviderIcon: "ProviderIcon",
@@ -177,6 +182,11 @@ function renderChildren(children: UiProps["children"]) {
 }
 
 const elements = (node: ReactNode) => walkElements<UiProps>(node, renderChildren);
+
+/** Opens a command row's action bar (Copy template, Duplicate, Delete); render again to see it. */
+function openMenu(nodes: ReturnType<typeof elements>, name: string) {
+  controlIn(nodes, `More actions for ${name}`).onPress!();
+}
 
 function renderSettings(
   state: CommandStoreState,
@@ -266,7 +276,9 @@ function titleOf(node: ReactElement<UiProps>): unknown {
 }
 
 const isChip = ({ type, props }: ReactElement<UiProps>) =>
-  type === "Pressable" && props["aria-expanded"] !== undefined;
+  type === "Pressable" &&
+  props["aria-expanded"] !== undefined &&
+  !props.accessibilityLabel?.startsWith("More actions for ");
 
 /** The chip button whose tooltip is `detail`, or undefined. */
 const chipIn = (nodes: ReactElement<UiProps>[], detail: string) =>
@@ -337,6 +349,7 @@ describe("conflict check catalog", () => {
     const control = (label: string) => controlIn(render(), label);
     return {
       snapshot,
+      render,
       setCommands: (next: Command[]) => {
         commands = next;
       },
@@ -381,6 +394,28 @@ describe("conflict check catalog", () => {
     expect(filtered).toContain("Hides A's /audit command");
     expect(filtered).toContain("Keep this note");
     expect(filtered).not.toContain("Hides A's /review command");
+  });
+
+  it("offers Rename under conflicts and a reserved name, opening the editor on the name", async () => {
+    const { check, render } = setup(providers);
+    const renames = () =>
+      render()
+        .filter(({ props }) => props.accessibilityLabel?.startsWith("Rename /"))
+        .map(({ props }) => props.accessibilityLabel);
+    // Reserved names don't need a check.
+    expect(renames()).toEqual(["Rename /clear"]);
+    await check();
+    expect(renames()).toEqual(["Rename /review", "Rename /clear"]);
+    // Under the conflict notes it fixes, after the file's own warnings.
+    const nodes = render();
+    const at = (pred: (node: (typeof nodes)[number]) => boolean) => nodes.findIndex(pred);
+    expect(
+      at((node) => node.type === "Text" && ownText(node).startsWith("Hides B's /review")),
+    ).toBeLessThan(at(({ props }) => props.accessibilityLabel === "Rename /review"));
+
+    controlIn(render(), "Rename /review").onPress!();
+    const editor = render().find(({ type }) => type === "CommandEditor")!;
+    expect(editor.props.target).toMatchObject({ original: review, focus: "name" });
   });
 
   it("recomputes warnings from a new snapshot without rechecking", async () => {
@@ -986,6 +1021,7 @@ describe("check announcements", () => {
     const render = () => readySettings([cmd("review")]);
     const status = () => statusText(render);
     const checking = checkConflicts(render);
+    openMenu(render(), "/review");
     controlIn(render(), "Delete /review").onPress!();
     pending.resolve({ entries: [{ provider: "a", label: "A" }] });
     await checking;
@@ -1006,6 +1042,7 @@ describe("check announcements", () => {
     expect(status()).toBe(headline);
 
     // Reopening and closing the dialog doesn't announce it again.
+    openMenu(render(), "/review");
     controlIn(render(), "Delete /review").onPress!();
     expect(status()).toBe("");
     controlIn(render(), "Cancel").onPress!();
@@ -1023,6 +1060,7 @@ describe("check announcements", () => {
     const render = () => readySettings([cmd("review")]);
     const status = () => statusText(render);
     const checking = checkConflicts(render);
+    openMenu(render(), "/review");
     controlIn(render(), "Delete /review").onPress!();
     pending.resolve({ entries: [{ provider: "a", label: "A" }] });
     await checking;
@@ -1031,6 +1069,7 @@ describe("check announcements", () => {
     render();
     vi.advanceTimersByTime(200);
     // Reopen and close again before the first 250 ms wait ends; it must not settle early.
+    openMenu(render(), "/review");
     controlIn(render(), "Delete /review").onPress!();
     render();
     vi.advanceTimersByTime(40);
@@ -1054,6 +1093,7 @@ describe("check announcements", () => {
     mockPaseo(() => pending.promise, { a: { commands: [] } });
     const render = () => readySettings([cmd("review")]);
     const checking = checkConflicts(render);
+    openMenu(render(), "/review");
     controlIn(render(), "Delete /review").onPress!();
     pending.resolve({ entries: [{ provider: "a", label: "A" }] });
     await checking;
@@ -1063,7 +1103,8 @@ describe("check announcements", () => {
     controlIn(render(), "Cancel").onPress!();
     render();
     render();
-    expect(announce.mock.calls).toEqual([["No conflicts."]]);
+    // The action bar closed with the dialog, so cancelling is confirmed aloud first.
+    expect(announce.mock.calls).toEqual([["Delete cancelled"], ["No conflicts."]]);
   });
 
   it("doesn't announce a check again when the catalog recovers to the same report", async () => {
@@ -1292,6 +1333,8 @@ describe("load state and problems", () => {
     "shows the load notice and the last successful list, with row actions disabled, when $case",
     ({ state, message, color, absent, ...row }) => {
       const detail = "detail" in row ? row.detail : undefined;
+      // More actions stays enabled from the last list, for Copy template.
+      if (state.lastGood) openMenu(renderSettings(state), "/review");
       const stale = renderSettings(state, {
         foregroundMuted: "muted",
         statusWarning: "warn",
@@ -1314,6 +1357,10 @@ describe("load state and problems", () => {
           return { disabled: props.disabled, stateDisabled: props.accessibilityState?.disabled };
         });
       expect(actions(stale)).toEqual(labels.map(() => ({ disabled: true, stateDisabled: true })));
+      if (state.lastGood) {
+        expect(controlIn(stale, "More actions for /review").disabled).toBe(false);
+        expect(controlIn(stale, "Copy template of /review").disabled).toBeFalsy();
+      }
       expect(actions(renderSettings({ status: "ready", snapshot: staleCatalog }))).toEqual(
         labels.map(() => ({ disabled: false, stateDisabled: false })),
       );
@@ -1360,13 +1407,16 @@ describe("host connection", () => {
     const render = () => renderSettings({ status: "ready", snapshot: catalog }, colors);
     // Another host being offline doesn't matter.
     hosts.value = [{ ...offline, serverId: "other" }];
+    openMenu(render(), "/review");
     controlIn(render(), "Delete /review").onPress!();
     const online = render();
     expect(textOf(online)).not.toContain("Not connected");
     expect(controlIn(online, "Delete").disabled).toBe(false);
 
     hosts.value = [{ ...offline, serverId: "other", status: "online" }, offline];
+    openMenu(render(), "/review");
     const nodes = render();
+    expect(controlIn(nodes, "More actions for /review").disabled).toBe(false);
     expect(flat(textNode(nodes, NOTICE)?.props.style).color).toBe("muted");
     expect(disabledOf(nodes, [...WRITE_CONTROLS, ...HOST_CONTROLS])).toEqual(
       Object.fromEntries([...WRITE_CONTROLS, ...HOST_CONTROLS].map((label) => [label, true])),
@@ -1406,6 +1456,10 @@ describe("host connection", () => {
 
   it("keeps New command and Add example commands for an online host whose folder can't be read", () => {
     hosts.value = [{ ...offline, status: "online" }];
+    openMenu(
+      renderSettings({ status: "unreadable", error: "denied", lastGood: catalog }),
+      "/review",
+    );
     const nodes = renderSettings({ status: "unreadable", error: "denied", lastGood: catalog });
     expect(disabledOf(nodes, HOST_CONTROLS)).toEqual({
       "New command": false,
@@ -1436,6 +1490,7 @@ describe("host connection", () => {
     expect(editorIn(renderSettings(unreadable)).props.canWrite).toBe(false);
     editorIn(renderSettings(unreadable)).props.onClose!();
 
+    openMenu(renderSettings({ status: "ready", snapshot: catalog }), "/review");
     controlIn(renderSettings({ status: "ready", snapshot: catalog }), "Duplicate /review")
       .onPress!();
     expect(editorIn(renderSettings(unreadable)).props.canWrite).toBe(true);
@@ -1445,6 +1500,7 @@ describe("host connection", () => {
 
   it("treats a host missing from useHosts as online", () => {
     hosts.value = [{ ...offline, serverId: "other" }];
+    openMenu(renderSettings({ status: "ready", snapshot: catalog }), "/review");
     const nodes = renderSettings({ status: "ready", snapshot: catalog });
     expect(textOf(nodes)).not.toContain("Not connected");
     expect(disabledOf(nodes, [...WRITE_CONTROLS, ...HOST_CONTROLS])).toEqual(
@@ -1488,6 +1544,7 @@ describe("host connection", () => {
     expect(announce).not.toHaveBeenCalled();
 
     // The dialog hides the page from web screen readers, so it announces instead, starting empty.
+    openMenu(render(), "/review");
     controlIn(render(), "Delete /review").onPress!();
     render();
     expect(dialogRegion()).toBe("");
@@ -1533,6 +1590,7 @@ describe("host connection", () => {
 
   it("explains a blocked Delete in its dialog when the list stops being ready", () => {
     hosts.value = [online];
+    openMenu(renderSettings({ status: "ready", snapshot: catalog }), "/review");
     controlIn(renderSettings({ status: "ready", snapshot: catalog }), "Delete /review").onPress!();
     expect(textOf(elements(modal.lastProps?.children))).not.toContain("Reconnecting");
     renderSettings({ status: "reconnecting", lastGood: catalog });
@@ -1570,9 +1628,9 @@ describe("command rows", () => {
     });
 
     editEditor.props.onClose!();
+    expect(render().some(({ type }) => type === "CommandEditor")).toBe(false);
+    openMenu(render(), "/review");
     const listView = render();
-    expect(listView.some(({ type }) => type === "CommandEditor")).toBe(false);
-
     controlIn(listView, "Duplicate /review").onPress!();
     const duplicateEditor = render().find(({ type }) => type === "CommandEditor")!;
     expect(duplicateEditor.props.target).toEqual({
@@ -1638,6 +1696,7 @@ describe("command rows", () => {
     };
     const render = () =>
       renderSettings({ status: "ready", snapshot: { commands: [review], problems: [] } });
+    openMenu(render(), "/review");
     controlIn(render(), "Duplicate /review").onPress!();
     const editor = render().find(({ type }) => type === "CommandEditor")!;
     expect(editor.props.target).toEqual({
@@ -1705,18 +1764,15 @@ describe("command rows", () => {
 
     expect(nodes.filter(({ type }) => type === "Icon").map(({ props }) => props.name)).toEqual([
       "Pencil",
-      "Copy",
-      "Trash2",
+      "Ellipsis",
       "Pencil",
-      "Copy",
-      "Trash2",
+      "Ellipsis",
       "Trash2",
     ]);
 
     for (const [label, title = label] of [
       ["Edit /review, Check diffs for bugs", "Edit /review"],
-      ["Duplicate /review"],
-      ["Delete /review"],
+      ["More actions for /review"],
       [`Delete ${problem.fileName}`],
     ]) {
       const setAttribute = vi.fn();
@@ -1794,32 +1850,219 @@ describe("command rows", () => {
       };
     };
 
+    const more = "More actions for /review";
     const rest = render();
-    for (const label of ["Edit /review", "Duplicate /review", "Delete /review"]) {
-      expect(controlIn(rest, label)["aria-expanded"]).toBeUndefined();
-    }
+    expect(controlIn(rest, "Edit /review")["aria-expanded"]).toBeUndefined();
+    expect(controlIn(rest, more)["aria-expanded"]).toBe(false);
     expect(visualOf(rest, "Edit /review")).toEqual({ bg: "transparent", color: "#888" });
-    expect(visualOf(rest, "Duplicate /review")).toEqual({ bg: "transparent", color: "#888" });
-    expect(visualOf(rest, "Delete /review")).toEqual({ bg: "transparent", color: "#888" });
+    expect(visualOf(rest, more)).toEqual({ bg: "transparent", color: "#888" });
 
     controlIn(rest, "Edit /review").onHoverIn!();
     const editHovered = render();
     expect(visualOf(editHovered, "Edit /review")).toEqual({ bg: "#222", color: "#fff" });
-    expect(visualOf(editHovered, "Duplicate /review")).toEqual({
-      bg: "transparent",
-      color: "#888",
-    });
+    expect(visualOf(editHovered, more)).toEqual({ bg: "transparent", color: "#888" });
 
     // Moving to another button keeps the new hover active even if the previous hover-out fires late.
-    controlIn(editHovered, "Delete /review").onHoverIn!();
+    controlIn(editHovered, more).onHoverIn!();
     controlIn(editHovered, "Edit /review").onHoverOut!();
-    const deleteHovered = render();
-    expect(visualOf(deleteHovered, "Delete /review")).toEqual({ bg: "#222", color: "#f44" });
-    expect(visualOf(deleteHovered, "Edit /review")).toEqual({ bg: "transparent", color: "#888" });
+    const moreHovered = render();
+    expect(visualOf(moreHovered, more)).toEqual({ bg: "#222", color: "#fff" });
+    expect(visualOf(moreHovered, "Edit /review")).toEqual({ bg: "transparent", color: "#888" });
+    controlIn(moreHovered, more).onHoverOut!();
+
+    // An open action bar keeps the fill, without hover.
+    controlIn(render(), more).onPress!();
+    const open = render();
+    expect(controlIn(open, more)["aria-expanded"]).toBe(true);
+    expect(visualOf(open, more)).toEqual({ bg: "#222", color: "#888" });
+    controlIn(open, more).onPress!();
+    expect(controlIn(render(), more)["aria-expanded"]).toBe(false);
 
     // Disabling clears hover even without a hover-out event.
-    expect(visualOf(render(false), "Delete /review")).toEqual({ bg: "transparent", color: "#888" });
-    expect(visualOf(render(), "Delete /review")).toEqual({ bg: "transparent", color: "#888" });
+    controlIn(render(), "Edit /review").onHoverIn!();
+    expect(visualOf(render(false), "Edit /review")).toEqual({ bg: "transparent", color: "#888" });
+    expect(visualOf(render(), "Edit /review")).toEqual({ bg: "transparent", color: "#888" });
+  });
+});
+
+describe("row actions", () => {
+  const review = { ...cmd("review", "Run it"), template: "Review $ARGUMENTS" };
+  const audit = cmd("audit", "Run it");
+  const snapshot = { commands: [audit, review], problems: [] };
+  const offlineState: CommandStoreState = { status: "reconnecting", lastGood: snapshot };
+  const has = (nodes: Nodes, label: string) =>
+    nodes.some(({ props }) => props.accessibilityLabel === label);
+
+  it("opens one action bar at a time and closes it when Delete opens its dialog", () => {
+    const render = () => renderSettings({ status: "ready", snapshot });
+    expect(has(render(), "Copy template of /review")).toBe(false);
+    openMenu(render(), "/review");
+    expect(has(render(), "Copy template of /review")).toBe(true);
+    openMenu(render(), "/audit");
+    const nodes = render();
+    expect(has(nodes, "Copy template of /review")).toBe(false);
+    expect(controlIn(nodes, "More actions for /review")["aria-expanded"]).toBe(false);
+    expect(controlIn(nodes, "More actions for /audit")["aria-expanded"]).toBe(true);
+    // Visible labels are short; the accessible ones name the command.
+    expect(
+      nodes
+        .filter(
+          ({ type, props }) =>
+            type === "Pressable" && props.accessibilityLabel?.endsWith(" /audit"),
+        )
+        .map(({ props }) => props.accessibilityLabel),
+    ).toEqual([
+      "Edit /audit",
+      "More actions for /audit",
+      "Copy template of /audit",
+      "Duplicate /audit",
+      "Delete /audit",
+    ]);
+    controlIn(nodes, "Delete /audit").onPress!();
+    expect(has(render(), "Copy template of /audit")).toBe(false);
+    expect(modal.lastProps?.title).toBe("Delete /audit?");
+  });
+
+  it("doesn't show a bar whose command left the list", () => {
+    openMenu(renderSettings({ status: "ready", snapshot }), "/review");
+    const nodes = renderSettings({
+      status: "ready",
+      snapshot: { commands: [audit], problems: [] },
+    });
+    expect(has(nodes, "Copy template of /review")).toBe(false);
+    expect(has(nodes, "Copy template of /audit")).toBe(false);
+  });
+
+  it("copies the template from the last list while offline", async () => {
+    copyText.mockResolvedValue(undefined);
+    openMenu(renderSettings(offlineState), "/review");
+    const nodes = renderSettings(offlineState);
+    expect(controlIn(nodes, "Duplicate /review").disabled).toBe(true);
+    expect(controlIn(nodes, "Delete /review").disabled).toBe(true);
+    await controlIn(nodes, "Copy template of /review").onPress!();
+    await vi.waitFor(() =>
+      expect(toast.show).toHaveBeenCalledExactlyOnceWith("Copied template", { variant: "success" }),
+    );
+    expect(copyText).toHaveBeenCalledExactlyOnceWith("Review $ARGUMENTS");
+    // The bar stays open, so keyboard focus stays on Copy template.
+    expect(has(renderSettings(offlineState), "Copy template of /review")).toBe(true);
+  });
+
+  it("keeps a closed bar for a command that's recreated, and an open one hidden by search", () => {
+    const render = (commands = snapshot.commands) =>
+      renderSettings({ status: "ready", snapshot: { commands, problems: [] } });
+    openMenu(render(), "/review");
+    render([audit]);
+    expect(has(render(), "Copy template of /review")).toBe(false);
+
+    openMenu(render(), "/review");
+    controlIn(render(), "Search commands").onChangeText!("audit");
+    expect(has(render(), "Copy template of /review")).toBe(false);
+    controlIn(render(), "Search commands").onChangeText!("");
+    expect(has(render(), "Copy template of /review")).toBe(true);
+  });
+
+  it("styles the bar's Delete as destructive without filling it", () => {
+    openMenu(renderSettings({ status: "ready", snapshot }, { statusDanger: "#f00" }), "/review");
+    const nodes = renderSettings({ status: "ready", snapshot }, { statusDanger: "#f00" });
+    const button = controlIn(nodes, "Delete /review");
+    const label = elements(renderChildren(button.children)).find(({ type }) => type === "Text")!;
+    expect(flat(label.props.style).color).toBe("#f00");
+    expect(flat(button.style).backgroundColor).toBe("transparent");
+  });
+
+  describe("web focus after the Delete dialog", () => {
+    const focusSpies = (nodes: Nodes) => {
+      const more = vi.fn();
+      const search = vi.fn();
+      controlIn(nodes, "More actions for /review").ref!({ focus: more });
+      (controlIn(nodes, "Search commands").ref as unknown as { current: unknown }).current = {
+        focus: search,
+      };
+      return { more, search };
+    };
+
+    it.each(["Cancel", "Escape"])(
+      "returns to More actions after the exit animation on %s",
+      (how) => {
+        vi.useFakeTimers();
+        const render = () => renderSettings({ status: "ready", snapshot });
+        openMenu(render(), "/review");
+        controlIn(render(), "Delete /review").onPress!();
+        const nodes = render();
+        const { more, search } = focusSpies(nodes);
+        if (how === "Cancel") controlIn(nodes, "Cancel").onPress!();
+        else modal.lastProps!.onOpenChange!(false);
+        render();
+        vi.advanceTimersByTime(DIALOG_EXIT_MS - 1);
+        expect(more).not.toHaveBeenCalled();
+        vi.advanceTimersByTime(1);
+        expect(more).toHaveBeenCalledOnce();
+        expect(search).not.toHaveBeenCalled();
+        expect(announce).not.toHaveBeenCalled();
+      },
+    );
+
+    it("moves to Search once the command is deleted", async () => {
+      vi.useFakeTimers();
+      remove.mockResolvedValue({});
+      const render = () => renderSettings({ status: "ready", snapshot });
+      openMenu(render(), "/review");
+      controlIn(render(), "Delete /review").onPress!();
+      const nodes = render();
+      const { search } = focusSpies(nodes);
+      await controlIn(nodes, "Delete").onPress!();
+      vi.advanceTimersByTime(DIALOG_EXIT_MS);
+      expect(search).toHaveBeenCalledOnce();
+    });
+
+    it("doesn't refocus behind a dialog opened during the exit animation", () => {
+      vi.useFakeTimers();
+      const render = () => renderSettings({ status: "ready", snapshot });
+      openMenu(render(), "/review");
+      controlIn(render(), "Delete /review").onPress!();
+      const { more } = focusSpies(render());
+      controlIn(render(), "Cancel").onPress!();
+      openMenu(render(), "/audit");
+      controlIn(render(), "Delete /audit").onPress!();
+      vi.advanceTimersByTime(DIALOG_EXIT_MS);
+      expect(more).not.toHaveBeenCalled();
+    });
+  });
+
+  it("toasts a copy failure", async () => {
+    copyText.mockRejectedValue(new Error("Denied."));
+    openMenu(renderSettings({ status: "ready", snapshot }), "/review");
+    await controlIn(renderSettings({ status: "ready", snapshot }), "Copy template of /review")
+      .onPress!();
+    await vi.waitFor(() =>
+      expect(toast.error).toHaveBeenCalledExactlyOnceWith("Couldn't copy template: Denied"),
+    );
+    expect(toast.show).not.toHaveBeenCalled();
+  });
+
+  it("disables Rename while changes can't be saved", () => {
+    const reserved = { commands: [cmd("clear", "Run it")], problems: [] };
+    expect(
+      controlIn(renderSettings({ status: "ready", snapshot: reserved }), "Rename /clear").disabled,
+    ).toBe(false);
+    const stale = renderSettings({ status: "reconnecting", lastGood: reserved });
+    expect(controlIn(stale, "Rename /clear").disabled).toBe(true);
+    controlIn(stale, "Rename /clear").onPress!();
+    expect(
+      renderSettings({ status: "reconnecting", lastGood: reserved }).some(
+        ({ type }) => type === "CommandEditor",
+      ),
+    ).toBe(false);
+  });
+
+  it("names the host in the section description", () => {
+    hosts.value = [{ serverId: "host", label: "Laptop", status: "online" }];
+    const section = renderSettings({ status: "ready", snapshot }).find(
+      ({ type }) => type === "SettingsSection",
+    )!;
+    const info = elements((section.props as { info?: ReactNode }).info);
+    expect(textOf(info)).toContain("Markdown files in ~/.config/paseo-commands/ on Laptop, in an");
   });
 });
 
@@ -1970,6 +2213,8 @@ describe("delete dialog", () => {
     const deleting = deferred();
     remove.mockReturnValueOnce(deleting.promise);
 
+    openMenu(render(), "/review");
+
     controlIn(render(), "Delete /review").onPress!();
     const openModal = render();
     const dialog = openModal.find(({ type }) => type === "Modal")!;
@@ -1994,6 +2239,7 @@ describe("delete dialog", () => {
 
     // A subsequent delete works once the ref resets.
     remove.mockResolvedValueOnce({ ok: true });
+    openMenu(render(), "/review");
     controlIn(render(), "Delete /review").onPress!();
     await controlIn(render(), "Delete").onPress!();
     expect(remove).toHaveBeenCalledTimes(2);
@@ -2005,6 +2251,8 @@ describe("delete dialog", () => {
       problems: [],
     };
     const render = () => renderSettings({ status: "ready", snapshot });
+
+    openMenu(render(), "/review");
 
     controlIn(render(), "Delete /review").onPress!();
     const openNodes = render();
@@ -2023,6 +2271,7 @@ describe("delete dialog", () => {
     expect(textOf(elements(modal.lastProps?.children))).toContain(explanation);
 
     remove.mockResolvedValueOnce({ ok: true });
+    openMenu(render(), "/review");
     controlIn(render(), "Delete /review").onPress!();
     await controlIn(render(), "Delete").onPress!();
     expect(render().some(({ type }) => type === "Modal")).toBe(false);
@@ -2035,6 +2284,7 @@ describe("delete dialog", () => {
     const snapshot = { commands: [cmd("review", "Run it")], problems: [] };
     const render = () => renderSettings({ status: "ready", snapshot });
 
+    openMenu(render(), "/review");
     const listNodes = render();
     controlIn(listNodes, "Delete /review").onPress!();
     render();

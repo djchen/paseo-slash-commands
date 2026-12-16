@@ -1,5 +1,5 @@
 import { Icon } from "@getpaseo/plugin/client/ui";
-import { Fragment } from "react";
+import { Fragment, type Ref } from "react";
 import { Text, View } from "react-native";
 import {
   displayDescription,
@@ -9,14 +9,23 @@ import {
   type Problem,
 } from "../../shared/commands";
 import { isReserved } from "../../shared/reserved";
-import { HoverPressable, IconButton, Notes, useStyles, type Theme } from "./ui";
+import { Button, HoverPressable, IconButton, Notes, Row, useStyles, type Theme } from "./ui";
 
+/**
+ * A command in the Settings list. `disabled` (changes can't be saved) turns off Edit, Rename,
+ * Duplicate and Delete; More actions stays enabled so Copy template works from the last list.
+ */
 export function CommandRow({
   theme,
   command,
   disabled,
   conflicts,
+  menuOpen,
+  moreRef,
   onEdit,
+  onRename,
+  onToggleMenu,
+  onCopyTemplate,
   onDuplicate,
   onDelete,
 }: {
@@ -24,22 +33,34 @@ export function CommandRow({
   command: Command;
   disabled: boolean;
   conflicts: string[];
+  /** Whether this row's action bar (Copy template, Duplicate, Delete) is shown. */
+  menuOpen: boolean;
+  /** More actions, where focus returns after the Delete dialog is cancelled. */
+  moreRef?: Ref<View>;
   onEdit(): void;
+  /** Opens the editor with the name focused. */
+  onRename(): void;
+  onToggleMenu(): void;
+  onCopyTemplate(): void;
   onDuplicate(): void;
   onDelete(): void;
 }) {
   const styles = useStyles(theme);
-  const description = displayDescription(command.name, command.description);
+  const { name } = command;
+  const description = displayDescription(name, command.description);
   const hasDescription = command.description.trim().length > 0;
-  const errors = isReserved(command.name)
-    ? [`/${command.name} is reserved by Paseo, so this command won't run. Rename it.`]
+  const reserved = isReserved(name);
+  const errors = reserved
+    ? [`/${name} is reserved by Paseo, so this command won't run. Rename it.`]
     : [];
   for (const error of command.preset?.errors ?? []) errors.push(`Preset: ${error.message}`);
-  const warnings = [...command.warnings, ...conflicts];
   // Outside the Edit button, whose label screen readers read in place of its content.
   const summary = command.preset ? presetSummary(command.preset.values) : "";
-  const hasNotes = errors.length > 0 || warnings.length > 0 || summary !== "";
-  const editLabel = `Edit /${command.name}`;
+  // A reserved name or a provider command with the same name is fixed by renaming.
+  const renames = reserved || conflicts.length > 0;
+  const hasNotes =
+    errors.length > 0 || command.warnings.length > 0 || conflicts.length > 0 || summary !== "";
+  const editLabel = `Edit /${name}`;
   // Screen readers replace the button's content with its label, and users can turn hints off, so
   // include the description in the label, capped like the one-line visible preview (the editor
   // shows it in full).
@@ -60,7 +81,7 @@ export function CommandRow({
             <Fragment>
               <View style={styles.compactText}>
                 <Text numberOfLines={1} ellipsizeMode="tail" style={[styles.title, styles.mono]}>
-                  /{command.name}
+                  /{name}
                 </Text>
                 <Text
                   numberOfLines={1}
@@ -80,24 +101,57 @@ export function CommandRow({
         </HoverPressable>
         <IconButton
           theme={theme}
-          name="Copy"
-          label={`Duplicate /${command.name}`}
-          disabled={disabled}
-          onPress={onDuplicate}
-        />
-        <IconButton
-          theme={theme}
-          name="Trash2"
-          label={`Delete /${command.name}`}
-          danger
-          disabled={disabled}
-          onPress={onDelete}
+          name="Ellipsis"
+          label={`More actions for /${name}`}
+          expanded={menuOpen}
+          onPress={onToggleMenu}
+          ref={moreRef}
         />
       </View>
-      {hasNotes ? (
+      {menuOpen ? (
         <View style={styles.compactNotes}>
+          <Row>
+            <Button
+              theme={theme}
+              label="Copy template"
+              accessibilityLabel={`Copy template of /${name}`}
+              onPress={onCopyTemplate}
+            />
+            <Button
+              theme={theme}
+              label="Duplicate"
+              accessibilityLabel={`Duplicate /${name}`}
+              disabled={disabled}
+              onPress={onDuplicate}
+            />
+            <Button
+              theme={theme}
+              dangerText
+              label="Delete"
+              accessibilityLabel={`Delete /${name}`}
+              disabled={disabled}
+              onPress={onDelete}
+            />
+          </Row>
+        </View>
+      ) : null}
+      {hasNotes ? (
+        <View style={[styles.compactNotes, styles.stack]}>
           {summary ? <Text style={[styles.muted, styles.mono]}>Preset: {summary}</Text> : null}
-          <Notes theme={theme} errors={errors} warnings={warnings} />
+          <Notes theme={theme} errors={errors} warnings={command.warnings} />
+          {/* Separate from the file's warnings, so Rename sits under what it fixes. */}
+          <Notes theme={theme} warnings={conflicts} />
+          {renames ? (
+            <Row>
+              <Button
+                theme={theme}
+                label="Rename…"
+                accessibilityLabel={`Rename /${name}`}
+                disabled={disabled}
+                onPress={onRename}
+              />
+            </Row>
+          ) : null}
         </View>
       ) : null}
     </View>

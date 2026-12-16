@@ -87,7 +87,7 @@ const EXCERPT_UNITS = 180;
  */
 const EXCERPT_LEAD = { 1: 12, 2: 30 } as const;
 
-function isHighSurrogate(code: number): boolean {
+export function isHighSurrogate(code: number): boolean {
   return code >= 0xd800 && code <= 0xdbff;
 }
 

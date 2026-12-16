@@ -775,7 +775,10 @@ const captures: Record<ShotName, (page: Page) => Promise<void>> = {
     const saveBox = await save.boundingBox();
     if (!saveBox || saveBox.y + saveBox.height > (page.viewportSize()?.height ?? 0))
       throw new Error("The editor doesn't fit the viewport; make the editor capture taller");
-    await shot(page, "editor", [title, cancel, save, SEL.editorBody(page)]);
+    // The heading's right edge: the Template title shares its row with Copy template, so it no
+    // longer spans the editor's width.
+    const back = page.getByRole("button", { name: "Back to commands", exact: true });
+    await shot(page, "editor", [title, back, cancel, save, SEL.editorBody(page)]);
     await cancel.click();
     await page.getByRole("button", { name: "Discard", exact: true }).click();
     await page.setViewportSize(VIEWPORT);
@@ -884,7 +887,7 @@ const captures: Record<ShotName, (page: Page) => Promise<void>> = {
 
   async "listing-write"(page) {
     // End below the preset controls and Save, above the install-specific Source row.
-    await page.setViewportSize({ ...LISTING_VIEWPORT, height: 1040 });
+    await page.setViewportSize({ ...LISTING_VIEWPORT, height: 1112 });
     await openPluginSettings(page, daemonState());
     await openEditor(page);
     const window = await windowShot(page);
@@ -894,7 +897,7 @@ const captures: Record<ShotName, (page: Page) => Promise<void>> = {
       titleHtml: "Commands are reusable prompts in Markdown.",
       subtitle: "Create and edit commands in Settings or your favorite text editor.",
       window,
-      frame: { x: 56, y: 218, width: 615 },
+      frame: { x: 56, y: 218, width: 590 },
       callouts: [
         {
           content: {

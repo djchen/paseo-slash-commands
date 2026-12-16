@@ -18,6 +18,7 @@ import {
   useSyncExternalStore,
   type ReactNode,
   type Ref,
+  type RefObject,
 } from "react";
 import {
   AccessibilityInfo,
@@ -44,6 +45,7 @@ import {
   type LoadNotice,
 } from "../command-store";
 import { NO_MATCHES } from "../picker";
+import { copyTemplate } from "./clipboard";
 import { CommandEditor, draftOf, type EditorTarget } from "./command-editor";
 import { CommandRow, ProblemRow } from "./command-row";
 import { analyzeChecks, checkProviders, type ProviderCheck } from "./conflicts";
@@ -62,7 +64,8 @@ import {
 
 const EMPTY: Snapshot = { commands: [], problems: [] };
 
-type PendingDelete = { label: string; fileName: string; revision: string };
+/** `fromMenu`: opened from the command row's action bar, which closes, so cancelling refocuses More actions. */
+type PendingDelete = { label: string; fileName: string; revision: string; fromMenu?: boolean };
 /** Closing keeps the target, so the modal doesn't blank out during its exit animation. */
 type DeleteDialog = { open: boolean; target: PendingDelete };
 const closeDialog = (prev: DeleteDialog | null) => prev && { ...prev, open: false };
@@ -316,6 +319,7 @@ export function SlashCommandsSettings({
       <CommandList
         theme={theme}
         snapshot={listed ?? EMPTY}
+        hostLabel={hostLabel}
         ready={current !== null}
         canWrite={canWrite}
         hostOnline={hostOnline}
@@ -359,6 +363,7 @@ export function SlashCommandsSettings({
 function CommandList({
   theme,
   snapshot,
+  hostLabel,
   ready,
   canWrite,
   hostOnline,
@@ -376,6 +381,8 @@ function CommandList({
 }: {
   theme: Theme;
   snapshot: Snapshot;
+  /** The host's name, for the section's description. */
+  hostLabel: string;
   /** False when the list is unavailable or stale. */
   ready: boolean;
   /** Ready and the host is online: Edit, Duplicate, Delete, and Check conflicts. */
@@ -389,7 +396,7 @@ function CommandList({
   checking: boolean;
   onCheck(): void;
   checkButtonRef: Ref<View>;
-  searchRef: Ref<NativeTextInput>;
+  searchRef: RefObject<NativeTextInput | null>;
   /** Undefined while there's no report. */
   warningsByName: Map<string, string[]> | undefined;
   checkResults: ReactNode;
@@ -412,6 +419,9 @@ function CommandList({
   // Events can still reach the previous render's handlers before the controls update.
   const deletePending = useRef(false);
   const addExamplesPending = useRef(false);
+  // The row whose action bar is open, so only one is open at a time.
+  const [menuFile, setExpandedMenuFile] = useMenuFile(snapshot);
+  const { moreRef, focusAfterDialog, cancelFocus } = useRowFocus(searchRef);
 
   // The query has whitespace collapsed, so collapse it in what we match against too. Problem
   // filenames can contain runs of spaces; descriptions are shown collapsed.
@@ -425,13 +435,27 @@ function CommandList({
   );
   const problems = snapshot.problems.filter((problem) => matches(problem.fileName, problem.name));
 
-  const askDelete = (label: string, { fileName, revision }: Command | Problem) => {
+  const askDelete = (
+    label: string,
+    { fileName, revision }: Command | Problem,
+    fromMenu?: boolean,
+  ) => {
     if (!canWrite) return;
-    setDeleteDialog(() => ({ open: true, target: { label, fileName, revision } }));
+    // A pending refocus from an earlier dialog would land behind this one.
+    cancelFocus();
+    setDeleteDialog(() => ({
+      open: true,
+      target: { label, fileName, revision, ...(fromMenu ? { fromMenu } : {}) },
+    }));
   };
-  const closeDelete = useCallback(() => {
-    if (!deletePending.current) setDeleteDialog(closeDialog);
-  }, [setDeleteDialog]);
+  // Cancel and Escape. A problem row's Delete stays mounted; the action bar's closed with it.
+  const closeDelete = () => {
+    if (deletePending.current || !deleteOpen) return;
+    setDeleteDialog(closeDialog);
+    if (!deleteTarget?.fromMenu) return;
+    if (Platform.OS === "web") focusAfterDialog(deleteTarget.fileName);
+    else AccessibilityInfo.announceForAccessibility("Delete cancelled");
+  };
 
   const confirmDelete = useCallback(async () => {
     if (!canWrite || !deleteOpen || !deleteTarget || deletePending.current) return;
@@ -441,13 +465,15 @@ function CommandList({
       await remove({ fileName: deleteTarget.fileName, revision: deleteTarget.revision });
       toast.show(`Deleted ${deleteTarget.label}`, { variant: "success" });
       setDeleteDialog(closeDialog);
+      // The row and its controls are gone.
+      focusAfterDialog(null);
     } catch (error) {
       toast.error(errorText(error));
     } finally {
       deletePending.current = false;
       setDeleting(false);
     }
-  }, [canWrite, deleteOpen, deleteTarget, remove, toast, setDeleteDialog]);
+  }, [canWrite, deleteOpen, deleteTarget, remove, toast, setDeleteDialog, focusAfterDialog]);
 
   const runAddExamples = useCallback(async () => {
     if (!hostOnline || addExamplesPending.current) return;
@@ -471,11 +497,19 @@ function CommandList({
     if (hostOnline)
       onEdit({ draft: { name: "", description: "", argumentHint: "", template: "", preset: {} } });
   };
-  const edit = (command: Command) => {
-    if (canWrite) onEdit({ draft: draftOf(command), original: command });
+  const edit = (command: Command, focus?: EditorTarget["focus"]) => {
+    if (canWrite)
+      onEdit({ draft: draftOf(command), original: command, ...(focus ? { focus } : {}) });
+  };
+  const toggleMenu = (fileName: string) =>
+    setExpandedMenuFile((prev) => (prev === fileName ? null : fileName));
+  // Works from the last list, so offline too. The bar stays open so focus stays on Copy template.
+  const copyRowTemplate = (command: Command) => {
+    void copyTemplate(toast, command.template);
   };
   const duplicate = (command: Command) => {
     if (!canWrite) return;
+    setExpandedMenuFile(null);
     // The copy is a new file written from the parsed values, so a valid preset is copied even when
     // the source's header keeps it read-only. Only a preset with errors has nothing to copy.
     const preset = validPreset(command);
@@ -500,7 +534,7 @@ function CommandList({
         title="Commands"
         info={
           <Text style={styles.muted}>
-            Markdown files in ~/.config/paseo-commands/ on this host, in an OpenCode-based format.
+            Markdown files in ~/.config/paseo-commands/ on {hostLabel}, in an OpenCode-based format.
             Type /name in an existing agent and send to run it, or use Commands in the message
             toolbar to insert one.
           </Text>
@@ -566,9 +600,18 @@ function CommandList({
                   command={command}
                   disabled={!canWrite}
                   conflicts={warningsByName?.get(command.name) ?? []}
+                  menuOpen={menuFile === command.fileName}
+                  moreRef={moreRef(command.fileName)}
                   onEdit={() => edit(command)}
+                  onRename={() => edit(command, "name")}
+                  onToggleMenu={() => toggleMenu(command.fileName)}
+                  onCopyTemplate={() => copyRowTemplate(command)}
                   onDuplicate={() => duplicate(command)}
-                  onDelete={() => askDelete(`/${command.name}`, command)}
+                  onDelete={() => {
+                    if (!canWrite) return;
+                    setExpandedMenuFile(null);
+                    askDelete(`/${command.name}`, command, true);
+                  }}
                 />
               </Fragment>
             ))}
@@ -620,6 +663,68 @@ function CommandList({
       </Modal>
     </Fragment>
   );
+}
+
+/**
+ * The row whose action bar is open, so only one is open at a time. A bar whose command left the
+ * list is forgotten, so a later file with the same name starts closed; search only hides rows, so
+ * a hidden row's bar stays open.
+ */
+function useMenuFile(snapshot: Snapshot) {
+  const [expanded, setExpanded] = useState<string | null>(null);
+  const listed =
+    expanded !== null && snapshot.commands.some(({ fileName }) => fileName === expanded);
+  if (expanded !== null && !listed) setExpanded(null);
+  return [listed ? expanded : null, setExpanded] as const;
+}
+
+/**
+ * Returns focus after the Delete dialog's exit animation: to a row's More actions, or to Search
+ * when that row is gone. Web only; native has no reliable focus target.
+ */
+function useRowFocus(searchRef: RefObject<NativeTextInput | null>) {
+  // Each row's More actions button by file name, with one stable ref callback per file.
+  const [buttons] = useState(() => new Map<string, View>());
+  const [callbacks] = useState(() => new Map<string, (node: View | null) => void>());
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(
+    () => () => {
+      if (timer.current !== null) clearTimeout(timer.current);
+    },
+    [],
+  );
+  const moreRef = useCallback(
+    (fileName: string) => {
+      let callback = callbacks.get(fileName);
+      if (!callback) {
+        callback = (node) => {
+          if (node) buttons.set(fileName, node);
+          else buttons.delete(fileName);
+        };
+        callbacks.set(fileName, callback);
+      }
+      return callback;
+    },
+    [buttons, callbacks],
+  );
+  const cancelFocus = useCallback(() => {
+    if (timer.current !== null) clearTimeout(timer.current);
+    timer.current = null;
+  }, []);
+  const focusAfterDialog = useCallback(
+    (fileName: string | null) => {
+      cancelFocus();
+      if (Platform.OS !== "web") return;
+      timer.current = setTimeout(() => {
+        timer.current = null;
+        const more = fileName === null ? undefined : buttons.get(fileName);
+        if (more) more.focus?.();
+        else searchRef.current?.focus?.();
+      }, DIALOG_EXIT_MS);
+    },
+    [buttons, cancelFocus, searchRef],
+  );
+  return { moreRef, focusAfterDialog, cancelFocus };
 }
 
 function normalizeSearch(text: string): string {

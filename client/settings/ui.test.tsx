@@ -1,6 +1,14 @@
 import type { ReactElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { Button, fontSizes, interfaceScale, useStyles, type Theme } from "./ui";
+import {
+  Button,
+  HoverPressable,
+  IconButton,
+  fontSizes,
+  interfaceScale,
+  useStyles,
+  type Theme,
+} from "./ui";
 import { flatStyle } from "../../test/fixtures";
 
 const { platform } = vi.hoisted(() => ({ platform: { OS: "web" } }));
@@ -57,6 +65,35 @@ describe("Button", () => {
   it.each(["ios", "android"])("omits aria-describedby on %s", (os) => {
     platform.OS = os;
     expect(pressable({ describedBy: ":desc:" })).not.toHaveProperty("aria-describedby");
+  });
+
+  it("uses accessibilityLabel in place of the visible label", () => {
+    expect(pressable({ accessibilityLabel: "Delete /review" }).accessibilityLabel).toBe(
+      "Delete /review",
+    );
+    expect(pressable().accessibilityLabel).toBe("Save");
+  });
+});
+
+describe("IconButton", () => {
+  const props = (expanded?: boolean) => {
+    const element = IconButton({
+      theme,
+      name: "Ellipsis",
+      label: "More actions for /review",
+      onPress: () => {},
+      expanded,
+    }) as ReactElement<Record<string, unknown>>;
+    expect(element.type).toBe(HoverPressable);
+    return element.props;
+  };
+
+  it.each([true, false])("forwards expanded=%s to HoverPressable", (expanded) => {
+    expect(props(expanded).expanded).toBe(expanded);
+  });
+
+  it("leaves expanded undefined by default, so aria-expanded is omitted", () => {
+    expect(props().expanded).toBeUndefined();
   });
 });
 
