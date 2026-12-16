@@ -1,12 +1,12 @@
 Save prompts as slash commands you can reuse across providers in Paseo.
-Type `/` in the composer to see your commands alongside your agent's skills. Send a command
-like `/review-panel` to run it, or open **Commands** to preview and edit the prompt first.
+Type `/` in the composer to see your commands alongside your agent's skills. Send a saved
+command directly, or open **Commands** to preview and edit the expanded prompt before sending.
 
 **Setup:** Requires Paseo 0.21.3 or later with plugins enabled. The daemon needs npm to
 install the plugin's dependencies.
 
 Create and manage commands in **Settings → Plugins → Slash Commands**. Choose **Add example
-commands** to try `/ponytail-review` and `/ponytail-audit` without overwriting existing files.
+commands** to try two ready-to-use prompts.
 
 You can also save Markdown files in `~/.config/paseo-commands/` on the daemon host. For example,
 save `Explain $ARGUMENTS in plain language.` as `explain.md`, then send `/explain a merge conflict`
@@ -14,8 +14,8 @@ in an existing agent.
 
 Pin frequently used commands in Settings to see them first when you open **Commands**.
 
-Each command can have a preset for the provider, model, mode, and thinking level. You can
-copy these settings from an agent profile. Choosing a command in a new agent or workspace
+Each command can have a preset for the provider, model, mode, and thinking level. Set these
+individually or copy them from an agent profile. Choosing a command in a new agent or workspace
 applies its preset. Existing agents keep their settings unless you choose **Apply preset**.
 
 You can copy OpenCode command files into the same folder. OpenCode's agent and model settings
@@ -27,7 +27,8 @@ can copy a profile's settings into a command's preset.
 When you run a command, your model provider receives the expanded prompt.
 The plugin makes no other network requests while running.
 
-**Limitations:** In a new agent or workspace, or with attachments, use the **Expand** wand or
-**Commands** before sending.
+**Limitations:** In a new agent or workspace, or when using attachments, typed slash commands
+aren't expanded automatically. Use the **Expand** wand or **Commands** picker instead.
 
-See the [README](https://github.com/djchen/paseo-slash-commands#readme) for examples and troubleshooting.
+[Read the full guide](https://github.com/djchen/paseo-slash-commands#readme) for setup instructions,
+examples, and troubleshooting.
