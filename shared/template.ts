@@ -18,6 +18,20 @@ export function usesShellBlocks(template: string): boolean {
   return SHELL_BLOCK.test(template);
 }
 
+/** The template as saved and sent: trimmed, with LF line endings. */
+export function normalizeTemplate(template: string): string {
+  return template.trim().replace(/\r\n/g, "\n");
+}
+
+/**
+ * An upper bound, in UTF-16 units, on what `expand()` returns for these arguments, without
+ * building it. Each placeholder becomes at most `args`, and a template without any appends it.
+ */
+export function expansionBound(template: string, args: string): number {
+  const placeholders = template.match(ARGUMENT)?.length ?? 0;
+  return template.length + Math.max(placeholders, 1) * args.length + 2;
+}
+
 /** Splits arguments into words and quoted phrases (quotes removed), as OpenCode does. */
 export function parseArguments(input: string): string[] {
   return (input.match(ARGUMENT_TOKEN) ?? []).map((argument) => argument.replace(QUOTE_TRIM, ""));

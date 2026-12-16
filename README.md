@@ -195,8 +195,17 @@ one with the command.
 ## Manage in Settings
 
 Open **Settings → Plugins → Slash Commands** to create, edit, duplicate, rename, or delete
-commands. The list flags invalid files. You can edit the prompt, a single-line `description`,
-an `argument-hint`, and the [agent preset](#agent-presets).
+commands on the connected host. The list flags invalid files. You can edit the prompt, a
+single-line `description`, an `argument-hint`, and the [agent preset](#agent-presets).
+
+Click a command to edit it. Its **…** button opens **Copy template**, **Duplicate** and
+**Delete**. **Copy template** also works while the host is offline, from the last list loaded.
+A command whose name is reserved by Paseo or matches a provider command (see **Check conflicts**
+below) shows a **Rename…** button that opens the editor on the name.
+
+In the editor, **Copy template** copies the template as you've edited it, which helps when the
+file changed on disk and saving would fail. **Test with sample arguments** shows what the
+template sends for the arguments you type, without changing the command.
 
 Under **Preset**, click **Provider**, **Model**, **Mode**, or **Thinking** to see the options
 available on your host. You can filter the model list by typing. If a saved option is unavailable,

@@ -3,6 +3,8 @@ import {
   deriveArgumentHint,
   effectiveArgumentHint,
   expand,
+  expansionBound,
+  normalizeTemplate,
   parseArguments,
   usesShellBlocks,
 } from "./template";
@@ -201,5 +203,29 @@ describe("effectiveArgumentHint", () => {
     expect(effectiveArgumentHint({ template: "$1 $2" })).toBe("[arg1] [arg2…]");
     expect(effectiveArgumentHint({ argumentHint: "  ", template: "$1 $2" })).toBe("[arg1] [arg2…]");
     expect(effectiveArgumentHint({ template: "$ARGUMENTS" })).toBe("");
+  });
+});
+
+describe("normalizeTemplate", () => {
+  it("trims and converts CRLF to LF", () => {
+    expect(normalizeTemplate("\r\n Review\r\nthis.\r\n\n")).toBe("Review\nthis.");
+  });
+});
+
+describe("expansionBound", () => {
+  it.each([
+    ["Review.", "a.ts"],
+    ["Review $ARGUMENTS and $ARGUMENTS", "a.ts b.ts"],
+    ["$1 $2 $1 $2", 'one "two three" four'],
+    ["$3", "a b c d e"],
+    ["Nothing $9 here", "x"],
+  ])("is at least the expansion of %j with %j", (template, args) => {
+    expect(expansionBound(template, args)).toBeGreaterThanOrEqual(
+      expand("x", template, args).length,
+    );
+  });
+
+  it("counts every placeholder", () => {
+    expect(expansionBound("$ARGUMENTS".repeat(3), "abcd")).toBe(30 + 3 * 4 + 2);
   });
 });

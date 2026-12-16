@@ -27,6 +27,7 @@ import {
   type PresetField,
   type PresetValues,
 } from "../shared/commands";
+import { normalizeTemplate } from "../shared/template";
 
 export interface ParsedFile {
   /** Whitespace collapsed to single spaces and trimmed; empty when missing. */
@@ -61,10 +62,6 @@ function splitFile(text: string): Split {
   const end = lines.indexOf(FENCE, 1);
   if (end === -1) return { header: null, bodyLines: lines, unclosed: true, crlf };
   return { header: lines.slice(1, end), bodyLines: lines.slice(end + 1), unclosed: false, crlf };
-}
-
-export function normalizeTemplate(template: string): string {
-  return template.trim().replace(/\r\n/g, "\n");
 }
 
 // ---------------------------------------------------------------------------

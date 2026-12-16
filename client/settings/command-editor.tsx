@@ -8,7 +8,7 @@ import {
   TextInput,
   useToast,
 } from "@getpaseo/plugin/client/ui";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useDeferredValue, useMemo, useRef, useState } from "react";
 import { Text, View } from "react-native";
 import {
   displayDescription,
@@ -21,8 +21,10 @@ import {
   type Snapshot,
 } from "../../shared/commands";
 import { SHELL_BLOCK_WARNING, deriveArgumentHint, usesShellBlocks } from "../../shared/template";
+import { copyTemplate } from "./clipboard";
 import { errorText, inlineReason, nameError, normalizeNameInput } from "./names";
 import { PresetEditor, presetDraftProblem, type PresetDraft } from "./preset-editor";
+import { samplePreview } from "./sample-preview";
 import { Button, HoverPressable, Notes, Row, interfaceScale, useStyles, type Theme } from "./ui";
 
 export interface Draft {
@@ -43,6 +45,8 @@ export interface EditorTarget {
   source?: string;
   /** Shown above the form, e.g. why a duplicate has no preset. */
   notice?: string;
+  /** A field to focus on open: `name` for Rename. */
+  focus?: "name";
 }
 
 const HINTS = [
@@ -55,6 +59,8 @@ const HINTS = [
 
 /** At Paseo's default Interface size; scaled with it to keep about the same number of lines. */
 const TEMPLATE_HEIGHT = 280;
+// Sample arguments can span lines, as a typed command's can; grow to a few before scrolling.
+const SAMPLE_MAX_HEIGHT = 120;
 
 // Paseo's SettingsRow sizes the control slot to its child, so give both fields a fixed width that
 // fits a typical description; maxWidth keeps compact rows (control wrapped under the label) in the card.
@@ -136,6 +142,17 @@ export function CommandEditor({
   const [replaced, setReplaced] = useState(false);
   // Bumped by a reload, closing any open preset picker.
   const [generation, setGeneration] = useState(0);
+  // Ephemeral, not part of the draft: trying arguments never makes the form dirty.
+  const [sampleOpen, setSampleOpen] = useState(false);
+  const [sampleArgs, setSampleArgs] = useState("");
+  // Expanding a long template on every keystroke would lag typing. The name only words errors
+  // the preview never shows, so it isn't passed: typing a name doesn't re-expand.
+  const previewTemplate = useDeferredValue(draft.template);
+  const previewArgs = useDeferredValue(sampleArgs);
+  const preview = useMemo(
+    () => (sampleOpen ? samplePreview(previewTemplate, previewArgs) : null),
+    [sampleOpen, previewTemplate, previewArgs],
+  );
 
   const onDisk = original
     ? snapshot?.commands.find((command) => command.fileName === original.fileName)
@@ -261,6 +278,15 @@ export function CommandEditor({
   if (original) title = `Edit /${original.name}`;
   else if (target.source) title = `Duplicate /${target.source}`;
   const templateWarnings = usesShellBlocks(draft.template) ? [SHELL_BLOCK_WARNING] : [];
+  // Copies the draft, so unsaved edits can be kept when saving would fail.
+  const copyButton = (
+    <Button
+      theme={theme}
+      label="Copy template"
+      disabled={!draft.template}
+      onPress={() => void copyTemplate(toast, draft.template)}
+    />
+  );
 
   // Paseo's own "Back to plugins" leaves the plugin; this returns to the list, like Cancel.
   const backLink = (
@@ -297,6 +323,7 @@ export function CommandEditor({
         <SettingsRow label="Name" error={draft.name || edited.name ? nameProblem : null}>
           <TextInput
             accessibilityLabel="Command name"
+            autoFocus={target.focus === "name"}
             editable={!saving}
             autoCapitalize="none"
             autoCorrect={false}
@@ -365,7 +392,10 @@ export function CommandEditor({
         </SettingsRow>
       </SettingsCard>
       <View style={styles.stack}>
-        <Text style={styles.title}>Template</Text>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          <Text style={[styles.title, { flex: 1, minWidth: 0 }]}>Template</Text>
+          {copyButton}
+        </View>
         <TextInput
           accessibilityLabel="Command template"
           editable={!saving}
@@ -394,6 +424,63 @@ export function CommandEditor({
           </Text>
         ))}
       </View>
+      <View style={styles.stack}>
+        <HoverPressable
+          theme={theme}
+          accessibilityLabel="Test with sample arguments"
+          expanded={sampleOpen}
+          onPress={() => setSampleOpen((open) => !open)}
+          style={{
+            alignSelf: "flex-start",
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 6,
+            minHeight: 44,
+            paddingHorizontal: 6,
+            borderRadius: 6,
+          }}
+        >
+          {(active) => {
+            const color = active ? theme.colors.foreground : theme.colors.foregroundMuted;
+            return (
+              <>
+                <Icon name={sampleOpen ? "ChevronDown" : "ChevronRight"} size={14} color={color} />
+                <Text style={[styles.text, { color }]}>Test with sample arguments</Text>
+              </>
+            );
+          }}
+        </HoverPressable>
+        {preview ? (
+          <>
+            <TextInput
+              accessibilityLabel="Sample arguments"
+              multiline
+              autoCapitalize="none"
+              autoCorrect={false}
+              textAlignVertical="top"
+              placeholder={draft.argumentHint.trim() || derivedHint || "Arguments"}
+              placeholderTextColor={theme.colors.foregroundMuted}
+              style={[
+                styles.input,
+                styles.mono,
+                { maxHeight: Math.round(SAMPLE_MAX_HEIGHT * interfaceScale(theme)) },
+              ]}
+              value={sampleArgs}
+              onChangeText={setSampleArgs}
+            />
+            {preview.kind === "prompt" ? (
+              <View style={styles.stack}>
+                <Text style={styles.muted}>Sends:</Text>
+                <Text selectable style={[styles.panel, styles.text, styles.mono]}>
+                  {preview.text}
+                </Text>
+              </View>
+            ) : (
+              <Text style={styles[preview.tone]}>{preview.text}</Text>
+            )}
+          </>
+        ) : null}
+      </View>
       <PresetEditor
         theme={theme}
         hostId={hostId}
@@ -412,16 +499,17 @@ export function CommandEditor({
       {changedOnDisk ? (
         <View style={styles.stack}>
           <Text style={styles.warning}>{diskWarning(onDisk, problemOnDisk)}</Text>
-          {onDisk ? (
-            <Row>
+          <Row>
+            {copyButton}
+            {onDisk ? (
               <Button
                 theme={theme}
                 label="Discard changes and reload"
                 disabled={saving}
                 onPress={reload}
               />
-            </Row>
-          ) : null}
+            ) : null}
+          </Row>
         </View>
       ) : null}
       {error ? <Text style={styles.danger}>{error}</Text> : null}

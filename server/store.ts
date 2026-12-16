@@ -16,11 +16,10 @@ import {
 } from "../shared/commands";
 import { errorMessage } from "../shared/errors";
 import { isReserved } from "../shared/reserved";
-import { SHELL_BLOCK_WARNING, usesShellBlocks } from "../shared/template";
+import { normalizeTemplate, SHELL_BLOCK_WARNING, usesShellBlocks } from "../shared/template";
 import { EXAMPLES } from "./examples";
 import { describeFsError, errorCode, FsFailure, fsFailureReason } from "./fs-errors";
 import {
-  normalizeTemplate,
   parseCommandFile,
   presetUnchanged,
   writeCommandFile,

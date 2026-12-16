@@ -68,8 +68,18 @@ test("Settings changes reach the disk", async ({ settingsPage: page, commands })
       { exact: true },
     ),
   ).toBeVisible();
+  // Copy template sits beside the Template title and with the on-disk warning.
+  await expect(button(page, "Copy template")).toHaveCount(2);
   await button(page, "Cancel").click();
 
+  // Duplicate and Delete live in the row's More actions bar; the icon must render.
+  const more = button(page, "More actions for /e2e-greet-2");
+  await expect(more.locator("svg")).toHaveCount(1);
+  await expect(more).toHaveAttribute("aria-expanded", "false");
+  await more.click();
+  await expect(more).toHaveAttribute("aria-expanded", "true");
+  await expect(button(page, "Copy template of /e2e-greet-2")).toBeVisible();
+  await expect(button(page, "Duplicate /e2e-greet-2")).toBeVisible();
   await button(page, "Delete /e2e-greet-2").click();
   await expect(page.getByText("Delete /e2e-greet-2?", { exact: true })).toBeVisible();
   await button(page, "Delete").click();

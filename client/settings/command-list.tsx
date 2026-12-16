@@ -1,9 +1,7 @@
 import { useHosts, usePaseo, useRpc, type PluginSurfaceProps } from "@getpaseo/plugin/client";
 import {
-  Icon,
   Loading,
   Modal,
-  ProviderIcon,
   SettingsCard,
   SettingsSection,
   TextInput,
@@ -20,11 +18,11 @@ import {
   useSyncExternalStore,
   type ReactNode,
   type Ref,
+  type RefObject,
 } from "react";
 import {
   AccessibilityInfo,
   Platform,
-  StyleSheet,
   Text,
   View,
   type TextInput as NativeTextInput,
@@ -33,16 +31,12 @@ import {
   addExamples,
   collapseWhitespace,
   deleteCommand,
-  displayDescription,
-  presetSummary,
-  previewLabel,
   validPreset,
   type Command,
   type ExampleResult,
   type Problem,
   type Snapshot,
 } from "../../shared/commands";
-import { isReserved } from "../../shared/reserved";
 import {
   lastGoodSnapshot,
   loadNotice,
@@ -51,22 +45,16 @@ import {
   type LoadNotice,
 } from "../command-store";
 import { NO_MATCHES } from "../picker";
+import { copyTemplate } from "./clipboard";
 import { CommandEditor, draftOf, type EditorTarget } from "./command-editor";
-import {
-  analyzeChecks,
-  checkProviders,
-  type CheckReport,
-  type ProviderCheck,
-  type ProviderReport,
-} from "./conflicts";
+import { CommandRow, ProblemRow } from "./command-row";
+import { analyzeChecks, checkProviders, type ProviderCheck } from "./conflicts";
 import { copyName, errorText, formatCommandNames, inlineReason } from "./names";
+import { ProviderChecks } from "./provider-checks";
 import {
   Button,
-  HoverPressable,
-  IconButton,
   Notes,
   Row,
-  fontSizes,
   ANNOUNCE_DELAY_MS,
   DIALOG_EXIT_MS,
   useStyles,
@@ -76,7 +64,8 @@ import {
 
 const EMPTY: Snapshot = { commands: [], problems: [] };
 
-type PendingDelete = { label: string; fileName: string; revision: string };
+/** `fromMenu`: opened from the command row's action bar, which closes, so cancelling refocuses More actions. */
+type PendingDelete = { label: string; fileName: string; revision: string; fromMenu?: boolean };
 /** Closing keeps the target, so the modal doesn't blank out during its exit animation. */
 type DeleteDialog = { open: boolean; target: PendingDelete };
 const closeDialog = (prev: DeleteDialog | null) => prev && { ...prev, open: false };
@@ -330,6 +319,7 @@ export function SlashCommandsSettings({
       <CommandList
         theme={theme}
         snapshot={listed ?? EMPTY}
+        hostLabel={hostLabel}
         ready={current !== null}
         canWrite={canWrite}
         hostOnline={hostOnline}
@@ -373,6 +363,7 @@ export function SlashCommandsSettings({
 function CommandList({
   theme,
   snapshot,
+  hostLabel,
   ready,
   canWrite,
   hostOnline,
@@ -390,6 +381,8 @@ function CommandList({
 }: {
   theme: Theme;
   snapshot: Snapshot;
+  /** The host's name, for the section's description. */
+  hostLabel: string;
   /** False when the list is unavailable or stale. */
   ready: boolean;
   /** Ready and the host is online: Edit, Duplicate, Delete, and Check conflicts. */
@@ -403,7 +396,7 @@ function CommandList({
   checking: boolean;
   onCheck(): void;
   checkButtonRef: Ref<View>;
-  searchRef: Ref<NativeTextInput>;
+  searchRef: RefObject<NativeTextInput | null>;
   /** Undefined while there's no report. */
   warningsByName: Map<string, string[]> | undefined;
   checkResults: ReactNode;
@@ -426,6 +419,9 @@ function CommandList({
   // Events can still reach the previous render's handlers before the controls update.
   const deletePending = useRef(false);
   const addExamplesPending = useRef(false);
+  // The row whose action bar is open, so only one is open at a time.
+  const [menuFile, setExpandedMenuFile] = useMenuFile(snapshot);
+  const { moreRef, focusAfterDialog, cancelFocus } = useRowFocus(searchRef);
 
   // The query has whitespace collapsed, so collapse it in what we match against too. Problem
   // filenames can contain runs of spaces; descriptions are shown collapsed.
@@ -439,13 +435,27 @@ function CommandList({
   );
   const problems = snapshot.problems.filter((problem) => matches(problem.fileName, problem.name));
 
-  const askDelete = (label: string, { fileName, revision }: Command | Problem) => {
+  const askDelete = (
+    label: string,
+    { fileName, revision }: Command | Problem,
+    fromMenu?: boolean,
+  ) => {
     if (!canWrite) return;
-    setDeleteDialog(() => ({ open: true, target: { label, fileName, revision } }));
+    // A pending refocus from an earlier dialog would land behind this one.
+    cancelFocus();
+    setDeleteDialog(() => ({
+      open: true,
+      target: { label, fileName, revision, ...(fromMenu ? { fromMenu } : {}) },
+    }));
   };
-  const closeDelete = useCallback(() => {
-    if (!deletePending.current) setDeleteDialog(closeDialog);
-  }, [setDeleteDialog]);
+  // Cancel and Escape. A problem row's Delete stays mounted; the action bar's closed with it.
+  const closeDelete = () => {
+    if (deletePending.current || !deleteOpen) return;
+    setDeleteDialog(closeDialog);
+    if (!deleteTarget?.fromMenu) return;
+    if (Platform.OS === "web") focusAfterDialog(deleteTarget.fileName);
+    else AccessibilityInfo.announceForAccessibility("Delete cancelled");
+  };
 
   const confirmDelete = useCallback(async () => {
     if (!canWrite || !deleteOpen || !deleteTarget || deletePending.current) return;
@@ -455,13 +465,15 @@ function CommandList({
       await remove({ fileName: deleteTarget.fileName, revision: deleteTarget.revision });
       toast.show(`Deleted ${deleteTarget.label}`, { variant: "success" });
       setDeleteDialog(closeDialog);
+      // The row and its controls are gone.
+      focusAfterDialog(null);
     } catch (error) {
       toast.error(errorText(error));
     } finally {
       deletePending.current = false;
       setDeleting(false);
     }
-  }, [canWrite, deleteOpen, deleteTarget, remove, toast, setDeleteDialog]);
+  }, [canWrite, deleteOpen, deleteTarget, remove, toast, setDeleteDialog, focusAfterDialog]);
 
   const runAddExamples = useCallback(async () => {
     if (!hostOnline || addExamplesPending.current) return;
@@ -485,11 +497,19 @@ function CommandList({
     if (hostOnline)
       onEdit({ draft: { name: "", description: "", argumentHint: "", template: "", preset: {} } });
   };
-  const edit = (command: Command) => {
-    if (canWrite) onEdit({ draft: draftOf(command), original: command });
+  const edit = (command: Command, focus?: EditorTarget["focus"]) => {
+    if (canWrite)
+      onEdit({ draft: draftOf(command), original: command, ...(focus ? { focus } : {}) });
+  };
+  const toggleMenu = (fileName: string) =>
+    setExpandedMenuFile((prev) => (prev === fileName ? null : fileName));
+  // Works from the last list, so offline too. The bar stays open so focus stays on Copy template.
+  const copyRowTemplate = (command: Command) => {
+    void copyTemplate(toast, command.template);
   };
   const duplicate = (command: Command) => {
     if (!canWrite) return;
+    setExpandedMenuFile(null);
     // The copy is a new file written from the parsed values, so a valid preset is copied even when
     // the source's header keeps it read-only. Only a preset with errors has nothing to copy.
     const preset = validPreset(command);
@@ -514,7 +534,7 @@ function CommandList({
         title="Commands"
         info={
           <Text style={styles.muted}>
-            Markdown files in ~/.config/paseo-commands/ on this host, in an OpenCode-based format.
+            Markdown files in ~/.config/paseo-commands/ on {hostLabel}, in an OpenCode-based format.
             Type /name in an existing agent and send to run it, or use Commands in the message
             toolbar to insert one.
           </Text>
@@ -580,9 +600,18 @@ function CommandList({
                   command={command}
                   disabled={!canWrite}
                   conflicts={warningsByName?.get(command.name) ?? []}
+                  menuOpen={menuFile === command.fileName}
+                  moreRef={moreRef(command.fileName)}
                   onEdit={() => edit(command)}
+                  onRename={() => edit(command, "name")}
+                  onToggleMenu={() => toggleMenu(command.fileName)}
+                  onCopyTemplate={() => copyRowTemplate(command)}
                   onDuplicate={() => duplicate(command)}
-                  onDelete={() => askDelete(`/${command.name}`, command)}
+                  onDelete={() => {
+                    if (!canWrite) return;
+                    setExpandedMenuFile(null);
+                    askDelete(`/${command.name}`, command, true);
+                  }}
                 />
               </Fragment>
             ))}
@@ -636,131 +665,66 @@ function CommandList({
   );
 }
 
-function CommandRow({
-  theme,
-  command,
-  disabled,
-  conflicts,
-  onEdit,
-  onDuplicate,
-  onDelete,
-}: {
-  theme: Theme;
-  command: Command;
-  disabled: boolean;
-  conflicts: string[];
-  onEdit(): void;
-  onDuplicate(): void;
-  onDelete(): void;
-}) {
-  const styles = useStyles(theme);
-  const description = displayDescription(command.name, command.description);
-  const hasDescription = command.description.trim().length > 0;
-  const errors = isReserved(command.name)
-    ? [`/${command.name} is reserved by Paseo, so this command won't run. Rename it.`]
-    : [];
-  for (const error of command.preset?.errors ?? []) errors.push(`Preset: ${error.message}`);
-  const warnings = [...command.warnings, ...conflicts];
-  // Outside the Edit button, whose label screen readers read in place of its content.
-  const summary = command.preset ? presetSummary(command.preset.values) : "";
-  const hasNotes = errors.length > 0 || warnings.length > 0 || summary !== "";
-  const editLabel = `Edit /${command.name}`;
-  // Screen readers replace the button's content with its label, and users can turn hints off, so
-  // include the description in the label, capped like the one-line visible preview (the editor
-  // shows it in full).
-  return (
-    <View style={styles.compactItem}>
-      <View testID="slash-command-row" style={styles.compactRow}>
-        <HoverPressable
-          theme={theme}
-          title={editLabel}
-          accessibilityLabel={
-            hasDescription ? `${editLabel}, ${previewLabel(description)}` : editLabel
-          }
-          disabled={disabled}
-          onPress={onEdit}
-          style={styles.compactEdit}
-        >
-          {(active) => (
-            <Fragment>
-              <View style={styles.compactText}>
-                <Text numberOfLines={1} ellipsizeMode="tail" style={[styles.title, styles.mono]}>
-                  /{command.name}
-                </Text>
-                <Text
-                  numberOfLines={1}
-                  ellipsizeMode="tail"
-                  style={hasDescription ? styles.muted : [styles.muted, styles.placeholder]}
-                >
-                  {description}
-                </Text>
-              </View>
-              <Icon
-                name="Pencil"
-                size={16}
-                color={active ? theme.colors.foreground : theme.colors.foregroundMuted}
-              />
-            </Fragment>
-          )}
-        </HoverPressable>
-        <IconButton
-          theme={theme}
-          name="Copy"
-          label={`Duplicate /${command.name}`}
-          disabled={disabled}
-          onPress={onDuplicate}
-        />
-        <IconButton
-          theme={theme}
-          name="Trash2"
-          label={`Delete /${command.name}`}
-          danger
-          disabled={disabled}
-          onPress={onDelete}
-        />
-      </View>
-      {hasNotes ? (
-        <View style={styles.compactNotes}>
-          {summary ? <Text style={[styles.muted, styles.mono]}>Preset: {summary}</Text> : null}
-          <Notes theme={theme} errors={errors} warnings={warnings} />
-        </View>
-      ) : null}
-    </View>
-  );
+/**
+ * The row whose action bar is open, so only one is open at a time. A bar whose command left the
+ * list is forgotten, so a later file with the same name starts closed; search only hides rows, so
+ * a hidden row's bar stays open.
+ */
+function useMenuFile(snapshot: Snapshot) {
+  const [expanded, setExpanded] = useState<string | null>(null);
+  const listed =
+    expanded !== null && snapshot.commands.some(({ fileName }) => fileName === expanded);
+  if (expanded !== null && !listed) setExpanded(null);
+  return [listed ? expanded : null, setExpanded] as const;
 }
 
-function ProblemRow({
-  theme,
-  problem,
-  disabled,
-  onDelete,
-}: {
-  theme: Theme;
-  problem: Problem;
-  disabled: boolean;
-  onDelete(): void;
-}) {
-  const styles = useStyles(theme);
-  return (
-    <View style={styles.compactItem}>
-      <View style={styles.compactRow}>
-        <Text style={[styles.title, styles.mono, styles.problemName]}>{problem.fileName}</Text>
-        {problem.deletable === true ? (
-          <IconButton
-            theme={theme}
-            name="Trash2"
-            label={`Delete ${problem.fileName}`}
-            danger
-            disabled={disabled}
-            onPress={onDelete}
-          />
-        ) : null}
-      </View>
-      <View style={styles.compactNotes}>
-        <Notes theme={theme} errors={[problem.error]} />
-      </View>
-    </View>
+/**
+ * Returns focus after the Delete dialog's exit animation: to a row's More actions, or to Search
+ * when that row is gone. Web only; native has no reliable focus target.
+ */
+function useRowFocus(searchRef: RefObject<NativeTextInput | null>) {
+  // Each row's More actions button by file name, with one stable ref callback per file.
+  const [buttons] = useState(() => new Map<string, View>());
+  const [callbacks] = useState(() => new Map<string, (node: View | null) => void>());
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(
+    () => () => {
+      if (timer.current !== null) clearTimeout(timer.current);
+    },
+    [],
   );
+  const moreRef = useCallback(
+    (fileName: string) => {
+      let callback = callbacks.get(fileName);
+      if (!callback) {
+        callback = (node) => {
+          if (node) buttons.set(fileName, node);
+          else buttons.delete(fileName);
+        };
+        callbacks.set(fileName, callback);
+      }
+      return callback;
+    },
+    [buttons, callbacks],
+  );
+  const cancelFocus = useCallback(() => {
+    if (timer.current !== null) clearTimeout(timer.current);
+    timer.current = null;
+  }, []);
+  const focusAfterDialog = useCallback(
+    (fileName: string | null) => {
+      cancelFocus();
+      if (Platform.OS !== "web") return;
+      timer.current = setTimeout(() => {
+        timer.current = null;
+        const more = fileName === null ? undefined : buttons.get(fileName);
+        if (more) more.focus?.();
+        else searchRef.current?.focus?.();
+      }, DIALOG_EXIT_MS);
+    },
+    [buttons, cancelFocus, searchRef],
+  );
+  return { moreRef, focusAfterDialog, cancelFocus };
 }
 
 function normalizeSearch(text: string): string {
@@ -778,163 +742,4 @@ function notifyExampleResults(toast: ToastApi, results: readonly ExampleResult[]
     toast.show("Example commands already added", { variant: "info" });
   }
   // Failures without additions are reported inline only.
-}
-
-const chipStyles = StyleSheet.create({
-  chip: {
-    minHeight: 44,
-    maxWidth: "100%",
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderWidth: 1,
-    borderRadius: 6,
-  },
-  label: { fontWeight: "500", flexShrink: 1, minWidth: 0 },
-  fixed: { flexShrink: 0 },
-  status: { flexDirection: "row", alignItems: "center", gap: 2, flexShrink: 0 },
-  count: { fontWeight: "500" },
-});
-
-function ProviderChecks({
-  theme,
-  compact,
-  report,
-  failure,
-  checking,
-  expandedProvider,
-  onToggle,
-  onDismiss,
-}: {
-  theme: Theme;
-  compact: boolean;
-  report: CheckReport;
-  failure: string | null;
-  checking: boolean;
-  expandedProvider: string | null;
-  onToggle(provider: string): void;
-  onDismiss(): void;
-}) {
-  const styles = useStyles(theme);
-  const { providers, headline, projectNote } = report;
-  const expanded = providers.find((check) => check.provider === expandedProvider);
-  const padding = compact ? 8 : styles.panel.padding;
-  // Keeps the dismiss button's hover fill 4px inside the panel's border and rounded corner.
-  const buttonMargin = 4 - padding;
-  return (
-    <View
-      style={[styles.panel, { padding }, checking ? { opacity: 0.6 } : null]}
-      aria-busy={checking}
-    >
-      {/* Negative margins on the row, not the button, pull it into the panel's padding while keeping
-          the whole 44×44 hit area inside its parent (native drops touches outside it). */}
-      <View
-        style={{
-          flexDirection: "row",
-          alignItems: "center",
-          gap: 8,
-          marginTop: buttonMargin,
-          marginRight: buttonMargin,
-        }}
-      >
-        <Text style={[styles[headline.tone], styles.heading, { flex: 1, minWidth: 0 }]}>
-          {headline.indicator ? <Text aria-hidden>{headline.indicator} </Text> : null}
-          {headline.text}
-        </Text>
-        {/* Disabled while checking: the pending result would reappear right after. */}
-        <IconButton
-          theme={theme}
-          name="X"
-          label="Dismiss conflict results"
-          disabled={checking}
-          onPress={onDismiss}
-        />
-      </View>
-      {failure !== null ? (
-        <Text style={styles.warning}>
-          Couldn&apos;t refresh: {failure} — showing results from the previous check.
-        </Text>
-      ) : null}
-      {projectNote ? <Text style={styles.muted}>{projectNote}</Text> : null}
-      {providers.length > 0 ? (
-        <Row>
-          {providers.map((check) => (
-            <ProviderChip
-              key={check.provider}
-              theme={theme}
-              check={check}
-              expanded={check.provider === expandedProvider}
-              onPress={() => onToggle(check.provider)}
-            />
-          ))}
-        </Row>
-      ) : null}
-      {/* Directly under the chips: it describes the expanded one. */}
-      {expanded ? (
-        <Text style={expanded.status.tone === "warning" ? styles.warning : styles.muted}>
-          {expanded.detail}
-        </Text>
-      ) : null}
-    </View>
-  );
-}
-
-/** The name (label and status) is the accessible name and the detail its tooltip (web) or hint
- * (native), so the icons and count need no labels. */
-function ProviderChip({
-  theme,
-  check,
-  expanded,
-  onPress,
-}: {
-  theme: Theme;
-  check: ProviderReport;
-  expanded: boolean;
-  onPress(): void;
-}) {
-  const styles = useStyles(theme);
-  const { colors } = theme;
-  const fontSize = fontSizes(theme).sm;
-  return (
-    <HoverPressable
-      theme={theme}
-      title={check.detail}
-      accessibilityLabel={check.name}
-      // Native has no tooltip, so the hint carries the detail; on web the title already describes it.
-      accessibilityHint={Platform.OS === "web" ? undefined : check.detail}
-      expanded={expanded}
-      onPress={onPress}
-      style={[
-        chipStyles.chip,
-        { borderColor: check.status.tone === "warning" ? colors.statusWarning : colors.border },
-      ]}
-    >
-      {() => (
-        <Fragment>
-          {/* Host provider icons may ignore `color`, so dim skipped ones with opacity. */}
-          <View style={[chipStyles.fixed, check.skipped ? { opacity: 0.5 } : null]}>
-            <ProviderIcon provider={check.provider} size={14} color={colors.foreground} />
-          </View>
-          <Text
-            style={[
-              chipStyles.label,
-              { color: check.skipped ? colors.foregroundMuted : colors.foreground, fontSize },
-            ]}
-          >
-            {check.label}
-          </Text>
-          <View style={chipStyles.status}>
-            <Icon name={check.status.icon} size={14} color={styles[check.status.tone].color} />
-            {check.status.count !== undefined ? (
-              <Text style={[styles[check.status.tone], chipStyles.count, { fontSize }]}>
-                {check.status.count}
-              </Text>
-            ) : null}
-          </View>
-        </Fragment>
-      )}
-    </HoverPressable>
-  );
 }

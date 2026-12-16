@@ -30,10 +30,13 @@ sends full snapshots. Define RPC schemas in `shared/commands.ts`.
 - SDK bumps: `paseo-sdk.test.ts` checks the manifest minimum, README install version and SDK ranges
   for React, React Native, React types and Zod. Keep the `i18next` TypeScript override for npm 10.
   Keep lint/Knip exceptions narrow and documented.
-- Keep `OVERVIEW.md` in sync with `README.md` for user-facing behavior, setup, data access, and
-  limitations. Follow Paseo's [listing rules](https://paseo.sh/docs/plugins/publishing#your-listing-page):
-  plain factual prose, no install commands (`paseo plugin add`, `npm install`, `npm i`), and
-  absolute links only.
+- `OVERVIEW.md` is the registry listing, written to help someone decide whether to install the
+  plugin. Update it when `README.md` changes what the plugin does, its setup or requirements, its
+  data access or its limitations, not for finer UI details (individual buttons, menus, previews).
+  Follow Paseo's [listing rules](https://paseo.sh/docs/plugins/publishing#your-listing-page):
+  plain factual prose in sentence case covering, in order, what it does, how it works, setup,
+  then capabilities, data access and limitations; no marketing, changelogs or implementation
+  details; no install commands (`paseo plugin add`, `npm install`, `npm i`); absolute links only.
 - Use Conventional Commits and fill in [.github/PULL_REQUEST_TEMPLATE.md](.github/PULL_REQUEST_TEMPLATE.md)
   even when supplying the PR body on the command line.
 
