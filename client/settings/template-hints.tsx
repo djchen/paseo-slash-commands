@@ -7,7 +7,7 @@ const LEGEND: readonly { syntax: string; code: boolean; meaning: string }[] = [
   {
     syntax: "$1, $2, …",
     code: true,
-    meaning: 'one word or "quoted phrase" each; the last one gets the rest',
+    meaning: 'one word or "quoted phrase" each; the highest-numbered one gets the rest',
   },
   { syntax: "No placeholder", code: false, meaning: "what you type is added at the end" },
 ];
