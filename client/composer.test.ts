@@ -45,7 +45,6 @@ vi.mock("@getpaseo/plugin/client", () => ({
 }));
 vi.mock("@getpaseo/plugin/client/ui", () => ({
   Action: () => null,
-  Modal: () => null,
   useToast: vi.fn(),
 }));
 vi.mock("./command-picker-modal", () => ({ CommandPickerModal: () => null }));
@@ -161,7 +160,6 @@ describe("composer picker", () => {
     const setPrompt = vi.fn();
     const focus = vi.fn(async () => {});
     const toast = { show: vi.fn(), error: vi.fn() };
-    let opened: unknown = null;
     const states: unknown[] = [];
     let lastComposer: PluginComposer | undefined;
     const activeRef = { current: null };
@@ -273,17 +271,9 @@ describe("composer picker", () => {
       const actionHandler = vi.mocked(useActionHandler);
       actionHandler.mockClear();
       vi.mocked(useRef).mockReturnValue(activeRef);
-      // The first state is the opened picker; later ones are kept by call order, like React.
       let stateIndex = 0;
       vi.mocked(useState).mockImplementation(<S>(initial?: S | (() => S)) => {
         const index = stateIndex++;
-        if (index === 0)
-          return [
-            opened as S,
-            (next) => {
-              opened = typeof next === "function" ? (next as (prev: S) => S)(opened as S) : next;
-            },
-          ];
         if (!(index in states))
           states[index] = typeof initial === "function" ? (initial as () => S)() : initial;
         return [
