@@ -9,6 +9,7 @@ import {
   reviewChangeExpanded,
   test,
 } from "./fixtures.ts";
+import { openWorkspaceDraft } from "../scripts/lib/paseo-ui.ts";
 import type { CommandFiles } from "../scripts/lib/sandbox-files.ts";
 
 test("Commands button in a new workspace expands without sending", async ({
@@ -64,17 +65,13 @@ async function openSurface(
   openNewWorkspace: () => Promise<Locator>,
 ): Promise<Locator> {
   if (surface === "new workspace") {
-    await openNewWorkspace();
+    const composer = await openNewWorkspace();
     expect(new URL(page.url()).pathname).toBe("/new");
-  } else {
-    await page.goto(baseUrl);
-    await SEL.sidebarWorkspace(page, "main").click({ timeout: 30_000 });
-    await SEL.workspaceNewTab(page).click();
-    await SEL.workspaceNewAgent(page).click();
-    await expect(SEL.activeDraftTab(page)).toBeVisible();
-    expect(new URL(page.url()).pathname).not.toBe("/new");
+    return composer;
   }
-  return SEL.composerInput(page);
+  const composer = await openWorkspaceDraft(page, { baseUrl, workspace: "main" });
+  expect(new URL(page.url()).pathname).not.toBe("/new");
+  return composer;
 }
 
 test("keyboard picker expands in new workspace without sending", async ({

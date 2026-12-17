@@ -247,7 +247,7 @@ export async function openNewWorkspaceComposer(
 }
 
 /** Opens `workspace` from the sidebar. */
-export async function openWorkspace(
+async function openWorkspace(
   page: Page,
   { baseUrl, workspace }: { baseUrl: string; workspace: string },
 ): Promise<void> {
@@ -265,4 +265,16 @@ export async function openAgent(
   await openWorkspace(page, { baseUrl, workspace });
   await (await visible(SEL.agentTab(page, title), `agent tab "${title}"`, 30_000)).click();
   return visible(SEL.composerInput(page), "agent composer", 30_000);
+}
+
+/** Opens a new agent draft in `workspace` and returns its composer. */
+export async function openWorkspaceDraft(
+  page: Page,
+  options: { baseUrl: string; workspace: string },
+): Promise<Locator> {
+  await openWorkspace(page, options);
+  await (await visible(SEL.workspaceNewTab(page), "new tab button")).click();
+  await (await visible(SEL.workspaceNewAgent(page), "new tab → Agent")).click();
+  await visible(SEL.activeDraftTab(page), "new agent draft tab");
+  return visible(SEL.composerInput(page), "draft composer");
 }

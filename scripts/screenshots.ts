@@ -42,7 +42,7 @@ import {
   openAgent,
   openNewWorkspaceComposer,
   openPluginSettings,
-  openWorkspace,
+  openWorkspaceDraft,
   visible,
 } from "./lib/paseo-ui.ts";
 
@@ -707,14 +707,6 @@ async function openEditor(page: Page): Promise<Locator> {
   return cancel;
 }
 
-async function openDraft(page: Page): Promise<void> {
-  await openWorkspace(page, { baseUrl: daemonState().baseUrl, workspace: "main" });
-  await (await firstVisible(SEL.workspaceNewTab(page), "new tab button")).click();
-  await (await firstVisible(SEL.workspaceNewAgent(page), "new tab → Agent")).click();
-  await firstVisible(SEL.activeDraftTab(page), "new agent draft tab");
-  await firstVisible(SEL.composerInput(page), "draft composer");
-}
-
 async function openReviewPicker(page: Page): Promise<Locator> {
   // Fit the dialog to the two results instead of magnifying an empty list below them.
   await page.setViewportSize({ ...LISTING_VIEWPORT, height: 480 });
@@ -789,7 +781,7 @@ const captures: Record<ShotName, (page: Page) => Promise<void>> = {
   },
 
   async "new-agent"(page) {
-    await openDraft(page);
+    await openWorkspaceDraft(page, { baseUrl: daemonState().baseUrl, workspace: "main" });
     const picker = await openReviewPicker(page);
     await shot(page, "new-agent", [picker], 0);
     await page.keyboard.press("Escape");
@@ -871,7 +863,7 @@ const captures: Record<ShotName, (page: Page) => Promise<void>> = {
 
   async "listing-pick"(page) {
     await page.setViewportSize(LISTING_VIEWPORT);
-    await openDraft(page);
+    await openWorkspaceDraft(page, { baseUrl: daemonState().baseUrl, workspace: "main" });
     const window = await windowShot(page);
     const picker = await openReviewPicker(page);
     const detail = await detailShot(page, [picker], 0);
