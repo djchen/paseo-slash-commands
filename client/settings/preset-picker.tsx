@@ -64,6 +64,7 @@ export function PresetPicker({
 }) {
   const styles = useStyles(theme);
   const title = PRESET_FIELD_TITLES[field];
+  const isModel = field === "model";
   return (
     <Modal
       title={title}
@@ -72,9 +73,12 @@ export function PresetPicker({
         if (!open) onClose();
       }}
     >
-      {field === "model" ? (
-        <Modal.Content scrollable={false} contentContainerStyle={{ paddingBottom: 16 }}>
-          {note ? <Text style={styles.muted}>{note}</Text> : null}
+      <Modal.Content
+        scrollable={!isModel}
+        contentContainerStyle={isModel ? { paddingBottom: 16 } : undefined}
+      >
+        {note ? <Text style={styles.muted}>{note}</Text> : null}
+        {isModel ? (
           <ModelOptions
             theme={theme}
             title={title}
@@ -82,10 +86,7 @@ export function PresetPicker({
             value={value}
             onPick={onPick}
           />
-        </Modal.Content>
-      ) : (
-        <Modal.Content>
-          {note ? <Text style={styles.muted}>{note}</Text> : null}
+        ) : (
           <ListOptions
             theme={theme}
             field={field}
@@ -94,8 +95,8 @@ export function PresetPicker({
             value={value}
             onPick={onPick}
           />
-        </Modal.Content>
-      )}
+        )}
+      </Modal.Content>
     </Modal>
   );
 }
@@ -315,8 +316,7 @@ function ModelOptions({
               option={option}
               checked={option.value === value}
               highlighted={!noMatches && index === highlighted}
-              height={metrics.row}
-              lineHeights={metrics}
+              metrics={metrics}
               onPress={() => onPick(option.value)}
             />
           )}
@@ -339,8 +339,7 @@ function OptionRow({
   checked,
   highlighted = false,
   tabbable,
-  height,
-  lineHeights,
+  metrics,
   onFocus,
   onPress,
 }: {
@@ -353,8 +352,7 @@ function OptionRow({
   /** Roving focus: whether Tab reaches this option; undefined leaves the default. */
   tabbable?: boolean;
   /** A fixed row height (the Model list); otherwise at least 44. */
-  height?: number;
-  lineHeights?: { label: number; hint: number };
+  metrics?: ReturnType<typeof optionRowMetrics>;
   onFocus?(): void;
   onPress(): void;
 }) {
@@ -372,7 +370,7 @@ function OptionRow({
       onFocus={onFocus}
       onPress={onPress}
       style={({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => ({
-        ...(height === undefined ? { minHeight: OPTION_MIN_HEIGHT } : { height }),
+        ...(metrics ? { height: metrics.row } : { minHeight: OPTION_MIN_HEIGHT }),
         flexDirection: "row",
         alignItems: "center",
         gap: 10,
@@ -390,7 +388,7 @@ function OptionRow({
           numberOfLines={1}
           style={[
             styles.text,
-            lineHeights ? { lineHeight: lineHeights.label } : null,
+            metrics ? { lineHeight: metrics.label } : null,
             option.missing ? { color: colors.statusWarning } : null,
           ]}
         >
@@ -399,7 +397,7 @@ function OptionRow({
         {option.hint || option.missing ? (
           <Text
             numberOfLines={1}
-            style={[styles.muted, lineHeights ? { lineHeight: lineHeights.hint } : null]}
+            style={[styles.muted, metrics ? { lineHeight: metrics.hint } : null]}
           >
             {option.missing ? "Not on this host" : option.hint}
           </Text>
