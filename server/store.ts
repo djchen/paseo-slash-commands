@@ -187,21 +187,6 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
   /** The last accepted scan's parses, so unchanged files aren't parsed again on every poll. */
   let parseCache: ParseCache = new Map();
 
-  /** Keeps mutation revision checks and writes together. */
-  function serialize<T>(fn: () => Promise<T>): Promise<T> {
-    const run = mutationTail.then(fn);
-    mutationTail = run.catch(() => {});
-    return run;
-  }
-
-  async function mutated(): Promise<void> {
-    try {
-      await options.onMutated?.();
-    } catch {
-      // A failed push doesn't undo the write; the watcher will try again.
-    }
-  }
-
   async function ensureDir(): Promise<void> {
     try {
       await fs.mkdir(dir, { recursive: true });
@@ -913,11 +898,18 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
   const afterMutation =
     <A extends unknown[], R>(fn: (...args: A) => Promise<R>) =>
     async (...args: A) => {
+      // Keep mutation revision checks and writes together.
+      const run = mutationTail.then(() => fn(...args));
+      mutationTail = run.catch(() => {});
       try {
-        return await serialize(() => fn(...args));
+        return await run;
       } finally {
         // Refresh outside the queue since it can request a scan.
-        await mutated();
+        try {
+          await options.onMutated?.();
+        } catch {
+          // A failed push doesn't undo the write; the watcher will try again.
+        }
       }
     };
 
