@@ -1,5 +1,5 @@
 import type { PluginPaseoApi } from "@getpaseo/plugin/client";
-import { errorText, formatCommandNames, inlineReason } from "./names";
+import { errorText, formatCommandNames, inlineReason, joinList } from "./names";
 
 export interface ProviderCheck {
   provider: string;
@@ -254,12 +254,5 @@ const PROJECT_CAVEAT = "Command lists vary by project, so other projects may dif
 function describeProjects(anyChecked: boolean, projects: readonly string[]): string | undefined {
   if (!anyChecked) return undefined;
   if (projects.length === 0) return PROJECT_CAVEAT;
-  return `Checked in ${listProjects(projects)}. ${PROJECT_CAVEAT}`;
-}
-
-/** "a", "a and b", or "a, b, and c". */
-function listProjects(projects: readonly string[]): string {
-  if (projects.length === 1) return projects[0]!;
-  if (projects.length === 2) return `${projects[0]} and ${projects[1]}`;
-  return `${projects.slice(0, -1).join(", ")}, and ${projects.at(-1)}`;
+  return `Checked in ${joinList(projects)}. ${PROJECT_CAVEAT}`;
 }

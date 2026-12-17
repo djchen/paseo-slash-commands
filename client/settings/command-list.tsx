@@ -59,7 +59,7 @@ import {
   ANNOUNCE_DELAY_MS,
   DIALOG_EXIT_MS,
   useStyles,
-  visuallyHidden,
+  StatusRegion,
   type Theme,
 } from "./ui";
 
@@ -341,15 +341,9 @@ export function SlashCommandsSettings({
   }
   return (
     <View style={{ gap: 24 }}>
+      {Platform.OS === "web" ? <StatusRegion text={shownStatus} /> : null}
       {Platform.OS === "web" ? (
-        <Text role="status" aria-live="polite" style={visuallyHidden}>
-          {shownStatus}
-        </Text>
-      ) : null}
-      {Platform.OS === "web" ? (
-        <Text role="status" aria-live="polite" style={visuallyHidden}>
-          {deleteOpen ? "" : shownConnectionStatus}
-        </Text>
+        <StatusRegion text={deleteOpen ? "" : shownConnectionStatus} />
       ) : null}
       {notice !== null ? (
         <View style={{ gap: 4 }}>
@@ -649,11 +643,7 @@ function CommandList({
           {unavailableReason !== null ? (
             <Text style={styles.muted}>{unavailableReason}</Text>
           ) : null}
-          {Platform.OS === "web" ? (
-            <Text role="status" aria-live="polite" style={visuallyHidden}>
-              {dialogStatus}
-            </Text>
-          ) : null}
+          {Platform.OS === "web" ? <StatusRegion text={dialogStatus} /> : null}
           <Row>
             <Button
               theme={theme}

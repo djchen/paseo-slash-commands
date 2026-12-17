@@ -482,8 +482,8 @@ describe("composer picker", () => {
       [
         { folder: "an empty folder", snapshot: { commands: [], problems: [] }, catalogEmpty: true },
         {
-          folder: "only reserved or invalid names",
-          snapshot: { commands: [cmd("clear"), cmd("Bad_name")], problems: [] },
+          folder: "only reserved names",
+          snapshot: { commands: [cmd("clear"), cmd("new")], problems: [] },
           catalogEmpty: false,
         },
         {

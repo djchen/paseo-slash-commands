@@ -49,3 +49,8 @@ export function afterTypingPublishes(callback: () => void): void {
   if (typeof requestAnimationFrame === "function") requestAnimationFrame(later);
   else later();
 }
+
+/** Resolves once text typed so far has reached the composer's snapshot; see `afterTypingPublishes`. */
+export function typingPublished(): Promise<void> {
+  return new Promise((resolve) => afterTypingPublishes(resolve));
+}

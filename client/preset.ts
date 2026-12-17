@@ -2,8 +2,15 @@
 // and comparing it with a running agent. Picking a command applies its preset to drafts only; a
 // running agent's settings change only when the user asks from the preset notice.
 import type { PluginComposer, PluginPaseoApi } from "@getpaseo/plugin/client";
-import { PRESET_FIELDS, type PresetField, type PresetValues } from "../shared/commands";
+import {
+  PRESET_FIELDS,
+  type Command,
+  type PresetField,
+  type PresetValues,
+} from "../shared/commands";
 import { errorMessage } from "../shared/errors";
+import { requireCommand, type CommandStore } from "./command-store";
+import { errorText, joinList } from "./settings/names";
 
 type Providers = Pick<
   PluginPaseoApi["providers"],
@@ -269,6 +276,19 @@ export function isOwnershipLost(error: unknown): error is OwnershipLostError {
   return typeof error === "object" && error !== null && OWNERSHIP_LOST in error;
 }
 
+/** The current `/name`, or an `ownershipLost()` error once it's unavailable or past `revision`. */
+export function ownedCommand(store: CommandStore, name: string, revision: string): Command {
+  let command: Command;
+  try {
+    command = requireCommand(store, name);
+  } catch (error) {
+    // Say why it's unavailable (e.g. reconnecting); callers add their own punctuation.
+    throw ownershipLost(errorText(error).replace(/\.$/, ""));
+  }
+  if (command.revision !== revision) throw ownershipLost(`/${name} changed`);
+  return command;
+}
+
 /**
  * Returns the draft's latest composer, or throws an `ownershipLost()` error when it no longer
  * belongs to the pick.
@@ -306,18 +326,18 @@ export async function applyPreset(
   const moved = PRESET_FIELDS.filter((field) => current[field] !== start[field]);
   if (moved.length)
     throw new Error(
-      `/${name} wasn't applied because the ${listFields(moved)} changed while its preset was being checked. Pick it again to apply it.`,
+      `/${name} wasn't applied because the ${joinList(moved)} changed while its preset was being checked. Pick it again to apply it.`,
     );
 
   const changed: PresetField[] = [];
   const fail = (detail: string) => {
-    const touched = changed.length ? ` Its ${listFields(changed)} may already have changed.` : "";
+    const touched = changed.length ? ` Its ${joinList(changed)} may already have changed.` : "";
     return new Error(`/${name}'s preset wasn't fully applied: ${detail}.${touched}`);
   };
   const checked: PresetField[] = [];
   const verify = (agent: PluginComposer["agent"]) => {
     const reset = checked.filter((field) => agent[field] !== preset[field]);
-    if (reset.length) throw fail(`${listFields(reset)} changed while applying`);
+    if (reset.length) throw fail(`${joinList(reset)} changed while applying`);
   };
   for (const field of PRESET_FIELDS) {
     const value = preset[field];
@@ -363,13 +383,6 @@ function setField(composer: PluginComposer, field: PresetField, value: string): 
     case "thinking":
       return composer.setThinking(value);
   }
-}
-
-/** `model`, `model and mode`, `provider, model and mode`. */
-export function listFields(fields: readonly PresetField[]): string {
-  return fields.length <= 1
-    ? (fields[0] ?? "")
-    : `${fields.slice(0, -1).join(", ")} and ${fields.at(-1)}`;
 }
 
 /** A running agent's settings as Paseo reports them; null means the provider's default. */

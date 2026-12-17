@@ -228,7 +228,7 @@ export function displayDescription(name: string, description: string): string {
 
 const LABEL_PREVIEW_CHARS = 80;
 
-/** Caps text for a spoken label, by code point so emoji and surrogate pairs aren't split. */
+/** Caps text for a label or hint, by code point so emoji and surrogate pairs aren't split. */
 export function previewLabel(text: string): string {
   const chars = Array.from(text);
   return chars.length <= LABEL_PREVIEW_CHARS

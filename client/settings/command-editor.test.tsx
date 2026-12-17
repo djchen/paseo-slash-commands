@@ -43,6 +43,7 @@ vi.mock("react", async (importOriginal) => ({
     });
   },
   useDeferredValue: <T,>(value: T) => value,
+  useId: () => ":preset:",
   useMemo: (factory: () => unknown) => factory(),
   useRef: vi.fn((initial: unknown) => ({ current: initial })),
   useState: vi.fn((initial: unknown) => {
