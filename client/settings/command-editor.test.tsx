@@ -1,11 +1,4 @@
-import {
-  Children,
-  createElement,
-  useRef,
-  useState,
-  type ReactElement,
-  type ReactNode,
-} from "react";
+import { Children, createElement, useRef, type ReactElement, type ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SnapshotSchema, type Command, type Snapshot } from "../../shared/commands";
 import { loadNotice, type CommandStoreState } from "../command-store";
@@ -13,7 +6,7 @@ import { CommandEditor, draftOf, type EditorTarget } from "./command-editor";
 import { PresetPicker } from "./preset-picker";
 import { SlashCommandsSettings } from "./command-list";
 import type { Theme } from "./ui";
-import { controlIn, deferred, flatStyle, elements as walkElements } from "../../test/fixtures";
+import { cmd, controlIn, deferred, flatStyle, elements as walkElements } from "../../test/fixtures";
 
 const { save, copyText, toast, hosts, paseo, effects, ranDeps } = vi.hoisted(() => ({
   save: vi.fn(),
@@ -46,7 +39,7 @@ vi.mock("react", async (importOriginal) => ({
   useId: () => ":preset:",
   useMemo: (factory: () => unknown) => factory(),
   useRef: vi.fn((initial: unknown) => ({ current: initial })),
-  useState: vi.fn((initial: unknown) => {
+  useState: (initial: unknown) => {
     const index = stateIndex++;
     if (index === hookStates.length)
       hookStates.push(typeof initial === "function" ? (initial as () => unknown)() : initial);
@@ -56,7 +49,7 @@ vi.mock("react", async (importOriginal) => ({
         hookStates[index] = typeof next === "function" ? next(hookStates[index]) : next;
       },
     ];
-  }),
+  },
   useSyncExternalStore: (_subscribe: unknown, getSnapshot: () => unknown) => getSnapshot(),
 }));
 vi.mock("@getpaseo/plugin/client", () => ({
@@ -177,14 +170,7 @@ beforeEach(() => {
   hosts.value = [];
 });
 
-const original: Command = {
-  name: "review",
-  fileName: "review.md",
-  revision: "r",
-  description: "",
-  template: "Review this",
-  warnings: [],
-};
+const original = cmd("review", "Review this");
 const theme = { colors: {} } as Theme;
 
 /** Renders the editor, resetting the hook mocks' call order as a React render would. */
@@ -235,30 +221,12 @@ it.each<CommandStoreState>([
   // loadNotice's own suite in client.test.ts pins the wording; this checks Settings renders it.
   const notice = loadNotice(state)!;
   const lines = notice.detail ? [notice.text, notice.detail] : [notice.text];
-  function renderSettingsWith(storeState: CommandStoreState) {
-    stateIndex = 0;
-    vi.mocked(useState).mockReturnValueOnce([{ draft: draftOf(original), original }, vi.fn()]);
-    return textIn(
-      elements(
-        SlashCommandsSettings({
-          theme,
-          host: { id: "host", label: "Host" },
-          layout: { compact: false, platform: "web" },
-          store: {
-            getState: () => storeState,
-            listen: () => () => {},
-            dispose: () => {},
-          },
-        }),
-      ),
-    );
-  }
-
-  const failed = renderSettingsWith(state);
+  hookStates.push({ draft: draftOf(original), original });
+  const failed = textIn(renderSettingsEditor(state));
   expect(failed).toContain(lines.join("\n"));
   expect(failed).not.toContain("saving will fail");
 
-  const recovered = renderSettingsWith({ status: "ready", snapshot: empty });
+  const recovered = textIn(renderSettingsEditor({ status: "ready", snapshot: empty }));
   for (const line of lines) expect(recovered).not.toContain(line);
   expect(recovered).toContain(
     "This command's file was deleted, so saving will fail. Copy your template, then create a new command.",
