@@ -27,7 +27,7 @@ function templateText(command: Command): TemplateText {
 }
 
 /** The search text: whitespace collapsed, so `fix  the` matches `fix the` across lines. */
-function searchText(query: string): string {
+export function searchText(query: string): string {
   return collapseWhitespace(query).toLowerCase();
 }
 

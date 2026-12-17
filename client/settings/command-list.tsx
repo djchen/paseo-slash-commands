@@ -29,7 +29,6 @@ import {
 } from "react-native";
 import {
   addExamples,
-  collapseWhitespace,
   deleteCommand,
   setPinnedCommand,
   validPreset,
@@ -45,7 +44,7 @@ import {
   type CommandStore,
   type LoadNotice,
 } from "../command-store";
-import { NO_MATCHES } from "../picker";
+import { NO_MATCHES, searchText } from "../picker";
 import { copyTemplate } from "./clipboard";
 import { CommandEditor, draftOf, type EditorTarget } from "./command-editor";
 import { CommandRow, ProblemRow } from "./command-row";
@@ -422,11 +421,9 @@ function CommandList({
 
   // The query has whitespace collapsed, so collapse it in what we match against too. Problem
   // filenames can contain runs of spaces; descriptions are shown collapsed.
-  const needle = normalizeSearch(query);
+  const needle = searchText(query);
   const matches = (name: string, description = "") =>
-    !needle ||
-    normalizeSearch(name).includes(needle) ||
-    normalizeSearch(description).includes(needle);
+    !needle || searchText(name).includes(needle) || searchText(description).includes(needle);
   const commands = snapshot.commands.filter((command) =>
     matches(command.name, command.description),
   );
@@ -744,10 +741,6 @@ function usePinToggle(canWrite: boolean, toast: ToastApi) {
     }
   };
   return { pending, toggle };
-}
-
-function normalizeSearch(text: string): string {
-  return collapseWhitespace(text).toLowerCase();
 }
 
 /** Summarizes in a toast; failure reasons stay in the inline notes, which outlast it. */
