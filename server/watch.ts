@@ -22,8 +22,6 @@ export interface WatcherOptions {
   log?: (message: string) => void;
 }
 
-const EMPTY: Snapshot = { commands: [], problems: [] };
-
 function snapshotKey(snapshot: Snapshot): string {
   return JSON.stringify([
     snapshot.commands.map(({ fileName, revision }) => [fileName, revision]),
@@ -99,7 +97,7 @@ export function createCommandsWatcher(options: WatcherOptions): CommandsWatcher 
         errorCode(error) === "ENOTDIR"
           ? "the folder or one of its parents is a file"
           : describeFsError(error);
-      snapshot = { ...EMPTY, error: reason };
+      snapshot = { commands: [], problems: [], error: reason };
     }
     if (active !== activation) return;
     if (snapshot.error === undefined) loggedScanFailures.clear();
