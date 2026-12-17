@@ -5,7 +5,12 @@ deeper implementation notes, see [AGENTS.md](AGENTS.md).
 
 ## Run local checks
 
-Use Node.js 22.16+, 24.3+, or 26+. Install dependencies and run the checks from the repository root:
+Use Node.js 22.16+, 24.3+, or 26+.
+
+On Windows, `npm test` creates symbolic links. Use an account with permission to create them
+or enable Windows Developer Mode.
+
+Install dependencies and run the checks from the repository root:
 
 ```sh
 npm ci

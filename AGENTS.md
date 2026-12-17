@@ -9,10 +9,11 @@ sends full snapshots. Define RPC schemas in `shared/commands.ts`.
 - After `npm ci`: `npm test`, `npm run typecheck`, `npm run format:check`, `npm run lint`,
   `npm run knip`. Format with `npm run format` (`oxfmt`). One suite:
   `npm test -- server/store.test.ts`. Vitest doesn't type-check tests.
-- Plugin and unit tests (including harness tests) must run on Node 22.16 (Paseo's minimum). UI
-  tests mock hooks and inspect element trees without a DOM. In `scripts/` and `e2e/` use erasable
-  TS, `import type` and explicit `.ts` relative imports. Only `scripts/screenshots.ts` gets a
-  separate DOM typecheck.
+- Plugin and unit tests run on Linux, macOS, and Windows in CI and must run on Node 22.16
+  (Paseo's minimum); `scripts/` harness tests are skipped on `win32` (matching the Linux/macOS-only
+  E2E and screenshot harnesses). UI tests mock hooks and inspect element trees without a DOM. In
+  `scripts/` and `e2e/` use erasable TS, `import type` and explicit `.ts` relative imports. Only
+  `scripts/screenshots.ts` gets a separate DOM typecheck.
 - `npm ci`, `paseo plugin install .` once, then `paseo plugin reload slash-commands` after code
   or dependency changes. Directory installs (and screenshots) skip the manifest `build` and use the
   checkout's `node_modules/`. The daemon bundles source and watches command Markdown. E2E commits

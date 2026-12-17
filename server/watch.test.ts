@@ -252,7 +252,8 @@ describe("watcher", () => {
 
   it("pushes when a problem's error changes even if its symlink revision stays the same", async () => {
     const target = path.join(root, "target");
-    await fs.symlink(target, path.join(dir, "broken.md"));
+    // "dir" matches the folder created below on Windows; POSIX ignores the type argument.
+    await fs.symlink(target, path.join(dir, "broken.md"), "dir");
     await watcher.refresh();
     const first = latest()!.problems[0]!;
     expect(first.error).toBe("Symlink target is missing");
