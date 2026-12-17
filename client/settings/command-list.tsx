@@ -510,10 +510,8 @@ function CommandList({
     onEdit({
       source: command.name,
       draft: {
+        ...draftOf(command),
         name: copyName(command.name, snapshot),
-        description: command.description,
-        argumentHint: command.argumentHint ?? "",
-        template: command.template,
         preset: preset ?? {},
       },
       ...(command.preset && !preset
