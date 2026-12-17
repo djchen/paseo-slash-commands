@@ -183,7 +183,6 @@ export function createComposerItem(
         if (known.mismatches.length) warn();
         return;
       }
-      const pickScope = active.current?.scope;
       void (async () => {
         const catalog = await agentCatalogs.loadForComposer(
           paseo,
@@ -192,7 +191,7 @@ export function createComposerItem(
           preset.provider,
         );
         // The item unmounted or moved to another host or context; the warning would be out of place.
-        if (!pickScope || active.current?.scope !== pickScope) return;
+        if (active.current?.scope !== scope) return;
         const { mismatches, unresolved } = presetMismatch(preset, agent, catalog);
         if (mismatches.length || unresolved.length) warn();
       })();
