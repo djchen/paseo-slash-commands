@@ -16,6 +16,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { chromium, expect, type Browser, type Locator, type Page } from "@playwright/test";
+import { errorMessage } from "../shared/errors.ts";
 import {
   AbortedError,
   PLUGIN_ID,
@@ -303,10 +304,7 @@ async function setup(opts: Options): Promise<void> {
         prompt: AGENT_PROMPT,
       });
     } catch (error) {
-      throw new Error(
-        `${error instanceof Error ? error.message : error}; check the provider login`,
-        { cause: error },
-      );
+      throw new Error(`${errorMessage(error)}; check the provider login`, { cause: error });
     }
   }
 }
@@ -978,9 +976,7 @@ async function saveDebug(): Promise<void> {
     await run.page.screenshot({ path: file, fullPage: true, timeout: 10_000 });
     console.error(`Debug screenshot (unredacted, may show host name and paths): ${file}`);
   } catch (error) {
-    console.error(
-      `Could not save debug screenshot: ${error instanceof Error ? error.message : error}`,
-    );
+    console.error(`Could not save debug screenshot: ${errorMessage(error)}`);
     if (dir) await fsp.rm(dir, { recursive: true, force: true }).catch(() => {});
   }
 }
@@ -989,7 +985,7 @@ async function main(): Promise<void> {
   try {
     run.opts = parseCli(process.argv.slice(2));
   } catch (error) {
-    console.error(`${error instanceof Error ? error.message : error}\n\n${usage()}`);
+    console.error(`${errorMessage(error)}\n\n${usage()}`);
     process.exit(2);
   }
   if (process.platform === "win32") {
@@ -1003,9 +999,7 @@ async function main(): Promise<void> {
   } catch (error) {
     if (!interrupted) {
       process.exitCode = 1;
-      console.error(
-        `\nScreenshots failed at step "${run.step}": ${error instanceof Error ? error.message : error}`,
-      );
+      console.error(`\nScreenshots failed at step "${run.step}": ${errorMessage(error)}`);
       await saveDebug();
     }
   } finally {
