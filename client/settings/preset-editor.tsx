@@ -42,8 +42,6 @@ import {
 } from "./preset-model";
 import { ANNOUNCE_DELAY_MS, DIALOG_EXIT_MS, StatusRegion, useStyles, type Theme } from "./ui";
 
-export { presetDraftProblem, type PresetDraft } from "./preset-model";
-
 const ADD_PRESET_LABEL = "Add preset";
 const UNDONE = "Undid the change.";
 

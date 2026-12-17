@@ -23,7 +23,8 @@ import {
 import { SHELL_BLOCK_WARNING, deriveArgumentHint, usesShellBlocks } from "../../shared/template";
 import { copyTemplate } from "./clipboard";
 import { errorText, inlineReason, nameError, normalizeNameInput } from "./names";
-import { PresetEditor, presetDraftProblem, type PresetDraft } from "./preset-editor";
+import { PresetEditor } from "./preset-editor";
+import { presetDraftProblem, type PresetDraft } from "./preset-model";
 import { samplePreview } from "./sample-preview";
 import { TemplateHints } from "./template-hints";
 import { Button, HoverPressable, Notes, Row, interfaceScale, useStyles, type Theme } from "./ui";
