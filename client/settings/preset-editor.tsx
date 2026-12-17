@@ -454,7 +454,6 @@ export function PresetEditor({
           value={`+ ${ADD_PRESET_LABEL}`}
           accessibilityLabel={ADD_PRESET_LABEL}
           unset
-          chevron={false}
           compact={false}
           disabled={disabled}
           expanded={open?.opener === ADD}

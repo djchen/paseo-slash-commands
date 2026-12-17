@@ -24,7 +24,6 @@ export function PresetPill({
   expanded,
   compact,
   describedBy,
-  chevron = true,
   onPress,
 }: {
   theme: Theme;
@@ -40,7 +39,6 @@ export function PresetPill({
   expanded?: boolean;
   compact: boolean;
   describedBy?: string;
-  chevron?: boolean;
   onPress(): void;
 }) {
   const styles = useStyles(theme);
@@ -88,7 +86,7 @@ export function PresetPill({
       >
         {value}
       </Text>
-      {chevron ? <Icon name="ChevronDown" size={14} color={colors.foregroundMuted} /> : null}
+      {title ? <Icon name="ChevronDown" size={14} color={colors.foregroundMuted} /> : null}
     </Pressable>
   );
 }
