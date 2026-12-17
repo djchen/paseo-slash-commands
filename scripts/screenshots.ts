@@ -315,14 +315,6 @@ async function setup(opts: Options): Promise<void> {
 const firstVisible = (locator: Locator, label: string, timeout?: number) =>
   visible(locator.first(), label, timeout);
 
-async function waitHidden(locator: Locator, label: string, timeout = 15_000): Promise<void> {
-  try {
-    await locator.first().waitFor({ state: "hidden", timeout });
-  } catch {
-    throw new Error(`[${run.step}] ${label} did not disappear`);
-  }
-}
-
 function daemonState() {
   if (!run.daemon) throw new Error("daemon not started");
   return run.daemon.state;
@@ -531,7 +523,9 @@ async function tidyWindow(page: Page): Promise<void> {
   if (await tip.isVisible()) {
     const callout = page.getByRole("alert").filter({ has: tip });
     await callout.getByRole("button", { name: "Dismiss", exact: true }).click();
-    await waitHidden(tip, "worktree scripts tip", 5_000);
+    await expect(tip.first(), `[${run.step}] worktree scripts tip did not disappear`).toBeHidden({
+      timeout: 5_000,
+    });
   }
   await assertNoUsage(page);
 }
@@ -547,12 +541,9 @@ async function assertNoUsage(page: Page): Promise<void> {
   // own test IDs, or an entry named with more than its label).
   const entries = page.getByTestId("sidebar-usage").filter({ visible: true });
   const busy = entries.and(page.locator('[aria-busy="true"]'));
-  const deadline = Date.now() + 15_000;
-  while ((await busy.count()) > 0) {
-    if (Date.now() > deadline)
-      throw new Error(`[${run.step}] the sidebar usage meter kept loading`);
-    await page.waitForTimeout(100);
-  }
+  await expect(busy, `[${run.step}] the sidebar usage meter kept loading`).toHaveCount(0, {
+    timeout: 15_000,
+  });
   const values = page.getByTestId(/^sidebar-usage-(source|pinned-value|error)$/);
   const names = await Promise.all(
     (await entries.all()).map(async (entry) => (await entry.getAttribute("aria-label")) ?? ""),
@@ -656,8 +647,8 @@ async function sharedPrep(page: Page): Promise<void> {
     30_000,
   );
   if ((await dark.getAttribute("aria-checked")) !== "true") await dark.click();
-  await waitFor(async () => (await dark.getAttribute("aria-checked")) === "true", {
-    timeoutMs: 5_000,
+  await expect(dark, `[${run.step}] expected dark theme`).toHaveAttribute("aria-checked", "true", {
+    timeout: 5_000,
   });
 
   run.step = "prep-plugin-page";
@@ -669,9 +660,11 @@ async function sharedPrep(page: Page): Promise<void> {
   );
   await addExamples.click();
   const rows = page.getByRole("button", { name: /^Edit \// });
-  const three = await waitFor(async () => (await rows.count()) === 3, { timeoutMs: 15_000 });
-  if (!three) throw new Error(`[${run.step}] expected 3 command rows, found ${await rows.count()}`);
-  await waitHidden(page.getByText(/Added \/ponytail-review/), "example-commands toast", 20_000);
+  await expect(rows, `[${run.step}] expected 3 command rows`).toHaveCount(3, { timeout: 15_000 });
+  await expect(
+    page.getByText(/Added \/ponytail-review/).first(),
+    `[${run.step}] example-commands toast did not disappear`,
+  ).toBeHidden({ timeout: 20_000 });
   assertNoPageErrors();
 }
 
