@@ -138,15 +138,12 @@ export function createCommandStore(client: Pick<PluginClientContext, "subscribe"
     graceTimer = null;
   }
 
-  function escalate(lastGood: CommandList) {
-    clearGrace();
-    setState({ status: "error", error: errorText(lastFailure), lastGood });
-  }
-
   function onGraceExpired() {
     graceTimer = null;
     // Report even with an attempt in flight: it may never settle. A later snapshot still recovers.
-    if (state.status === "reconnecting") escalate(state.lastGood);
+    if (state.status === "reconnecting") {
+      setState({ status: "error", error: errorText(lastFailure), lastGood: state.lastGood });
+    }
   }
 
   function fail(current: number, error: unknown) {
