@@ -230,25 +230,6 @@ export function Button({
   );
 }
 
-/** Sets the native HTML `title` attribute on web hosts where React Native Web strips unknown props. */
-function useWebTitleRef(title: string) {
-  // Stable per title, so re-renders (e.g. on hover) don't detach and re-attach the ref.
-  return useCallback(
-    (node: View | null) => {
-      const element = node as unknown as {
-        setAttribute?(name: string, value: string): void;
-      } | null;
-      element?.setAttribute?.("title", title);
-    },
-    [title],
-  );
-}
-
-function setRef<T>(ref: Ref<T> | undefined, node: T | null): void {
-  if (typeof ref === "function") ref(node);
-  else if (ref) ref.current = node;
-}
-
 /**
  * A borderless button that highlights on hover or press. `title` is the web tooltip and, unless
  * `accessibilityLabel` is given, the label. Omit `title` when visible text already says it, so
@@ -289,18 +270,23 @@ export function HoverPressable({
   // A disabled control may stop receiving hover-out events.
   if (disabled && hoverState) setHovered(false);
   const hovered = hoverState && !disabled;
-  const titleRef = useWebTitleRef(title ?? "");
-  const hasTitle = title !== undefined;
   const mergedRef = useCallback(
     (node: View | null) => {
-      if (hasTitle) titleRef(node);
-      setRef(ref, node);
+      // React Native Web strips the title prop, so set it directly on web hosts.
+      if (title !== undefined) {
+        const element = node as unknown as {
+          setAttribute?(name: string, value: string): void;
+        } | null;
+        element?.setAttribute?.("title", title);
+      }
+      if (typeof ref === "function") ref(node);
+      else if (ref) ref.current = node;
     },
-    [hasTitle, titleRef, ref],
+    [title, ref],
   );
   return (
     <Pressable
-      ref={hasTitle || ref ? mergedRef : undefined}
+      ref={title !== undefined || ref ? mergedRef : undefined}
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel ?? title}
       accessibilityHint={accessibilityHint}
