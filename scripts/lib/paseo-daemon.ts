@@ -596,16 +596,14 @@ export async function resolvePaseo(): Promise<PaseoInstall> {
 // ---------------------------------------------------------------------------
 // Client
 
-function createClient(
-  state: DaemonState,
-  runner: Runner,
-  env: Record<string, string>,
-): DaemonClient {
-  function paseo(args: string[], opts: { timeoutMs?: number } = {}): Promise<string> {
+function createClient(state: DaemonState, runner: Runner, env: Record<string, string>) {
+  type CliOptions = Pick<RunOptions, "timeoutMs" | "duringShutdown">;
+
+  function paseo(args: string[], opts: CliOptions = {}): Promise<string> {
     return runner.run(state.paseoBin, [...args, "--home", state.paseoHome], { env, ...opts });
   }
 
-  async function paseoJson<T = unknown>(args: string[], opts?: { timeoutMs?: number }): Promise<T> {
+  async function paseoJson<T = unknown>(args: string[], opts?: CliOptions): Promise<T> {
     const stdout = await paseo([...args, "--json"], opts);
     return parseJson<T>(stdout, `paseo ${args.join(" ")}`);
   }
@@ -759,18 +757,11 @@ export async function startThrowawayDaemon(options: ThrowawayDaemonOptions): Pro
   async function currentWorkerPid(): Promise<number | undefined> {
     if (workerPid === undefined || groupEmpty) return workerPid; // never ready, or the daemon is already gone
     try {
-      const stdout = await runner.run(
-        state.paseoBin,
-        ["daemon", "status", "--home", paseoHome, "--json"],
-        {
-          env,
-          timeoutMs: 5_000,
-          duringShutdown: true,
-        },
-      );
-      return parseWorkerPid(
-        parseJson<{ workerPid?: unknown }>(stdout, "paseo daemon status").workerPid,
-      );
+      const status = await client.paseoJson<{ workerPid?: unknown }>(["daemon", "status"], {
+        timeoutMs: 5_000,
+        duringShutdown: true,
+      });
+      return parseWorkerPid(status.workerPid);
     } catch (error) {
       console.error(`cleanup: could not refresh the daemon worker pid: ${errorMessage(error)}`);
       return workerPid;
@@ -780,15 +771,10 @@ export async function startThrowawayDaemon(options: ThrowawayDaemonOptions): Pro
   /** `paseo daemon stop --force`: graceful first, then a tree-kill that reaches the detached worker; reaps terminal workers. */
   async function forceStop(): Promise<boolean> {
     try {
-      await runner.run(
-        state.paseoBin,
-        ["daemon", "stop", "--home", paseoHome, "--timeout", "10", "--force"],
-        {
-          env,
-          timeoutMs: 30_000,
-          duringShutdown: true,
-        },
-      );
+      await client.paseo(["daemon", "stop", "--timeout", "10", "--force"], {
+        timeoutMs: 30_000,
+        duringShutdown: true,
+      });
       return true;
     } catch (error) {
       console.error(`cleanup: daemon stop failed: ${errorMessage(error)}`);
@@ -1033,9 +1019,8 @@ export async function startThrowawayDaemon(options: ThrowawayDaemonOptions): Pro
           await fsp.copyFile(wrapperLog, path.join(destDir, "daemon-run.log")).catch(() => {});
         }
         if (pluginInstalled && !stopPromise) {
-          const logs = await runner
-            .run(state.paseoBin, ["plugin", "logs", PLUGIN_ID, "--home", paseoHome], {
-              env,
+          const logs = await client
+            .paseo(["plugin", "logs", PLUGIN_ID], {
               timeoutMs: 30_000,
               duringShutdown: true,
             })
