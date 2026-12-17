@@ -88,7 +88,7 @@ vi.mock("./settings/ui", () => ({
 }));
 vi.mock("./composer", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./composer")>()),
-  afterTypingPublishes: (run: () => void) => run(),
+  typingPublished: async () => {},
 }));
 vi.mock("./preset", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./preset")>()),

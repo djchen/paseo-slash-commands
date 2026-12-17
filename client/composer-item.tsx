@@ -19,13 +19,20 @@ import { expand } from "../shared/template";
 import type { AgentCatalogs } from "./agent-catalog";
 import { CommandPickerModal } from "./command-picker-modal";
 import { requireCommand, runnableCommands, type CommandStore } from "./command-store";
-import { afterTypingPublishes, expandPrompt, parseInvocation, PRESET_SKIPPED_MS } from "./composer";
+import {
+  afterTypingPublishes,
+  expandPrompt,
+  parseInvocation,
+  PRESET_SKIPPED_MS,
+  typingPublished,
+} from "./composer";
 import { PICKER_ACTION } from "./picker";
 import {
   applyPreset,
   disposeHostClient,
   isOwnershipLost,
   openHostClient,
+  ownedCommand,
   ownershipLost,
   presetMismatch,
 } from "./preset";
@@ -222,14 +229,7 @@ export function createComposerItem(
         if (latest?.scope !== scope)
           throw ownershipLost("the original composer is no longer active");
         if (latest.composer.prompt !== prompt) throw ownershipLost("the message changed");
-        let current: Command;
-        try {
-          current = requireCommand(store, name);
-        } catch (error) {
-          // Say why it's unavailable (e.g. reconnecting); callers add their own punctuation.
-          throw ownershipLost(errorText(error).replace(/\.$/, ""));
-        }
-        if (current.revision !== command.revision) throw ownershipLost(`/${name} changed`);
+        ownedCommand(store, name, command.revision);
         return latest.composer;
       };
       inFlight.add(lock);
@@ -238,10 +238,9 @@ export function createComposerItem(
       // Text typed just before the lookup or a setter finishes hasn't published yet, so wait for
       // it before each ownership check that guards a change. The plugin can't lock the
       // input, so keystrokes in the final frame can still be replaced.
-      const typing = () => new Promise<void>((resolve) => afterTypingPublishes(resolve));
       try {
         if (waitForTyping) {
-          await typing();
+          await typingPublished();
           owned();
         }
         try {
@@ -253,8 +252,8 @@ export function createComposerItem(
           );
         }
         owned();
-        await applyPreset(name, preset, api.providers, owned, start, typing);
-        await typing();
+        await applyPreset(name, preset, api.providers, owned, start, typingPublished);
+        await typingPublished();
         let latest: PluginComposer;
         try {
           latest = owned();

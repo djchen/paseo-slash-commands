@@ -1,4 +1,4 @@
-import { Children, isValidElement, type ReactElement, type ReactNode } from "react";
+import { Children, createElement, isValidElement, type ReactElement, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Command } from "../shared/commands";
 import { CommandPickerModal } from "./command-picker-modal";
@@ -87,7 +87,9 @@ vi.mock("./settings/ui", () => ({
     danger: { color: theme.colors.statusDanger },
     muted: { color: theme.colors.foregroundMuted },
   }),
-  visuallyHidden: {},
+  ROW_INSET: 12,
+  StatusRegion: ({ text }: { text: string | null }) =>
+    createElement("Text", { role: "status", "aria-live": "polite" }, text ?? ""),
 }));
 
 type Layout = { nativeEvent: { layout: { height: number } } };
@@ -989,8 +991,8 @@ describe("command picker modal", () => {
       ["/dotted ", "", "Arguments: [file]..."],
       ["/dotted ", "fix it", "Arguments: [file]... Your message will be replaced."],
       ["/asking ", "", "Arguments: which file?"],
-      ["/long ", "", `Arguments: ${"[file] ".repeat(11)}[fi…`],
-      ["/long ", "fix it", `Arguments: ${"[file] ".repeat(11)}[fi… Your message will be replaced.`],
+      ["/long ", "", `Arguments: ${"[file] ".repeat(11)}[f…`],
+      ["/long ", "fix it", `Arguments: ${"[file] ".repeat(11)}[f… Your message will be replaced.`],
     ])("in arguments mode for %j with message %j, shows %j", (query, message, text) => {
       const hinted = [
         { ...pickerCmd("explicit"), template: "Review $1 $2", argumentHint: "[file]  [focus]" },

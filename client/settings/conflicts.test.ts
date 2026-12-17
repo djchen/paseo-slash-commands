@@ -451,7 +451,7 @@ describe("conflict report", () => {
     {
       name: "three",
       checks: [checked("A", [], "Alpha"), checked("B", [], "Beta"), checked("C", [], "Gamma")],
-      note: "Checked in Alpha, Beta, and Gamma. Command lists vary by project, so other projects may differ.",
+      note: "Checked in Alpha, Beta and Gamma. Command lists vary by project, so other projects may differ.",
     },
     {
       name: "shared and missing labels",

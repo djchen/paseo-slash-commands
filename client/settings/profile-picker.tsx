@@ -3,11 +3,9 @@ import { useCallback, type Ref } from "react";
 import { Platform, Pressable, Text, View } from "react-native";
 import { useLiveRegion } from "../live-region";
 import type { ProfilePreset, ProfilesResult } from "./profiles";
-import { Button, useStyles, visuallyHidden, type Theme } from "./ui";
+import { Button, ROW_INSET, StatusRegion, useStyles, type Theme } from "./ui";
 
 export const FILL_FROM_PROFILES = "Fill from agent profiles";
-/** Rows pad their text by this much and bleed out by it, like the preset picker's. */
-const ROW_INSET = 12;
 
 export type ProfilesState = { status: "loading" } | ProfilesResult;
 
@@ -69,9 +67,7 @@ export function ProfilePicker({
           Copies a profile&apos;s provider, model, mode and thinking into this preset once. Later
           changes to the profile don&apos;t update it.
         </Text>
-        <Text role="status" aria-live="polite" style={visuallyHidden}>
-          {liveReady ? announcement : ""}
-        </Text>
+        <StatusRegion text={liveReady ? announcement : ""} />
         {message ? (
           <Text style={state.status === "error" ? styles.danger : styles.muted}>{message}</Text>
         ) : null}

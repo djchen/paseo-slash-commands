@@ -64,7 +64,8 @@ import {
   describedByProps,
   interfaceScale,
   useStyles,
-  visuallyHidden,
+  ROW_INSET,
+  StatusRegion,
   type KeyEvent,
   type Theme,
 } from "./settings/ui";
@@ -72,11 +73,6 @@ import {
 const MANAGE_COMMANDS_LABEL = "Manage commands";
 /** Matches the gap Paseo's modal content puts between its children. */
 const LIST_FOOTER_GAP = 16;
-/**
- * Rows, the footer, and the empty message pad their text by this much, and their area bleeds out by
- * it, so text lines up with the title while highlights extend past it.
- */
-const ROW_INSET = 12;
 
 // oxlint-disable-next-line complexity -- one render owns the picker's highlight, focus, and announcements
 export function CommandPickerModal({
@@ -376,9 +372,7 @@ export function CommandPickerModal({
                 {helper}
               </Text>
             </View>
-            <Text role="status" aria-live="polite" style={visuallyHidden}>
-              {liveReady ? announcement : ""}
-            </Text>
+            <StatusRegion text={liveReady ? announcement : ""} />
             <View
               // Fills what the search leaves, whether or not the footer shows, so its height decides that.
               style={{
@@ -587,16 +581,9 @@ function searchFor(commands: readonly Command[], query: string): SearchState {
   return { query, mode: parsed.mode, highlight: firstHighlight(parsedMatches(parsed)) };
 }
 
-/** Code points of a file's hint shown in the helper line, so a long one can't crowd out the list. */
-const HELPER_HINT_LENGTH = 80;
-
-/** The hint as the helper line shows it: shortened with `…`, then ended with a period if needed. */
+/** The hint as the helper line shows it: capped so it can't crowd out the list, then ended with a period. */
 function helperHint(hint: string): string {
-  const points = Array.from(hint);
-  const shown =
-    points.length > HELPER_HINT_LENGTH
-      ? `${points.slice(0, HELPER_HINT_LENGTH).join("").trimEnd()}…`
-      : hint;
+  const shown = previewLabel(hint);
   return ".…!?".includes(shown.slice(-1)) ? shown : `${shown}.`;
 }
 

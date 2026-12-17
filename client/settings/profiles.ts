@@ -3,6 +3,7 @@
 // is dropped as soon as the read settles, and neither the result nor its errors are ever logged.
 import { PRESET_ID, collapseWhitespace, presetSummary } from "../../shared/commands";
 import { withTimeout, type HostClient } from "../preset";
+import { joinList } from "./names";
 import type { PresetDraft } from "./preset-model";
 
 const PROFILES_TIMEOUT_MS = 10_000;
@@ -29,12 +30,6 @@ const given = (value: unknown): boolean => value !== undefined && value !== null
 
 const nonEmpty = (value: unknown): boolean =>
   typeof value === "object" && value !== null && Object.keys(value).length > 0;
-
-/** `a`, `a and b`, `a, b and c` */
-function joinList(items: readonly string[]): string {
-  if (items.length < 2) return items.join("");
-  return `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
-}
 
 /** What a profile sets that the preset leaves out. `kept` holds the valid IDs. */
 function droppedNotes(

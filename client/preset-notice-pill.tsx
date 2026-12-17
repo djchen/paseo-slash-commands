@@ -24,15 +24,15 @@ import {
   useSyncExternalStore,
 } from "react";
 import { Text, View } from "react-native";
-import type { Command } from "../shared/commands";
 import { agentCwd, catalogKey, type AgentCatalogs } from "./agent-catalog";
-import { requireCommand, routedCommands, type CommandStore } from "./command-store";
-import { afterTypingPublishes, parseInvocation, PRESET_SKIPPED_MS } from "./composer";
+import { routedCommands, type CommandStore } from "./command-store";
+import { parseInvocation, PRESET_SKIPPED_MS, typingPublished } from "./composer";
 import {
   applyPreset,
   disposeHostClient,
   isOwnershipLost,
   openHostClient,
+  ownedCommand,
   ownershipLost,
   type ProviderCatalog,
 } from "./preset";
@@ -168,14 +168,7 @@ export function createPresetNoticePill(
     const owned = () => {
       const current = liveComposer(hostId, agentId);
       if (!current) throw ownershipLost("the agent's tab closed");
-      let command: Command;
-      try {
-        command = requireCommand(store, name);
-      } catch (error) {
-        // Say why it's unavailable (e.g. reconnecting); callers add their own punctuation.
-        throw ownershipLost(errorText(error).replace(/\.$/, ""));
-      }
-      if (command.revision !== revision) throw ownershipLost(`/${name} changed`);
+      const command = ownedCommand(store, name, revision);
       // Editing the arguments is fine; sending, clearing, or switching commands isn't.
       if (!parseInvocation(current.prompt, [command]))
         throw ownershipLost("the message no longer invokes it");
@@ -192,8 +185,15 @@ export function createPresetNoticePill(
           `/${name} wasn't applied because the agent's working directory couldn't be read. Try again.`,
         );
       // Lets each setter's update reach the published composer before its value is read back.
-      const settle = () => new Promise<void>((resolve) => afterTypingPublishes(resolve));
-      await applyPreset(name, warning.preset, api.providers, owned, start.agent, settle, cwd);
+      await applyPreset(
+        name,
+        warning.preset,
+        api.providers,
+        owned,
+        start.agent,
+        typingPublished,
+        cwd,
+      );
     } catch (error) {
       // `applyPreset` reports a loss after a setter ran; one that escapes it came before any did.
       if (isOwnershipLost(error))

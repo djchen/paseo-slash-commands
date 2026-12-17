@@ -1,5 +1,5 @@
 import type { PluginClientContext, PluginSubscriptionHandle } from "@getpaseo/plugin/client";
-import { isUsableName, watchCommands, type Command, type Snapshot } from "../shared/commands";
+import { watchCommands, type Command, type Snapshot } from "../shared/commands";
 import { isReserved } from "../shared/reserved";
 import { errorText, inlineReason } from "./settings/names";
 
@@ -59,11 +59,12 @@ export interface CommandStore {
   dispose(): void;
 }
 
-/** The commands Paseo can run: usable names that aren't reserved. */
+/**
+ * The commands Paseo can run: those a built-in doesn't shadow. The daemon already reports unusable
+ * names as problems, so they never reach the list.
+ */
 export function runnableCommands(snapshot: Pick<Snapshot, "commands">): Command[] {
-  return snapshot.commands.filter(
-    (command) => isUsableName(command.name) && !isReserved(command.name),
-  );
+  return snapshot.commands.filter((command) => !isReserved(command.name));
 }
 
 /** The commands Paseo still routes to the plugin, including the last good list while reconnecting. */

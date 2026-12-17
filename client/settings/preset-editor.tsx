@@ -1,6 +1,6 @@
 import { usePaseo } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
-import { useCallback, useEffect, useRef, useState, type ReactNode, type Ref } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode, type Ref } from "react";
 import { AccessibilityInfo, Platform, Pressable, Text, View } from "react-native";
 import {
   PRESET_KEYS,
@@ -40,7 +40,7 @@ import {
   type PresetDraft,
   type ReadyCatalog,
 } from "./preset-model";
-import { ANNOUNCE_DELAY_MS, DIALOG_EXIT_MS, useStyles, visuallyHidden, type Theme } from "./ui";
+import { ANNOUNCE_DELAY_MS, DIALOG_EXIT_MS, StatusRegion, useStyles, type Theme } from "./ui";
 
 export { presetDraftProblem, type PresetDraft } from "./preset-model";
 
@@ -166,7 +166,6 @@ function useCatalog(hostId: string, provider: string | undefined) {
   return { catalog, retry, api: loaded?.api ?? null };
 }
 
-let idCounter = 0;
 const ADD = "add";
 const FILL = "fill";
 
@@ -225,7 +224,7 @@ export function PresetEditor({
   const styles = useStyles(theme);
   const { colors } = theme;
   const { catalog, retry, api } = useCatalog(hostId, value?.provider);
-  const [baseId] = useState(() => `slash-preset-${++idCounter}`);
+  const baseId = useId();
   const [picker, setPicker] = useState<{
     field: PresetField;
     opener: Opener;
@@ -552,14 +551,7 @@ export function PresetEditor({
           <LinkButton theme={theme} label="Undo" disabled={disabled} onPress={undo} />
         </View>
       ) : null}
-      <Text
-        role="status"
-        aria-live="polite"
-        accessibilityLiveRegion="polite"
-        style={visuallyHidden}
-      >
-        {announcement}
-      </Text>
+      <StatusRegion text={announcement} />
       {open && ready ? (
         <PresetPicker
           theme={theme}

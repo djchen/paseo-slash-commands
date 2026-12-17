@@ -20,12 +20,17 @@ import {
   stepHighlight,
   type PresetOption,
 } from "./preset-model";
-import { interfaceScale, useStyles, visuallyHidden, type KeyEvent, type Theme } from "./ui";
+import {
+  ROW_INSET,
+  StatusRegion,
+  interfaceScale,
+  useStyles,
+  type KeyEvent,
+  type Theme,
+} from "./ui";
 
 /** Native touch targets; options are at least this tall. */
 const OPTION_MIN_HEIGHT = 44;
-/** Rows pad their text by this much and bleed out by it, so text lines up with the title. */
-const ROW_INSET = 12;
 
 /** An option's accessible name: its label, hint, and whether the host lacks it. */
 function optionLabel(option: PresetOption): string {
@@ -285,14 +290,7 @@ function ModelOptions({
           if (!isComposing && !noMatches && highlightedOption) onPick(highlightedOption.value);
         }}
       />
-      <Text
-        role="status"
-        aria-live="polite"
-        accessibilityLiveRegion="polite"
-        style={visuallyHidden}
-      >
-        {liveReady ? announcement : ""}
-      </Text>
+      <StatusRegion text={liveReady ? announcement : ""} />
       <View
         accessibilityRole="radiogroup"
         accessibilityLabel={title}

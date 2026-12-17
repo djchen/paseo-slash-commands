@@ -50,14 +50,29 @@ export type KeyEvent = {
   preventDefault(): void;
 };
 
+/**
+ * Picker rows and footers pad their text by this much and bleed their area out by it, so text lines
+ * up with the title while highlights extend past it.
+ */
+export const ROW_INSET = 12;
+
 /** Clipped rather than hidden, so web screen readers and TalkBack still read it. */
-export const visuallyHidden = {
+const visuallyHidden = {
   position: "absolute",
   width: 1,
   height: 1,
   margin: -1,
   overflow: "hidden",
 } as const;
+
+/** A visually hidden polite live region; mount it empty so later text is announced. */
+export function StatusRegion({ text }: { text: string | null }) {
+  return (
+    <Text role="status" aria-live="polite" accessibilityLiveRegion="polite" style={visuallyHidden}>
+      {text ?? ""}
+    </Text>
+  );
+}
 
 /**
  * Spread onto a control to point `aria-describedby` at the `nativeID` of text describing it, on

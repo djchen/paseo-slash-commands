@@ -938,8 +938,8 @@ describe("command store", () => {
 });
 
 describe("runnableCommands", () => {
-  it("drops reserved and unusable names", () => {
-    const names = runnableCommands({ commands: [cmd("clear"), cmd("Bad_name"), cmd("ok")] }).map(
+  it("drops reserved names", () => {
+    const names = runnableCommands({ commands: [cmd("clear"), cmd("ok")] }).map(
       (command) => command.name,
     );
     expect(names).toEqual(["ok"]);

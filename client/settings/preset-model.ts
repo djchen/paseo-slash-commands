@@ -3,13 +3,8 @@
 // checks live in ../preset.ts; pillState and presetProblem share its missingFields verdict and
 // differ only in wording.
 import { PRESET_FIELDS, type PresetField } from "../../shared/commands";
-import {
-  findModel,
-  listFields,
-  missingFields,
-  type CheckedField,
-  type ProviderCatalog,
-} from "../preset";
+import { findModel, missingFields, type CheckedField, type ProviderCatalog } from "../preset";
+import { joinList } from "./names";
 
 /** The preset as the editor holds it; an omitted field keeps the new agent's value. */
 export type PresetDraft = Partial<Record<PresetField, string>>;
@@ -350,7 +345,7 @@ export function resetNote(
   if (dropped.length === 0) return null;
   if (prev?.provider !== next.provider) {
     const label = catalog ? providerLabel(catalog, next.provider!) : next.provider!;
-    return `Changing to ${label} reset the ${listFields(dropped)}.`;
+    return `Changing to ${label} reset the ${joinList(dropped)}.`;
   }
   if (dropped.includes("thinking") && next.model !== undefined && catalog) {
     const model = selectedModel(next, catalog);

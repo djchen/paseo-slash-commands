@@ -49,6 +49,13 @@ export function inlineReason(text?: string): string {
   return cleaned || "unknown error";
 }
 
+/** `a`, `a and b`, `a, b and c` */
+export function joinList(items: readonly string[]): string {
+  return items.length <= 1
+    ? (items[0] ?? "")
+    : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
+}
+
 /** `/a, /b, /c` */
 export function formatCommandNames(names: readonly string[]): string {
   return names.map((name) => `/${name}`).join(", ");
