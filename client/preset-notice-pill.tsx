@@ -20,11 +20,10 @@ import {
   useLayoutEffect,
   useMemo,
   useRef,
-  useState,
   useSyncExternalStore,
 } from "react";
 import { Text, View } from "react-native";
-import { agentCwd, catalogKey, type AgentCatalogs } from "./agent-catalog";
+import { agentCwd, CATALOG_RETRY_MS, type AgentCatalogs } from "./agent-catalog";
 import { routedCommands, type CommandStore } from "./command-store";
 import { parseInvocation, PRESET_SKIPPED_MS, typingPublished } from "./composer";
 import {
@@ -54,6 +53,8 @@ import { errorText } from "./settings/names";
 import { PRESET_FIELD_TITLES } from "./settings/preset-model";
 import { Button, interfaceScale, Row, useStyles } from "./settings/ui";
 
+/** The longest wait between the pill's reads of a catalog that couldn't be loaded. */
+const MAX_RETRY_MS = 5 * 60_000;
 const APPLY_BUSY = "This agent's preset settings are still being applied. Wait for it to finish.";
 
 // Ignores the host's icon color on purpose: the pill stays warning-colored in every state.
@@ -208,7 +209,8 @@ export function createPresetNoticePill(
     }
   }
 
-  function useWarning(hostId: string, agentId: string) {
+  /** `retry` is false for the details: they read once and leave retries to the pill. */
+  function useWarning(hostId: string, agentId: string, retry: boolean) {
     const paseo = usePaseo();
     const state = useSyncExternalStore(store.listen, store.getState, store.getState);
     const commands = useMemo(() => routedCommands(state), [state]);
@@ -227,33 +229,39 @@ export function createPresetNoticePill(
     const agent = composer?.agent ?? null;
     const command = composer ? (parseInvocation(composer.prompt, commands)?.command ?? null) : null;
     const provider = catalogNeeded(command, agent);
-    const loadedKey = provider ? catalogKey(hostId, agentId, provider) : null;
-    const [loaded, setLoaded] = useState<{ key: string; catalog: ProviderCatalog } | null>(null);
+    const commandName = command?.name;
     useEffect(() => {
-      if (!provider || !loadedKey) return;
+      if (!provider) return;
       let active = true;
       let timer: ReturnType<typeof setTimeout> | undefined;
+      let attempt = 0;
+      const ready = () => agentCatalogs.latest(hostId, agentId, provider)?.status === "ready";
+      // A ready catalog is read once per effect run and not polled: defaults that change on the
+      // host show after a send, an expansion, a command or provider change, or when the details
+      // open. Anything else, `unavailable` included (a provider can be installed or enabled while
+      // the prompt stays typed), is read again with exponential backoff.
       const refresh = async () => {
-        const { catalog, expires } = await agentCatalogs.load(paseo, hostId, agentId, provider);
-        if (!active) return;
-        setLoaded({ key: loadedKey, catalog });
-        timer = setTimeout(() => void refresh(), Math.max(0, expires - Date.now()));
+        // Another reader may have settled a ready catalog during the backoff.
+        if (attempt > 0 && ready()) return;
+        const { expires } = await agentCatalogs.load(paseo, hostId, agentId, provider);
+        if (!active || !retry || ready()) return;
+        const backoff = Math.min(CATALOG_RETRY_MS * 2 ** attempt++, MAX_RETRY_MS);
+        timer = setTimeout(() => void refresh(), Math.max(expires - Date.now(), backoff));
       };
       void refresh();
       return () => {
         active = false;
         clearTimeout(timer);
       };
-    }, [paseo, hostId, agentId, provider, loadedKey]);
-    // A cached catalog is used at once, so a retyped command doesn't flash its loading state, and
-    // one another reader (a send or an expansion) settles shows without waiting for this timer.
-    const readFresh = () => (provider ? agentCatalogs.fresh(hostId, agentId, provider) : undefined);
-    const fresh = useSyncExternalStore(agentCatalogs.subscribe, readFresh, readFresh);
-    let catalog: CatalogState = null;
-    if (provider) {
-      // An expired one stays up while it is read again.
-      catalog = fresh ?? (loaded?.key === loadedKey ? loaded.catalog : "loading");
-    }
+      // The command is a dependency so that switching commands reads again, as retyping does.
+    }, [paseo, hostId, agentId, provider, commandName, retry]);
+    // The latest settled catalog shows at once, whatever its age, in the pill and its details
+    // alike, so a retyped command doesn't flash its loading state and both build the same
+    // dismissal key.
+    const readLatest = () =>
+      provider ? agentCatalogs.latest(hostId, agentId, provider) : undefined;
+    const latest = useSyncExternalStore(agentCatalogs.subscribe, readLatest, readLatest);
+    const catalog: CatalogState = provider ? (latest ?? "loading") : null;
     const warning = presetWarning(command, agent, catalog);
     const readDismissed = () => dismissed.get(agentKey);
     const dismissedKey = useSyncExternalStore(subscribe, readDismissed, readDismissed);
@@ -278,7 +286,7 @@ export function createPresetNoticePill(
       composer,
       busy,
       dismiss: dismissWarning,
-    } = useWarning(host.id, agentId);
+    } = useWarning(host.id, agentId, false);
     const styles = useStyles(theme);
     const scale = interfaceScale(theme);
     const toast = useToast();
@@ -397,7 +405,7 @@ export function createPresetNoticePill(
     agentId,
     openPopover,
   }: PluginComposerPillItemProps) {
-    const { paseo, warning } = useWarning(host.id, agentId);
+    const { paseo, warning } = useWarning(host.id, agentId, true);
     const toast = useToast();
     useEffect(
       () =>

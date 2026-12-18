@@ -7,7 +7,7 @@ import { AGENT_TIMEOUT_MS, loadHostCatalog, withTimeout, type ProviderCatalog } 
 /** How long a catalog loaded for an agent's own cwd is reused before it is read again. */
 const CATALOG_TTL_MS = 30_000;
 /** How soon a catalog that couldn't be read for the agent's cwd is tried again. */
-const CATALOG_RETRY_MS = 5_000;
+export const CATALOG_RETRY_MS = 5_000;
 
 /** The agent's working directory, read through its host; undefined if it can't be read in time. */
 export async function agentCwd(hostId: string, agentId: string): Promise<string | undefined> {
@@ -26,15 +26,40 @@ interface CatalogEntry {
   expires: number;
   promise: Promise<ProviderCatalog>;
   catalog?: ProviderCatalog;
+  /** What the replaced entry displayed, shown until this one settles. */
+  previous?: Shown;
+}
+
+interface Shown {
+  cwd: string | undefined;
+  catalog: ProviderCatalog;
+}
+
+/** What an entry displays, whatever its age. */
+function shown(entry: CatalogEntry | undefined): Shown | undefined {
+  if (!entry?.catalog) return entry?.previous;
+  const { previous } = entry;
+  // A read that failed for the same (or an unknown) directory keeps the last ready catalog.
+  if (
+    entry.catalog.status === "unverifiable" &&
+    previous?.catalog.status === "ready" &&
+    (entry.cwd === undefined || entry.cwd === previous.cwd)
+  )
+    return previous;
+  return { cwd: entry.cwd, catalog: entry.catalog };
 }
 
 export interface AgentCatalogs {
   /** Associates an observed composer handle with its host and agent; kept weakly without removal. */
   trackComposer(hostId: string, agentId: string, composer: PluginComposer): void;
-  /** Calls `listener` whenever an entry is replaced or settles, so `fresh` may have changed. */
+  /** Calls `listener` whenever an entry is replaced or settles, so `latest` may have changed. */
   subscribe(listener: () => void): () => void;
-  /** A completed, unexpired catalog for this agent and provider, pruning expired entries. */
-  fresh(hostId: string, agentId: string, provider: string): ProviderCatalog | undefined;
+  /**
+   * The latest catalog settled for this agent and provider, whatever its age: what to display.
+   * A failed read for the same directory keeps a ready one. Entries are kept (one per agent and
+   * provider read in this session) so a ready catalog never needs polling to stay displayed.
+   */
+  latest(hostId: string, agentId: string, provider: string): ProviderCatalog | undefined;
   /**
    * Shares reads for this agent, overlapping directory lookup with opening the host. A caller with
    * a known `cwd` reuses an in-flight or ready entry for that exact directory and replaces
@@ -60,7 +85,7 @@ export interface AgentCatalogs {
 }
 
 /** The cache key for one agent's provider catalog. */
-export const catalogKey = (hostId: string, agentId: string, provider: string) =>
+const catalogKey = (hostId: string, agentId: string, provider: string) =>
   `${hostId}\n${agentId}\n${provider}`;
 
 export function createAgentCatalogs(): AgentCatalogs {
@@ -71,12 +96,10 @@ export function createAgentCatalogs(): AgentCatalogs {
     for (const listener of listeners) listener();
   };
 
-  /** An unexpired entry (including in-flight); expired entries are dropped on the way. */
+  /** An unexpired entry (including in-flight). Expired ones stay for display until replaced. */
   const freshEntry = (key: string): CatalogEntry | undefined => {
     const cached = catalogs.get(key);
-    if (cached && Date.now() < cached.expires) return cached;
-    catalogs.delete(key);
-    return undefined;
+    return cached && Date.now() < cached.expires ? cached : undefined;
   };
 
   const load: AgentCatalogs["load"] = async (paseo, hostId, agentId, provider, cwd) => {
@@ -90,11 +113,10 @@ export function createAgentCatalogs(): AgentCatalogs {
     ) {
       entry = cached;
     } else {
-      const now = Date.now();
-      for (const [other, existing] of catalogs) if (existing.expires <= now) catalogs.delete(other);
       const next: CatalogEntry = {
         cwd,
         expires: Infinity,
+        previous: shown(catalogs.get(key)),
         promise: loadHostCatalog(paseo, hostId, provider, {
           cwd:
             cwd ??
@@ -106,6 +128,10 @@ export function createAgentCatalogs(): AgentCatalogs {
           const kept = catalog.status === "ready" && next.cwd !== undefined;
           next.catalog = catalog;
           next.expires = Date.now() + (kept ? CATALOG_TTL_MS : CATALOG_RETRY_MS);
+          // A replacement that already settled and expired is older than this result.
+          const current = catalogs.get(key);
+          if (current !== next && current?.catalog && Date.now() >= current.expires)
+            catalogs.set(key, next);
           notify();
           return catalog;
         }),
@@ -148,8 +174,8 @@ export function createAgentCatalogs(): AgentCatalogs {
         listeners.delete(listener);
       };
     },
-    fresh(hostId, agentId, provider) {
-      return freshEntry(catalogKey(hostId, agentId, provider))?.catalog;
+    latest(hostId, agentId, provider) {
+      return shown(catalogs.get(catalogKey(hostId, agentId, provider)))?.catalog;
     },
     load,
     async loadForComposer(paseo, hostId, composer, provider) {
