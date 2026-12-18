@@ -143,6 +143,30 @@ describe("loadProviderCatalog", () => {
     expect(providers.listModes).not.toHaveBeenCalled();
   });
 
+  it("reports a provider that keeps sending updates while loading before the timeout", async () => {
+    const { providers, unsubscribe } = mockProviders(async () =>
+      snapshotOf({ ...loading, error: "still starting" } as Entry),
+    );
+    const result = loadProviderCatalog(providers, "mock");
+    await vi.advanceTimersByTimeAsync(0);
+    const update = (providers.subscribe as ReturnType<typeof vi.fn>).mock
+      .calls[0]![0] as () => void;
+    setTimeout(function tick() {
+      update();
+      setTimeout(tick, 100);
+    }, 100);
+    let settled = false;
+    void result.then(() => (settled = true));
+    await vi.advanceTimersByTimeAsync(9_500);
+    expect(settled).toBe(true);
+    await expect(result).resolves.toEqual({
+      status: "unverifiable",
+      message: "Couldn't check the mock provider on this host: still starting",
+    });
+    expect(unsubscribe).toHaveBeenCalledTimes(1);
+    vi.clearAllTimers();
+  });
+
   it("still waits for a loading provider to finish", async () => {
     let calls = 0;
     const { providers, unsubscribe } = mockProviders(async () =>

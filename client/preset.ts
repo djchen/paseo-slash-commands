@@ -212,22 +212,29 @@ async function providerSnapshot(
   if (first === STOPPED || read.stopped) return STOPPED;
   let snapshot = first;
   if (!isLoading(snapshot, provider)) return snapshot;
-  let wake: ((reason: "poll" | "update" | "stop") => void) | undefined;
-  const unsubscribe = providers.subscribe(() => wake?.("update"));
-  const offStop = read.onStop(() => wake?.("stop"));
+  let wake: (() => void) | undefined;
+  // Leaves time before CATALOG_TIMEOUT_MS to say the provider is still loading. Timed rather than
+  // counted in polls, so a provider sending frequent updates while it loads still reaches it.
+  let expired = false;
+  const deadline = setTimeout(
+    () => {
+      expired = true;
+      wake?.();
+    },
+    CATALOG_TIMEOUT_MS - 2 * LOADING_POLL_MS,
+  );
+  const unsubscribe = providers.subscribe(() => wake?.());
+  const offStop = read.onStop(() => wake?.());
   try {
-    // Leaves time before CATALOG_TIMEOUT_MS to say the provider is still loading.
-    const maxPolls = CATALOG_TIMEOUT_MS / LOADING_POLL_MS - 2;
-    let polls = 0;
-    while (polls < maxPolls && !read.stopped) {
-      const timer = setTimeout(() => wake?.("poll"), LOADING_POLL_MS);
-      const reason = await new Promise<"poll" | "update" | "stop">((resolve) => {
+    while (!read.stopped) {
+      if (expired) break;
+      const timer = setTimeout(() => wake?.(), LOADING_POLL_MS);
+      await new Promise<void>((resolve) => {
         wake = resolve;
       });
       clearTimeout(timer);
       wake = undefined;
       if (read.stopped) return STOPPED;
-      if (reason === "poll") polls += 1;
       const next = await unlessStopped(providers.snapshot(options), read);
       if (next === STOPPED) return STOPPED;
       snapshot = next;
@@ -235,6 +242,7 @@ async function providerSnapshot(
     }
     return snapshot;
   } finally {
+    clearTimeout(deadline);
     offStop();
     unsubscribe();
   }
