@@ -365,6 +365,59 @@ describe("scan", () => {
     },
   );
 
+  it("keeps sorted order when scanning more files than it reads at once", async () => {
+    const names = Array.from({ length: 40 }, (_, i) => `cmd-${String(i).padStart(2, "0")}`);
+    for (const [i, name] of names.entries()) {
+      // Every third file is empty (a problem); every fifth vanishes after the listing.
+      await write(`${name}.md`, i % 3 === 0 ? "" : `Run ${name}`);
+    }
+    // cmd-00 (a problem) and cmd-01 (a command) finish only after the next file of the same kind
+    // closes, so results collected in completion order would come out of order.
+    const closed = new Map<string, () => void>();
+    const waitForClose = (name: string) =>
+      new Promise<void>((resolve) => void closed.set(`${name}.md`, resolve));
+    const gates = new Map([
+      ["cmd-00", waitForClose("cmd-03")],
+      ["cmd-01", waitForClose("cmd-02")],
+    ]);
+    spyOnRead(async (file, openHandle) => {
+      const handle = await openHandle();
+      const release = closed.get(path.basename(String(file)));
+      return release ? afterClose(handle, release) : handle;
+    });
+    const lstat = fs.lstat.bind(fs);
+    vi.spyOn(fs, "lstat").mockImplementation(async (file, ...rest) => {
+      const index = names.findIndex((name) => String(file).endsWith(`${name}.md`));
+      if (index % 5 === 4) throw errno("ENOENT");
+      await gates.get(names[index]!);
+      return lstat(file, ...(rest as []));
+    });
+    const snapshot = await store.scan();
+    const kept = names.filter((_, i) => i % 5 !== 4);
+    expect(snapshot.commands.map((entry) => entry.name)).toEqual(
+      kept.filter((name) => Number(name.slice(-2)) % 3 !== 0),
+    );
+    expect(snapshot.problems.map((entry) => entry.name)).toEqual(
+      kept.filter((name) => Number(name.slice(-2)) % 3 === 0),
+    );
+  });
+
+  it("keeps at most 16 files open at once", async () => {
+    for (let i = 0; i < 100; i++) await write(`cmd-${i}.md`, `Run ${i}`);
+    let open = 0;
+    let peak = 0;
+    spyOnRead(async (_file, openHandle) => {
+      open++;
+      peak = Math.max(peak, open);
+      await new Promise((resolve) => setTimeout(resolve, 1));
+      return afterClose(await openHandle(), () => void open--);
+    });
+    expect((await store.scan()).commands).toHaveLength(100);
+    expect(open).toBe(0);
+    expect(peak).toBeGreaterThan(1);
+    expect(peak).toBeLessThanOrEqual(16);
+  });
+
   it("warns about shell blocks", async () => {
     await write("sh.md", "Status: !`git status`");
     const found = await command("sh");
