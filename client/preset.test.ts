@@ -1,5 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createStop, loadProviderCatalog, type ProvidersSnapshot } from "./preset";
+import type { PluginComposer } from "@getpaseo/plugin/client";
+import {
+  applyPreset,
+  createStop,
+  loadProviderCatalog,
+  ownershipLost,
+  type ProvidersSnapshot,
+} from "./preset";
 
 type Entry = ProvidersSnapshot["entries"][number];
 
@@ -176,6 +183,45 @@ describe("loadProviderCatalog", () => {
     await vi.advanceTimersByTimeAsync(1_000);
     await expect(result).resolves.toMatchObject({ status: "ready", models: [], modes: [] });
     expect(unsubscribe).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe("applyPreset", () => {
+  const start = {
+    provider: "other",
+    model: null,
+    mode: null,
+    thinking: null,
+    options: {},
+    metadata: {},
+  } as PluginComposer["agent"];
+  const composer = { agent: start } as unknown as PluginComposer;
+
+  it("stops reading the catalog once the draft or agent is no longer owned", async () => {
+    const { providers, unsubscribe } = mockProviders(async () => snapshotOf(loading));
+    let gone = false;
+    const owned = () => {
+      if (gone) throw ownershipLost("the agent's tab closed");
+      return composer;
+    };
+    const result = applyPreset("review", { provider: "mock" }, providers, owned, start);
+    void result.catch(() => {});
+    await vi.advanceTimersByTimeAsync(750);
+    const calls = providers.snapshot.mock.calls.length;
+    gone = true;
+    await vi.advanceTimersByTimeAsync(500);
+    await expect(result).rejects.toThrow("the agent's tab closed");
+    expect(unsubscribe).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(providers.snapshot.mock.calls.length).toBeLessThanOrEqual(calls + 1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("leaves no ownership check running once the catalog loads", async () => {
+    const { providers } = mockProviders(async () => snapshotOf(ready));
+    const owned = vi.fn(() => composer);
+    await applyPreset("review", { provider: "mock" }, providers, owned, start).catch(() => {});
     expect(vi.getTimerCount()).toBe(0);
   });
 });

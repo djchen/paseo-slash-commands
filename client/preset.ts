@@ -389,11 +389,28 @@ export async function applyPreset(
   /** A running agent's working directory; drafts use the host default (the SDK exposes none). */
   cwd?: string,
 ): Promise<void> {
+  // Nothing signals that the draft or agent is gone, so check while the catalog loads: a lost
+  // read stops polling the host and releases the apply lock.
+  const stop = createStop();
+  let lost: unknown;
+  const check = () => {
+    try {
+      owned();
+    } catch (error) {
+      lost = error;
+      stop.stop();
+      return;
+    }
+    timer = setTimeout(check, LOADING_POLL_MS);
+  };
+  let timer = setTimeout(check, LOADING_POLL_MS);
   const catalog = await loadProviderCatalog(
     providers,
     preset.provider,
-    cwd === undefined ? {} : { cwd },
+    cwd === undefined ? { stop } : { cwd, stop },
   );
+  clearTimeout(timer);
+  if (stop.stopped) throw lost;
   await settle();
   const current = owned().agent;
   if (catalog.status !== "ready") throw new Error(`/${name} wasn't applied. ${catalog.message}.`);
