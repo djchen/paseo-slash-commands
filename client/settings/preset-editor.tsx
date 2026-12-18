@@ -10,6 +10,7 @@ import {
   type PresetField,
 } from "../../shared/commands";
 import {
+  createStop,
   disposeHostClient,
   loadProviderCatalog,
   openHostClient,
@@ -134,16 +135,16 @@ function useCatalog(hostId: string, provider: string | undefined) {
   } | null>(null);
   useEffect(() => {
     if (!loaded || !provider) return;
-    let cancelled = false;
+    // Stops polling a provider that is still loading once the editor or provider changes.
+    const stop = createStop();
     void (async () => {
       const catalog = await loadProviderCatalog(loaded.api.providers, provider, {
         snapshot: loaded.snapshot,
+        stop,
       });
-      if (!cancelled) setSelected({ loaded, provider, catalog });
+      if (!stop.stopped) setSelected({ loaded, provider, catalog });
     })();
-    return () => {
-      cancelled = true;
-    };
+    return stop.stop;
   }, [loaded, provider]);
   const retry = useCallback(() => setAttempt((value) => value + 1), []);
   let catalog: CatalogState;

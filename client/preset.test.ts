@@ -1,0 +1,157 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createStop, loadProviderCatalog, type ProvidersSnapshot } from "./preset";
+
+type Entry = ProvidersSnapshot["entries"][number];
+
+const ready = { provider: "mock", status: "ready", enabled: true } as Entry;
+const loading = { ...ready, status: "loading" } as Entry;
+const snapshotOf = (entry: Entry) => ({ entries: [entry] }) as ProvidersSnapshot;
+const never = () => new Promise<never>(() => {});
+const after = <T>(ms: number, value: T) =>
+  new Promise<T>((resolve) => setTimeout(() => resolve(value), ms));
+
+function mockProviders(snapshot: () => Promise<ProvidersSnapshot>) {
+  const unsubscribe = vi.fn();
+  return {
+    unsubscribe,
+    providers: {
+      snapshot: vi.fn(snapshot),
+      subscribe: vi.fn(() => unsubscribe),
+      listModels: vi.fn(async () => ({ models: [] })),
+      listModes: vi.fn(async () => ({ modes: [] })),
+    } as unknown as Parameters<typeof loadProviderCatalog>[0] & {
+      snapshot: ReturnType<typeof vi.fn>;
+      listModels: ReturnType<typeof vi.fn>;
+      listModes: ReturnType<typeof vi.fn>;
+    },
+  };
+}
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+});
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe("createStop", () => {
+  it("runs listeners once, at once when already stopped, and not after unregistering", () => {
+    const stop = createStop();
+    const kept = vi.fn();
+    const removed = vi.fn();
+    stop.onStop(kept);
+    stop.onStop(removed)();
+    expect(stop.stopped).toBe(false);
+    stop.stop();
+    stop.stop();
+    expect(stop.stopped).toBe(true);
+    expect(kept).toHaveBeenCalledTimes(1);
+    expect(removed).not.toHaveBeenCalled();
+    const late = vi.fn();
+    stop.onStop(late);
+    expect(late).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("loadProviderCatalog", () => {
+  it("stops polling a loading provider at the timeout and unsubscribes once", async () => {
+    // Slow snapshots keep the poll count under its cap, so only the timeout ends the read.
+    const { providers, unsubscribe } = mockProviders(() => after(1_000, snapshotOf(loading)));
+    const result = loadProviderCatalog(providers, "mock");
+    await vi.advanceTimersByTimeAsync(10_000);
+    await expect(result).resolves.toEqual({
+      status: "unverifiable",
+      message: "Couldn't check the mock provider on this host: it didn't respond in time",
+    });
+    const calls = providers.snapshot.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(providers.snapshot).toHaveBeenCalledTimes(calls);
+    expect(unsubscribe).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("doesn't list models or modes once a late snapshot arrives after the timeout", async () => {
+    const { providers } = mockProviders(() => after(12_000, snapshotOf(ready)));
+    const result = loadProviderCatalog(providers, "mock");
+    await vi.advanceTimersByTimeAsync(10_000);
+    await expect(result).resolves.toMatchObject({ status: "unverifiable" });
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(providers.listModels).not.toHaveBeenCalled();
+    expect(providers.listModes).not.toHaveBeenCalled();
+  });
+
+  it("doesn't list modes when the read stops while models are listed", async () => {
+    const { providers } = mockProviders(async () => snapshotOf(ready));
+    providers.listModels.mockImplementation(() => after(12_000, { models: [] }));
+    const result = loadProviderCatalog(providers, "mock");
+    await vi.advanceTimersByTimeAsync(15_000);
+    await expect(result).resolves.toMatchObject({ status: "unverifiable" });
+    expect(providers.listModels).toHaveBeenCalledTimes(1);
+    expect(providers.listModes).not.toHaveBeenCalled();
+  });
+
+  it("unsubscribes once stopped even while a snapshot hangs", async () => {
+    let calls = 0;
+    const { providers, unsubscribe } = mockProviders(() =>
+      calls++ === 0 ? Promise.resolve(snapshotOf(loading)) : never(),
+    );
+    const result = loadProviderCatalog(providers, "mock");
+    await vi.advanceTimersByTimeAsync(500);
+    expect(providers.snapshot).toHaveBeenCalledTimes(2);
+    expect(unsubscribe).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(9_500);
+    await expect(result).resolves.toMatchObject({ status: "unverifiable" });
+    expect(unsubscribe).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops polling at once when the caller stops", async () => {
+    const { providers, unsubscribe } = mockProviders(async () => snapshotOf(loading));
+    const stop = createStop();
+    const result = loadProviderCatalog(providers, "mock", { stop });
+    await vi.advanceTimersByTimeAsync(750);
+    expect(providers.snapshot).toHaveBeenCalledTimes(2);
+    stop.stop();
+    await expect(result).resolves.toEqual({
+      status: "unverifiable",
+      message: "Couldn't check the mock provider on this host: the read was stopped",
+    });
+    expect(unsubscribe).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(providers.snapshot).toHaveBeenCalledTimes(2);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("doesn't read at all when the caller already stopped", async () => {
+    const { providers } = mockProviders(async () => snapshotOf(ready));
+    const stop = createStop();
+    stop.stop();
+    await expect(loadProviderCatalog(providers, "mock", { stop })).resolves.toMatchObject({
+      status: "unverifiable",
+    });
+    expect(providers.snapshot).not.toHaveBeenCalled();
+  });
+
+  it("doesn't list models or modes when stopped right after a ready snapshot is passed in", async () => {
+    const { providers } = mockProviders(async () => snapshotOf(ready));
+    const stop = createStop();
+    const result = loadProviderCatalog(providers, "mock", { snapshot: snapshotOf(ready), stop });
+    stop.stop();
+    await expect(result).resolves.toMatchObject({ status: "unverifiable" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(providers.snapshot).not.toHaveBeenCalled();
+    expect(providers.listModels).not.toHaveBeenCalled();
+    expect(providers.listModes).not.toHaveBeenCalled();
+  });
+
+  it("still waits for a loading provider to finish", async () => {
+    let calls = 0;
+    const { providers, unsubscribe } = mockProviders(async () =>
+      snapshotOf(calls++ < 2 ? loading : ready),
+    );
+    const result = loadProviderCatalog(providers, "mock");
+    await vi.advanceTimersByTimeAsync(1_000);
+    await expect(result).resolves.toMatchObject({ status: "ready", models: [], modes: [] });
+    expect(unsubscribe).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});
