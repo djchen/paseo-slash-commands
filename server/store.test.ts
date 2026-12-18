@@ -371,10 +371,25 @@ describe("scan", () => {
       // Every third file is empty (a problem); every fifth vanishes after the listing.
       await write(`${name}.md`, i % 3 === 0 ? "" : `Run ${name}`);
     }
+    // cmd-00 (a problem) and cmd-01 (a command) finish only after the next file of the same kind
+    // closes, so results collected in completion order would come out of order.
+    const closed = new Map<string, () => void>();
+    const waitForClose = (name: string) =>
+      new Promise<void>((resolve) => void closed.set(`${name}.md`, resolve));
+    const gates = new Map([
+      ["cmd-00", waitForClose("cmd-03")],
+      ["cmd-01", waitForClose("cmd-02")],
+    ]);
+    spyOnRead(async (file, openHandle) => {
+      const handle = await openHandle();
+      const release = closed.get(path.basename(String(file)));
+      return release ? afterClose(handle, release) : handle;
+    });
     const lstat = fs.lstat.bind(fs);
     vi.spyOn(fs, "lstat").mockImplementation(async (file, ...rest) => {
       const index = names.findIndex((name) => String(file).endsWith(`${name}.md`));
       if (index % 5 === 4) throw errno("ENOENT");
+      await gates.get(names[index]!);
       return lstat(file, ...(rest as []));
     });
     const snapshot = await store.scan();
