@@ -34,26 +34,39 @@ const mocks = vi.hoisted(() => {
   };
 });
 type Effect = () => void | (() => void);
-let effects: Effect[] = [];
-/** The cleanups of the render in progress, run like React's when it re-renders or unmounts. */
-let cleanups: (() => void)[] = [];
-const state: unknown[] = [];
+type EffectSlot = { deps?: readonly unknown[]; cleanup: ReturnType<Effect> };
+function mount() {
+  return { state: [] as unknown[], effects: [] as EffectSlot[], cleanups: [] as (() => void)[] };
+}
+let current: ReturnType<typeof mount>;
+let pending: (() => void)[] = [];
+let effectIndex = 0;
 let stateIndex = 0;
 /** How many times a subscribed external store reported a change since the last reset. */
 let storeChanges = 0;
 
 vi.mock("react", async (importOriginal) => ({
   ...(await importOriginal<typeof import("react")>()),
-  useEffect: (run: Effect) => {
-    effects.push(run);
+  useEffect: (run: Effect, deps?: readonly unknown[]) => {
+    const { effects } = current;
+    const index = effectIndex++;
+    const previous = effects[index]?.deps;
+    if (deps && previous?.length === deps.length && deps.every((d, i) => Object.is(d, previous[i])))
+      return;
+    effects[index]?.cleanup?.();
+    pending.push(() => {
+      effects[index] = { deps, cleanup: run() };
+    });
   },
+  // Layout effects and external subscriptions are renewed on each render.
   useLayoutEffect: (run: Effect) => {
     const cleanup = run();
-    if (cleanup) cleanups.push(cleanup);
+    if (cleanup) current.cleanups.push(cleanup);
   },
   useMemo: (factory: () => unknown) => factory(),
-  useRef: (initial: unknown) => ({ current: initial }),
+  useRef: (initial: unknown) => (current.state[stateIndex++] ??= { current: initial }),
   useState: (initial: unknown) => {
+    const { state } = current;
     const index = stateIndex++;
     if (index === state.length) state.push(initial);
     return [
@@ -64,7 +77,7 @@ vi.mock("react", async (importOriginal) => ({
     ];
   },
   useSyncExternalStore: (subscribe: (listener: () => void) => () => void, read: () => unknown) => {
-    cleanups.push(subscribe(() => storeChanges++));
+    current.cleanups.push(subscribe(() => storeChanges++));
     return read();
   },
 }));
@@ -160,22 +173,20 @@ function setup(...initial: Command[]) {
   ) => ReactNode;
   const openPopover = vi.fn();
   const close = vi.fn();
-  // Each component's cleanups from its last render.
-  const mounted = { pill: [] as (() => void)[], details: [] as (() => void)[] };
+  const mounted = { pill: mount(), details: mount() };
   const unmount = (component: keyof typeof mounted) => {
-    for (const cleanup of mounted[component].splice(0)) cleanup();
+    for (const cleanup of mounted[component].cleanups) cleanup();
+    for (const effect of mounted[component].effects) effect.cleanup?.();
+    mounted[component] = mount();
   };
   const render = (component: keyof typeof mounted, run: () => ReactNode) => {
-    unmount(component);
-    effects = [];
-    cleanups = [];
+    current = mounted[component];
+    for (const cleanup of current.cleanups.splice(0)) cleanup();
+    pending = [];
+    effectIndex = 0;
     stateIndex = 0;
     const tree = run();
-    for (const effect of effects) {
-      const cleanup = effect();
-      if (cleanup) cleanups.push(cleanup);
-    }
-    mounted[component] = cleanups;
+    for (const effect of pending) effect();
     return tree;
   };
   const renderPill = () =>
@@ -192,8 +203,7 @@ function setup(...initial: Command[]) {
       title: string;
       onPress(): void;
     }> | null;
-  const renderDetails = (theme: object = {}) => {
-    renderPill()!.props.onPress();
+  const rerenderDetails = (theme: object = {}) => {
     const Details = openPopover.mock.calls.at(-1)![0] as (
       props: PluginComposerPillPopoverProps,
     ) => ReactNode;
@@ -207,10 +217,24 @@ function setup(...initial: Command[]) {
       } as never),
     );
   };
+  const renderDetails = (theme: object = {}) => {
+    renderPill()!.props.onPress();
+    return rerenderDetails(theme);
+  };
   const setCommands = (...next: Command[]) => {
     commands = next;
   };
-  return { openSettings, renderPill, renderDetails, unmount, close, sends, catalogs, setCommands };
+  return {
+    openSettings,
+    renderPill,
+    renderDetails,
+    rerenderDetails,
+    unmount,
+    close,
+    sends,
+    catalogs,
+    setCommands,
+  };
 }
 
 /** The ownership check `applyPreset` was given for its latest call. */
@@ -255,7 +279,6 @@ const sent = (command: Command, agent: Record<string, string | null> = {}) => ({
 });
 
 beforeEach(() => {
-  state.length = 0;
   storeChanges = 0;
   mocks.composers = [composer("/review the diff")];
   mocks.applyPreset.mockReset();
@@ -306,6 +329,68 @@ describe("preset notice pill", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(mocks.snapshot).toHaveBeenCalledExactlyOnceWith({ cwd: "/repo" });
     expect(renderPill()!.props.title).toContain("mode plan (agent: build)");
+  });
+
+  it.each(["different", "matching", "offline"])(
+    "shows the known defaults in details while re-reading expired ones: %s",
+    async (result) => {
+      vi.useFakeTimers();
+      mocks.composers = [composer("/review", { mode: null })];
+      const { renderPill, rerenderDetails, close } = setup(withPreset());
+      renderPill();
+      await vi.advanceTimersByTimeAsync(0);
+      const pill = renderPill()!;
+      await vi.advanceTimersByTimeAsync(31_000);
+      expect(mocks.snapshot).toHaveBeenCalledOnce();
+
+      const read = deferred<ReturnType<typeof snapshot>>();
+      mocks.snapshot.mockReturnValueOnce(read.promise);
+      pill.props.onPress();
+      const pendingDetails = rerenderDetails();
+      await vi.advanceTimersByTimeAsync(0);
+      // Opening the details reads the expired defaults again in the background.
+      expect(mocks.snapshot).toHaveBeenCalledTimes(2);
+      expect(close).not.toHaveBeenCalled();
+      expect(text(pendingDetails)).toContain("/review · Preset differs");
+      expect(text(pendingDetails)).toContain("build");
+      expect(button(pendingDetails, "Apply preset")).toBeDefined();
+
+      if (result === "offline") read.reject(new Error("offline"));
+      else read.resolve(snapshot(result === "matching" ? "plan" : "ask"));
+      await vi.advanceTimersByTimeAsync(0);
+      const details = rerenderDetails();
+      if (result === "matching") {
+        expect(close).toHaveBeenCalledOnce();
+        expect(renderPill()).toBeNull();
+        return;
+      }
+      expect(close).not.toHaveBeenCalled();
+      expect(button(details, "Apply preset")).toBeDefined();
+      const shown = result === "offline" ? "build" : "ask";
+      // The pill and its details agree, and a failed re-read keeps the ready defaults.
+      expect(text(details)).not.toContain("couldn't verify");
+      expect(text(details)).toContain(shown);
+      expect(renderPill()?.props.title).toContain(`mode plan (agent: ${shown})`);
+    },
+  );
+
+  it("keeps a dismissal made while expired defaults are re-read", async () => {
+    vi.useFakeTimers();
+    mocks.composers = [composer("/review", { model: "m1", mode: null })];
+    const { renderPill, rerenderDetails, unmount } = setup(withPreset({ ...PRESET, model: "m2" }));
+    renderPill();
+    await vi.advanceTimersByTimeAsync(31_000);
+    expect(renderPill()?.props.title).toContain("model m2 (agent: m1), mode plan (agent: build)");
+
+    const read = deferred<ReturnType<typeof snapshot>>();
+    mocks.snapshot.mockReturnValueOnce(read.promise);
+    renderPill()!.props.onPress();
+    button(rerenderDetails(), "Keep current")!.props.onPress();
+    unmount("details");
+    read.resolve(snapshot("build"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mocks.snapshot).toHaveBeenCalledTimes(2);
+    expect(renderPill()).toBeNull();
   });
 
   it("sizes the comparison's label columns to the Interface size without breaking labels", () => {
@@ -632,7 +717,7 @@ describe("preset notice pill", () => {
     expect(mocks.toast.show).not.toHaveBeenCalled();
   });
 
-  it("reads a failed catalog again soon, and a loaded one once it expires", async () => {
+  it("reads a failed catalog again soon, and a loaded one only once", async () => {
     vi.useFakeTimers();
     mocks.composers = [composer("/review", { mode: null })];
     mocks.snapshot.mockRejectedValueOnce(new Error("offline"));
@@ -642,10 +727,154 @@ describe("preset notice pill", () => {
     expect(mocks.snapshot).toHaveBeenCalledOnce();
     await vi.advanceTimersByTimeAsync(1);
     expect(mocks.snapshot).toHaveBeenCalledTimes(2);
-    await vi.advanceTimersByTimeAsync(29_999);
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(mocks.snapshot).toHaveBeenCalledTimes(2);
+    expect(renderPill()?.props.title).toContain("mode plan (agent: build)");
+  });
+
+  it("refreshes expired defaults on a same-provider command switch but not argument edits", async () => {
+    vi.useFakeTimers();
+    const { renderPill } = setup(withPreset(), { ...withPreset(), name: "other" });
+    for (const [prompt, reads] of [
+      ["/review", 1],
+      ["/review more", 1],
+      ["/other more", 2],
+    ] as const) {
+      mocks.composers = [composer(prompt, { mode: null })];
+      renderPill();
+      await vi.advanceTimersByTimeAsync(31_000);
+      expect(mocks.snapshot).toHaveBeenCalledTimes(reads);
+    }
+  });
+
+  it("keeps the retry deadline when arguments change during backoff", async () => {
+    vi.useFakeTimers();
+    mocks.snapshot.mockRejectedValue(new Error("offline"));
+    mocks.composers = [composer("/review", { mode: null })];
+    const { renderPill } = setup(withPreset());
+    renderPill();
+    await vi.advanceTimersByTimeAsync(11_000);
+    mocks.composers = [composer("/review more", { mode: null })];
+    renderPill();
+    await vi.advanceTimersByTimeAsync(3_999);
     expect(mocks.snapshot).toHaveBeenCalledTimes(2);
     await vi.advanceTimersByTimeAsync(1);
     expect(mocks.snapshot).toHaveBeenCalledTimes(3);
+  });
+
+  it("backs off repeated failures up to five minutes", async () => {
+    vi.useFakeTimers();
+    mocks.composers = [composer("/review", { mode: null })];
+    mocks.snapshot.mockRejectedValue(new Error("offline"));
+    const { renderPill } = setup(withPreset());
+    renderPill();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mocks.snapshot).toHaveBeenCalledTimes(1);
+    let calls = 1;
+    for (const delay of [5_000, 10_000, 20_000, 40_000, 80_000, 160_000, 300_000, 300_000]) {
+      await vi.advanceTimersByTimeAsync(delay - 1);
+      expect(mocks.snapshot).toHaveBeenCalledTimes(calls);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(mocks.snapshot).toHaveBeenCalledTimes(++calls);
+    }
+  });
+
+  it("keeps a ready catalog another reader settles during backoff, and stops retrying", async () => {
+    vi.useFakeTimers();
+    mocks.composers = [composer("/review", { mode: null })];
+    mocks.snapshot.mockRejectedValue(new Error("offline"));
+    const { renderPill, catalogs } = setup(withPreset());
+    renderPill();
+    // Failures at 0, 5, 15 and 35 seconds; the next retry is 40 seconds away.
+    await vi.advanceTimersByTimeAsync(35_000);
+    expect(mocks.snapshot).toHaveBeenCalledTimes(4);
+    mocks.snapshot.mockResolvedValue(snapshot("build"));
+    await catalogs.load(mocks.paseo, "h1", "a1", "mock", "/repo");
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(mocks.snapshot).toHaveBeenCalledTimes(5);
+    expect(renderPill()?.props.title).toContain("mode plan (agent: build)");
+  });
+
+  it("keeps the newest ready catalog after the shared entry expires", async () => {
+    vi.useFakeTimers();
+    mocks.composers = [composer("/review", { mode: null })];
+    mocks.snapshot.mockImplementation(snapshotByCwd);
+    const { renderPill, catalogs } = setup(withPreset());
+    renderPill();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mocks.snapshot).toHaveBeenLastCalledWith({ cwd: "/repo" });
+    await catalogs.load(mocks.paseo, "h1", "a1", "mock", "/work");
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(mocks.snapshot).toHaveBeenCalledTimes(2);
+    expect(renderPill()?.props.title).toContain("mode plan (agent: build)");
+  });
+
+  it("reads again once when the command is retyped after the cache expires", async () => {
+    vi.useFakeTimers();
+    mocks.composers = [composer("/review", { mode: null })];
+    const { renderPill } = setup(withPreset());
+    renderPill();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mocks.snapshot).toHaveBeenCalledOnce();
+    mocks.composers = [composer("", { mode: null })];
+    expect(renderPill()).toBeNull();
+    await vi.advanceTimersByTimeAsync(31_000);
+    mocks.composers = [composer("/review", { mode: null })];
+    // The expired defaults show at once while they are read again.
+    expect(renderPill()?.props.title).toContain("mode plan (agent: build)");
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(mocks.snapshot).toHaveBeenCalledTimes(2);
+    expect(renderPill()?.props.title).toContain("mode plan (agent: build)");
+  });
+
+  it("keeps ready defaults when a later read of the same directory fails, not another's", async () => {
+    vi.useFakeTimers();
+    mocks.composers = [composer("/review", { mode: null })];
+    const { renderPill, sends } = setup(withPreset());
+    renderPill();
+    await vi.advanceTimersByTimeAsync(31_000);
+    mocks.snapshot.mockRejectedValue(new Error("offline"));
+    sends.emit({ ...sent(withPreset(), { mode: null }), cwd: "/repo" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mocks.snapshot).toHaveBeenCalledTimes(2);
+    expect(renderPill()?.props.title).toContain("mode plan (agent: build)");
+
+    sends.emit(sent(withPreset(), { mode: null }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mocks.snapshot).toHaveBeenLastCalledWith({ cwd: "/work" });
+    expect(renderPill()?.props.label).toBe("Preset unverified");
+  });
+
+  it("leaves retries to the pill while the details are open", async () => {
+    vi.useFakeTimers();
+    mocks.composers = [composer("/review", { mode: null })];
+    mocks.snapshot.mockRejectedValue(new Error("offline"));
+    const { renderPill, renderDetails } = setup(withPreset());
+    renderPill();
+    // Failures at 0, 5, 15 and 35 seconds; the pill's next retry is at 75 seconds.
+    await vi.advanceTimersByTimeAsync(36_000);
+    expect(mocks.snapshot).toHaveBeenCalledTimes(4);
+    expect(text(renderDetails())).toContain("couldn't verify");
+    await vi.advanceTimersByTimeAsync(38_999);
+    expect(mocks.snapshot).toHaveBeenCalledTimes(4);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(mocks.snapshot).toHaveBeenCalledTimes(5);
+  });
+
+  it("records a superseded read once its replacement has expired", async () => {
+    const cwdRead = pendingCwd();
+    mocks.snapshot.mockRejectedValueOnce(new Error("offline"));
+    mocks.composers = [composer("/review", { mode: null })];
+    const { renderPill, sends, catalogs } = setup(withPreset());
+    renderPill();
+    sends.emit(sent(withPreset(), { mode: null }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(renderPill()?.props.label).toBe("Preset unverified");
+    // The send's failed read expires before the pill's lookup returns.
+    await vi.advanceTimersByTimeAsync(6_000);
+    cwdRead.resolve({ agent: { cwd: "/repo" } });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(catalogs.latest("h1", "a1", "mock")?.status).toBe("ready");
     expect(renderPill()?.props.title).toContain("mode plan (agent: build)");
   });
 
@@ -699,8 +928,8 @@ describe("preset notice pill", () => {
     expect(catalog.status).toBe("ready");
     expect(mocks.snapshot).toHaveBeenCalledExactlyOnceWith({});
     expect(mocks.refresh).not.toHaveBeenCalled();
-    expect(catalogs.fresh("h1", "a1", "mock")).toBeUndefined();
-    expect(catalogs.fresh(hostId, "a1", "mock")).toBeUndefined();
+    expect(catalogs.latest("h1", "a1", "mock")).toBeUndefined();
+    expect(catalogs.latest(hostId, "a1", "mock")).toBeUndefined();
   });
 
   it.each(["fails", "returns late"])(
@@ -751,7 +980,7 @@ describe("preset notice pill", () => {
 
     const result = await waiting;
     expect(result).toMatchObject({ status: "ready", entry: { defaultModeId: "build" } });
-    expect(catalogs.fresh("h1", "a1", "mock")).toBe(result);
+    expect(catalogs.latest("h1", "a1", "mock")).toBe(result);
     expect(renderPill()?.props.title).toContain("mode plan (agent: build)");
   });
 
@@ -775,7 +1004,7 @@ describe("preset notice pill", () => {
 
     const result = await waiting;
     expect(result).toMatchObject({ status: "ready", entry: { defaultModeId: "build" } });
-    expect(catalogs.fresh("h1", "a1", "mock")).toBe(result);
+    expect(catalogs.latest("h1", "a1", "mock")).toBe(result);
     expect(renderPill()?.props.title).toContain("mode plan (agent: build)");
   });
 
@@ -799,7 +1028,7 @@ describe("preset notice pill", () => {
 
       expect(mocks.snapshot).toHaveBeenCalledExactlyOnceWith({ cwd: "/work" });
       expect(mocks.toast.show.mock.calls[0]?.[0]).toContain("mode plan (agent: build)");
-      expect(catalogs.fresh("h1", "a1", "mock")).toMatchObject({
+      expect(catalogs.latest("h1", "a1", "mock")).toMatchObject({
         status: "ready",
         entry: { defaultModeId: "build" },
       });
