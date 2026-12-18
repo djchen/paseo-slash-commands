@@ -153,6 +153,35 @@ async function readBounded(handle: FileHandle, initialSize: number): Promise<Buf
   return chunks.length === 1 ? chunks[0]! : Buffer.concat(chunks, total);
 }
 
+/** Files a scan reads at once, so large folders stay well under the process's open-file limit. */
+const SCAN_CONCURRENCY = 16;
+
+/** Like `Promise.all(items.map(fn))`, but with at most `limit` calls in flight. Keeps item order. */
+async function mapLimit<T, R>(
+  items: readonly T[],
+  limit: number,
+  fn: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const results: R[] = [];
+  let next = 0;
+  let failed = false;
+  async function work(): Promise<void> {
+    while (!failed && next < items.length) {
+      const index = next++;
+      try {
+        results[index] = await fn(items[index]!);
+      } catch (error) {
+        // Stop handing out work; Promise.all rejects with this first error.
+        failed = true;
+        throw error;
+      }
+    }
+  }
+  const workers = Array.from({ length: Math.min(limit, items.length) }, work);
+  await Promise.all(workers);
+  return results;
+}
+
 function decodeSavePath(bytes: Buffer, label: string): string {
   const text = bytes.toString("utf8");
   // shortcut: saves need UTF-8 paths, use byte-safe path construction to support other filenames.
@@ -365,9 +394,8 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
   async function readSnapshot(): Promise<{ snapshot: Snapshot; cache: ParseCache }> {
     const names = await listNames();
     names.sort();
-    // A fresh map per attempt; names.map(inspect) would pass each index as the cache.
-    const cache: ParseCache = new Map();
-    const entries = await Promise.all(names.map((name) => inspect(name, cache)));
+    const cache: ParseCache = new Map(); // A fresh map per attempt.
+    const entries = await mapLimit(names, SCAN_CONCURRENCY, (name) => inspect(name, cache));
     const snapshot: Snapshot = { commands: [], problems: [] };
     for (const entry of entries) {
       if (!entry) continue;
