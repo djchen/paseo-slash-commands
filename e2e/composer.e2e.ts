@@ -9,6 +9,7 @@ import {
   reviewChangeExpanded,
   test,
 } from "./fixtures.ts";
+import { openWorkspaceDraft } from "../scripts/lib/paseo-ui.ts";
 import type { CommandFiles } from "../scripts/lib/sandbox-files.ts";
 
 test("Commands button in a new workspace expands without sending", async ({
@@ -46,10 +47,12 @@ async function seedLongCatalog(commands: CommandFiles): Promise<void> {
   );
 }
 
-/** Narrows the window to a phone width, where Paseo switches to its compact layout. */
-async function useCompactLayout(page: Page): Promise<void> {
-  await page.setViewportSize({ width: 390, height: 844 });
+async function openCompactSheet(page: Page, height = 844): Promise<Locator> {
+  await page.setViewportSize({ width: 390, height });
   await expect(SEL.compactShell(page)).toBeAttached();
+  await SEL.compactComposerSettings(page).click();
+  await SEL.compactCommandsButton(page).click();
+  return SEL.slashCommandSheet(page);
 }
 
 type Surface = "new workspace" | "workspace draft";
@@ -62,17 +65,13 @@ async function openSurface(
   openNewWorkspace: () => Promise<Locator>,
 ): Promise<Locator> {
   if (surface === "new workspace") {
-    await openNewWorkspace();
+    const composer = await openNewWorkspace();
     expect(new URL(page.url()).pathname).toBe("/new");
-  } else {
-    await page.goto(baseUrl);
-    await SEL.sidebarWorkspace(page, "main").click({ timeout: 30_000 });
-    await SEL.workspaceNewTab(page).click();
-    await SEL.workspaceNewAgent(page).click();
-    await expect(SEL.activeDraftTab(page)).toBeVisible();
-    expect(new URL(page.url()).pathname).not.toBe("/new");
+    return composer;
   }
-  return SEL.composerInput(page);
+  const composer = await openWorkspaceDraft(page, { baseUrl, workspace: "main" });
+  expect(new URL(page.url()).pathname).not.toBe("/new");
+  return composer;
 }
 
 test("keyboard picker expands in new workspace without sending", async ({
@@ -483,12 +482,8 @@ test("a compact-layout empty picker focuses Manage commands in its sheet", async
   openNewWorkspace,
 }) => {
   await openNewWorkspace();
-  await useCompactLayout(page);
-
   // The sheet mounts its content a frame after opening, so the first focus attempt finds nothing.
-  await SEL.compactComposerSettings(page).click();
-  await SEL.compactCommandsButton(page).click();
-  const sheet = SEL.slashCommandSheet(page);
+  const sheet = await openCompactSheet(page);
   const manage = sheet.getByRole("button", {
     name: "Manage commands",
     exact: true,
@@ -539,10 +534,7 @@ test("a compact-layout picker focuses the empty message when the last command di
 }) => {
   await commands.write("review-change.md", REVIEW_CHANGE_MD);
   await openNewWorkspace();
-  await useCompactLayout(page);
-  await SEL.compactComposerSettings(page).click();
-  await SEL.compactCommandsButton(page).click();
-  const sheet = SEL.slashCommandSheet(page);
+  const sheet = await openCompactSheet(page);
   await expect(SEL.slashCommandSearch(page)).toBeFocused();
 
   // The sheet commits its new content after the picker's effects run.
@@ -742,17 +734,6 @@ async function assertRowFits(row: Locator, tokens: string[], summary: string): P
   await expect.poll(() => row.evaluate(rowFits, { tokens, summary })).toBe(true);
 }
 
-/** Opens the compact composer's command sheet at phone width and returns the named row. */
-async function openPhoneRow(page: Page, name: string): Promise<Locator> {
-  await page.setViewportSize({ width: 390, height: 700 });
-  await expect(SEL.compactShell(page)).toBeAttached();
-  await SEL.compactComposerSettings(page).click();
-  await SEL.compactCommandsButton(page).click();
-  return SEL.slashCommandSheet(page).getByRole("button", {
-    name: new RegExp(`^/${name}(,|$)`),
-  });
-}
-
 test("long command names and preset models keep mode and thinking visible at desktop and phone widths", async ({
   page,
   commands,
@@ -779,7 +760,12 @@ Ship $ARGUMENTS
   await page.keyboard.press("Escape");
   await expect(SEL.slashCommandSearch(page)).toBeHidden();
 
-  await assertRowFits(await openPhoneRow(page, "branch-commit-push-open-pr"), tokens, summary);
+  const sheet = await openCompactSheet(page, 700);
+  await assertRowFits(
+    sheet.getByRole("button", { name: /^\/branch-commit-push-open-pr(,|$)/ }),
+    tokens,
+    summary,
+  );
 });
 
 test("a preset's only mode or thinking value gets more of a phone-width row", async ({
@@ -798,5 +784,10 @@ Do $ARGUMENTS
 `,
   );
   await openNewWorkspace();
-  await assertRowFits(await openPhoneRow(page, "yolo"), ["bypassPermissions"], "mock");
+  const sheet = await openCompactSheet(page, 700);
+  await assertRowFits(
+    sheet.getByRole("button", { name: /^\/yolo(,|$)/ }),
+    ["bypassPermissions"],
+    "mock",
+  );
 });

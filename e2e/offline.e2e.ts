@@ -88,9 +88,6 @@ async function proxyDaemonSockets(page: Page, port: number): Promise<SocketBlock
   };
 }
 
-// REVIEW_CHANGE_MD's template, so `reviewChangeExpanded` still describes it after a rewrite.
-const REVIEW_CHANGE_TEMPLATE =
-  "Review $ARGUMENTS for bugs and suggest the smallest fix for each finding.";
 const RECONNECTED = "Review a change, after reconnecting";
 
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
@@ -184,7 +181,10 @@ test("typed /cmd during a host outage explains it didn't run, and runs once reco
       ),
     ).toBeVisible({ timeout: FAIL_FAST_MS });
     // Changed while disconnected, so the new description proves a fresh snapshot arrived.
-    await commands.write("review-change.md", commandMd(RECONNECTED, REVIEW_CHANGE_TEMPLATE));
+    await commands.write(
+      "review-change.md",
+      commandMd(RECONNECTED, reviewChangeExpanded("$ARGUMENTS")),
+    );
   } finally {
     sockets.unblock();
   }

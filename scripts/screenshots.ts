@@ -16,6 +16,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { chromium, expect, type Browser, type Locator, type Page } from "@playwright/test";
+import { errorMessage } from "../shared/errors.ts";
 import {
   AbortedError,
   PLUGIN_ID,
@@ -41,7 +42,7 @@ import {
   openAgent,
   openNewWorkspaceComposer,
   openPluginSettings,
-  openWorkspace,
+  openWorkspaceDraft,
   visible,
 } from "./lib/paseo-ui.ts";
 
@@ -303,10 +304,7 @@ async function setup(opts: Options): Promise<void> {
         prompt: AGENT_PROMPT,
       });
     } catch (error) {
-      throw new Error(
-        `${error instanceof Error ? error.message : error}; check the provider login`,
-        { cause: error },
-      );
+      throw new Error(`${errorMessage(error)}; check the provider login`, { cause: error });
     }
   }
 }
@@ -316,14 +314,6 @@ async function setup(opts: Options): Promise<void> {
 
 const firstVisible = (locator: Locator, label: string, timeout?: number) =>
   visible(locator.first(), label, timeout);
-
-async function waitHidden(locator: Locator, label: string, timeout = 15_000): Promise<void> {
-  try {
-    await locator.first().waitFor({ state: "hidden", timeout });
-  } catch {
-    throw new Error(`[${run.step}] ${label} did not disappear`);
-  }
-}
 
 function daemonState() {
   if (!run.daemon) throw new Error("daemon not started");
@@ -533,7 +523,9 @@ async function tidyWindow(page: Page): Promise<void> {
   if (await tip.isVisible()) {
     const callout = page.getByRole("alert").filter({ has: tip });
     await callout.getByRole("button", { name: "Dismiss", exact: true }).click();
-    await waitHidden(tip, "worktree scripts tip", 5_000);
+    await expect(tip.first(), `[${run.step}] worktree scripts tip did not disappear`).toBeHidden({
+      timeout: 5_000,
+    });
   }
   await assertNoUsage(page);
 }
@@ -549,12 +541,9 @@ async function assertNoUsage(page: Page): Promise<void> {
   // own test IDs, or an entry named with more than its label).
   const entries = page.getByTestId("sidebar-usage").filter({ visible: true });
   const busy = entries.and(page.locator('[aria-busy="true"]'));
-  const deadline = Date.now() + 15_000;
-  while ((await busy.count()) > 0) {
-    if (Date.now() > deadline)
-      throw new Error(`[${run.step}] the sidebar usage meter kept loading`);
-    await page.waitForTimeout(100);
-  }
+  await expect(busy, `[${run.step}] the sidebar usage meter kept loading`).toHaveCount(0, {
+    timeout: 15_000,
+  });
   const values = page.getByTestId(/^sidebar-usage-(source|pinned-value|error)$/);
   const names = await Promise.all(
     (await entries.all()).map(async (entry) => (await entry.getAttribute("aria-label")) ?? ""),
@@ -658,8 +647,8 @@ async function sharedPrep(page: Page): Promise<void> {
     30_000,
   );
   if ((await dark.getAttribute("aria-checked")) !== "true") await dark.click();
-  await waitFor(async () => (await dark.getAttribute("aria-checked")) === "true", {
-    timeoutMs: 5_000,
+  await expect(dark, `[${run.step}] expected dark theme`).toHaveAttribute("aria-checked", "true", {
+    timeout: 5_000,
   });
 
   run.step = "prep-plugin-page";
@@ -671,9 +660,11 @@ async function sharedPrep(page: Page): Promise<void> {
   );
   await addExamples.click();
   const rows = page.getByRole("button", { name: /^Edit \// });
-  const three = await waitFor(async () => (await rows.count()) === 3, { timeoutMs: 15_000 });
-  if (!three) throw new Error(`[${run.step}] expected 3 command rows, found ${await rows.count()}`);
-  await waitHidden(page.getByText(/Added \/ponytail-review/), "example-commands toast", 20_000);
+  await expect(rows, `[${run.step}] expected 3 command rows`).toHaveCount(3, { timeout: 15_000 });
+  await expect(
+    page.getByText(/Added \/ponytail-review/).first(),
+    `[${run.step}] example-commands toast did not disappear`,
+  ).toBeHidden({ timeout: 20_000 });
   assertNoPageErrors();
 }
 
@@ -707,14 +698,6 @@ async function openEditor(page: Page): Promise<Locator> {
     "High thinking preset",
   );
   return cancel;
-}
-
-async function openDraft(page: Page): Promise<void> {
-  await openWorkspace(page, { baseUrl: daemonState().baseUrl, workspace: "main" });
-  await (await firstVisible(SEL.workspaceNewTab(page), "new tab button")).click();
-  await (await firstVisible(SEL.workspaceNewAgent(page), "new tab → Agent")).click();
-  await firstVisible(SEL.activeDraftTab(page), "new agent draft tab");
-  await firstVisible(SEL.composerInput(page), "draft composer");
 }
 
 async function openReviewPicker(page: Page): Promise<Locator> {
@@ -791,7 +774,7 @@ const captures: Record<ShotName, (page: Page) => Promise<void>> = {
   },
 
   async "new-agent"(page) {
-    await openDraft(page);
+    await openWorkspaceDraft(page, { baseUrl: daemonState().baseUrl, workspace: "main" });
     const picker = await openReviewPicker(page);
     await shot(page, "new-agent", [picker], 0);
     await page.keyboard.press("Escape");
@@ -873,7 +856,7 @@ const captures: Record<ShotName, (page: Page) => Promise<void>> = {
 
   async "listing-pick"(page) {
     await page.setViewportSize(LISTING_VIEWPORT);
-    await openDraft(page);
+    await openWorkspaceDraft(page, { baseUrl: daemonState().baseUrl, workspace: "main" });
     const window = await windowShot(page);
     const picker = await openReviewPicker(page);
     const detail = await detailShot(page, [picker], 0);
@@ -978,9 +961,7 @@ async function saveDebug(): Promise<void> {
     await run.page.screenshot({ path: file, fullPage: true, timeout: 10_000 });
     console.error(`Debug screenshot (unredacted, may show host name and paths): ${file}`);
   } catch (error) {
-    console.error(
-      `Could not save debug screenshot: ${error instanceof Error ? error.message : error}`,
-    );
+    console.error(`Could not save debug screenshot: ${errorMessage(error)}`);
     if (dir) await fsp.rm(dir, { recursive: true, force: true }).catch(() => {});
   }
 }
@@ -989,7 +970,7 @@ async function main(): Promise<void> {
   try {
     run.opts = parseCli(process.argv.slice(2));
   } catch (error) {
-    console.error(`${error instanceof Error ? error.message : error}\n\n${usage()}`);
+    console.error(`${errorMessage(error)}\n\n${usage()}`);
     process.exit(2);
   }
   if (process.platform === "win32") {
@@ -1003,9 +984,7 @@ async function main(): Promise<void> {
   } catch (error) {
     if (!interrupted) {
       process.exitCode = 1;
-      console.error(
-        `\nScreenshots failed at step "${run.step}": ${error instanceof Error ? error.message : error}`,
-      );
+      console.error(`\nScreenshots failed at step "${run.step}": ${errorMessage(error)}`);
       await saveDebug();
     }
   } finally {

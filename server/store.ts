@@ -1,3 +1,4 @@
+import { isUtf8 } from "node:buffer";
 import { createHash, randomBytes } from "node:crypto";
 import { constants as fsConstants, promises as fs, type Stats } from "node:fs";
 import type { FileHandle } from "node:fs/promises";
@@ -155,7 +156,7 @@ async function readBounded(handle: FileHandle, initialSize: number): Promise<Buf
 function decodeSavePath(bytes: Buffer, label: string): string {
   const text = bytes.toString("utf8");
   // shortcut: saves need UTF-8 paths, use byte-safe path construction to support other filenames.
-  if (!bytes.equals(Buffer.from(text)))
+  if (!isUtf8(bytes))
     throw new Error(
       `${label} can't be saved: symlink path is not valid UTF-8. Edit the file in a text editor.`,
     );
@@ -185,21 +186,6 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
   let mutationTail: Promise<unknown> = Promise.resolve();
   /** The last accepted scan's parses, so unchanged files aren't parsed again on every poll. */
   let parseCache: ParseCache = new Map();
-
-  /** Keeps mutation revision checks and writes together. */
-  function serialize<T>(fn: () => Promise<T>): Promise<T> {
-    const run = mutationTail.then(fn);
-    mutationTail = run.catch(() => {});
-    return run;
-  }
-
-  async function mutated(): Promise<void> {
-    try {
-      await options.onMutated?.();
-    } catch {
-      // A failed push doesn't undo the write; the watcher will try again.
-    }
-  }
 
   async function ensureDir(): Promise<void> {
     try {
@@ -327,7 +313,7 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
     return {
       kind: "command",
       raw,
-      validUtf8: content.equals(Buffer.from(raw)),
+      validUtf8: isUtf8(content),
       source: entryStat,
       symlinkTarget,
       stat,
@@ -366,8 +352,7 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
       const names: string[] = [];
       for (const bytes of entries) {
         const name = bytes.toString("utf8");
-        if (name.endsWith(".md") && name !== ".md" && bytes.equals(Buffer.from(name)))
-          names.push(name);
+        if (name.endsWith(".md") && name !== ".md" && isUtf8(bytes)) names.push(name);
       }
       return names;
     } catch (error) {
@@ -913,11 +898,18 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
   const afterMutation =
     <A extends unknown[], R>(fn: (...args: A) => Promise<R>) =>
     async (...args: A) => {
+      // Keep mutation revision checks and writes together.
+      const run = mutationTail.then(() => fn(...args));
+      mutationTail = run.catch(() => {});
       try {
-        return await serialize(() => fn(...args));
+        return await run;
       } finally {
         // Refresh outside the queue since it can request a scan.
-        await mutated();
+        try {
+          await options.onMutated?.();
+        } catch {
+          // A failed push doesn't undo the write; the watcher will try again.
+        }
       }
     };
 

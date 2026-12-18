@@ -10,8 +10,6 @@ export interface Picture {
   /** The capture's size in CSS pixels (the PNG is 2x). */
   width: number;
   height: number;
-  /** For a close-up, its top-left corner in the window capture, in CSS pixels. */
-  origin?: { x: number; y: number };
 }
 
 interface FileCard {

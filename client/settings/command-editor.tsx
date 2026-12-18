@@ -23,7 +23,8 @@ import {
 import { SHELL_BLOCK_WARNING, deriveArgumentHint, usesShellBlocks } from "../../shared/template";
 import { copyTemplate } from "./clipboard";
 import { errorText, inlineReason, nameError, normalizeNameInput } from "./names";
-import { PresetEditor, presetDraftProblem, type PresetDraft } from "./preset-editor";
+import { PresetEditor } from "./preset-editor";
+import { presetDraftProblem, type PresetDraft } from "./preset-model";
 import { samplePreview } from "./sample-preview";
 import { TemplateHints } from "./template-hints";
 import { Button, HoverPressable, Notes, Row, interfaceScale, useStyles, type Theme } from "./ui";
@@ -178,18 +179,11 @@ export function CommandEditor({
     draft.preset === null ||
     replacesInvalid ||
     !samePreset(draft.preset, original?.preset?.values ?? {});
-  // A pending requote counts as a change so an untouched form can still save the quotes.
-  const changed =
-    !original ||
-    requotesHint ||
-    draft.name !== original.name ||
-    draft.description !== original.description ||
-    draft.argumentHint !== (original.argumentHint ?? "") ||
-    draft.template !== original.template ||
-    presetChanged;
   // Differs from what the form opened with (or last reloaded), so Cancel would lose something. Unlike
   // `changed`, an untouched New or Duplicate form isn't dirty.
   const dirty = replacesInvalid || !sameDraft(draft, original ? draftOf(original) : target.draft);
+  // A pending requote counts as a change so an untouched form can still save the quotes.
+  const changed = !original || requotesHint || dirty;
   // Unrelated edits still save: an unchanged preset is left as the file has it.
   const presetProblem = presetChanged ? presetDraftProblem(draft.preset) : null;
   const canSave =

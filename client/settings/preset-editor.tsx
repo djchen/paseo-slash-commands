@@ -42,8 +42,6 @@ import {
 } from "./preset-model";
 import { ANNOUNCE_DELAY_MS, DIALOG_EXIT_MS, StatusRegion, useStyles, type Theme } from "./ui";
 
-export { presetDraftProblem, type PresetDraft } from "./preset-model";
-
 const ADD_PRESET_LABEL = "Add preset";
 const UNDONE = "Undid the change.";
 
@@ -456,7 +454,6 @@ export function PresetEditor({
           value={`+ ${ADD_PRESET_LABEL}`}
           accessibilityLabel={ADD_PRESET_LABEL}
           unset
-          chevron={false}
           compact={false}
           disabled={disabled}
           expanded={open?.opener === ADD}
