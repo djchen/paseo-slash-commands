@@ -550,6 +550,15 @@ describe("parse cache", () => {
     expect(parses).toHaveBeenCalledTimes(1);
   });
 
+  it("drops cached parses when releaseCaches runs", async () => {
+    await write("one.md", "One\n");
+    await store.scan();
+    expect(parses).toHaveBeenCalledTimes(1);
+    store.releaseCaches();
+    await store.get("one");
+    expect(parses).toHaveBeenCalledTimes(2);
+  });
+
   it("doesn't let a scan running during releaseCaches refill the cache", async () => {
     await write("one.md", "One\n");
     afterNextReaddir(() => store.releaseCaches());

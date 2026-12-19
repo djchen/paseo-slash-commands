@@ -55,6 +55,7 @@ export function createCommandsWatcher(options: WatcherOptions): CommandsWatcher 
   let identity: string | null = null;
   let pollTimer: ReturnType<typeof setInterval> | null = null;
   let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+  let retryPending = false;
   let latest: Snapshot | null = null;
   let latestKey = "";
   const loggedScanFailures = new Set<string>();
@@ -87,10 +88,10 @@ export function createCommandsWatcher(options: WatcherOptions): CommandsWatcher 
 
   async function doScan(activation: Activation): Promise<void> {
     if (active !== activation) return;
-    // A pending event came before this scan, which will see its change.
-    const consumedDebounce = debounceTimer !== null;
-    if (debounceTimer) {
-      clearTimeout(debounceTimer);
+    // A refresh can cover a pending event, but a retry needs its delay for a lock to clear.
+    const consumedDebounce = retryPending ? null : debounceTimer;
+    if (consumedDebounce) {
+      clearTimeout(consumedDebounce);
       debounceTimer = null;
     }
     let snapshot: Snapshot;
@@ -118,6 +119,7 @@ export function createCommandsWatcher(options: WatcherOptions): CommandsWatcher 
         (snapshot.problems.length > 0 &&
           JSON.stringify(snapshot.problems) !== JSON.stringify(latest?.problems)))
     ) {
+      retryPending = true;
       scheduleScan(activation);
     }
     if (snapshot.error === undefined) loggedScanFailures.clear();
@@ -154,6 +156,7 @@ export function createCommandsWatcher(options: WatcherOptions): CommandsWatcher 
     if (debounceTimer) clearTimeout(debounceTimer);
     debounceTimer = setTimeout(() => {
       debounceTimer = null;
+      retryPending = false;
       void requestScan(activation);
     }, debounceMs);
   }
@@ -228,6 +231,7 @@ export function createCommandsWatcher(options: WatcherOptions): CommandsWatcher 
     if (debounceTimer) clearTimeout(debounceTimer);
     pollTimer = null;
     debounceTimer = null;
+    retryPending = false;
     detach();
     latest = null;
     latestKey = "";

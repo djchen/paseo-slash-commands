@@ -512,6 +512,30 @@ describe("watcher with controlled polls", () => {
       expect(vi.getTimerCount()).toBe(1);
     });
 
+    it.each([false, true])(
+      "keeps a retry through a second refresh (new event: %s)",
+      async (newEvent) => {
+        const events = fakeFsWatcher();
+        const recovered = recoveredOnCommand();
+        await subscribeAndWait(recovered.onSnapshot);
+        await fs.writeFile(path.join(dir, "a.md"), "A");
+        events.emit("change", "rename", "a.md");
+        const busy = Object.assign(new Error("File locked"), { code: "EBUSY" });
+        vi.spyOn(fs, "open").mockRejectedValueOnce(busy).mockRejectedValueOnce(busy);
+        await watcher.refresh();
+        await vi.advanceTimersByTimeAsync(20);
+        if (newEvent) events.emit("change", "change", "a.md");
+        await watcher.refresh();
+        expect(vi.getTimerCount()).toBe(2);
+        const before = scans;
+        await vi.advanceTimersByTimeAsync(newEvent ? 40 : 20);
+        expect(scans).toBe(before + 1);
+        await recovered.promise;
+        expect(names()).toEqual(["a:A"]);
+        expect(vi.getTimerCount()).toBe(1);
+      },
+    );
+
     it("doesn't give back a consumed debounce for a problem it already delivered", async () => {
       const events = fakeFsWatcher();
       await fs.writeFile(path.join(dir, "Bad_Name.md"), "Body");
