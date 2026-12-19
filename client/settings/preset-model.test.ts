@@ -148,6 +148,50 @@ describe("models that share a label", () => {
     expect(pill("gateway/gpt-5.4")).toBe("GPT-5.4 (gateway/gpt-5.4)");
     expect(pill("other")).toBe("Other");
   });
+
+  it("count unlabeled IDs and every selectable sharer, but not a model listed twice", () => {
+    const shared: ReadyCatalog = {
+      ...catalog,
+      selected: {
+        ...ready,
+        models: [
+          { provider: "opencode", id: "a", label: "Same", thinkingOptions: [] },
+          { provider: "opencode", id: "b", label: "Same", thinkingOptions: [] },
+          { provider: "opencode", id: "c", label: "Same", thinkingOptions: [] },
+          // Its ID matches another model's label once there's no label of its own.
+          { provider: "opencode", id: "Plain", thinkingOptions: [] },
+          { provider: "opencode", id: "plain-2", label: "Plain", thinkingOptions: [] },
+          // Listed twice under one ID: one model, so its label isn't ambiguous.
+          { provider: "opencode", id: "twice", label: "Twice", thinkingOptions: [] },
+          { provider: "opencode", id: "twice", label: "Twice", thinkingOptions: [] },
+          // Only one selectable Hidden.
+          { provider: "opencode", id: "hidden-1", label: "Hidden", isSelectable: false },
+          { provider: "opencode", id: "hidden-2", label: "Hidden", isSelectable: false },
+          { provider: "opencode", id: "hidden-3", label: "Hidden", thinkingOptions: [] },
+        ] as Ready["models"],
+      },
+    };
+    expect(
+      pickerOptions("model", { provider: "mock" }, shared)
+        .slice(1)
+        .map((option) => option.hint),
+    ).toEqual([
+      "a, No thinking",
+      "b, No thinking",
+      "c, No thinking",
+      "Plain, No thinking",
+      "plain-2, No thinking",
+      "No thinking",
+      "No thinking",
+      "No thinking",
+    ]);
+    const pill = (model: string) =>
+      pillState("model", { provider: "mock", model }, shared).valueLabel;
+    expect(pill("c")).toBe("Same (c)");
+    expect(pill("Plain")).toBe("Plain (Plain)");
+    expect(pill("twice")).toBe("Twice");
+    expect(pill("hidden-3")).toBe("Hidden");
+  });
 });
 
 describe("filterOptions", () => {

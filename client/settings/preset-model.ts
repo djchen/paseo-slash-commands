@@ -63,16 +63,30 @@ type CatalogModel = ReadyProvider["models"][number];
  */
 function modelLabel(models: readonly CatalogModel[], model: CatalogModel): string {
   const label = model.label || model.id;
-  return sharesLabel(models, model) ? `${label} (${model.id})` : label;
+  return sharedLabels(models).has(label) ? `${label} (${model.id})` : label;
 }
 
-/** Whether another model the picker lists has the same label. */
-function sharesLabel(models: readonly CatalogModel[], model: CatalogModel): boolean {
-  const label = model.label || model.id;
-  return models.some(
-    (other) =>
-      other.id !== model.id && other.isSelectable !== false && (other.label || other.id) === label,
-  );
+/** Each catalog's shared labels, worked out once for its pills and Model picker. */
+const sharedLabelCache = new WeakMap<readonly CatalogModel[], ReadonlySet<string>>();
+
+/**
+ * The labels that more than one selectable model has, in one pass. Models that can't be picked
+ * don't count, and a model listed twice under one ID doesn't share its label with itself.
+ */
+function sharedLabels(models: readonly CatalogModel[]): ReadonlySet<string> {
+  const cached = sharedLabelCache.get(models);
+  if (cached) return cached;
+  const firstId = new Map<string, string>();
+  const shared = new Set<string>();
+  for (const model of models) {
+    if (model.isSelectable === false) continue;
+    const label = model.label || model.id;
+    const id = firstId.get(label);
+    if (id === undefined) firstId.set(label, model.id);
+    else if (id !== model.id) shared.add(label);
+  }
+  sharedLabelCache.set(models, shared);
+  return shared;
 }
 
 function selectedModel(draft: PresetDraft, catalog: ReadyCatalog) {
@@ -213,19 +227,21 @@ export function pickerOptions(
     checkable = true;
   } else {
     first = { value: undefined, label: DONT_CHANGE, hint: `Keep the new agent's ${field}` };
-    if (field === "model")
-      available = (ready?.models ?? [])
+    if (field === "model") {
+      const models = ready?.models ?? [];
+      const shared = sharedLabels(models);
+      available = models
         .filter((model) => model.isSelectable !== false)
-        .map((model, _, models) => {
-          const option: PresetOption = { value: model.id, label: model.label || model.id };
+        .map((model) => {
+          const option: PresetOption = named(model);
           // A shared label shows the ID, so the choices can be told apart.
-          const hints = [sharesLabel(models, model) ? model.id : undefined];
+          const hints = [shared.has(option.label) ? model.id : undefined];
           if (!model.thinkingOptions?.length) hints.push("No thinking");
           const hint = hints.filter(Boolean).join(", ");
           if (hint) option.hint = hint;
           return option;
         });
-    else if (field === "mode") available = (ready?.modes ?? []).map(named);
+    } else if (field === "mode") available = (ready?.modes ?? []).map(named);
     else {
       const model = selectedModel(draft, catalog);
       available = (model?.thinkingOptions ?? []).map(named);

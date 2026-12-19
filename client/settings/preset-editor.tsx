@@ -1,6 +1,15 @@
 import { usePaseo } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
-import { useCallback, useEffect, useId, useRef, useState, type ReactNode, type Ref } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+  type Ref,
+} from "react";
 import { AccessibilityInfo, Platform, Pressable, Text, View } from "react-native";
 import {
   PRESET_KEYS,
@@ -147,24 +156,26 @@ function useCatalog(hostId: string, provider: string | undefined) {
     return stop.stop;
   }, [loaded, provider]);
   const retry = useCallback(() => setAttempt((value) => value + 1), []);
-  let catalog: CatalogState;
-  if (host.key !== hostKey) catalog = { status: "loading" };
-  else if (host.result.status !== "ready") catalog = host.result;
-  else if (!provider)
-    catalog = { status: "ready", providers: host.result.snapshot.entries, selected: null };
-  else {
+  // The same object until an input changes, so the open picker's memoized options stay valid.
+  const catalog = useMemo((): CatalogState => {
+    if (host.key !== hostKey) return { status: "loading" };
+    if (host.result.status !== "ready") return host.result;
+    if (!provider)
+      return { status: "ready", providers: host.result.snapshot.entries, selected: null };
     // Results for another provider or provider list are discarded; the list stays meanwhile.
     const current = selected?.loaded === loaded && selected?.provider === provider;
-    catalog = {
+    return {
       status: "ready",
       providers: host.result.snapshot.entries,
       selected: current ? selected.catalog : null,
       pending: !current,
     };
-  }
+  }, [host, hostKey, loaded, provider, selected]);
   return { catalog, retry, api: loaded?.api ?? null };
 }
 
+/** The draft without a preset: one object, so memoized picker options survive a re-render. */
+const NO_DRAFT: PresetDraft = Object.freeze({});
 const ADD = "add";
 const FILL = "fill";
 
@@ -284,8 +295,21 @@ export function PresetEditor({
 
   const hasSaved = saved !== undefined;
   const ready: ReadyCatalog | null = catalog.status === "ready" ? catalog : null;
-  const draft = value ?? {};
+  const draft = value ?? NO_DRAFT;
   const empty = !hasValues(value);
+  // A model list can be long, so the open picker's options aren't rebuilt on every render.
+  const openField = open?.field;
+  const shownPicker = useMemo(
+    () =>
+      openField && ready
+        ? {
+            field: openField,
+            options: pickerOptions(openField, draft, ready),
+            note: pickerNote(openField, draft, ready),
+          }
+        : null,
+    [openField, draft, ready],
+  );
   const removing = value === null;
 
   const cachedProfiles = api && profiles?.api === api ? profiles.state : null;
@@ -550,13 +574,13 @@ export function PresetEditor({
         </View>
       ) : null}
       <StatusRegion text={announcement} />
-      {open && ready ? (
+      {shownPicker ? (
         <PresetPicker
           theme={theme}
-          field={open.field}
-          options={pickerOptions(open.field, draft, ready)}
-          value={draft[open.field]}
-          note={pickerNote(open.field, draft, ready)}
+          field={shownPicker.field}
+          options={shownPicker.options}
+          value={draft[shownPicker.field]}
+          note={shownPicker.note}
           onPick={pick}
           onClose={closePicker}
         />
