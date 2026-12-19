@@ -20,7 +20,10 @@ export interface WatcherOptions {
   debounceMs?: number;
   pollMs?: number;
   log?: (message: string) => void;
-  /** Runs when the last subscriber leaves or the watcher closes, to release what scans keep. */
+  /**
+   * Runs once per activation, when the last subscriber leaves or `close()` ends an active watch,
+   * to release what scans keep. Closing an idle watcher doesn't run it.
+   */
   onIdle?: () => void;
 }
 
