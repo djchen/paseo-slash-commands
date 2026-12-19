@@ -422,7 +422,7 @@ describe("watcher with controlled polls", () => {
       expect(scans - before).toBe(1);
     });
 
-    it("lets a scan that starts after an event consume its pending debounce", async () => {
+    it("keeps an event's scan when a refresh runs during its debounce", async () => {
       const events = fakeFsWatcher();
       await subscribeAndWait();
       const before = scans;
@@ -431,10 +431,11 @@ describe("watcher with controlled polls", () => {
       await watcher.refresh();
       expect(names()).toEqual(["a:A"]);
       expect(scans).toBe(before + 1);
-      // Only the poll interval is left.
-      expect(vi.getTimerCount()).toBe(1);
+      // The poll interval plus the event's debounce.
+      expect(vi.getTimerCount()).toBe(2);
       await vi.advanceTimersByTimeAsync(40);
-      expect(scans).toBe(before + 1);
+      expect(scans).toBe(before + 2);
+      expect(vi.getTimerCount()).toBe(1);
     });
 
     it("scans again for an event that arrives during a scan", async () => {
@@ -470,14 +471,14 @@ describe("watcher with controlled polls", () => {
 
     it.each([
       {
-        cause: "the scan that consumed it fails",
+        cause: "the refresh fails",
         fail: () => void (scanError = new Error("transient")),
         recover: () => void (scanError = undefined),
         failed: (snapshot?: Snapshot) => expect(snapshot?.error).toBe("transient"),
       },
       {
         // A lock that clears without another event, which the scan reports as a problem, not a throw.
-        cause: "the scan couldn't read a file",
+        cause: "the refresh couldn't read a file",
         fail: () =>
           void vi
             .spyOn(fs, "open")
@@ -488,22 +489,22 @@ describe("watcher with controlled polls", () => {
         failed: (snapshot?: Snapshot) =>
           expect(snapshot?.problems.map(({ fileName }) => fileName)).toEqual(["a.md"]),
       },
-    ])("gives back a consumed debounce once when $cause", async ({ fail, recover, failed }) => {
+    ])("still runs an event's scan when $cause", async ({ fail, recover, failed }) => {
       const events = fakeFsWatcher();
       const recovered = recoveredOnCommand();
       await subscribeAndWait(recovered.onSnapshot);
       const before = scans;
       await fs.writeFile(path.join(dir, "a.md"), "A");
       events.emit("change", "rename", "a.md");
-      // A refresh during the debounce consumes it, then fails.
+      // A refresh during the debounce fails.
       fail();
       await watcher.refresh();
       failed(snapshots.at(-1));
       expect(scans).toBe(before + 1);
-      // The poll interval plus the restored debounce.
+      // The poll interval plus the event's debounce.
       expect(vi.getTimerCount()).toBe(2);
 
-      // The restored debounce recovers before the poll.
+      // The event's scan recovers before the poll.
       recover();
       await vi.advanceTimersByTimeAsync(40);
       await recovered.promise;
@@ -513,7 +514,7 @@ describe("watcher with controlled polls", () => {
     });
 
     it.each([false, true])(
-      "keeps a retry through a second refresh (new event: %s)",
+      "keeps an event's scan through two failed refreshes (new event: %s)",
       async (newEvent) => {
         const events = fakeFsWatcher();
         const recovered = recoveredOnCommand();
@@ -536,21 +537,26 @@ describe("watcher with controlled polls", () => {
       },
     );
 
-    it("doesn't give back a consumed debounce for a problem it already delivered", async () => {
+    it("recovers from a delivered read failure on an event's scan after a refresh", async () => {
       const events = fakeFsWatcher();
-      await fs.writeFile(path.join(dir, "Bad_Name.md"), "Body");
-      await subscribeAndWait();
-      expect(snapshots.at(-1)?.problems.map(({ fileName }) => fileName)).toEqual(["Bad_Name.md"]);
-      const before = scans;
+      const recovered = recoveredOnCommand();
       await fs.writeFile(path.join(dir, "a.md"), "A");
-      events.emit("change", "rename", "a.md");
+      const busy = Object.assign(new Error("EBUSY: resource busy or locked"), { code: "EBUSY" });
+      vi.spyOn(fs, "open").mockRejectedValueOnce(busy).mockRejectedValueOnce(busy);
+      await subscribeAndWait(recovered.onSnapshot);
+      expect(snapshots.at(-1)?.problems.map(({ fileName }) => fileName)).toEqual(["a.md"]);
+      const before = scans;
+      // The writer finishes, then a refresh runs while the file is still briefly locked.
+      events.emit("change", "change", "a.md");
       await watcher.refresh();
-      expect(names()).toEqual(["a:A"]);
       expect(scans).toBe(before + 1);
-      // Only the poll interval is left.
-      expect(vi.getTimerCount()).toBe(1);
+      expect(snapshots.at(-1)?.problems.map(({ fileName }) => fileName)).toEqual(["a.md"]);
+      // The lock clears with no further event: the event's own scan catches it before the poll.
       await vi.advanceTimersByTimeAsync(40);
-      expect(scans).toBe(before + 1);
+      await recovered.promise;
+      expect(names()).toEqual(["a:A"]);
+      expect(scans).toBe(before + 2);
+      expect(vi.getTimerCount()).toBe(1);
     });
 
     it.each([
@@ -559,7 +565,7 @@ describe("watcher with controlled polls", () => {
         cause: "a file problem persists",
         fail: () => fs.writeFile(path.join(dir, "Bad_Name.md"), "Body"),
       },
-    ])("restores a consumed debounce only once while $cause", async ({ fail }) => {
+    ])("runs an event's scan only once while $cause", async ({ fail }) => {
       const events = fakeFsWatcher();
       await subscribeAndWait();
       const before = scans;
@@ -568,7 +574,7 @@ describe("watcher with controlled polls", () => {
       await watcher.refresh();
       expect(scans).toBe(before + 1);
       expect(vi.getTimerCount()).toBe(2);
-      // The restored debounce fails too, but consumed no timer, so only the poll interval is left.
+      // The event's scan fails too, and nothing reschedules it, so only the poll interval is left.
       await vi.advanceTimersByTimeAsync(40);
       expect(scans).toBe(before + 2);
       expect(vi.getTimerCount()).toBe(1);
