@@ -22,7 +22,12 @@ export default function contribute(server: PluginServerContext) {
       void watcher.refresh().catch((error) => log(`refresh failed: ${errorMessage(error)}`));
     },
   });
-  const watcher = createCommandsWatcher({ dir, scan: () => store.scan(), log });
+  const watcher = createCommandsWatcher({
+    dir,
+    scan: () => store.scan(),
+    log,
+    onIdle: () => store.releaseCaches(),
+  });
 
   // Created empty if missing. Nothing is written automatically; the watcher polls until it exists.
   store.ensureDir().catch((error) => {

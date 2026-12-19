@@ -18,7 +18,7 @@ import {
 } from "../shared/commands";
 import { errorMessage } from "../shared/errors";
 import { isReserved } from "../shared/reserved";
-import { normalizeTemplate, SHELL_BLOCK_WARNING, usesShellBlocks } from "../shared/template";
+import { normalizeTemplate } from "../shared/template";
 import { EXAMPLES } from "./examples";
 import { describeFsError, errorCode, FsFailure, fsFailureReason } from "./fs-errors";
 import {
@@ -47,8 +47,8 @@ export function displayDir(dir: string): string {
 interface CommandEntry {
   kind: "command";
   command: Command;
-  raw: string;
-  validUtf8: boolean;
+  /** The bytes read, decoded only by the mutations that rewrite them. */
+  content: Buffer;
   source: Stats;
   symlinkTarget?: Buffer;
   stat: Stats;
@@ -147,7 +147,8 @@ async function readBounded(handle: FileHandle, initialSize: number): Promise<Buf
     if (bytesRead === 0) break;
     chunks.push(bytesRead === buffer.length ? buffer : buffer.subarray(0, bytesRead));
     total += bytesRead;
-    nextSize = Math.min(16 * 1024, MAX_FILE_BYTES + 1 - total);
+    // Probe for EOF with one byte once the stat size is read; a file that grew gets larger reads.
+    nextSize = total === initialSize ? 1 : 16 * 1024;
   }
   if (total > MAX_FILE_BYTES) return null;
   return chunks.length === 1 ? chunks[0]! : Buffer.concat(chunks, total);
@@ -200,6 +201,8 @@ export interface CommandStore {
   remove(input: { fileName: string; revision: string }): Promise<void>;
   setPinned(input: SetPinnedInput): Promise<{ revision: string }>;
   addExamples(): Promise<ExampleResult[]>;
+  /** Drops cached parses, for when nothing is watching. Scans already running don't refill it. */
+  releaseCaches(): void;
 }
 
 export interface StoreOptions {
@@ -211,10 +214,16 @@ export interface StoreOptions {
 /** Parsed headers by revision. Only pure parse results: never paths, metadata, handles or ASTs. */
 type ParseCache = Map<string, ParsedFile>;
 
+function decodeContent(content: Buffer): { raw: string; validUtf8: boolean } {
+  return { raw: content.toString("utf8"), validUtf8: isUtf8(content) };
+}
+
 export function createCommandStore(dir: string, options: StoreOptions = {}): CommandStore {
   let mutationTail: Promise<unknown> = Promise.resolve();
   /** The last accepted scan's parses, so unchanged files aren't parsed again on every poll. */
   let parseCache: ParseCache = new Map();
+  /** Bumped by `releaseCaches`, so a scan that started before it doesn't publish its parses. */
+  let cacheGeneration = 0;
 
   async function ensureDir(): Promise<void> {
     try {
@@ -241,8 +250,9 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
    * The parse for `revision`, from the last accepted scan or this one. `next` is the cache a scan is
    * building; standalone inspections read the cache without growing it.
    */
-  function parsedFor(revision: string, raw: string, next: ParseCache | undefined): ParsedFile {
-    const parsed = parseCache.get(revision) ?? next?.get(revision) ?? parseCommandFile(raw);
+  function parsedFor(revision: string, content: Buffer, next: ParseCache | undefined): ParsedFile {
+    const parsed =
+      parseCache.get(revision) ?? next?.get(revision) ?? parseCommandFile(content.toString("utf8"));
     next?.set(revision, parsed);
     return parsed;
   }
@@ -323,7 +333,6 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
       return problem(`Can't read the file: ${describeFsError(error)}`);
     }
     if (content === null) return problem("File is over 256 KB");
-    const raw = content.toString("utf8");
     const revision = hash(content, symlinkTarget);
     if (!isUsableName(name)) {
       return problem(
@@ -331,18 +340,13 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
         revision,
       );
     }
-    const parsed = parsedFor(revision, raw, next);
+    const parsed = parsedFor(revision, content, next);
     if (!parsed.body) {
       return problem("Template is empty", revision);
     }
-    const warnings = [...parsed.warnings];
-    if (usesShellBlocks(parsed.body)) {
-      warnings.push(SHELL_BLOCK_WARNING);
-    }
     return {
       kind: "command",
-      raw,
-      validUtf8: isUtf8(content),
+      content,
       source: entryStat,
       symlinkTarget,
       stat,
@@ -355,7 +359,7 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
         ...(parsed.argumentHint ? { argumentHint: parsed.argumentHint } : {}),
         argumentHintEditable: parsed.argumentHintEditable,
         template: parsed.body,
-        warnings,
+        warnings: [...parsed.warnings],
         // Copies, so a caller mutating the command can't change the cached parse.
         ...(parsed.preset
           ? {
@@ -395,21 +399,34 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
     const names = await listNames();
     names.sort();
     const cache: ParseCache = new Map(); // A fresh map per attempt.
-    const entries = await mapLimit(names, SCAN_CONCURRENCY, (name) => inspect(name, cache));
+    // Keep only what the snapshot needs, so finished reads don't hold their bytes and metadata.
+    const results = await mapLimit(names, SCAN_CONCURRENCY, async (name) => {
+      const entry = await inspect(name, cache);
+      if (!entry) return null;
+      return entry.kind === "command"
+        ? { kind: entry.kind, command: entry.command }
+        : { kind: entry.kind, problem: entry.problem };
+    });
     const snapshot: Snapshot = { commands: [], problems: [] };
-    for (const entry of entries) {
-      if (!entry) continue;
-      if (entry.kind === "command") snapshot.commands.push(entry.command);
-      else snapshot.problems.push(entry.problem);
+    for (const result of results) {
+      if (!result) continue;
+      if (result.kind === "command") snapshot.commands.push(result.command);
+      else snapshot.problems.push(result.problem);
     }
     return { snapshot, cache };
   }
 
   async function scan(): Promise<Snapshot> {
+    const generation = cacheGeneration;
     const { snapshot, cache } = await readAfterMutations(readSnapshot);
     // Only an accepted scan replaces the cache, which also drops parses of removed revisions.
-    parseCache = cache;
+    if (generation === cacheGeneration) parseCache = cache;
     return snapshot;
+  }
+
+  function releaseCaches(): void {
+    parseCache = new Map();
+    cacheGeneration++;
   }
 
   async function readAfterMutations<T>(read: () => Promise<T>): Promise<T> {
@@ -750,9 +767,10 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
       (input.template === entry.command.template ||
         normalizeTemplate(input.template) === entry.command.template) &&
       presetUnchanged(entry.command.preset, input.preset);
-    const content = keepContents ? entry.raw : writeCommandFile(entry.raw, input);
-    const unchangedLinkRename = renamed && symlink && content === entry.raw;
-    if (!unchangedLinkRename && !entry.validUtf8)
+    const { raw, validUtf8 } = decodeContent(entry.content);
+    const content = keepContents ? raw : writeCommandFile(raw, input);
+    const unchangedLinkRename = renamed && symlink && content === raw;
+    if (!unchangedLinkRename && !validUtf8)
       throw new Error(
         `${label} can't be saved: file contents are not valid UTF-8. Edit the file in a text editor.`,
       );
@@ -887,12 +905,13 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
         if (entry.kind !== "command")
           throw new Error(`${label} can't be ${verb}ned: ${entry.problem.error}`);
         if ((entry.command.pinned === true) === input.pinned) return { revision: input.revision };
-        if (!entry.validUtf8)
+        const { raw, validUtf8 } = decodeContent(entry.content);
+        if (!validUtf8)
           throw new Error(
             `${label} can't be ${verb}ned: file contents are not valid UTF-8. Edit the file in a text editor.`,
           );
         // Throws when the pin can't be safely changed (pinnedEditable is false).
-        const content = setPinnedInFile(entry.raw, input.pinned);
+        const content = setPinnedInFile(raw, input.pinned);
         requireFits(content);
         await replaceInPlace(fileName, input.revision, label, entry, content);
         return { revision: hash(content, entry.symlinkTarget) };
@@ -949,5 +968,6 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
     remove: afterMutation(remove),
     setPinned: afterMutation(setPinned),
     addExamples: afterMutation(addExamples),
+    releaseCaches,
   };
 }

@@ -133,6 +133,7 @@ sends full snapshots. Define RPC schemas in `shared/commands.ts`.
   `headerRows`/`editRows` with `writeCommandFile`. `commands.set-pinned` reuses the in-place save
   transaction (`sourceChecks` + `replaceInPlace`) and returns the current revision for a no-op.
   RPC names must match the SDK's `^[a-z][a-z0-9._-]*$`.
-- `server/store.ts` caches `ParsedFile` by revision per store. Only a scan accepted by
-  `readAfterMutations` publishes its fresh map; standalone reads use it without growing it. Copy
-  warnings and preset values/errors out of the cache.
+- `server/store.ts` caches `ParsedFile` (warnings included) by revision per store. Only a scan
+  accepted by `readAfterMutations` and started since the last `releaseCaches` (the watcher's
+  `onIdle`) publishes its fresh map; standalone reads use it without growing it. Copy warnings and
+  preset values/errors out of the cache.

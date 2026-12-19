@@ -20,6 +20,11 @@ export interface WatcherOptions {
   debounceMs?: number;
   pollMs?: number;
   log?: (message: string) => void;
+  /**
+   * Runs once per activation, when the last subscriber leaves or `close()` ends an active watch,
+   * to release what scans keep. Closing an idle watcher doesn't run it.
+   */
+  onIdle?: () => void;
 }
 
 function snapshotKey(snapshot: Snapshot): string {
@@ -130,6 +135,10 @@ export function createCommandsWatcher(options: WatcherOptions): CommandsWatcher 
     return activation.queued;
   }
 
+  /**
+   * Debounces an event into its own scan. Other scans never cancel it: one that starts after the
+   * event can still see a half-written file or a lock that clears without another event.
+   */
   function scheduleScan(activation: Activation) {
     if (debounceTimer) clearTimeout(debounceTimer);
     debounceTimer = setTimeout(() => {
@@ -201,6 +210,8 @@ export function createCommandsWatcher(options: WatcherOptions): CommandsWatcher 
   }
 
   function deactivate() {
+    // Idle already: `sync` and `start` recheck the activation, so nothing outlives it to clean up.
+    if (!active) return;
     active = null;
     if (pollTimer) clearInterval(pollTimer);
     if (debounceTimer) clearTimeout(debounceTimer);
@@ -211,6 +222,7 @@ export function createCommandsWatcher(options: WatcherOptions): CommandsWatcher 
     latestKey = "";
     loggedScanFailures.clear();
     loggedWatchFailures.clear();
+    options.onIdle?.();
   }
 
   return {

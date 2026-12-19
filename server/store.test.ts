@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createCommandStore, displayDir, MAX_FILE_BYTES, type CommandStore } from "./store";
 import { parseCommandFile } from "./frontmatter";
 import { UNQUOTED_HINT_WARNING } from "../shared/commands";
+import { SHELL_BLOCK_WARNING } from "../shared/template";
 
 // Spies on the real parser, so tests can count parses.
 vi.mock("./frontmatter", { spy: true });
@@ -72,6 +73,16 @@ function spyOnRead(
     return open(file, flags, ...rest);
   });
   return { spy, reads };
+}
+
+/** Runs `hook` once the next `readdir` has listed the folder. */
+function afterNextReaddir(hook: () => void) {
+  const readdir = fs.readdir.bind(fs);
+  vi.spyOn(fs, "readdir").mockImplementationOnce(async (...args) => {
+    const result = await readdir(...(args as Parameters<typeof readdir>));
+    hook();
+    return result as never;
+  });
 }
 
 function afterClose(handle: FileHandle, hook: () => Promise<void> | void): FileHandle {
@@ -238,28 +249,80 @@ describe("scan", () => {
     const file = path.join(dir, "growing.md");
     const extra = "x".repeat(MAX_FILE_BYTES + 32 * 1024);
     await expectOversizeOnRead("growing", () => {
-      let bytesReadTotal = 0;
-      let grew = false;
-      spyOnRead(async (target, openHandle) => {
-        const handle = await openHandle();
-        if (target === file) {
-          const readHandle = handle.read.bind(handle);
-          vi.spyOn(handle, "read").mockImplementation(
-            async (...args: Parameters<typeof handle.read>) => {
-              if (!grew) {
-                grew = true;
-                await fs.appendFile(file, extra);
-              }
-              const result = await readHandle(...args);
-              bytesReadTotal += result.bytesRead;
-              return result;
-            },
-          );
-        }
-        return handle;
-      });
-      return () => expect(bytesReadTotal).toBeLessThanOrEqual(MAX_FILE_BYTES + 1);
+      const reads = recordReads(file, () => fs.appendFile(file, extra));
+      return () => expect(totalRead(reads)).toBeLessThanOrEqual(MAX_FILE_BYTES + 1);
     });
+  });
+
+  /** Records each read's buffer size and bytes read for `file`, running `onRead` before the first. */
+  function recordReads(file: string, onRead?: () => Promise<void>) {
+    const reads: { size: number; bytesRead: number }[] = [];
+    spyOnRead(async (target, openHandle) => {
+      const handle = await openHandle();
+      if (target !== file) return handle;
+      const readHandle = handle.read.bind(handle);
+      vi.spyOn(handle, "read").mockImplementation(
+        async (...args: Parameters<typeof handle.read>) => {
+          if (reads.length === 0) await onRead?.();
+          const result = await readHandle(...args);
+          reads.push({ size: result.buffer.byteLength, bytesRead: result.bytesRead });
+          return result;
+        },
+      );
+      return handle;
+    });
+    return reads;
+  }
+
+  function totalRead(reads: { bytesRead: number }[]) {
+    return reads.reduce((total, { bytesRead }) => total + bytesRead, 0);
+  }
+
+  it("reads a file in one read and probes for the end with one byte", async () => {
+    const body = "x".repeat(20 * 1024);
+    await write("exact.md", body);
+    const reads = recordReads(path.join(dir, "exact.md"));
+    expect((await command("exact")).template).toBe(body);
+    expect(reads).toEqual([
+      { size: body.length + 1, bytesRead: body.length },
+      { size: 1, bytesRead: 0 },
+    ]);
+  });
+
+  it("reads all of a file that grows between stat and read", async () => {
+    const file = path.join(dir, "grows.md");
+    const extra = " more".repeat(8 * 1024);
+    await write("grows.md", "Small");
+    const reads = recordReads(file, () => fs.appendFile(file, extra));
+    expect((await command("grows")).template).toBe(`Small${extra}`);
+    // The first read filled its buffer, so the rest came in larger chunks with no one-byte probe.
+    expect(reads[0]).toEqual({ size: 6, bytesRead: 6 });
+    expect(reads.slice(1).every(({ size }) => size === 16 * 1024)).toBe(true);
+    expect(totalRead(reads)).toBe(5 + extra.length);
+  });
+
+  it("reads the full file after a short read before EOF", async () => {
+    const file = path.join(dir, "short.md");
+    const body = "First part and the rest";
+    await write("short.md", body);
+    const expected = await command("short");
+    // A short read isn't EOF: network and FUSE filesystems may return fewer bytes than asked.
+    spyOnRead(async (target, openHandle) => {
+      const handle = await openHandle();
+      if (target !== file) return handle;
+      const readHandle = handle.read.bind(handle);
+      vi.spyOn(handle, "read").mockImplementationOnce(
+        async (...args: Parameters<typeof handle.read>) => {
+          const buffer = args[0];
+          if (!Buffer.isBuffer(buffer)) throw new Error("Expected a buffer");
+          return readHandle(buffer, 0, 5, null);
+        },
+      );
+      return handle;
+    });
+    const actual = await command("short");
+    expect(actual.template).toBe(body);
+    expect(actual.revision).toBe(expected.revision);
   });
 
   it("reports unusable names", async () => {
@@ -478,6 +541,37 @@ describe("parse cache", () => {
     expect(parses).toHaveBeenCalledTimes(3);
   });
 
+  it("reports the shell-block warning on cache hits", async () => {
+    await write("shell.md", "Run !`ls`\n");
+    const first = (await store.scan()).commands[0]!;
+    expect(first.warnings).toEqual([SHELL_BLOCK_WARNING]);
+    const again = (await store.scan()).commands[0]!;
+    expect(again.warnings).toEqual([SHELL_BLOCK_WARNING]);
+    expect(parses).toHaveBeenCalledTimes(1);
+  });
+
+  it("drops cached parses when releaseCaches runs", async () => {
+    await write("one.md", "One\n");
+    await store.scan();
+    expect(parses).toHaveBeenCalledTimes(1);
+    store.releaseCaches();
+    await store.get("one");
+    expect(parses).toHaveBeenCalledTimes(2);
+  });
+
+  it("doesn't let a scan running during releaseCaches refill the cache", async () => {
+    await write("one.md", "One\n");
+    afterNextReaddir(() => store.releaseCaches());
+    expect(names(await store.scan())).toEqual(["one"]);
+    expect(parses).toHaveBeenCalledTimes(1);
+    await store.get("one");
+    expect(parses).toHaveBeenCalledTimes(2);
+    // The next scan publishes again.
+    await store.scan();
+    await store.get("one");
+    expect(parses).toHaveBeenCalledTimes(3);
+  });
+
   it("caches a file with an empty template", async () => {
     await write("empty.md", "---\ndescription: x\n---\n");
     expect((await store.scan()).problems[0]!.error).toBe("Template is empty");
@@ -536,12 +630,9 @@ describe("parse cache", () => {
     let save: ReturnType<CommandStore["save"]> | undefined;
     const { revision } = (await store.get("one"))!;
     parses.mockClear();
-    const readdir = fs.readdir.bind(fs);
-    vi.spyOn(fs, "readdir").mockImplementationOnce(async (...args) => {
-      const result = await readdir(...(args as Parameters<typeof readdir>));
+    afterNextReaddir(() => {
       // A mutation queued mid-read makes the scan retry; the first attempt is discarded.
       save = edit("one", revision, "Edited");
-      return result as never;
     });
     try {
       expect((await store.scan()).commands[0]!.template).toBe("Edited");

@@ -28,7 +28,7 @@ import {
   type PresetField,
   type PresetValues,
 } from "../shared/commands";
-import { normalizeTemplate } from "../shared/template";
+import { normalizeTemplate, SHELL_BLOCK_WARNING, usesShellBlocks } from "../shared/template";
 
 export interface ParsedFile {
   /** Whitespace collapsed to single spaces and trimmed; empty when missing. */
@@ -427,12 +427,14 @@ export function parseCommandFile(text: string): ParsedFile {
   if (argumentHint.entries.some((entry) => entry.brackets)) warnings.push(UNQUOTED_HINT_WARNING);
   if (pin.warning) warnings.push(pin.warning);
   if (header.state === "malformed") warnings.push(MALFORMED_WARNING);
+  const body = split.bodyLines.join("\n").trim();
+  if (usesShellBlocks(body)) warnings.push(SHELL_BLOCK_WARNING);
   return {
     description: description.value,
     descriptionEditable: description.comment !== null,
     ...(argumentHint.value ? { argumentHint: argumentHint.value } : {}),
     argumentHintEditable: argumentHint.comment !== null,
-    body: split.bodyLines.join("\n").trim(),
+    body,
     warnings,
     ...(preset ? { preset } : {}),
     presetEditable: editablePresetComments(header, entries) !== null,
