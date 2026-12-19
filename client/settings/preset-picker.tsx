@@ -1,5 +1,5 @@
 import { FlatList, Icon, Modal, ProviderIcon, TextInput } from "@getpaseo/plugin/client/ui";
-import { useEffect, useRef, useState, type Ref } from "react";
+import { useEffect, useMemo, useRef, useState, type Ref } from "react";
 import {
   Platform,
   Pressable,
@@ -216,7 +216,8 @@ function ModelOptions({
     key: options.some((option) => option.value === value) ? optionKey(value) : null,
   }));
   const { query } = search;
-  const filtered = filterOptions(options, query);
+  // Arrow keys re-render without changing the filter.
+  const filtered = useMemo(() => filterOptions(options, query), [options, query]);
   const highlighted = highlightedIndex(filtered, search.key, query);
   const highlightedOption = filtered[highlighted];
   const { fontScale } = useWindowDimensions();
@@ -236,13 +237,12 @@ function ModelOptions({
   useEffect(() => {
     if (highlighted < 0) return;
     try {
-      // Re-scroll when the filter query changes even if the highlighted index stays the same
-      // (oxlint anchors the combined missing-ref / extra-`query` diagnostic on `list` here).
-      // oxlint-disable-next-line react/exhaustive-effect-dependencies -- see above
       list.current?.scrollToIndex({ index: highlighted, viewPosition: 0.5, animated: false });
     } catch {
       // Before the list's first layout there's nothing to scroll.
     }
+    // Re-scroll when the filter query changes even if the highlighted index stays the same.
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- see above
   }, [highlighted, query]);
 
   const noMatches = query.trim() !== "" && filtered.length <= 1;
@@ -301,6 +301,8 @@ function ModelOptions({
           ref={list}
           data={filtered}
           extraData={highlighted}
+          // As in the command picker: fixed rows (getItemLayout) scroll to unrendered ones.
+          windowSize={5}
           style={{ flex: 1, minHeight: 0 }}
           keyboardShouldPersistTaps="handled"
           keyExtractor={(option) => optionKey(option.value)}

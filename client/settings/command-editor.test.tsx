@@ -962,11 +962,16 @@ describe("preset", () => {
     controlIn(render(), "Add preset").onPress!();
     radio(render(), "Mock").onPress!();
     await loaded(render);
-    expect(optionLabels(openPill(render, "model"))).toEqual([
+    const models = openPill(render, "model");
+    expect(optionLabels(models)).toEqual([
       "Don't change, Keep the new agent's model",
       "5m, No thinking",
       "10s",
     ]);
+    // Long model lists render a few screens of rows, not FlatList's default 21.
+    expect(all(models).find((node) => node.type === "FlatList")!.props).toMatchObject({
+      windowSize: 5,
+    });
     modal(render())!.onOpenChange(false);
     choose(render, "mode", "Approval Test");
     choose(render, "model", "10s");
