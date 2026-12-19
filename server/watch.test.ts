@@ -19,6 +19,7 @@ import {
   type Snapshot,
 } from "../shared/commands";
 import { createCommandStore, defaultCommandsDir, type CommandStore } from "./store";
+import * as serverStore from "./store";
 import * as commandWatch from "./watch";
 import { createCommandsWatcher, type CommandsWatcher } from "./watch";
 import { deferred } from "../test/deferred";
@@ -71,6 +72,22 @@ function fakeFsWatcher() {
     return events;
   });
   return events;
+}
+
+/** Runs the plugin's server contribution against a fake server, capturing its handlers. */
+function contributeServer() {
+  const handlers = new Map<unknown, unknown>();
+  const server: Pick<PluginServerContext, "handle"> = {
+    handle(contract: unknown, handler: unknown) {
+      handlers.set(contract, handler);
+    },
+  };
+  const dispose = contribute(server as PluginServerContext);
+  const watchHandler = handlers.get(watchCommands) as (
+    input: Record<string, never>,
+    ctx: { push: (snapshot: Snapshot) => Promise<void> },
+  ) => () => void;
+  return { handlers, dispose, watchHandler };
 }
 
 async function startWatcher() {
@@ -317,73 +334,221 @@ describe("watcher with controlled polls", () => {
     expect(names()).toEqual(["linked:New"]);
   });
 
-  it("re-attaches when the folder is replaced by another at the same path", async () => {
-    vi.useRealTimers();
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
-    const first = fakeFsWatcher();
-    const second = fakeFsWatcher();
-    const watch = vi.mocked(nodeFs.watch);
-    let arrived = deferred();
-    release = watcher.subscribe((snapshot) => {
-      snapshots.push(snapshot);
-      arrived.resolve();
+  describe("with fake debounce timers", () => {
+    beforeEach(() => {
+      vi.useRealTimers();
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
     });
-    await arrived.promise;
-    expect(names()).toEqual([]);
 
-    const other = path.join(root, "other");
-    await fs.mkdir(other);
-    await fs.writeFile(path.join(other, "x.md"), "X");
-    await fs.rename(dir, path.join(root, "old"));
-    await fs.rename(other, dir);
-    arrived = deferred();
-    await vi.advanceTimersByTimeAsync(pollMs);
-    await arrived.promise;
-    expect(names()).toEqual(["x:X"]);
-    expect(watch).toHaveBeenCalledTimes(2);
-    expect(first.close).toHaveBeenCalledOnce();
-
-    // An event on the old handle schedules nothing; only the poll interval remains.
-    const before = scans;
-    first.emit("change", "rename", "z.md");
-    expect(vi.getTimerCount()).toBe(1);
-
-    await fs.writeFile(path.join(dir, "y.md"), "Y");
-    arrived = deferred();
-    second.emit("change", "rename", "y.md");
-    // The debounce ends before the next poll.
-    await vi.advanceTimersByTimeAsync(40);
-    await arrived.promise;
-    expect(names()).toEqual(["x:X", "y:Y"]);
-    expect(scans).toBe(before + 1);
-  });
-
-  it("scans once for a burst of changes before the poll runs", async () => {
-    vi.useRealTimers();
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
-    const events = fakeFsWatcher();
-
-    const initial = deferred();
-    const updated = deferred();
-    watcher.subscribe((snapshot) => {
-      snapshots.push(snapshot);
-      (snapshots.length === 1 ? initial : updated).resolve();
-    });
-    await initial.promise;
-    const before = scans;
-    for (let i = 0; i < 10; i++) {
-      const file = `c${i}.md`;
-      await fs.writeFile(path.join(dir, file), `Body ${i}`);
-      events.emit("change", "rename", file);
-      if (i === 4) await vi.advanceTimersByTimeAsync(10);
+    /**
+     * Subscribes to the current watcher and waits for its first snapshot. `waitFor` needs a real
+     * `setTimeout`, so these tests wait on deliveries instead; `onSnapshot` sees every one.
+     */
+    async function subscribeAndWait(onSnapshot?: (snapshot: Snapshot) => void) {
+      const first = deferred();
+      release = watcher.subscribe((snapshot) => {
+        snapshots.push(snapshot);
+        first.resolve();
+        onSnapshot?.(snapshot);
+      });
+      await first.promise;
     }
-    // Pass the first events' deadline without reaching the last event's or the poll.
-    await vi.advanceTimersByTimeAsync(39);
-    expect(scans).toBe(before);
-    await vi.advanceTimersByTimeAsync(1);
-    await updated.promise;
-    expect(names()).toHaveLength(10);
-    expect(scans - before).toBe(1);
+
+    /** Waits for the first delivery with a command, through `subscribeAndWait`'s callback. */
+    function recoveredOnCommand() {
+      const recovered = deferred();
+      return {
+        onSnapshot: (snapshot: Snapshot) => {
+          if (snapshot.commands.length > 0) recovered.resolve();
+        },
+        promise: recovered.promise,
+      };
+    }
+
+    it("re-attaches when the folder is replaced by another at the same path", async () => {
+      const first = fakeFsWatcher();
+      const second = fakeFsWatcher();
+      const watch = vi.mocked(nodeFs.watch);
+      let arrived = deferred();
+      await subscribeAndWait(() => arrived.resolve());
+      expect(names()).toEqual([]);
+
+      const other = path.join(root, "other");
+      await fs.mkdir(other);
+      await fs.writeFile(path.join(other, "x.md"), "X");
+      await fs.rename(dir, path.join(root, "old"));
+      await fs.rename(other, dir);
+      arrived = deferred();
+      await vi.advanceTimersByTimeAsync(pollMs);
+      await arrived.promise;
+      expect(names()).toEqual(["x:X"]);
+      expect(watch).toHaveBeenCalledTimes(2);
+      expect(first.close).toHaveBeenCalledOnce();
+
+      // An event on the old handle schedules nothing; only the poll interval remains.
+      const before = scans;
+      first.emit("change", "rename", "z.md");
+      expect(vi.getTimerCount()).toBe(1);
+
+      await fs.writeFile(path.join(dir, "y.md"), "Y");
+      arrived = deferred();
+      second.emit("change", "rename", "y.md");
+      // The debounce ends before the next poll.
+      await vi.advanceTimersByTimeAsync(40);
+      await arrived.promise;
+      expect(names()).toEqual(["x:X", "y:Y"]);
+      expect(scans).toBe(before + 1);
+    });
+
+    it("scans once for a burst of changes before the poll runs", async () => {
+      const events = fakeFsWatcher();
+      const updated = deferred();
+      await subscribeAndWait(() => {
+        if (snapshots.length > 1) updated.resolve();
+      });
+      const before = scans;
+      for (let i = 0; i < 10; i++) {
+        const file = `c${i}.md`;
+        await fs.writeFile(path.join(dir, file), `Body ${i}`);
+        events.emit("change", "rename", file);
+        if (i === 4) await vi.advanceTimersByTimeAsync(10);
+      }
+      // Pass the first events' deadline without reaching the last event's or the poll.
+      await vi.advanceTimersByTimeAsync(39);
+      expect(scans).toBe(before);
+      await vi.advanceTimersByTimeAsync(1);
+      await updated.promise;
+      expect(names()).toHaveLength(10);
+      expect(scans - before).toBe(1);
+    });
+
+    it("lets a scan that starts after an event consume its pending debounce", async () => {
+      const events = fakeFsWatcher();
+      await subscribeAndWait();
+      const before = scans;
+      await fs.writeFile(path.join(dir, "a.md"), "A");
+      events.emit("change", "rename", "a.md");
+      await watcher.refresh();
+      expect(names()).toEqual(["a:A"]);
+      expect(scans).toBe(before + 1);
+      // Only the poll interval is left.
+      expect(vi.getTimerCount()).toBe(1);
+      await vi.advanceTimersByTimeAsync(40);
+      expect(scans).toBe(before + 1);
+    });
+
+    it("scans again for an event that arrives during a scan", async () => {
+      const events = fakeFsWatcher();
+      let gate: ReturnType<typeof deferred<void>> | undefined;
+      let started = deferred();
+      const scan = vi.fn(async () => {
+        started.resolve();
+        await gate?.promise;
+        return store.scan();
+      });
+      watcher.close();
+      watcher = createCommandsWatcher({ dir, scan, debounceMs: 40, pollMs });
+      await subscribeAndWait();
+
+      gate = deferred();
+      started = deferred();
+      const scanning = watcher.refresh();
+      await started.promise;
+      await fs.writeFile(path.join(dir, "a.md"), "A");
+      events.emit("change", "rename", "a.md");
+      gate.resolve();
+      await scanning;
+      // The gated scan read the directory after the write, so it already delivered the change.
+      expect(names()).toEqual(["a:A"]);
+      expect(scan).toHaveBeenCalledTimes(2);
+
+      // The event during that scan still gets its own scan.
+      gate = undefined;
+      await vi.advanceTimersByTimeAsync(40);
+      expect(scan).toHaveBeenCalledTimes(3);
+    });
+
+    it.each([
+      {
+        cause: "the scan that consumed it fails",
+        fail: () => void (scanError = new Error("transient")),
+        recover: () => void (scanError = undefined),
+        failed: (snapshot?: Snapshot) => expect(snapshot?.error).toBe("transient"),
+      },
+      {
+        // A lock that clears without another event, which the scan reports as a problem, not a throw.
+        cause: "the scan couldn't read a file",
+        fail: () =>
+          void vi
+            .spyOn(fs, "open")
+            .mockRejectedValueOnce(
+              Object.assign(new Error("EBUSY: resource busy or locked"), { code: "EBUSY" }),
+            ),
+        recover: () => {},
+        failed: (snapshot?: Snapshot) =>
+          expect(snapshot?.problems.map(({ fileName }) => fileName)).toEqual(["a.md"]),
+      },
+    ])("gives back a consumed debounce once when $cause", async ({ fail, recover, failed }) => {
+      const events = fakeFsWatcher();
+      const recovered = recoveredOnCommand();
+      await subscribeAndWait(recovered.onSnapshot);
+      const before = scans;
+      await fs.writeFile(path.join(dir, "a.md"), "A");
+      events.emit("change", "rename", "a.md");
+      // A refresh during the debounce consumes it, then fails.
+      fail();
+      await watcher.refresh();
+      failed(snapshots.at(-1));
+      expect(scans).toBe(before + 1);
+      // The poll interval plus the restored debounce.
+      expect(vi.getTimerCount()).toBe(2);
+
+      // The restored debounce recovers before the poll.
+      recover();
+      await vi.advanceTimersByTimeAsync(40);
+      await recovered.promise;
+      expect(names()).toEqual(["a:A"]);
+      expect(scans).toBe(before + 2);
+      expect(vi.getTimerCount()).toBe(1);
+    });
+
+    it("doesn't give back a consumed debounce for a problem it already delivered", async () => {
+      const events = fakeFsWatcher();
+      await fs.writeFile(path.join(dir, "Bad_Name.md"), "Body");
+      await subscribeAndWait();
+      expect(snapshots.at(-1)?.problems.map(({ fileName }) => fileName)).toEqual(["Bad_Name.md"]);
+      const before = scans;
+      await fs.writeFile(path.join(dir, "a.md"), "A");
+      events.emit("change", "rename", "a.md");
+      await watcher.refresh();
+      expect(names()).toEqual(["a:A"]);
+      expect(scans).toBe(before + 1);
+      // Only the poll interval is left.
+      expect(vi.getTimerCount()).toBe(1);
+      await vi.advanceTimersByTimeAsync(40);
+      expect(scans).toBe(before + 1);
+    });
+
+    it.each([
+      { cause: "scans keep failing", fail: async () => void (scanError = new Error("lasting")) },
+      {
+        cause: "a file problem persists",
+        fail: () => fs.writeFile(path.join(dir, "Bad_Name.md"), "Body"),
+      },
+    ])("restores a consumed debounce only once while $cause", async ({ fail }) => {
+      const events = fakeFsWatcher();
+      await subscribeAndWait();
+      const before = scans;
+      await fail();
+      events.emit("change", "rename", "a.md");
+      await watcher.refresh();
+      expect(scans).toBe(before + 1);
+      expect(vi.getTimerCount()).toBe(2);
+      // The restored debounce fails too, but consumed no timer, so only the poll interval is left.
+      await vi.advanceTimersByTimeAsync(40);
+      expect(scans).toBe(before + 2);
+      expect(vi.getTimerCount()).toBe(1);
+    });
   });
 
   it("polls for external symlink target edits and atomic replacements", async () => {
@@ -417,19 +582,9 @@ describe("watcher with controlled polls", () => {
     await fs.symlink(slowTarget, path.join(commandsDir, "slow.md"));
     const slowPath = await fs.realpath(slowTarget);
 
-    const handlers = new Map<unknown, unknown>();
-    const server: Pick<PluginServerContext, "handle"> = {
-      handle(contract: unknown, handler: unknown) {
-        handlers.set(contract, handler);
-      },
-    };
     const watcherFactory = vi.spyOn(commandWatch, "createCommandsWatcher");
-    const dispose = contribute(server as PluginServerContext);
+    const { handlers, dispose, watchHandler } = contributeServer();
     const liveWatcher = watcherFactory.mock.results[0]!.value as CommandsWatcher;
-    const watchHandler = handlers.get(watchCommands) as (
-      input: Record<string, never>,
-      ctx: { push: (snapshot: Snapshot) => Promise<void> },
-    ) => unknown;
     const saveHandler = handlers.get(saveCommand) as (
       input: SaveInput,
     ) => Promise<{ revision: string }>;
@@ -736,5 +891,59 @@ describe("watcher with controlled polls", () => {
     await restarted;
     expect(snapshots).toEqual([{ commands: [], problems: [] }]);
     expect(scan).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("onIdle", () => {
+  function idleWatcher() {
+    const onIdle = vi.fn();
+    watcher.close();
+    watcher = createCommandsWatcher({ dir, scan: () => store.scan(), pollMs, onIdle });
+    return onIdle;
+  }
+
+  it("runs when the last subscriber leaves, not when one of two does", async () => {
+    const onIdle = idleWatcher();
+    const first = watcher.subscribe(() => {});
+    const second = watcher.subscribe(() => {});
+    first();
+    expect(onIdle).not.toHaveBeenCalled();
+    second();
+    expect(onIdle).toHaveBeenCalledOnce();
+    watcher.close();
+    expect(onIdle).toHaveBeenCalledOnce();
+  });
+
+  it("runs on close", () => {
+    const onIdle = idleWatcher();
+    watcher.subscribe(() => {});
+    watcher.close();
+    expect(onIdle).toHaveBeenCalledOnce();
+    // Closing an idle watcher has nothing to release.
+    watcher.close();
+    expect(onIdle).toHaveBeenCalledOnce();
+  });
+
+  it("releases the store's caches when the plugin's last watch ends", async () => {
+    vi.spyOn(os, "homedir").mockReturnValue(root);
+    await fs.mkdir(defaultCommandsDir(), { recursive: true });
+    const storeFactory = vi.spyOn(serverStore, "createCommandStore");
+    const { dispose, watchHandler } = contributeServer();
+    try {
+      const releaseCaches = vi.spyOn(
+        storeFactory.mock.results[0]!.value as CommandStore,
+        "releaseCaches",
+      );
+      const push = async (snapshot: Snapshot) => void snapshots.push(snapshot);
+      const first = watchHandler({}, { push });
+      const second = watchHandler({}, { push });
+      await waitFor(() => snapshots.length > 0);
+      first();
+      expect(releaseCaches).not.toHaveBeenCalled();
+      second();
+      expect(releaseCaches).toHaveBeenCalledOnce();
+    } finally {
+      dispose();
+    }
   });
 });

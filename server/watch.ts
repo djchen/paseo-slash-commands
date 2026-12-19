@@ -20,6 +20,8 @@ export interface WatcherOptions {
   debounceMs?: number;
   pollMs?: number;
   log?: (message: string) => void;
+  /** Runs when the last subscriber leaves or the watcher closes, to release what scans keep. */
+  onIdle?: () => void;
 }
 
 function snapshotKey(snapshot: Snapshot): string {
@@ -85,6 +87,12 @@ export function createCommandsWatcher(options: WatcherOptions): CommandsWatcher 
 
   async function doScan(activation: Activation): Promise<void> {
     if (active !== activation) return;
+    // A pending event came before this scan, which will see its change.
+    const consumedDebounce = debounceTimer !== null;
+    if (debounceTimer) {
+      clearTimeout(debounceTimer);
+      debounceTimer = null;
+    }
     let snapshot: Snapshot;
     try {
       snapshot = await options.scan();
@@ -100,6 +108,18 @@ export function createCommandsWatcher(options: WatcherOptions): CommandsWatcher 
       snapshot = { commands: [], problems: [], error: reason };
     }
     if (active !== activation) return;
+    // Give back the retry this scan consumed, once, if it failed or found a new problem: a transient
+    // read error may clear without another event. Problems already delivered wait for the poll, and
+    // a newer event's timer already covers its change.
+    if (
+      consumedDebounce &&
+      !debounceTimer &&
+      (snapshot.error !== undefined ||
+        (snapshot.problems.length > 0 &&
+          JSON.stringify(snapshot.problems) !== JSON.stringify(latest?.problems)))
+    ) {
+      scheduleScan(activation);
+    }
     if (snapshot.error === undefined) loggedScanFailures.clear();
     const key = snapshotKey(snapshot);
     if (key !== latestKey) {
@@ -201,6 +221,8 @@ export function createCommandsWatcher(options: WatcherOptions): CommandsWatcher 
   }
 
   function deactivate() {
+    // Idle already: `sync` and `start` recheck the activation, so nothing outlives it to clean up.
+    if (!active) return;
     active = null;
     if (pollTimer) clearInterval(pollTimer);
     if (debounceTimer) clearTimeout(debounceTimer);
@@ -211,6 +233,7 @@ export function createCommandsWatcher(options: WatcherOptions): CommandsWatcher 
     latestKey = "";
     loggedScanFailures.clear();
     loggedWatchFailures.clear();
+    options.onIdle?.();
   }
 
   return {
