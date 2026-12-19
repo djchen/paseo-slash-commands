@@ -8,13 +8,15 @@ import { SlashCommandsSettings } from "./command-list";
 import type { Theme } from "./ui";
 import { cmd, controlIn, deferred, flatStyle, elements as walkElements } from "../../test/fixtures";
 
-const { save, copyText, toast, hosts, paseo, effects, ranDeps } = vi.hoisted(() => ({
+const { save, copyText, toast, hosts, paseo, effects, cleanups, ranDeps } = vi.hoisted(() => ({
   save: vi.fn(),
   copyText: vi.fn(),
   toast: { show: vi.fn(), error: vi.fn() },
   hosts: { value: [] as { serverId: string; label: string; status: string }[] },
   paseo: { value: {} as unknown },
   effects: [] as (() => void)[],
+  /** Each effect's latest cleanup, by hook index, so a test can unmount. */
+  cleanups: [] as ((() => void) | undefined)[],
   ranDeps: [] as (readonly unknown[] | undefined)[],
 }));
 const hookStates: unknown[] = [];
@@ -25,14 +27,15 @@ vi.mock("react", async (importOriginal) => ({
   ...(await importOriginal<typeof import("react")>()),
   useCallback: <T,>(callback: T) => callback,
   // Recorded, not run: preset tests run the latest render's effects with `loaded`. Like React,
-  // an effect whose deps match its last run is skipped (cleanups aren't run).
-  useEffect: (effect: () => void, deps?: readonly unknown[]) => {
+  // an effect whose deps match its last run is skipped, and a re-run first runs its last cleanup.
+  useEffect: (effect: () => void | (() => void), deps?: readonly unknown[]) => {
     const index = effectIndex++;
     const last = ranDeps[index];
     if (last && deps?.every((dep, i) => Object.is(dep, last[i]))) return;
     effects.push(() => {
       ranDeps[index] = deps;
-      effect();
+      cleanups[index]?.();
+      cleanups[index] = effect() ?? undefined;
     });
   },
   useDeferredValue: <T,>(value: T) => value,
@@ -161,6 +164,7 @@ function descriptionIn(nodes: ReactElement<UiProps>[]) {
 beforeEach(() => {
   hookStates.length = 0;
   effects.length = 0;
+  cleanups.length = 0;
   ranDeps.length = 0;
   paseo.value = {};
   save.mockReset();
@@ -1281,6 +1285,74 @@ describe("preset", () => {
       const open = openPill(render, "thinking");
       expect(optionLabels(open)).toEqual(["Don't change, Keep the new agent's thinking"]);
       expect(textIn(open)).toContain("Can't list this model's thinking levels on this host");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stops polling a loading provider when the editor unmounts", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const { readSnapshot } = useHost(
+        vi.fn(async () => ({ entries: [{ ...MOCK, status: "loading" }] })),
+      );
+      const command: Command = {
+        ...original,
+        preset: { values: { provider: "mock" }, errors: [] },
+        presetEditable: true,
+      };
+      const render = () =>
+        renderEditor(
+          { commands: [command], problems: [] },
+          { draft: draftOf(command), original: command },
+        );
+      await loaded(render);
+      const polled = readSnapshot.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(500);
+      expect(readSnapshot).toHaveBeenCalledTimes(polled + 1);
+      for (const cleanup of cleanups.splice(0)) cleanup?.();
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(readSnapshot).toHaveBeenCalledTimes(polled + 1);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stops polling a loading provider when another provider is picked", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const { readSnapshot } = useHost(
+        vi.fn(async () => ({
+          entries: [
+            { ...MOCK, status: "loading" },
+            { ...MOCK, provider: "other", label: "Other" },
+          ],
+        })),
+      );
+      const command: Command = {
+        ...original,
+        preset: { values: { provider: "mock" }, errors: [] },
+        presetEditable: true,
+      };
+      const render = () =>
+        renderEditor(
+          { commands: [command], problems: [] },
+          { draft: draftOf(command), original: command },
+        );
+      await loaded(render);
+      const polled = readSnapshot.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(500);
+      expect(readSnapshot).toHaveBeenCalledTimes(polled + 1);
+      choose(render, "provider", "Other");
+      // Other's catalog comes from the provider list already read, so it needs no snapshot.
+      const nodes = await loaded(render);
+      expect(pills(nodes).model!.accessibilityState).not.toMatchObject({ disabled: true });
+      expect(optionLabels(openPill(render, "model"))).toContain("10s");
+      modal(render())!.onOpenChange(false);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(readSnapshot).toHaveBeenCalledTimes(polled + 1);
+      expect(vi.getTimerCount()).toBe(0);
     } finally {
       vi.useRealTimers();
     }
