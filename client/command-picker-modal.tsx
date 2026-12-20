@@ -108,7 +108,9 @@ export function CommandPickerModal({
 }) {
   const [search, setSearch] = useState<SearchState>(() => searchFor(commands, ""));
   const { query } = search;
-  const parsed = useMemo(() => parsePickerQuery(commands, query), [commands, query]);
+  // The parse from the keystroke (or the last catalog update), so typing parses the query once.
+  const parsedNow = search.parsedAgainst === commands;
+  const parsed = parsedNow ? search.parsed : parsePickerQuery(commands, query);
   // Arguments mode's single row is memoized on its command, so typing arguments or an unrelated
   // render doesn't rerun the scroll effect (extraData still re-renders the row's arguments).
   const matches = useMemo(
@@ -124,12 +126,12 @@ export function CommandPickerModal({
   );
   // Catalog updates keep the highlighted command by name; if it's gone, or the same query now
   // means search instead of arguments (or the reverse), Enter needs fresh navigation.
-  const modeChanged = parsed.mode !== search.mode;
+  const modeChanged = parsed.mode !== search.parsed.mode;
   const highlight = modeChanged
     ? disarmHighlight(matches, search.highlight)
     : reconcileHighlight(matches, search.highlight);
-  if (modeChanged || highlight !== search.highlight)
-    setSearch({ query, mode: parsed.mode, highlight });
+  if (!parsedNow || highlight !== search.highlight)
+    setSearch({ query, parsed, parsedAgainst: commands, highlight });
   const highlighted = highlightIndex(matches, highlight);
   const isEmpty = commands.length === 0;
   const hasMessage = message.trim() !== "";
@@ -387,6 +389,9 @@ export function CommandPickerModal({
                 ref={list}
                 data={matches}
                 extraData={extraData}
+                // Five screens of rows, not FlatList's default 21: getItemLayout's fixed rows let
+                // scrollToIndex reach rows that aren't rendered yet.
+                windowSize={5}
                 style={{ flex: 1, minHeight: 0 }}
                 onLayout={(event) => {
                   const { height } = event.nativeEvent.layout;
@@ -572,13 +577,23 @@ export function CommandPickerModal({
   );
 }
 
-/** The search text, the mode it was last read in, and the keyboard highlight. */
-type SearchState = { query: string; mode: PickerQuery["mode"]; highlight: Highlight };
+/** The search text, its parse against the `parsedAgainst` catalog, and the keyboard highlight. */
+type SearchState = {
+  query: string;
+  parsed: PickerQuery;
+  parsedAgainst: readonly Command[];
+  highlight: Highlight;
+};
 
 /** A new query (or opening the picker) highlights its first result. */
 function searchFor(commands: readonly Command[], query: string): SearchState {
   const parsed = parsePickerQuery(commands, query);
-  return { query, mode: parsed.mode, highlight: firstHighlight(parsedMatches(parsed)) };
+  return {
+    query,
+    parsed,
+    parsedAgainst: commands,
+    highlight: firstHighlight(parsedMatches(parsed)),
+  };
 }
 
 /** The hint as the helper line shows it: capped so it can't crowd out the list, then ended with a period. */

@@ -2,6 +2,7 @@ import { Children, createElement, isValidElement, type ReactElement, type ReactN
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Command } from "../shared/commands";
 import { CommandPickerModal } from "./command-picker-modal";
+import { parsePickerQuery } from "./picker";
 import type { Theme } from "./settings/ui";
 import { flatStyle, pickerCmd } from "../test/fixtures";
 
@@ -75,6 +76,11 @@ vi.mock("react-native", () => ({
   View: "View",
   useWindowDimensions: () => ({ fontScale: 1, width: 800 }),
 }));
+// Counts parses, so a test can check that a keystroke parses its query once.
+vi.mock("./picker", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./picker")>();
+  return { ...actual, parsePickerQuery: vi.fn(actual.parsePickerQuery) };
+});
 vi.mock("./settings/ui", () => ({
   ANNOUNCE_DELAY_MS: 100,
   Button: "Button",
@@ -124,6 +130,7 @@ interface Props {
   value: string;
   data: readonly Command[];
   extraData: unknown;
+  windowSize: number;
   ListEmptyComponent: ReactElement<Props> | null;
   /** A ref object on lists and inputs, a callback ref on buttons. */
   ref: { current: unknown } & ((node: unknown) => void);
@@ -292,6 +299,7 @@ function render(commands: readonly Command[], message = "") {
     helper,
     query: input.value as string,
     extraData: list.extraData,
+    windowSize: list.windowSize,
     empty: empty ? (empty.props.children as string) : null,
     status: status.children as string,
     type: (query: string) => input.onChangeText(query),
@@ -574,6 +582,27 @@ describe("command picker modal", () => {
       pickerCmd("scan", "scan"),
     ]);
     expect(opened.rows.map((row) => row.label)).toEqual(["/audit", "/review, Find bugs", "/scan"]);
+  });
+
+  it("renders a few screens of rows, not FlatList's default 21", () => {
+    expect(render([pickerCmd("audit")]).windowSize).toBe(5);
+  });
+
+  it("parses each typed query once, and not again for renders that keep it", () => {
+    const commands = [pickerCmd("audit"), pickerCmd("review"), pickerCmd("scan")];
+    const opened = open(commands);
+    const parses = vi.mocked(parsePickerQuery);
+    parses.mockClear();
+    opened.type("re");
+    expect(render(commands).highlighted).toEqual(["/review"]);
+    // A later render that keeps the query (and the catalog) reuses the parse.
+    const typed = render(commands);
+    expect(typed.highlighted).toEqual(["/review"]);
+    expect(parses.mock.calls.map(([, query]) => query)).toEqual(["re"]);
+    parses.mockClear();
+    typed.type("/scan x");
+    expect(render(commands).highlighted).toEqual(["/scan"]);
+    expect(parses.mock.calls.map(([, query]) => query)).toEqual(["/scan x"]);
   });
 
   describe("presets", () => {

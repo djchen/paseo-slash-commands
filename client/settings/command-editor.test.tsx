@@ -4,6 +4,7 @@ import { SnapshotSchema, type Command, type Snapshot } from "../../shared/comman
 import { loadNotice, type CommandStoreState } from "../command-store";
 import { CommandEditor, draftOf, type EditorTarget } from "./command-editor";
 import { PresetPicker } from "./preset-picker";
+import { filterOptions } from "./preset-model";
 import { SlashCommandsSettings } from "./command-list";
 import type { Theme } from "./ui";
 import { cmd, controlIn, deferred, flatStyle, elements as walkElements } from "../../test/fixtures";
@@ -55,6 +56,10 @@ vi.mock("react", async (importOriginal) => ({
   },
   useSyncExternalStore: (_subscribe: unknown, getSnapshot: () => unknown) => getSnapshot(),
 }));
+vi.mock("./preset-model", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./preset-model")>();
+  return { ...actual, filterOptions: vi.fn(actual.filterOptions) };
+});
 vi.mock("@getpaseo/plugin/client", () => ({
   useHosts: () => hosts.value,
   usePaseo: () => paseo.value,
@@ -654,6 +659,7 @@ describe("preset", () => {
     data?: unknown[];
     renderItem?: (info: { item: unknown; index: number }) => ReactElement;
     onSubmitEditing?: (event: { nativeEvent: object }) => void;
+    onKeyPress?: (event: { nativeEvent: { key: string }; preventDefault(): void }) => void;
     onFocus?: () => void;
   };
   const flush = () => new Promise((resolve) => setImmediate(resolve));
@@ -962,11 +968,16 @@ describe("preset", () => {
     controlIn(render(), "Add preset").onPress!();
     radio(render(), "Mock").onPress!();
     await loaded(render);
-    expect(optionLabels(openPill(render, "model"))).toEqual([
+    const models = openPill(render, "model");
+    expect(optionLabels(models)).toEqual([
       "Don't change, Keep the new agent's model",
       "5m, No thinking",
       "10s",
     ]);
+    // Long model lists render a few screens of rows, not FlatList's default 21.
+    expect(all(models).find((node) => node.type === "FlatList")!.props).toMatchObject({
+      windowSize: 5,
+    });
     modal(render())!.onOpenChange(false);
     choose(render, "mode", "Approval Test");
     choose(render, "model", "10s");
@@ -1005,6 +1016,24 @@ describe("preset", () => {
       previousName: "review",
       revision: "r",
     });
+  });
+
+  it("reuses the model filter for arrows unless a new query is queued", async () => {
+    useHost();
+    const target = { draft: { ...draftOf(original), preset: { provider: "mock" } }, original };
+    const render = () => renderEditor({ commands: [original], problems: [] }, target);
+    await loaded(render);
+    const input = controlIn(openPill(render, "model"), "Filter models") as PickerProps;
+    const down = () =>
+      input.onKeyPress!({ nativeEvent: { key: "ArrowDown" }, preventDefault: vi.fn() });
+    vi.mocked(filterOptions).mockClear();
+    down();
+    expect(filterOptions).not.toHaveBeenCalled();
+    input.onChangeText!("10");
+    down();
+    expect(filterOptions).toHaveBeenCalledExactlyOnceWith(expect.any(Array), "10");
+    (controlIn(render(), "Filter models") as PickerProps).onSubmitEditing!({ nativeEvent: {} });
+    expect(pills(render()).model!.value).toBe("10s");
   });
 
   it("filters models, picking the highlighted match with Enter", async () => {
