@@ -12,6 +12,7 @@ import {
   Fragment,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -63,6 +64,7 @@ import {
 } from "./ui";
 
 const EMPTY: Snapshot = { commands: [], problems: [] };
+const NO_CONFLICTS: readonly string[] = [];
 
 /** `fromMenu`: opened from the command row's action bar, which closes, so cancelling refocuses More actions. */
 type PendingDelete = { label: string; fileName: string; revision: string; fromMenu?: boolean };
@@ -422,26 +424,33 @@ function CommandList({
   // The query has whitespace collapsed, so collapse it in what we match against too. Problem
   // filenames can contain runs of spaces; descriptions are shown collapsed.
   const needle = searchText(query);
-  const matches = (name: string, description = "") =>
-    !needle || searchText(name).includes(needle) || searchText(description).includes(needle);
-  const commands = snapshot.commands.filter((command) =>
-    matches(command.name, command.description),
-  );
-  const problems = snapshot.problems.filter((problem) => matches(problem.fileName, problem.name));
+  const { commands, problems } = useMemo(() => {
+    if (!needle) return snapshot;
+    const matches = (name: string, description = "") =>
+      searchText(name).includes(needle) || searchText(description).includes(needle);
+    return {
+      commands: snapshot.commands.filter((command) => matches(command.name, command.description)),
+      problems: snapshot.problems.filter((problem) => matches(problem.fileName, problem.name)),
+    };
+  }, [snapshot, needle]);
 
-  const askDelete = (
-    label: string,
-    { fileName, revision }: Command | Problem,
-    fromMenu?: boolean,
-  ) => {
-    if (!canWrite) return;
-    // A pending refocus from an earlier dialog would land behind this one.
-    cancelFocus();
-    setDeleteDialog(() => ({
-      open: true,
-      target: { label, fileName, revision, ...(fromMenu ? { fromMenu } : {}) },
-    }));
-  };
+  const latest = useRef({ canWrite, snapshot, onEdit, toast, setDeleteDialog });
+  useLayoutEffect(() => {
+    latest.current = { canWrite, snapshot, onEdit, toast, setDeleteDialog };
+  }, [canWrite, snapshot, onEdit, toast, setDeleteDialog]);
+
+  const askDelete = useCallback(
+    (label: string, { fileName, revision }: Command | Problem, fromMenu?: boolean) => {
+      if (!latest.current.canWrite) return;
+      // A pending refocus from an earlier dialog would land behind this one.
+      cancelFocus();
+      latest.current.setDeleteDialog(() => ({
+        open: true,
+        target: { label, fileName, revision, ...(fromMenu ? { fromMenu } : {}) },
+      }));
+    },
+    [cancelFocus],
+  );
   // Cancel and Escape. A problem row's Delete stays mounted; the action bar's closed with it.
   const closeDelete = () => {
     if (deletePending.current || !deleteOpen) return;
@@ -491,34 +500,52 @@ function CommandList({
     if (hostOnline)
       onEdit({ draft: { name: "", description: "", argumentHint: "", template: "", preset: {} } });
   };
-  const edit = (command: Command, focus?: EditorTarget["focus"]) => {
-    if (canWrite)
-      onEdit({ draft: draftOf(command), original: command, ...(focus ? { focus } : {}) });
-  };
-  const toggleMenu = (fileName: string) =>
-    setExpandedMenuFile((prev) => (prev === fileName ? null : fileName));
+  const editRow = useCallback((command: Command) => {
+    if (latest.current.canWrite)
+      latest.current.onEdit({ draft: draftOf(command), original: command });
+  }, []);
+  const renameRow = useCallback((command: Command) => {
+    if (latest.current.canWrite)
+      latest.current.onEdit({ draft: draftOf(command), original: command, focus: "name" });
+  }, []);
+  const toggleMenu = useCallback(
+    (fileName: string) => setExpandedMenuFile((prev) => (prev === fileName ? null : fileName)),
+    [setExpandedMenuFile],
+  );
   // Works from the last list, so offline too. The bar stays open so focus stays on Copy template.
-  const copyRowTemplate = (command: Command) => {
-    void copyTemplate(toast, command.template);
-  };
-  const duplicate = (command: Command) => {
-    if (!canWrite) return;
-    setExpandedMenuFile(null);
-    // The copy is a new file written from the parsed values, so a valid preset is copied even when
-    // the source's header keeps it read-only. Only a preset with errors has nothing to copy.
-    const preset = validPreset(command);
-    onEdit({
-      source: command.name,
-      draft: {
-        ...draftOf(command),
-        name: copyName(command.name, snapshot),
-        preset: preset ?? {},
-      },
-      ...(command.preset && !preset
-        ? { notice: `/${command.name}'s preset wasn't copied because it has errors.` }
-        : {}),
-    });
-  };
+  const copyRowTemplate = useCallback((command: Command) => {
+    void copyTemplate(latest.current.toast, command.template);
+  }, []);
+  const duplicate = useCallback(
+    (command: Command) => {
+      const { canWrite: writable, snapshot: currentSnapshot, onEdit: openEditor } = latest.current;
+      if (!writable) return;
+      setExpandedMenuFile(null);
+      // The copy is a new file written from the parsed values, so a valid preset is copied even when
+      // the source's header keeps it read-only. Only a preset with errors has nothing to copy.
+      const preset = validPreset(command);
+      openEditor({
+        source: command.name,
+        draft: {
+          ...draftOf(command),
+          name: copyName(command.name, currentSnapshot),
+          preset: preset ?? {},
+        },
+        ...(command.preset && !preset
+          ? { notice: `/${command.name}'s preset wasn't copied because it has errors.` }
+          : {}),
+      });
+    },
+    [setExpandedMenuFile],
+  );
+  const deleteRow = useCallback(
+    (command: Command) => {
+      if (!latest.current.canWrite) return;
+      setExpandedMenuFile(null);
+      askDelete(`/${command.name}`, command, true);
+    },
+    [askDelete, setExpandedMenuFile],
+  );
 
   return (
     <Fragment>
@@ -587,25 +614,24 @@ function CommandList({
             {commands.map((command, index) => (
               <Fragment key={command.fileName}>
                 {index > 0 ? <View style={styles.divider} /> : null}
+                {/* Memo skips unchanged rows during local interactions (search, menus, pending
+                    pins). Watch snapshots supply fresh command objects (and conflict arrays), so a
+                    catalog refresh still renders every row. */}
                 <CommandRow
                   theme={theme}
                   command={command}
                   disabled={!canWrite}
-                  conflicts={warningsByName?.get(command.name) ?? []}
+                  conflicts={warningsByName?.get(command.name) ?? NO_CONFLICTS}
                   menuOpen={menuFile === command.fileName}
                   moreRef={moreRef(command.fileName)}
                   pinPending={pins.pending.has(command.fileName)}
-                  onEdit={() => edit(command)}
-                  onRename={() => edit(command, "name")}
-                  onTogglePin={() => pins.toggle(command)}
-                  onToggleMenu={() => toggleMenu(command.fileName)}
-                  onCopyTemplate={() => copyRowTemplate(command)}
-                  onDuplicate={() => duplicate(command)}
-                  onDelete={() => {
-                    if (!canWrite) return;
-                    setExpandedMenuFile(null);
-                    askDelete(`/${command.name}`, command, true);
-                  }}
+                  onEdit={editRow}
+                  onRename={renameRow}
+                  onTogglePin={pins.toggle}
+                  onToggleMenu={toggleMenu}
+                  onCopyTemplate={copyRowTemplate}
+                  onDuplicate={duplicate}
+                  onDelete={deleteRow}
                 />
               </Fragment>
             ))}
@@ -722,22 +748,27 @@ function usePinToggle(canWrite: boolean, toast: ToastApi) {
   // Files with a request in flight, so a double tap from one render can't send two writes.
   const inFlight = useRef(new Set<string>());
   const [pending, setPending] = useState(() => new Set<string>());
+  const latest = useRef({ canWrite, savePin, toast });
+  useLayoutEffect(() => {
+    latest.current = { canWrite, savePin, toast };
+  }, [canWrite, savePin, toast]);
 
-  const toggle = async (command: Command) => {
+  const toggle = useCallback(async (command: Command) => {
     const { fileName, name, revision } = command;
-    if (!canWrite || command.pinnedEditable === false) return;
+    const { canWrite: writable, savePin: save, toast: notify } = latest.current;
+    if (!writable || command.pinnedEditable === false) return;
     if (inFlight.current.has(fileName)) return;
     inFlight.current.add(fileName);
     setPending(new Set(inFlight.current));
     try {
-      await savePin({ name, revision, pinned: command.pinned !== true });
+      await save({ name, revision, pinned: command.pinned !== true });
     } catch (error) {
-      toast.error(errorText(error));
+      notify.error(errorText(error));
     } finally {
       inFlight.current.delete(fileName);
       setPending(new Set(inFlight.current));
     }
-  };
+  }, []);
   return { pending, toggle };
 }
 

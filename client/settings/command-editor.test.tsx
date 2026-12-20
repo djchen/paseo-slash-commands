@@ -1,13 +1,30 @@
-import { Children, createElement, useRef, type ReactElement, type ReactNode } from "react";
+import {
+  Children,
+  createElement,
+  useDeferredValue,
+  useRef,
+  type ReactElement,
+  type ReactNode,
+} from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SnapshotSchema, type Command, type Snapshot } from "../../shared/commands";
+import { deriveArgumentHint, usesShellBlocks } from "../../shared/template";
 import { loadNotice, type CommandStoreState } from "../command-store";
 import { CommandEditor, draftOf, type EditorTarget } from "./command-editor";
+import { PresetEditor } from "./preset-editor";
 import { PresetPicker } from "./preset-picker";
 import { filterOptions } from "./preset-model";
+import { samplePreview } from "./sample-preview";
 import { SlashCommandsSettings } from "./command-list";
 import type { Theme } from "./ui";
-import { cmd, controlIn, deferred, flatStyle, elements as walkElements } from "../../test/fixtures";
+import {
+  cmd,
+  controlIn,
+  createMemoElements,
+  deferred,
+  flatStyle,
+  elements as walkElements,
+} from "../../test/fixtures";
 
 const { save, copyText, toast, hosts, paseo, effects, cleanups, ranDeps } = vi.hoisted(() => ({
   save: vi.fn(),
@@ -21,12 +38,29 @@ const { save, copyText, toast, hosts, paseo, effects, cleanups, ranDeps } = vi.h
   ranDeps: [] as (readonly unknown[] | undefined)[],
 }));
 const hookStates: unknown[] = [];
+const stateSetters: ((next: unknown) => void)[] = [];
+const memos: { deps?: readonly unknown[]; source: string; value: unknown }[] = [];
 let stateIndex = 0;
 let effectIndex = 0;
+let memoIndex = 0;
+
+const sameDeps = (a?: readonly unknown[], b?: readonly unknown[]) =>
+  a !== undefined &&
+  b !== undefined &&
+  a.length === b.length &&
+  a.every((dep, index) => Object.is(dep, b[index]));
 
 vi.mock("react", async (importOriginal) => ({
   ...(await importOriginal<typeof import("react")>()),
-  useCallback: <T,>(callback: T) => callback,
+  useCallback: <T,>(callback: T, deps?: readonly unknown[]) => {
+    const index = memoIndex++;
+    const previous = memos[index];
+    const source = String(callback);
+    if (previous && previous.source === source && sameDeps(previous.deps, deps))
+      return previous.value as T;
+    memos[index] = { deps, source, value: callback };
+    return callback;
+  },
   // Recorded, not run: preset tests run the latest render's effects with `loaded`. Like React,
   // an effect whose deps match its last run is skipped, and a re-run first runs its last cleanup.
   useEffect: (effect: () => void | (() => void), deps?: readonly unknown[]) => {
@@ -39,23 +73,44 @@ vi.mock("react", async (importOriginal) => ({
       cleanups[index] = effect() ?? undefined;
     });
   },
-  useDeferredValue: <T,>(value: T) => value,
+  useDeferredValue: vi.fn(<T,>(value: T) => value),
   useId: () => ":preset:",
-  useMemo: (factory: () => unknown) => factory(),
+  useMemo: (factory: () => unknown, deps?: readonly unknown[]) => {
+    const index = memoIndex++;
+    const previous = memos[index];
+    const source = String(factory);
+    if (previous && previous.source === source && sameDeps(previous.deps, deps))
+      return previous.value;
+    const value = factory();
+    memos[index] = { deps, source, value };
+    return value;
+  },
   useRef: vi.fn((initial: unknown) => ({ current: initial })),
   useState: (initial: unknown) => {
     const index = stateIndex++;
     if (index === hookStates.length)
       hookStates.push(typeof initial === "function" ? (initial as () => unknown)() : initial);
-    return [
-      hookStates[index],
-      (next: unknown) => {
+    const setter =
+      stateSetters[index] ??
+      (stateSetters[index] = (next: unknown) => {
         hookStates[index] = typeof next === "function" ? next(hookStates[index]) : next;
-      },
-    ];
+      });
+    return [hookStates[index], setter];
   },
   useSyncExternalStore: (_subscribe: unknown, getSnapshot: () => unknown) => getSnapshot(),
 }));
+vi.mock("../../shared/template", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../shared/template")>();
+  return {
+    ...actual,
+    deriveArgumentHint: vi.fn(actual.deriveArgumentHint),
+    usesShellBlocks: vi.fn(actual.usesShellBlocks),
+  };
+});
+vi.mock("./sample-preview", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./sample-preview")>();
+  return { ...actual, samplePreview: vi.fn(actual.samplePreview) };
+});
 vi.mock("./preset-model", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./preset-model")>();
   return { ...actual, filterOptions: vi.fn(actual.filterOptions) };
@@ -168,6 +223,7 @@ function descriptionIn(nodes: ReactElement<UiProps>[]) {
 
 beforeEach(() => {
   hookStates.length = 0;
+  memos.length = 0;
   effects.length = 0;
   cleanups.length = 0;
   ranDeps.length = 0;
@@ -177,6 +233,10 @@ beforeEach(() => {
   toast.show.mockReset();
   toast.error.mockReset();
   hosts.value = [];
+  vi.mocked(useDeferredValue).mockClear();
+  vi.mocked(samplePreview).mockClear();
+  vi.mocked(deriveArgumentHint).mockClear();
+  vi.mocked(usesShellBlocks).mockClear();
 });
 
 const original = cmd("review", "Review this");
@@ -188,11 +248,14 @@ function renderEditor(
   target: EditorTarget,
   onClose = vi.fn(),
   canWrite = true,
+  walk: (node: ReactNode) => ReactElement<UiProps>[] = elements,
 ) {
+  if (hookStates.length === 0) memos.length = 0;
   stateIndex = 0;
   effectIndex = 0;
+  memoIndex = 0;
   effects.length = 0;
-  return elements(
+  return walk(
     CommandEditor({
       theme,
       hostId: "host",
@@ -209,6 +272,7 @@ function renderEditor(
 function renderSettingsEditor(storeState: CommandStoreState) {
   stateIndex = 0;
   effectIndex = 0;
+  memoIndex = 0;
   effects.length = 0;
   return elements(
     SlashCommandsSettings({
@@ -1575,6 +1639,7 @@ describe("preset", () => {
       refIndex = 0;
       stateIndex = 0;
       effectIndex = 0;
+      memoIndex = 0;
       return all(
         elements(
           PresetPicker({
@@ -1956,5 +2021,88 @@ describe("sample arguments", () => {
     const text = textIn(render());
     expect(text).toContain(message);
     if (args.trim() && message === "Write a template first.") expect(text).not.toContain(args);
+  });
+
+  it("defers and runs sample previews only while open, and keeps sample args across toggles", () => {
+    const target = {
+      draft: { ...draftOf(original), template: "Review $1" },
+      original: { ...original, template: "Review $1" },
+    };
+    const snapshot = { commands: [target.original], problems: [] };
+    const render = () => renderEditor(snapshot, target);
+
+    const closed = render();
+    expect(useDeferredValue).not.toHaveBeenCalled();
+    expect(samplePreview).not.toHaveBeenCalled();
+
+    // Typing in the template while collapsed doesn't schedule deferred preview renders.
+    controlIn(closed, "Command template").onChangeText!("Check $1");
+    render();
+    expect(useDeferredValue).not.toHaveBeenCalled();
+    expect(samplePreview).not.toHaveBeenCalled();
+
+    // Opening mounts SamplePreview and previews immediately.
+    controlIn(render(), toggle).onPress!();
+    const opened = render();
+    expect(useDeferredValue).toHaveBeenCalled();
+    expect(samplePreview).toHaveBeenCalledWith("Check $1", "");
+    controlIn(opened, "Sample arguments").onChangeText!("auth.ts");
+    expect(textIn(render())).toContain("Check auth.ts");
+
+    // Collapsing stops previewing; reopening restores the previous sample arguments.
+    controlIn(render(), toggle).onPress!();
+    vi.mocked(useDeferredValue).mockClear();
+    vi.mocked(samplePreview).mockClear();
+    render();
+    expect(useDeferredValue).not.toHaveBeenCalled();
+    expect(samplePreview).not.toHaveBeenCalled();
+
+    controlIn(render(), toggle).onPress!();
+    const reopened = render();
+    expect(controlIn(reopened, "Sample arguments").value).toBe("auth.ts");
+    expect(textIn(reopened)).toContain("Check auth.ts");
+  });
+});
+
+describe("editor render memoization", () => {
+  it("skips PresetEditor re-renders and template rescans on unrelated field edits", () => {
+    let presetRenders = 0;
+    const walkMemo = createMemoElements<UiProps>(undefined, (type) => {
+      if (type === PresetEditor) presetRenders += 1;
+    });
+    const target = { draft: draftOf(original), original };
+    const snapshot = { commands: [original], problems: [] };
+    const onClose = vi.fn();
+    const render = () => renderEditor(snapshot, target, onClose, true, walkMemo);
+
+    const initial = render();
+    expect(presetRenders).toBe(1);
+    vi.mocked(deriveArgumentHint).mockClear();
+    vi.mocked(usesShellBlocks).mockClear();
+
+    controlIn(initial, "Command name").onChangeText!("audit");
+    const afterName = render();
+    controlIn(afterName, "Command description").onChangeText!("Audit the diff");
+    const afterDescription = render();
+    controlIn(afterDescription, "Argument hint").onChangeText!("[file]");
+    const afterHint = render();
+    expect(presetRenders).toBe(1);
+    expect(deriveArgumentHint).not.toHaveBeenCalled();
+    expect(usesShellBlocks).not.toHaveBeenCalled();
+
+    // Template edits recompute derived hints and shell warnings, still without re-rendering PresetEditor.
+    controlIn(afterHint, "Command template").onChangeText!("Run !`ls` on $1");
+    const afterTemplate = render();
+    expect(presetRenders).toBe(1);
+    expect(deriveArgumentHint).toHaveBeenCalledTimes(1);
+    expect(usesShellBlocks).toHaveBeenCalledTimes(1);
+    expect(textIn(afterTemplate)).toContain("shell block");
+
+    // Opening and editing sample arguments also leaves PresetEditor untouched.
+    controlIn(afterTemplate, "Test with sample arguments").onPress!();
+    const sampleOpened = render();
+    controlIn(sampleOpened, "Sample arguments").onChangeText!("src/");
+    render();
+    expect(presetRenders).toBe(1);
   });
 });

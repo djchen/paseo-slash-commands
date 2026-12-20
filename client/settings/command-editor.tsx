@@ -142,22 +142,17 @@ export function CommandEditor({
   // Ephemeral, not part of the draft: trying arguments never makes the form dirty.
   const [sampleOpen, setSampleOpen] = useState(false);
   const [sampleArgs, setSampleArgs] = useState("");
-  // Expanding a long template on every keystroke would lag typing. The name only words errors
-  // the preview never shows, so it isn't passed: typing a name doesn't re-expand.
-  const previewTemplate = useDeferredValue(draft.template);
-  const previewArgs = useDeferredValue(sampleArgs);
-  const preview = useMemo(
-    () => (sampleOpen ? samplePreview(previewTemplate, previewArgs) : null),
-    [sampleOpen, previewTemplate, previewArgs],
-  );
 
-  const onDisk = original
-    ? snapshot?.commands.find((command) => command.fileName === original.fileName)
-    : undefined;
-  const problemOnDisk =
-    original && !onDisk
-      ? snapshot?.problems.find((problem) => problem.fileName === original.fileName)
-      : undefined;
+  const { onDisk, problemOnDisk } = useMemo(() => {
+    if (!original || !snapshot) return { onDisk: undefined, problemOnDisk: undefined };
+    const found = snapshot.commands.find((command) => command.fileName === original.fileName);
+    return {
+      onDisk: found,
+      problemOnDisk: found
+        ? undefined
+        : snapshot.problems.find((problem) => problem.fileName === original.fileName),
+    };
+  }, [snapshot, original]);
   const changedOnDisk =
     snapshot !== null && !!original && (!onDisk || onDisk.revision !== original.revision);
 
@@ -268,7 +263,10 @@ export function CommandEditor({
   let title = "New command";
   if (original) title = `Edit /${original.name}`;
   else if (target.source) title = `Duplicate /${target.source}`;
-  const templateWarnings = usesShellBlocks(draft.template) ? [SHELL_BLOCK_WARNING] : [];
+  const templateWarnings = useMemo(
+    () => (usesShellBlocks(draft.template) ? [SHELL_BLOCK_WARNING] : []),
+    [draft.template],
+  );
   // Copies the draft, so unsaved edits can be kept when saving would fail.
   const copyButton = (
     <Button
@@ -437,35 +435,14 @@ export function CommandEditor({
             );
           }}
         </HoverPressable>
-        {preview ? (
-          <>
-            <TextInput
-              accessibilityLabel="Sample arguments"
-              multiline
-              autoCapitalize="none"
-              autoCorrect={false}
-              textAlignVertical="top"
-              placeholder={draft.argumentHint.trim() || derivedHint || "Arguments"}
-              placeholderTextColor={theme.colors.foregroundMuted}
-              style={[
-                styles.input,
-                styles.mono,
-                { maxHeight: Math.round(SAMPLE_MAX_HEIGHT * interfaceScale(theme)) },
-              ]}
-              value={sampleArgs}
-              onChangeText={setSampleArgs}
-            />
-            {preview.kind === "prompt" ? (
-              <View style={styles.stack}>
-                <Text style={styles.muted}>Sends:</Text>
-                <Text selectable style={[styles.panel, styles.text, styles.mono]}>
-                  {preview.text}
-                </Text>
-              </View>
-            ) : (
-              <Text style={styles[preview.tone]}>{preview.text}</Text>
-            )}
-          </>
+        {sampleOpen ? (
+          <SamplePreview
+            theme={theme}
+            template={draft.template}
+            args={sampleArgs}
+            placeholder={draft.argumentHint.trim() || derivedHint || "Arguments"}
+            onChangeArgs={setSampleArgs}
+          />
         ) : null}
       </View>
       <PresetEditor
@@ -537,6 +514,60 @@ export function CommandEditor({
         </Modal.Content>
       </Modal>
     </SettingsSection>
+  );
+}
+
+function SamplePreview({
+  theme,
+  template,
+  args,
+  placeholder,
+  onChangeArgs,
+}: {
+  theme: Theme;
+  template: string;
+  args: string;
+  placeholder: string;
+  onChangeArgs(args: string): void;
+}) {
+  const styles = useStyles(theme);
+  // Expanding a long template on every keystroke would lag typing. Mounted only while the sample
+  // section is open, so editing a template doesn't schedule deferred renders while it's collapsed.
+  const previewTemplate = useDeferredValue(template);
+  const previewArgs = useDeferredValue(args);
+  const preview = useMemo(
+    () => samplePreview(previewTemplate, previewArgs),
+    [previewTemplate, previewArgs],
+  );
+  return (
+    <>
+      <TextInput
+        accessibilityLabel="Sample arguments"
+        multiline
+        autoCapitalize="none"
+        autoCorrect={false}
+        textAlignVertical="top"
+        placeholder={placeholder}
+        placeholderTextColor={theme.colors.foregroundMuted}
+        style={[
+          styles.input,
+          styles.mono,
+          { maxHeight: Math.round(SAMPLE_MAX_HEIGHT * interfaceScale(theme)) },
+        ]}
+        value={args}
+        onChangeText={onChangeArgs}
+      />
+      {preview.kind === "prompt" ? (
+        <View style={styles.stack}>
+          <Text style={styles.muted}>Sends:</Text>
+          <Text selectable style={[styles.panel, styles.text, styles.mono]}>
+            {preview.text}
+          </Text>
+        </View>
+      ) : (
+        <Text style={styles[preview.tone]}>{preview.text}</Text>
+      )}
+    </>
   );
 }
 

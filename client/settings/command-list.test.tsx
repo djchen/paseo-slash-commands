@@ -4,10 +4,12 @@ import { SnapshotSchema, type Command, type ExampleResult } from "../../shared/c
 import type { CommandStoreState } from "../command-store";
 import type { EditorTarget } from "./command-editor";
 import { SlashCommandsSettings } from "./command-list";
+import { CommandRow } from "./command-row";
 import { DIALOG_EXIT_MS, type Theme } from "./ui";
 import {
   cmd,
   controlIn,
+  createMemoElements,
   deferred,
   flatStyle as flat,
   elements as walkElements,
@@ -44,7 +46,9 @@ const {
   toast: { show: vi.fn(), error: vi.fn() },
 }));
 const hookStates: unknown[] = [];
+const stateSetters: ((next: unknown) => void)[] = [];
 const refs: { current: unknown }[] = [];
+const memos: { deps?: readonly unknown[]; source: string; value: unknown }[] = [];
 // Mounted effects by hook index. Only SlashCommandsSettings uses effects, and it calls its hooks
 // before any child renders, so the indexes are stable.
 type Effect = () => void | (() => void);
@@ -53,6 +57,7 @@ const pendingEffects: (() => void)[] = [];
 let stateIndex = 0;
 let refIndex = 0;
 let effectIndex = 0;
+let memoIndex = 0;
 
 const sameDeps = (a?: readonly unknown[], b?: readonly unknown[]) =>
   a !== undefined &&
@@ -70,6 +75,7 @@ beforeEach(() => {
   unmount();
   hookStates.length = 0;
   refs.length = 0;
+  memos.length = 0;
   remove.mockReset();
   addExampleCommands.mockReset();
   setPinned.mockReset();
@@ -88,7 +94,15 @@ afterEach(() => {
 
 vi.mock("react", async (importOriginal) => ({
   ...(await importOriginal<typeof import("react")>()),
-  useCallback: <T,>(callback: T) => callback,
+  useCallback: <T,>(callback: T, deps?: readonly unknown[]) => {
+    const index = memoIndex++;
+    const previous = memos[index];
+    const source = String(callback);
+    if (previous && previous.source === source && sameDeps(previous.deps, deps))
+      return previous.value as T;
+    memos[index] = { deps, source, value: callback };
+    return callback;
+  },
   // Runs after the render (see renderSettings) when its deps changed, after the old cleanup.
   useEffect: (effect: Effect, deps?: readonly unknown[]) => {
     const index = effectIndex++;
@@ -99,7 +113,19 @@ vi.mock("react", async (importOriginal) => ({
       mountedEffects[index] = { deps, cleanup: effect() };
     });
   },
-  useMemo: (factory: () => unknown) => factory(),
+  useLayoutEffect: (effect: Effect) => {
+    effect();
+  },
+  useMemo: (factory: () => unknown, deps?: readonly unknown[]) => {
+    const index = memoIndex++;
+    const previous = memos[index];
+    const source = String(factory);
+    if (previous && previous.source === source && sameDeps(previous.deps, deps))
+      return previous.value;
+    const value = factory();
+    memos[index] = { deps, source, value };
+    return value;
+  },
   useRef: (initial: unknown) => {
     const index = refIndex++;
     if (index === refs.length) refs.push({ current: initial });
@@ -107,15 +133,15 @@ vi.mock("react", async (importOriginal) => ({
   },
   useState: (initial: unknown) => {
     const index = stateIndex++;
-    // Like React, call a lazy initializer once.
+    // Like React, call a lazy initializer once and keep the setter stable across renders.
     if (index === hookStates.length)
       hookStates.push(typeof initial === "function" ? initial() : initial);
-    return [
-      hookStates[index],
-      (next: unknown) => {
+    const setter =
+      stateSetters[index] ??
+      (stateSetters[index] = (next: unknown) => {
         hookStates[index] = typeof next === "function" ? next(hookStates[index]) : next;
-      },
-    ];
+      });
+    return [hookStates[index], setter];
   },
   useSyncExternalStore: (_subscribe: unknown, getSnapshot: () => unknown) => getSnapshot(),
 }));
@@ -207,14 +233,16 @@ function renderSettings(
   state: CommandStoreState,
   colors: Partial<Theme["colors"]> = {},
   compact = false,
+  options?: { theme?: Theme; walk?: (node: ReactNode) => ReactElement<UiProps>[] },
 ) {
   stateIndex = 0;
   refIndex = 0;
   effectIndex = 0;
+  memoIndex = 0;
   pendingEffects.length = 0;
-  const nodes = elements(
+  const nodes = (options?.walk ?? elements)(
     SlashCommandsSettings({
-      theme: { colors } as Theme,
+      theme: options?.theme ?? ({ colors } as Theme),
       host: { id: "host", label: "Host" },
       layout: { compact, platform: "web" },
       store: {
@@ -2391,5 +2419,78 @@ describe("delete dialog", () => {
     render();
     expect(modal.lastProps?.open).toBe(false);
     expect(modal.lastProps?.title).toBe("Delete /review?");
+  });
+
+  it("skips re-rendering sibling rows when toggling a row's menu or pinning a row", async () => {
+    const alpha = cmd("alpha", "First");
+    const beta = cmd("beta", "Second");
+    const snapshot = { commands: [alpha, beta], problems: [] };
+    const sharedTheme = { colors: {} } as Theme;
+    const rendered: string[] = [];
+    const walkMemo = createMemoElements<UiProps>(renderChildren, (type, props) => {
+      if (type === CommandRow) rendered.push((props.command as Command).fileName);
+    });
+    const render = () =>
+      renderSettings({ status: "ready", snapshot }, {}, false, {
+        theme: sharedTheme,
+        walk: walkMemo,
+      });
+
+    const first = render();
+    expect(rendered).toEqual(["alpha.md", "beta.md"]);
+    const betaButton = first.find(({ props }) => props.accessibilityLabel === "Edit /beta")!;
+
+    rendered.length = 0;
+    openMenu(first, "/alpha");
+    const afterMenu = render();
+    expect(rendered).toEqual(["alpha.md"]);
+    expect(afterMenu.find(({ props }) => props.accessibilityLabel === "Edit /beta")).toBe(
+      betaButton,
+    );
+
+    const pendingPin = deferred<{ revision: string }>();
+    setPinned.mockReturnValueOnce(pendingPin.promise);
+    rendered.length = 0;
+    const pinCall = controlIn(afterMenu, "Pin /alpha").onPress!();
+    const whilePinning = render();
+    expect(rendered).toEqual(["alpha.md"]);
+    expect(whilePinning.find(({ props }) => props.accessibilityLabel === "Edit /beta")).toBe(
+      betaButton,
+    );
+    pendingPin.resolve({ revision: "r2" });
+    await pinCall;
+    rendered.length = 0;
+    const afterPin = render();
+    expect(rendered).toEqual(["alpha.md"]);
+    expect(afterPin.find(({ props }) => props.accessibilityLabel === "Edit /beta")).toBe(
+      betaButton,
+    );
+
+    // Filtering out /alpha keeps /beta's memoized row without re-rendering it.
+    rendered.length = 0;
+    controlIn(afterPin, "Search commands").onChangeText!("beta");
+    const filtered = render();
+    expect(rendered).toEqual([]);
+    expect(filtered.find(({ props }) => props.accessibilityLabel === "Edit /beta")).toBe(
+      betaButton,
+    );
+
+    // Handlers on an un-re-rendered row still read the latest snapshot via the ref.
+    openMenu(filtered, "/beta");
+    render();
+    expect(rendered).toEqual(["beta.md"]);
+    rendered.length = 0;
+    const expandedSnapshot = { commands: [alpha, beta, cmd("beta-copy", "Copy")], problems: [] };
+    const afterAdd = renderSettings({ status: "ready", snapshot: expandedSnapshot }, {}, false, {
+      theme: sharedTheme,
+      walk: walkMemo,
+    });
+    expect(rendered).toEqual(["beta-copy.md"]);
+    controlIn(afterAdd, "Duplicate /beta").onPress!();
+    const editor = renderSettings({ status: "ready", snapshot: expandedSnapshot }, {}, false, {
+      theme: sharedTheme,
+      walk: walkMemo,
+    }).find(({ type }) => type === "CommandEditor")!;
+    expect(editor.props.target?.draft.name).toBe("beta-copy-2");
   });
 });
