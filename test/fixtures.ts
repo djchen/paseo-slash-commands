@@ -35,18 +35,27 @@ const isElement = <P>(node: unknown): node is ReactElement<P> =>
 
 const REACT_MEMO = Symbol.for("react.memo");
 
+/**
+ * The render function of a `React.memo` type, or null for other types. Throws for memo shapes these
+ * helpers can't simulate faithfully (custom comparators, non-function inner types such as
+ * `forwardRef`) rather than silently treating them as host elements or comparing shallowly.
+ */
 const memoType = <P>(type: unknown): ((props: P) => ReactNode) | null => {
   if (
-    typeof type === "object" &&
-    type !== null &&
-    "$$typeof" in type &&
-    type.$$typeof === REACT_MEMO &&
-    "type" in type &&
-    typeof type.type === "function"
+    typeof type !== "object" ||
+    type === null ||
+    !("$$typeof" in type) ||
+    type.$$typeof !== REACT_MEMO
   ) {
-    return type.type as (props: P) => ReactNode;
+    return null;
   }
-  return null;
+  if (!("type" in type) || typeof type.type !== "function") {
+    throw new Error("Test helpers support memoized function components only");
+  }
+  if ("compare" in type && type.compare != null) {
+    throw new Error("Test helpers do not support custom memo comparators");
+  }
+  return type.type as (props: P) => ReactNode;
 };
 
 const componentType = <P>(type: unknown): ((props: P) => ReactNode) | null =>
