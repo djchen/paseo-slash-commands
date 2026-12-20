@@ -1,6 +1,7 @@
 import { usePaseo } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import {
+  memo,
   useCallback,
   useEffect,
   useId,
@@ -189,7 +190,7 @@ type Note = { text: string; tone: "error" | "warning" | "muted"; fields: PresetF
  * as it is, unless it was already changed here. `value` is `null` while removing the file's preset.
  */
 // oxlint-disable-next-line complexity -- one render owns the pills, notes, focus, and announcements
-export function PresetEditor({
+export const PresetEditor = memo(function PresetEditor({
   theme,
   hostId,
   hostLabel,
@@ -597,7 +598,7 @@ export function PresetEditor({
       ) : null}
     </View>
   );
-}
+});
 
 function pillTone(state: PillState): "error" | "warning" | undefined {
   if (state.error) return "error";

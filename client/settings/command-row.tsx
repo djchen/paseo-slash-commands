@@ -1,5 +1,5 @@
 import { Icon } from "@getpaseo/plugin/client/ui";
-import { Fragment, type Ref } from "react";
+import { Fragment, memo, type Ref } from "react";
 import { Text, View } from "react-native";
 import {
   displayDescription,
@@ -18,7 +18,7 @@ const PIN_LOCKED_HINT =
  * A command in the Settings list. `disabled` (changes can't be saved) turns off Edit, Rename, Pin,
  * Duplicate and Delete; More actions stays enabled so Copy template works from the last list.
  */
-export function CommandRow({
+export const CommandRow = memo(function CommandRow({
   theme,
   command,
   disabled,
@@ -37,21 +37,21 @@ export function CommandRow({
   theme: Theme;
   command: Command;
   disabled: boolean;
-  conflicts: string[];
+  conflicts: readonly string[];
   /** Whether this row's action bar (Copy template, Duplicate, Delete) is shown. */
   menuOpen: boolean;
   /** More actions, where focus returns after the Delete dialog is cancelled. */
   moreRef?: Ref<View>;
   /** A pin change is being saved. */
   pinPending: boolean;
-  onEdit(): void;
+  onEdit(command: Command): void;
   /** Opens the editor with the name focused. */
-  onRename(): void;
-  onTogglePin(): void;
-  onToggleMenu(): void;
-  onCopyTemplate(): void;
-  onDuplicate(): void;
-  onDelete(): void;
+  onRename(command: Command): void;
+  onTogglePin(command: Command): void;
+  onToggleMenu(fileName: string): void;
+  onCopyTemplate(command: Command): void;
+  onDuplicate(command: Command): void;
+  onDelete(command: Command): void;
 }) {
   const styles = useStyles(theme);
   const { name } = command;
@@ -84,7 +84,7 @@ export function CommandRow({
             hasDescription ? `${editLabel}, ${previewLabel(description)}` : editLabel
           }
           disabled={disabled}
-          onPress={onEdit}
+          onPress={() => onEdit(command)}
           style={styles.compactEdit}
         >
           {(active) => (
@@ -116,14 +116,14 @@ export function CommandRow({
           label={`${pinned ? "Unpin" : "Pin"} /${name}`}
           disabled={disabled || pinLocked || pinPending}
           {...(pinLocked ? { hint: PIN_LOCKED_HINT } : {})}
-          onPress={onTogglePin}
+          onPress={() => onTogglePin(command)}
         />
         <IconButton
           theme={theme}
           name="Ellipsis"
           label={`More actions for /${name}`}
           expanded={menuOpen}
-          onPress={onToggleMenu}
+          onPress={() => onToggleMenu(command.fileName)}
           ref={moreRef}
         />
       </View>
@@ -134,14 +134,14 @@ export function CommandRow({
               theme={theme}
               label="Copy template"
               accessibilityLabel={`Copy template of /${name}`}
-              onPress={onCopyTemplate}
+              onPress={() => onCopyTemplate(command)}
             />
             <Button
               theme={theme}
               label="Duplicate"
               accessibilityLabel={`Duplicate /${name}`}
               disabled={disabled}
-              onPress={onDuplicate}
+              onPress={() => onDuplicate(command)}
             />
             <Button
               theme={theme}
@@ -149,7 +149,7 @@ export function CommandRow({
               label="Delete"
               accessibilityLabel={`Delete /${name}`}
               disabled={disabled}
-              onPress={onDelete}
+              onPress={() => onDelete(command)}
             />
           </Row>
         </View>
@@ -167,7 +167,7 @@ export function CommandRow({
                 label="Rename…"
                 accessibilityLabel={`Rename /${name}`}
                 disabled={disabled}
-                onPress={onRename}
+                onPress={() => onRename(command)}
               />
             </Row>
           ) : null}
@@ -175,7 +175,7 @@ export function CommandRow({
       ) : null}
     </View>
   );
-}
+});
 
 export function ProblemRow({
   theme,
