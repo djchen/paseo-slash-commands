@@ -277,7 +277,8 @@ function ModelOptions({
           setSearch((current) => ({
             ...current,
             key: stepHighlight(
-              filterOptions(options, current.query),
+              // A text change can be queued ahead of this keypress.
+              current.query === query ? filtered : filterOptions(options, current.query),
               current.key,
               key === "ArrowDown" ? 1 : -1,
               current.query,
