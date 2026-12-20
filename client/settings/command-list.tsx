@@ -265,6 +265,7 @@ export function SlashCommandsSettings({
   const dismissCheck = useCallback(() => {
     // A stale handler can fire after a check starts but before the button re-renders disabled.
     if (checkPending.current) return;
+    announcedChecks.current = null;
     setResult(null);
     setExpandedProvider(null);
     // The dismiss button unmounts. Check conflicts is enabled here unless the host is offline (the
@@ -711,14 +712,18 @@ function useRowFocus(searchRef: RefObject<NativeTextInput | null>) {
   );
   const moreRef = useCallback(
     (fileName: string) => {
-      let callback = callbacks.get(fileName);
-      if (!callback) {
-        callback = (node) => {
-          if (node) buttons.set(fileName, node);
-          else buttons.delete(fileName);
-        };
-        callbacks.set(fileName, callback);
-      }
+      const existing = callbacks.get(fileName);
+      if (existing) return existing;
+      const callback = (node: View | null) => {
+        if (node) {
+          buttons.set(fileName, node);
+          callbacks.set(fileName, callback);
+        } else if (callbacks.get(fileName) === callback) {
+          buttons.delete(fileName);
+          callbacks.delete(fileName);
+        }
+      };
+      callbacks.set(fileName, callback);
       return callback;
     },
     [buttons, callbacks],

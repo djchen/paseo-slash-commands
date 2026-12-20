@@ -737,7 +737,9 @@ describe("preset", () => {
     readSnapshot = vi.fn(async () => ({ entries: [MOCK, OFF] })),
     config?: { get?: () => Promise<unknown> },
   ) {
+    const dispose = vi.fn();
     const client = vi.fn(async () => ({
+      dispose,
       providers: {
         snapshot: readSnapshot,
         subscribe: vi.fn(() => () => {}),
@@ -747,7 +749,7 @@ describe("preset", () => {
       ...(config ? { config } : {}),
     }));
     paseo.value = { hosts: { client } };
-    return { client, readSnapshot };
+    return { client, readSnapshot, dispose };
   }
 
   /** Renders, then runs the catalog effects and renders again until they settle. */
@@ -1684,7 +1686,7 @@ describe("preset", () => {
   });
 
   it("shows a preset that isn't editable as a summary, with its errors", async () => {
-    useHost();
+    const { client } = useHost();
     const command: Command = {
       ...original,
       fileName: "review.md",
@@ -1700,6 +1702,7 @@ describe("preset", () => {
         { draft: draftOf(command), original: command },
       ),
     );
+    expect(client).not.toHaveBeenCalled();
     expect(pills(nodes)).toEqual({});
     expect(textIn(nodes)).not.toContain("Remove preset");
     expect(deepTextIn(nodes)).toContain(
@@ -1707,6 +1710,109 @@ describe("preset", () => {
     );
     expect(deepTextIn(nodes)).toContain("Model x");
     expect(textIn(nodes)).toContain("paseo-provider appears more than once");
+  });
+
+  it("skips opening a host client for a locked preset-less command", async () => {
+    const command: Command = { ...original, presetEditable: false };
+    const { client } = useHost();
+    const nodes = await loaded(() =>
+      renderEditor(
+        { commands: [command], problems: [] },
+        { draft: draftOf(command), original: command },
+      ),
+    );
+    expect(client).not.toHaveBeenCalled();
+    expect(deepTextIn(nodes)).toContain("None");
+  });
+
+  it("opens a host client to resolve names for a locked preset with a provider", async () => {
+    const command: Command = {
+      ...original,
+      preset: {
+        values: { provider: "mock", model: "ten-second-stream" },
+        errors: [],
+      },
+      presetEditable: false,
+    };
+    const { client } = useHost();
+    const nodes = await loaded(() =>
+      renderEditor(
+        { commands: [command], problems: [] },
+        { draft: draftOf(command), original: command },
+      ),
+    );
+    expect(client).toHaveBeenCalledExactlyOnceWith("host");
+    expect(deepTextIn(nodes)).toContain("Provider Mock");
+    expect(deepTextIn(nodes)).toContain("· Model 10s");
+  });
+
+  it("disposes the client only once if a provider read fails after reload disables it", async () => {
+    const pending = deferred<never>();
+    const { readSnapshot, dispose } = useHost();
+    readSnapshot.mockReturnValueOnce(pending.promise);
+    const locked = { ...original, revision: "locked", presetEditable: false };
+    const target = { draft: draftOf(original), original };
+    const render = () => renderEditor({ commands: [locked], problems: [] }, target);
+
+    const nodes = await loaded(render);
+    expect(readSnapshot).toHaveBeenCalledOnce();
+    controlIn(nodes, "Discard changes and reload").onPress!();
+    await loaded(render);
+    expect(dispose).toHaveBeenCalledOnce();
+    pending.reject(new Error("offline"));
+    await flush();
+    expect(dispose).toHaveBeenCalledOnce();
+  });
+
+  it("drops cached profiles and catalog state when reload toggles catalog reads", async () => {
+    const { client, dispose } = useHost(undefined, {
+      get: async () => ({ config: { agentProfiles: [] } }),
+    });
+    const editable: Command = {
+      ...original,
+      revision: "r1",
+      preset: { values: { provider: "mock", model: "ten-second-stream" }, errors: [] },
+      presetEditable: true,
+    };
+    const locked: Command = { ...original, revision: "r2", presetEditable: false };
+    const editableAgain: Command = { ...original, revision: "r3", presetEditable: true };
+    let onDisk: Command = editable;
+    const target = { draft: draftOf(editable), original: editable };
+    const render = () => renderEditor({ commands: [onDisk], problems: [] }, target);
+
+    let nodes = await loaded(render);
+    expect(client).toHaveBeenCalledTimes(1);
+    expect(dispose).not.toHaveBeenCalled();
+    expect(pills(nodes).model?.value).toBe("10s");
+    controlIn(nodes, "Fill from agent profiles").onPress!();
+    await flush();
+    modal(render())!.onOpenChange(false);
+    const firstClient = await client.mock.results[0]!.value;
+    const cachedProfiles = expect.objectContaining({ api: firstClient });
+    const cachedSelected = expect.objectContaining({
+      provider: "mock",
+      loaded: expect.objectContaining({ api: firstClient }),
+    });
+    expect(hookStates).toContainEqual(cachedProfiles);
+    expect(hookStates).toContainEqual(cachedSelected);
+
+    // Reloading to a locked preset-less command disables catalog reads and disposes the client.
+    onDisk = locked;
+    controlIn(render(), "Discard changes and reload").onPress!();
+    nodes = await loaded(render);
+    expect(dispose).toHaveBeenCalledTimes(1);
+    expect(hookStates).not.toContainEqual(cachedProfiles);
+    expect(hookStates).not.toContainEqual(cachedSelected);
+    expect(client).toHaveBeenCalledTimes(1);
+    expect(deepTextIn(nodes)).toContain("None");
+
+    // Reloading back to editable opens a fresh client instead of reusing the disposed one.
+    onDisk = editableAgain;
+    controlIn(render(), "Discard changes and reload").onPress!();
+    expect(textIn(render())).toContain("Loading this host's providers…");
+    nodes = await loaded(render);
+    expect(client).toHaveBeenCalledTimes(2);
+    expect(controlIn(nodes, "Add preset")).toBeDefined();
   });
 });
 

@@ -927,8 +927,10 @@ describe("check announcements", () => {
     vi.advanceTimersByTime(100);
     expect(status().text).toBe(headline);
 
-    // Dismissing clears the status, and the next check is announced again.
+    // Dismissing clears the status and drops the announced check ref, and the next check is announced again.
+    expect(refs.some((ref) => Array.isArray(ref.current))).toBe(true);
     controlIn(render(), "Dismiss conflict results").onPress!();
+    expect(refs.some((ref) => Array.isArray(ref.current))).toBe(false);
     expect(status().text).toBe("");
     await checkConflicts(render);
     expect(status().text).toBe("");
@@ -2073,6 +2075,57 @@ describe("row actions", () => {
       controlIn(render(), "Delete /audit").onPress!();
       vi.advanceTimersByTime(DIALOG_EXIT_MS);
       expect(more).not.toHaveBeenCalled();
+    });
+
+    it("keeps a stable More actions ref while mounted and releases it on detach", () => {
+      vi.useFakeTimers();
+      const render = () => renderSettings({ status: "ready", snapshot });
+      const firstRef = controlIn(render(), "More actions for /review").ref!;
+      const firstFocus = vi.fn();
+      firstRef({ focus: firstFocus });
+      expect(controlIn(render(), "More actions for /review").ref).toBe(firstRef);
+
+      // A detach followed by an immediate re-attach (StrictMode) keeps the same callback.
+      firstRef(null);
+      firstRef({ focus: firstFocus });
+      expect(controlIn(render(), "More actions for /review").ref).toBe(firstRef);
+
+      // Detaching deletes the cached callback, so a later remount allocates a fresh one.
+      firstRef(null);
+      const secondRef = controlIn(render(), "More actions for /review").ref!;
+      expect(secondRef).not.toBe(firstRef);
+
+      // A stale detach from the old callback doesn't clobber the remounted row's ref.
+      const secondFocus = vi.fn();
+      secondRef({ focus: secondFocus });
+      firstRef(null);
+      expect(controlIn(render(), "More actions for /review").ref).toBe(secondRef);
+
+      openMenu(render(), "/review");
+      controlIn(render(), "Delete /review").onPress!();
+      controlIn(render(), "Cancel").onPress!();
+      vi.advanceTimersByTime(DIALOG_EXIT_MS);
+      expect(secondFocus).toHaveBeenCalledOnce();
+      expect(firstFocus).not.toHaveBeenCalled();
+    });
+
+    it("moves to Search on Cancel if the command disappears while Delete is open", () => {
+      vi.useFakeTimers();
+      let current = snapshot;
+      const render = () => renderSettings({ status: "ready", snapshot: current });
+      openMenu(render(), "/review");
+      controlIn(render(), "Delete /review").onPress!();
+      const nodes = render();
+      const moreRef = controlIn(nodes, "More actions for /review").ref!;
+      const { more, search } = focusSpies(nodes);
+      // External deletion removes the row and detaches its More actions ref while the dialog stays open.
+      current = { commands: [audit], problems: [] };
+      const afterRemoval = render();
+      moreRef(null);
+      controlIn(afterRemoval, "Cancel").onPress!();
+      vi.advanceTimersByTime(DIALOG_EXIT_MS);
+      expect(more).not.toHaveBeenCalled();
+      expect(search).toHaveBeenCalledOnce();
     });
   });
 

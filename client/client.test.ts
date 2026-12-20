@@ -1,9 +1,19 @@
 import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { afterEach, describe, expect, it, vi, type Mock } from "vitest";
-import { getCommand, type Command, type Snapshot } from "../shared/commands";
+import { displayDescription, getCommand, type Command, type Snapshot } from "../shared/commands";
+import { effectiveArgumentHint } from "../shared/template";
 import { createCommandStore, loadNotice, runnableCommands } from "./command-store";
 import { LOOKUP_TIMEOUT_MS, createRegistrar } from "./register";
 import { cmd, deferred } from "../test/fixtures";
+
+vi.mock("../shared/commands", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../shared/commands")>();
+  return { ...actual, displayDescription: vi.fn(actual.displayDescription) };
+});
+vi.mock("../shared/template", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../shared/template")>();
+  return { ...actual, effectiveArgumentHint: vi.fn(actual.effectiveArgumentHint) };
+});
 
 // Paseo supplies `getPaseoClient` at runtime: it throws unless the host is online. Each `submit`
 // gets its own host ID, so its `ref` and `send` stay its own.
@@ -172,15 +182,15 @@ describe("registrar", () => {
 
   it("re-adds a command when its argument hint changes", () => {
     const { client, publish } = setupRegistrar();
-    publish(cmd("a", "One $1"));
-    publish(cmd("a", "One $1 and more"));
+    publish({ ...cmd("a", "One $1"), revision: "r1" });
+    publish({ ...cmd("a", "One $1 and more"), revision: "r2" });
     expect(client.log).toEqual(["add a"]);
-    publish(cmd("a", "One $1 $2"));
+    publish({ ...cmd("a", "One $1 $2"), revision: "r3" });
     expect(client.log).toEqual(["add a", "remove a", "add a"]);
     expect(client.active.get("a")?.argumentHint).toBe("[arg1] [arg2…]");
-    publish({ ...cmd("a", "One $1 $2"), argumentHint: "[arg1] [arg2…]" });
+    publish({ ...cmd("a", "One $1 $2"), revision: "r4", argumentHint: "[arg1] [arg2…]" });
     expect(client.log).toHaveLength(3);
-    publish({ ...cmd("a", "One $1 $2"), argumentHint: "[file] [focus]" });
+    publish({ ...cmd("a", "One $1 $2"), revision: "r5", argumentHint: "[file] [focus]" });
     expect(client.log).toHaveLength(5);
     expect(client.active.get("a")?.argumentHint).toBe("[file] [focus]");
   });
@@ -214,11 +224,48 @@ describe("registrar", () => {
 
   it("updates a template in place and re-adds on a description change", () => {
     const { client, publish } = setupRegistrar();
-    publish(cmd("a", "One"));
-    publish(cmd("a", "Two"));
+    publish({ ...cmd("a", "One"), revision: "r1" });
+    publish({ ...cmd("a", "Two"), revision: "r2" });
     expect(client.log).toEqual(["add a"]);
-    publish(cmd("a", "Two", "New description"));
+    publish({ ...cmd("a", "Two", "New description"), revision: "r3" });
     expect(client.log).toEqual(["add a", "remove a", "add a"]);
+  });
+
+  it("skips recomputing descriptions and hints for unchanged revisions", () => {
+    const { client, publish } = setupRegistrar();
+    const a = { ...cmd("a", "One $1"), revision: "r1" };
+    const b = { ...cmd("b", "Two $1 $2", "Desc"), revision: "r1" };
+    vi.mocked(displayDescription).mockClear();
+    vi.mocked(effectiveArgumentHint).mockClear();
+
+    publish(a, b);
+    expect(displayDescription).toHaveBeenCalledTimes(2);
+    expect(effectiveArgumentHint).toHaveBeenCalledTimes(2);
+
+    // Changing only /b skips recomputing /a, even with fresh snapshot objects.
+    vi.mocked(displayDescription).mockClear();
+    vi.mocked(effectiveArgumentHint).mockClear();
+    const b2 = { ...cmd("b", "Two $1 $2", "Updated"), revision: "r2" };
+    publish({ ...a }, b2);
+    expect(displayDescription).toHaveBeenCalledExactlyOnceWith("b", "Updated");
+    expect(effectiveArgumentHint).toHaveBeenCalledExactlyOnceWith(b2);
+
+    // A revision bump with the same description and hint updates the stored revision without re-adding.
+    vi.mocked(displayDescription).mockClear();
+    vi.mocked(effectiveArgumentHint).mockClear();
+    const a2 = { ...cmd("a", "Edited $1"), revision: "r2" };
+    publish(a2, { ...b2 });
+    expect(client.log).toEqual(["add a", "add b", "remove b", "add b"]);
+    expect(displayDescription).toHaveBeenCalledExactlyOnceWith("a", "");
+    expect(effectiveArgumentHint).toHaveBeenCalledExactlyOnceWith(a2);
+
+    // Subsequent syncs at the new revision skip both /a and /b.
+    vi.mocked(displayDescription).mockClear();
+    vi.mocked(effectiveArgumentHint).mockClear();
+    const c = { ...cmd("c", "Three"), revision: "r1" };
+    publish({ ...a2 }, { ...b2 }, c);
+    expect(displayDescription).toHaveBeenCalledExactlyOnceWith("c", "");
+    expect(effectiveArgumentHint).toHaveBeenCalledExactlyOnceWith(c);
   });
 
   it("removes deleted commands and refuses a stale submit", async () => {
