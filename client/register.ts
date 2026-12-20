@@ -43,6 +43,7 @@ function unconfirmedError(name: string): Error {
 }
 
 interface Registration {
+  revision: string;
   description: string;
   argumentHint: string;
   remove: () => void | Promise<void>;
@@ -69,7 +70,7 @@ export function createRegistrar(
     }
   }
 
-  function register(name: string, description: string, argumentHint: string) {
+  function register(name: string, revision: string, description: string, argumentHint: string) {
     const remove = client.addSlashCommand({
       name,
       description,
@@ -164,29 +165,28 @@ export function createRegistrar(
         return run;
       },
     });
-    registered.set(name, { description, argumentHint, remove });
+    registered.set(name, { revision, description, argumentHint, remove });
   }
 
   function sync() {
     const commands = routedCommands(store.getState());
-    const next = new Map(
-      commands.map((command) => [
-        command.name,
-        {
-          description: displayDescription(command.name, command.description),
-          argumentHint: effectiveArgumentHint(command),
-        },
-      ]),
-    );
+    const next = new Map(commands.map((command) => [command.name, command]));
     for (const name of registered.keys()) {
       if (!next.has(name)) unregister(name);
     }
-    for (const [name, { description, argumentHint }] of next) {
+    for (const [name, command] of next) {
       const existing = registered.get(name);
-      if (existing?.description === description && existing.argumentHint === argumentHint) continue;
+      // A command's revision covers its description, argument hint, and template.
+      if (existing?.revision === command.revision) continue;
+      const description = displayDescription(name, command.description);
+      const argumentHint = effectiveArgumentHint(command);
+      if (existing?.description === description && existing.argumentHint === argumentHint) {
+        existing.revision = command.revision;
+        continue;
+      }
       if (existing) unregister(name);
       try {
-        register(name, description, argumentHint);
+        register(name, command.revision, description, argumentHint);
       } catch (error) {
         console.warn(`[slash-commands] couldn't register /${name}:`, error);
       }
