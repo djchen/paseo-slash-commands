@@ -1,3 +1,6 @@
+// Watches the commands folder and sends full snapshots. Changes are detected by
+// `(fileName, revision)`, so every command change must affect that pair. Keep polling alongside
+// `fs.watch`: it misses symlink-target edits and replaced directories.
 import { promises as fs, watch, type FSWatcher } from "node:fs";
 import type { Snapshot } from "../shared/commands";
 import { errorMessage } from "../shared/errors";

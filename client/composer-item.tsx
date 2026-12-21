@@ -1,3 +1,12 @@
+// The Commands button, picker and Expand actions. Invariants:
+// - A pick belongs to the active scope and its prompt text. Compare the prompt after
+//   `afterTypingPublishes`, never handle equality: non-prompt state changes can replace composer
+//   handles. A stale pick keeps the prompt and the picker open against the latest snapshot.
+// - Drafts apply a command's preset before inserting it. Lock by host + composer context, not by
+//   mounted item (the toolbar and compact sheet can coexist), and recheck scope, prompt and command
+//   revision before each step and before inserting.
+// - Keep the button rendered for an empty ready catalog: a zero-width slot loses the shortcut.
+// - Don't focus the composer after Manage commands: for an agent, that reopens its tab.
 import {
   useLayoutEffect,
   useMemo,

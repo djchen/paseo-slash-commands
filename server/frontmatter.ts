@@ -3,6 +3,23 @@
 // `paseo-model`, `paseo-mode`, `paseo-thinking`) and `paseo-pinned`, which isn't part of the preset.
 // The writers edit single header rows in place, so everything else in the header is kept as written.
 // A header that isn't valid YAML yields no fields: only its template is used, and its bytes are kept.
+//
+// Reading: `parseDocument` with `uniqueKeys: false`; parse and write share one `readHeader`.
+// `readOnly` covers valid but unsafe headers (indented root, root props, markers, row-leading BOMs,
+// merge or non-scalar keys); `malformed` covers any document error or a plain scalar such as
+// `description:foo` for a known key. Never repair malformed YAML or let it authorize edits or
+// presets. Use physical ranges up to `valueEnd`, never `toJS()`.
+//
+// Writing replaces only single rows: a plain column-zero key whose value is empty, a plain or quoted
+// scalar, or (for `argument-hint`) a one-line flow list without anchors, aliases or tagged
+// collections. It keeps unknown keys, comments, BOM and CRLF. One unsafe preset field locks the
+// whole preset. On save, an omitted `preset` keeps its bytes, `null` removes it, an object replaces it.
+//
+// `paseo-pinned` is a known key but not a preset key: keep it out of `PRESET_*` and the preset
+// lock. Only one untagged, unanchored boolean `true` pins. `setPinnedInFile` writes the literal row
+// `paseo-pinned: true` (never `keyEdit`, which JSON-quotes), removes the row to unpin, keeps every
+// byte after the closing fence verbatim (no `normalizeTemplate`), and shares `headerRows`/`editRows`
+// with `writeCommandFile`.
 
 import {
   LineCounter,

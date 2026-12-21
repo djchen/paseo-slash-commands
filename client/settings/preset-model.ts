@@ -6,7 +6,10 @@ import { PRESET_FIELDS, type PresetField } from "../../shared/commands";
 import { findModel, missingFields, type CheckedField, type ProviderCatalog } from "../preset";
 import { joinList } from "./names";
 
-/** The preset as the editor holds it; an omitted field keeps the new agent's value. */
+/**
+ * The preset as the editor holds it; an omitted field keeps the new agent's value. "Don't change"
+ * is `undefined`, never a sentinel string: `default` can be a real ID.
+ */
 export type PresetDraft = Partial<Record<PresetField, string>>;
 
 type ReadyProvider = Extract<ProviderCatalog, { status: "ready" }>;

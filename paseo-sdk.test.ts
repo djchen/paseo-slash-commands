@@ -17,6 +17,10 @@ it("keeps the Paseo minimum and host dependency ranges aligned with the installe
   expect(devDependencies["@getpaseo/plugin"]).toBe(sdk.version);
   expect(requirements.paseo).toBe(`>=${sdk.version}`);
   expect(readProjectFile("./README.md")).toContain(`Requires Paseo ${sdk.version}+`);
+  expect(readProjectFile("./OVERVIEW.md")).toContain(`Requires Paseo ${sdk.version} or later`);
+  expect(readProjectFile("./AGENTS.md")).toContain(
+    `https://github.com/getpaseo/paseo/blob/v${sdk.version}/public-docs/plugins/reference.md#runtime-modules`,
+  );
   expect(sdk.devDependencies).toMatchObject({
     "@types/react": devDependencies["@types/react"],
     react: devDependencies.react,
@@ -35,9 +39,6 @@ it("keeps documented Node.js minimums aligned with CI", () => {
   const contributing = readProjectFile("./CONTRIBUTING.md");
   expect(contributing).toContain(`Use Node.js ${min22}+, ${min24}+, or ${min26}+.`);
   expect(contributing).toContain(`Node.js ${min24}+ or ${min26}+`);
-  const agents = readProjectFile("./AGENTS.md");
-  expect(agents).toContain(`must run on Node ${min22}`);
-  expect(agents).toContain(`Node ${min24}+ or ${min26}+`);
   expect(readProjectFile("./.agents/skills/update-screenshots/SKILL.md")).toContain(
     `Node ${min24}+ or ${min26}+`,
   );
