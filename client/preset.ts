@@ -1,6 +1,14 @@
 // Command presets: checking a preset against a host's provider catalog, applying it to a composer,
 // and comparing it with a running agent. Picking a command applies its preset to drafts only; a
 // running agent's settings change only when the user asks from the preset notice.
+//
+// Applying: validate IDs against the catalog first (setters can accept unknown IDs or silently
+// fall back), then await provider → model → mode → thinking, skipping fields that already match
+// (even setting the same provider resets the model). Re-read `composer.agent` after each setter and
+// verify the earlier fields. Never time out a setter: Paseo already bounds running-agent setter
+// RPCs (60 s) and draft setters are local, so a plugin timeout would only race a late apply. Never
+// roll back partial changes. Catalog reads dispose their host clients and wait only for the
+// requested provider via `snapshot()`.
 import type { PluginComposer, PluginPaseoApi } from "@getpaseo/plugin/client";
 import {
   PRESET_FIELDS,

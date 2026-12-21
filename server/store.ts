@@ -1,3 +1,16 @@
+// Command files in the daemon user's commands folder. Invariants:
+// - Revision checks and writes run serialized in one queue. Overlapping reads retry. Refresh outside
+//   the queue (it can request a scan, which would deadlock), even on failure: a rename may publish
+//   before its unlink fails.
+// - In-place saves atomically replace the resolved symlink target; delete unlinks only the entry.
+//   Create and rename never overwrite: publish staged files with `fs.link`, links with `fs.symlink`.
+// - Revisions hash raw bytes and resolved link targets (see `server/watch.ts`).
+// - `ParsedFile`s (warnings included) are cached by revision per store. Only a scan accepted by
+//   `readAfterMutations` and started since the last `releaseCaches` (the watcher's `onIdle`)
+//   publishes its map; standalone reads use the cache without growing it. Copy warnings and preset
+//   values/errors out of the cache.
+// - `commands.set-pinned` reuses the in-place save transaction (`sourceChecks` + `replaceInPlace`)
+//   and returns the current revision for a no-op.
 import { isUtf8 } from "node:buffer";
 import { createHash, randomBytes } from "node:crypto";
 import { constants as fsConstants, promises as fs, type Stats } from "node:fs";

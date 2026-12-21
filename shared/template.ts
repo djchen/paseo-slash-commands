@@ -1,5 +1,7 @@
 // Template expansion, following OpenCode's evaluateTemplate() (packages/core/src/config/plugin/command.ts)
-// and parseArguments() (packages/core/src/command.ts), minus shell execution.
+// and parseArguments() (packages/core/src/command.ts), minus shell execution. Reject shell blocks
+// before expanding, then replace `$ARGUMENTS` and `$N` in one callback pass; the highest `$N` takes
+// the rest. Never rescan inserted arguments.
 
 import { collapseWhitespace, type Command } from "./commands";
 

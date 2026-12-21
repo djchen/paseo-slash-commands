@@ -1,3 +1,7 @@
+// The `commands.watch` subscription shared by the registrar, picker, preset pill and Settings.
+// Invariants: arm timers before notifying listeners (a listener may dispose the store); keep the
+// last good list through outages so names stay registered and submissions fail visibly; after
+// losing `ready`, report a stalled reconnect after `RECONNECT_GRACE_MS` even mid-retry.
 import type { PluginClientContext, PluginSubscriptionHandle } from "@getpaseo/plugin/client";
 import { watchCommands, type Command, type Snapshot } from "../shared/commands";
 import { isReserved } from "../shared/reserved";
