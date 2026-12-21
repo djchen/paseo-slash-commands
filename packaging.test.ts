@@ -109,17 +109,10 @@ interface AstNode {
   [key: string]: unknown;
 }
 
-const LOOPS = [
-  "ForStatement",
-  "ForInStatement",
-  "ForOfStatement",
-  "WhileStatement",
-  "DoWhileStatement",
-] as const;
 const FUNCTIONS = new Set(["FunctionDeclaration", "FunctionExpression", "ArrowFunctionExpression"]);
-// Array methods that run their callback before returning, so the binding it reads is current. Only
-// the name is checked, so this assumes eager Array methods: don't reuse these names for lazy APIs
-// (iterator helpers, observables) in client code.
+// Array methods that call their first argument before returning, so a loop binding it reads is
+// current. Only the name is checked, so this assumes eager Array methods: don't reuse these names
+// for lazy APIs (iterator helpers, observables) in client code.
 const SYNC_CALLBACKS = new Set(
   "every filter find findIndex findLast findLastIndex flatMap forEach map reduce reduceRight some sort toSorted".split(
     " ",
@@ -132,6 +125,15 @@ const TYPE_KEYS = new Set([
   "typeParameters",
   "typeArguments",
   "superTypeArguments",
+]);
+// Wrappers that vanish at runtime, around the expression they hold.
+const TRANSPARENT = new Set([
+  "TSAsExpression",
+  "TSSatisfiesExpression",
+  "TSNonNullExpression",
+  "TSTypeAssertion",
+  "TSInstantiationExpression",
+  "ParenthesizedExpression",
 ]);
 
 function isAstNode(value: unknown): value is AstNode {
@@ -181,36 +183,31 @@ function addPatternNames(pattern: unknown, names: Set<string>): void {
   }
 }
 
-/** `let`/`const` names declared in `node`, outside nested functions (each call gets its own). */
-function blockBindings(node: unknown, names: Set<string>): void {
-  if (!isAstNode(node) || FUNCTIONS.has(node.type)) return;
-  if (node.type === "VariableDeclaration" && node.kind !== "var")
+/** `var` names declared anywhere in `node`, stopping at nested functions. */
+function addVarNames(node: AstNode, names: Set<string>): void {
+  if (FUNCTIONS.has(node.type)) return;
+  if (node.type === "VariableDeclaration" && node.kind === "var")
     for (const declarator of node.declarations as AstNode[]) addPatternNames(declarator.id, names);
-  for (const child of childNodes(node)) blockBindings(child, names);
+  for (const child of childNodes(node)) addVarNames(child, names);
 }
 
-/** `names` minus those that `fn` declares itself (name, parameters, top-level `let`/`const`). */
-function outerNames(fn: AstNode, names: Set<string>): Set<string> {
-  const own = new Set<string>();
-  addPatternNames(fn.id, own);
-  for (const param of fn.params as AstNode[]) addPatternNames(param, own);
-  blockBindings(fn.body, own);
-  return new Set([...names].filter((name) => !own.has(name)));
-}
-
-/** The first of `names` that `node` reads, if any. */
-function firstReference(node: AstNode, names: Set<string>): string | undefined {
-  if (node.type === "Identifier")
-    return names.has(node.name as string) ? (node.name as string) : undefined;
-  for (const child of childNodes(node)) {
-    const found = firstReference(child, names);
-    if (found) return found;
+/** Names declared directly in a block's statements: `let`/`const`, functions and classes. */
+function addBlockNames(statements: AstNode[], lexical: Set<string>, other: Set<string>): void {
+  for (const statement of statements) {
+    if (statement.type === "VariableDeclaration" && statement.kind !== "var")
+      for (const declarator of statement.declarations as AstNode[])
+        addPatternNames(declarator.id, lexical);
+    else if (statement.type === "FunctionDeclaration" || statement.type === "ClassDeclaration")
+      addPatternNames(statement.id, other);
   }
-  return undefined;
+}
+
+function unwrap(node: AstNode): AstNode {
+  return TRANSPARENT.has(node.type) ? unwrap(node.expression as AstNode) : node;
 }
 
 function isSyncCallbackCall(node: AstNode): boolean {
-  const callee = node.callee as AstNode;
+  const callee = unwrap(node.callee as AstNode);
   return (
     callee.type === "MemberExpression" &&
     !callee.computed &&
@@ -218,66 +215,217 @@ function isSyncCallbackCall(node: AstNode): boolean {
   );
 }
 
+/** The binding a JSX tag reads: a component (not an intrinsic like `div`) or a member's root. */
+function jsxTagReference(name: AstNode): string | undefined {
+  if (name.type === "JSXIdentifier")
+    return /^[a-z]/.test(name.name as string) ? undefined : (name.name as string);
+  if (name.type !== "JSXMemberExpression") return undefined;
+  let root = name.object as AstNode;
+  while (root.type === "JSXMemberExpression") root = root.object as AstNode;
+  return root.type === "JSXIdentifier" ? (root.name as string) : undefined;
+}
+
+/** A name's declaration: whether it's a fresh `let`/`const` per loop iteration, and in which function frame. */
+interface Binding {
+  loopBound: boolean;
+  frame: number;
+}
+
 /**
  * Hermes V1 compiles plugin bundles at runtime without per-iteration bindings
  * (getpaseo/paseo#13536), so a closure created in a loop sees the loop's last `let`/`const` values.
- * Callbacks passed straight to synchronous array methods run within the iteration and are allowed.
- * Runtime compilation also leaves async generators off.
+ * Walks scopes and reports each closure that reads a `let`/`const` declared in a loop of an outer
+ * function frame. Non-async, non-generator callbacks passed as the first argument of eager array
+ * methods run within the iteration and are exempt. Runtime compilation also leaves async
+ * generators off.
  */
-function hermesV1Checks(report: (message: string) => void): VisitorObject {
+function checkHermesV1(program: AstNode, report: (message: string) => void): void {
+  const scopes: Array<Map<string, Binding>> = [];
+  const frames: Array<{ node: AstNode; exempt: boolean; loops: number }> = [
+    { node: program, exempt: true, loops: 0 },
+  ];
   const reported = new WeakSet<AstNode>();
-  const findCaptures = (node: AstNode, names: Set<string>): void => {
-    if (FUNCTIONS.has(node.type)) {
-      const name = reported.has(node) ? undefined : firstReference(node, outerNames(node, names));
-      if (name) {
-        reported.add(node);
+  const frame = () => frames[frames.length - 1]!;
+
+  const inScope = (lexical: Set<string>, other: Set<string>, body: () => void) => {
+    const scope = new Map<string, Binding>();
+    const index = frames.length - 1;
+    for (const name of other) scope.set(name, { loopBound: false, frame: index });
+    for (const name of lexical) scope.set(name, { loopBound: frame().loops > 0, frame: index });
+    scopes.push(scope);
+    body();
+    scopes.pop();
+  };
+  const inLoop = (body: () => void) => {
+    frame().loops++;
+    body();
+    frame().loops--;
+  };
+
+  const reference = (name: string) => {
+    for (let i = scopes.length - 1; i >= 0; i--) {
+      const binding = scopes[i]!.get(name);
+      if (!binding) continue;
+      if (!binding.loopBound) return;
+      const closure = frames.slice(binding.frame + 1).find((candidate) => !candidate.exempt);
+      if (closure && !reported.has(closure.node)) {
+        reported.add(closure.node);
         report(`closure in a loop captures ${name} (Hermes reuses loop bindings)`);
       }
       return;
     }
-    if (node.type === "CallExpression" && isSyncCallbackCall(node)) {
-      findCaptures(node.callee as AstNode, names);
-      for (const arg of node.arguments as AstNode[]) {
-        // An async or generator callback resumes after the iteration, so it's a closure like any other.
-        if (FUNCTIONS.has(arg.type) && !arg.async && !arg.generator)
-          findCaptures(arg.body as AstNode, outerNames(arg, names));
-        else findCaptures(arg, names);
-      }
-      return;
-    }
-    for (const child of childNodes(node)) findCaptures(child, names);
   };
-  const checkLoop = (loop: AstNode) => {
-    const names = new Set<string>();
-    blockBindings(loop.type === "ForStatement" ? loop.init : loop.left, names);
-    blockBindings(loop.body, names);
-    if (!names.size) return;
-    if (loop.type === "ForStatement") {
-      const { init } = loop;
-      const inits =
-        isAstNode(init) && init.type === "VariableDeclaration"
-          ? (init.declarations as AstNode[]).map((declarator) => declarator.init)
-          : [init];
-      for (const part of [...inits, loop.test, loop.update])
-        if (isAstNode(part)) findCaptures(part, names);
+
+  /** Runs a binding pattern's default values and computed keys; its names are declared elsewhere. */
+  const visitPattern = (pattern: unknown): void => {
+    if (!isAstNode(pattern)) return;
+    switch (pattern.type) {
+      case "Identifier":
+        return;
+      case "ObjectPattern":
+        for (const property of pattern.properties as AstNode[]) {
+          if (property.type === "RestElement") visitPattern(property.argument);
+          else {
+            if (property.computed) visit(property.key as AstNode);
+            visitPattern(property.value);
+          }
+        }
+        return;
+      case "ArrayPattern":
+        for (const element of pattern.elements as unknown[]) visitPattern(element);
+        return;
+      case "RestElement":
+        visitPattern(pattern.argument);
+        return;
+      case "AssignmentPattern":
+        visitPattern(pattern.left);
+        visit(pattern.right as AstNode);
+        return;
+      default:
+        visit(pattern); // An assignment target such as `a.b` in `for (a.b of xs)`.
     }
-    findCaptures(loop.body as AstNode, names);
   };
-  const checkFunction = (fn: { async: boolean; generator: boolean }) => {
+
+  const visitDeclarations = (declaration: AstNode) => {
+    for (const declarator of declaration.declarations as AstNode[]) {
+      visitPattern(declarator.id);
+      if (isAstNode(declarator.init)) visit(declarator.init);
+    }
+  };
+
+  const visitFunction = (fn: AstNode, exempt: boolean) => {
     if (fn.async && fn.generator) report("async generator");
-  };
-  const visitor: VisitorObject = {
-    FunctionDeclaration: checkFunction,
-    FunctionExpression: checkFunction,
-  };
-  for (const type of LOOPS)
-    Object.assign(visitor, {
-      [type]: (loop: AstNode) => {
-        if (type === "ForOfStatement" && loop.await) report("for await");
-        checkLoop(loop);
-      },
+    const params = new Set<string>();
+    // A function expression's own name is visible only inside it; a declaration's is the block's.
+    if (fn.type === "FunctionExpression") addPatternNames(fn.id, params);
+    for (const param of fn.params as AstNode[]) addPatternNames(param, params);
+    frames.push({ node: fn, exempt, loops: 0 });
+    // Parameters get their own scope, so body declarations don't shadow names in their defaults.
+    inScope(new Set(), params, () => {
+      for (const param of fn.params as AstNode[]) visitPattern(param);
+      const body = fn.body as AstNode;
+      if (body.type !== "BlockStatement") return visit(body);
+      const vars = new Set<string>();
+      addVarNames(body, vars);
+      const lexical = new Set<string>();
+      addBlockNames(body.body as AstNode[], lexical, vars);
+      inScope(lexical, vars, () => {
+        for (const statement of body.body as AstNode[]) visit(statement);
+      });
     });
-  return visitor;
+    frames.pop();
+  };
+
+  const visitBlock = (statements: AstNode[], walk: () => void) => {
+    const lexical = new Set<string>();
+    const other = new Set<string>();
+    addBlockNames(statements, lexical, other);
+    inScope(lexical, other, walk);
+  };
+  const visitCall = (node: AstNode) => {
+    visit(node.callee as AstNode);
+    const sync = node.type === "CallExpression" && isSyncCallbackCall(node);
+    (node.arguments as AstNode[]).forEach((arg, index) => {
+      const callback = unwrap(arg);
+      const inline = FUNCTIONS.has(callback.type) && !callback.async && !callback.generator;
+      if (sync && index === 0 && inline) visitFunction(callback, true);
+      else visit(arg);
+    });
+  };
+  const visitFor = (node: AstNode) => {
+    if (node.type === "ForOfStatement" && node.await) report("for await");
+    const head = (node.type === "ForStatement" ? node.init : node.left) as AstNode | null;
+    if (node.type !== "ForStatement") visit(node.right as AstNode); // Evaluated once.
+    const declaration = head?.type === "VariableDeclaration" ? head : null;
+    const lexical = new Set<string>();
+    if (declaration && declaration.kind !== "var")
+      for (const d of declaration.declarations as AstNode[]) addPatternNames(d.id, lexical);
+    inLoop(() =>
+      inScope(lexical, new Set(), () => {
+        if (declaration) visitDeclarations(declaration);
+        else if (head) visit(head); // An expression or assignment target reads its names.
+        for (const part of [node.test, node.update, node.body]) if (isAstNode(part)) visit(part);
+      }),
+    );
+  };
+  const skip = () => {};
+  const handlers: Record<string, (node: AstNode) => void> = {
+    Identifier: (node) => reference(node.name as string),
+    FunctionDeclaration: (node) => visitFunction(node, false),
+    FunctionExpression: (node) => visitFunction(node, false),
+    ArrowFunctionExpression: (node) => visitFunction(node, false),
+    CallExpression: visitCall,
+    NewExpression: visitCall,
+    Program: (node) => visitBlock(node.body as AstNode[], () => visitAll(node.body)),
+    BlockStatement: (node) => visitBlock(node.body as AstNode[], () => visitAll(node.body)),
+    StaticBlock: (node) => visitBlock(node.body as AstNode[], () => visitAll(node.body)),
+    SwitchStatement: (node) => {
+      visit(node.discriminant as AstNode); // Outside the cases' scope.
+      const cases = node.cases as AstNode[];
+      visitBlock(
+        cases.flatMap((switchCase) => switchCase.consequent as AstNode[]),
+        () => visitAll(cases),
+      );
+    },
+    CatchClause: (node) => {
+      const params = new Set<string>();
+      addPatternNames(node.param, params);
+      inScope(new Set(), params, () => {
+        visitPattern(node.param);
+        visit(node.body as AstNode);
+      });
+    },
+    VariableDeclaration: visitDeclarations,
+    ForStatement: visitFor,
+    ForInStatement: visitFor,
+    ForOfStatement: visitFor,
+    WhileStatement: (node) => inLoop(() => visitAll([node.test, node.body])),
+    DoWhileStatement: (node) => inLoop(() => visitAll([node.body, node.test])),
+    JSXOpeningElement: (node) => {
+      const name = jsxTagReference(node.name as AstNode);
+      if (name) reference(name);
+      visitAll(node.attributes);
+    },
+    ExportNamedDeclaration: (node) => {
+      if (isAstNode(node.declaration)) visit(node.declaration);
+    },
+    JSXClosingElement: skip,
+    ImportDeclaration: skip,
+    ExportAllDeclaration: skip,
+    BreakStatement: skip,
+    ContinueStatement: skip,
+    MetaProperty: skip,
+  };
+  function visitAll(nodes: unknown): void {
+    for (const node of nodes as unknown[]) if (isAstNode(node)) visit(node);
+  }
+  function visit(node: AstNode): void {
+    const handler = handlers[node.type];
+    if (handler) handler(node);
+    else visitAll(childNodes(node));
+  }
+
+  visit(program);
 }
 
 function checkSource(path: string, code: string, targets: Set<string>): string[] {
@@ -292,7 +440,6 @@ function checkSource(path: string, code: string, targets: Set<string>): string[]
   const server = path === "index.server.ts" || path.startsWith("server/");
   new Visitor({
     ...(!server && hermesChecks(report)),
-    ...(!server && hermesV1Checks(report)),
     TSImportType: () => report("use import type instead of inline import() types"),
     ImportDeclaration: ({ source }) => checkImport(source.value),
     ExportAllDeclaration: ({ source }) => checkImport(source.value),
@@ -304,6 +451,7 @@ function checkSource(path: string, code: string, targets: Set<string>): string[]
       else report("cannot verify computed import");
     },
   }).visit(parsed.program);
+  if (!server) checkHermesV1(parsed.program as unknown as AstNode, report);
   return violations;
 }
 
@@ -442,22 +590,38 @@ describe("packaging, listing, and Hermes compatibility", () => {
       for (const outer of a) for (const inner of b) defer(() => inner);
       for (const id of ids) rows.map(async (row) => { await save(row); return id; });
       for (let i = 0; i < n; i++, later(() => i)) {}
+      for (const id of ids) later(() => { if (ok) { const id = other(); use(id); } return id; });
+      for (const id of ids) list.map(() => { later(() => id); if (ok) { const id = 1; } });
+      for (const id of ids) later((x = id) => { const id = 1; return x + id; });
+      for (const Icon of icons) renderers.push(() => <Icon />);
+      for (const item of items) renderers.push(() => <item.Icon size={1} />);
+      for (const _Row of rows) renderers.push(() => <_Row />);
+      for (const id of ids) handlers.push(rows.reduce((fn) => fn, () => id));
+      for (const id of ids) list.forEach((x) => x, () => id);
+      for (const [id, cb = () => id] of pairs) callbacks.push(cb);
+      for (const id of ids) rows.map(({ cb = () => id }) => cb);
+      for (let x = 0; x < 3; x++) later(() => { [x] = arr; });
+      for (const id of ids) { function named() { return id; } later(named); }
+      for (const id of ids) switch (id) { case 1: later(() => id); }
       async function* stream() {}
       async () => { for await (const chunk of source) use(chunk); };
     `;
-    expect(checkSource("bad.ts", source, new Set())).toEqual([
-      "bad.ts: closure in a loop captures i (Hermes reuses loop bindings)",
-      "bad.ts: closure in a loop captures id (Hermes reuses loop bindings)",
-      "bad.ts: closure in a loop captures key (Hermes reuses loop bindings)",
-      "bad.ts: closure in a loop captures value (Hermes reuses loop bindings)",
-      "bad.ts: closure in a loop captures n (Hermes reuses loop bindings)",
-      "bad.ts: closure in a loop captures inner (Hermes reuses loop bindings)",
-      "bad.ts: closure in a loop captures id (Hermes reuses loop bindings)",
-      "bad.ts: closure in a loop captures i (Hermes reuses loop bindings)",
-      "bad.ts: async generator",
-      "bad.ts: for await",
+    expect(checkSource("bad.tsx", source, new Set())).toEqual([
+      "bad.tsx: closure in a loop captures i (Hermes reuses loop bindings)",
+      "bad.tsx: closure in a loop captures id (Hermes reuses loop bindings)",
+      "bad.tsx: closure in a loop captures key (Hermes reuses loop bindings)",
+      "bad.tsx: closure in a loop captures value (Hermes reuses loop bindings)",
+      "bad.tsx: closure in a loop captures n (Hermes reuses loop bindings)",
+      "bad.tsx: closure in a loop captures inner (Hermes reuses loop bindings)",
+      "bad.tsx: closure in a loop captures id (Hermes reuses loop bindings)",
+      "bad.tsx: closure in a loop captures i (Hermes reuses loop bindings)",
+      ...["id", "id", "id", "Icon", "item", "_Row", "id", "id", "id", "id", "x", "id", "id"].map(
+        (name) => `bad.tsx: closure in a loop captures ${name} (Hermes reuses loop bindings)`,
+      ),
+      "bad.tsx: async generator",
+      "bad.tsx: for await",
     ]);
-    expect(checkSource("server/file.ts", source, new Set())).toEqual([]);
+    expect(checkSource("server/file.tsx", source, new Set())).toEqual([]);
     const safe = `
       for (const item of items) if (item.tags.some((tag) => tag === item.name)) found.push(item);
       for (const name of names) list.forEach((entry) => entry.items.filter((x) => x === name));
@@ -470,8 +634,17 @@ describe("packaging, listing, and Hermes compatibility", () => {
       for (const id of ids) later(({ id }) => id);
       for (const key of keys) later(() => { const key = next(); return key; });
       for (const x of xs) xs.map((x) => later(() => x));
+      for (const id of ids) later(() => rows.map((id) => id));
+      for (const err of errs) later(() => { try { run(); } catch (err) { log(err); } });
+      for (const f of fns) later(() => { function f() {} return f(); });
+      const item = outer(); for (const g of groups) { later(() => item); if (g) { const item = 1; use(item); } }
+      for (const id of ids) rows.map(((row) => id === row) as Handler);
+      for (const id of ids) rows.filter((row) => row === id)!.map((row) => row);
+      for (const Icon of icons) rows.map(() => <Icon />);
+      for (const div of divs) later(() => <div>{label}</div>);
+      for (const x of get(x)) use(x);
       async function run() { for (const step of steps) await step(); }
     `;
-    expect(checkSource("ok.ts", safe, new Set())).toEqual([]);
+    expect(checkSource("ok.tsx", safe, new Set())).toEqual([]);
   });
 });
