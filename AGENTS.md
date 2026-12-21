@@ -34,7 +34,8 @@ Rules that live in one file are in that file's header comment: read it before ed
   lookbehind, `\p{…}`, `RegExp(...)`, or DOM/Node globals in `client/`, `shared/` or
   `index.client.tsx`. Lint, `tsconfig.{client,shared}.json`, and `packaging.test.ts` enforce these
   rules. Use Paseo's
-  [host modules](https://paseo.sh/docs/reference/plugins#runtime-modules)
+  [host modules](https://github.com/getpaseo/paseo/blob/v0.21.3/public-docs/plugins/reference.md#runtime-modules)
+  (the docs for the `requirements.paseo` minimum)
   or declare exact runtime `dependencies` installed by the `paseo-plugin.json` build step. The only
   one is `yaml`, imported by `server/` alone (`!yaml` in the server lint group).
 - Paseo compiles client bundles at runtime on Hermes V1, which doesn't give loops per-iteration
@@ -45,8 +46,8 @@ Rules that live in one file are in that file's header comment: read it before ed
   `forEach`/`map`. No async generators or `for await` either. `packaging.test.ts` enforces this.
   Drop the rule once `requirements.paseo` requires a release with
   [getpaseo/paseo#13553](https://github.com/getpaseo/paseo/pull/13553).
-- SDK bumps: `paseo-sdk.test.ts` checks the manifest minimum, the Paseo version in `README.md` and
-  `OVERVIEW.md`, and SDK ranges for React, React Native, React types and Zod. CI checks
+- SDK bumps: `paseo-sdk.test.ts` checks the manifest minimum, the Paseo version in `README.md`,
+  `OVERVIEW.md` and the host-modules link above, and SDK ranges for React, React Native, React types and Zod. CI checks
   dependency compatibility with `npm ci --engine-strict`. Check `@getpaseo/cli`'s `engines.node`
   when bumping Paseo. The `i18next` → `typescript: "$typescript"` override keeps npm 10 (Node 22)
   and npm 11+ agreeing on the lockfile despite i18next's optional `typescript ^5 || ^6` peer; drop
@@ -106,6 +107,8 @@ Rules that live in one file are in that file's header comment: read it before ed
   first press, cached per `useCatalog` host client. It returns the whole daemon config, provider
   env and keys included: map `agentProfiles` in the same `.then`, and never keep, log or show the
   rest or a raw error. Fills pass `replace: true` and an Undo note.
+- In Settings, a preset field's "Don't change" is `undefined`, never a sentinel string: `default`
+  can be a real ID (see `PresetDraft` in `client/settings/preset-model.ts`).
 
 ## Command files
 

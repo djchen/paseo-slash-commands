@@ -18,6 +18,9 @@ it("keeps the Paseo minimum and host dependency ranges aligned with the installe
   expect(requirements.paseo).toBe(`>=${sdk.version}`);
   expect(readProjectFile("./README.md")).toContain(`Requires Paseo ${sdk.version}+`);
   expect(readProjectFile("./OVERVIEW.md")).toContain(`Requires Paseo ${sdk.version} or later`);
+  expect(readProjectFile("./AGENTS.md")).toContain(
+    `https://github.com/getpaseo/paseo/blob/v${sdk.version}/public-docs/plugins/reference.md#runtime-modules`,
+  );
   expect(sdk.devDependencies).toMatchObject({
     "@types/react": devDependencies["@types/react"],
     react: devDependencies.react,
