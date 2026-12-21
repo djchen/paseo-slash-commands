@@ -117,7 +117,9 @@ const LOOPS = [
   "DoWhileStatement",
 ] as const;
 const FUNCTIONS = new Set(["FunctionDeclaration", "FunctionExpression", "ArrowFunctionExpression"]);
-// Array methods that run their callback before returning, so the binding it reads is current.
+// Array methods that run their callback before returning, so the binding it reads is current. Only
+// the name is checked, so this assumes eager Array methods: don't reuse these names for lazy APIs
+// (iterator helpers, observables) in client code.
 const SYNC_CALLBACKS = new Set(
   "every filter find findIndex findLast findLastIndex flatMap forEach map reduce reduceRight some sort toSorted".split(
     " ",
@@ -187,6 +189,15 @@ function blockBindings(node: unknown, names: Set<string>): void {
   for (const child of childNodes(node)) blockBindings(child, names);
 }
 
+/** `names` minus those that `fn` declares itself (name, parameters, top-level `let`/`const`). */
+function outerNames(fn: AstNode, names: Set<string>): Set<string> {
+  const own = new Set<string>();
+  addPatternNames(fn.id, own);
+  for (const param of fn.params as AstNode[]) addPatternNames(param, own);
+  blockBindings(fn.body, own);
+  return new Set([...names].filter((name) => !own.has(name)));
+}
+
 /** The first of `names` that `node` reads, if any. */
 function firstReference(node: AstNode, names: Set<string>): string | undefined {
   if (node.type === "Identifier")
@@ -217,7 +228,7 @@ function hermesV1Checks(report: (message: string) => void): VisitorObject {
   const reported = new WeakSet<AstNode>();
   const findCaptures = (node: AstNode, names: Set<string>): void => {
     if (FUNCTIONS.has(node.type)) {
-      const name = reported.has(node) ? undefined : firstReference(node, names);
+      const name = reported.has(node) ? undefined : firstReference(node, outerNames(node, names));
       if (name) {
         reported.add(node);
         report(`closure in a loop captures ${name} (Hermes reuses loop bindings)`);
@@ -227,8 +238,10 @@ function hermesV1Checks(report: (message: string) => void): VisitorObject {
     if (node.type === "CallExpression" && isSyncCallbackCall(node)) {
       findCaptures(node.callee as AstNode, names);
       for (const arg of node.arguments as AstNode[]) {
-        const inline = FUNCTIONS.has(arg.type) ? childNodes(arg) : [arg];
-        for (const child of inline) findCaptures(child, names);
+        // An async or generator callback resumes after the iteration, so it's a closure like any other.
+        if (FUNCTIONS.has(arg.type) && !arg.async && !arg.generator)
+          findCaptures(arg.body as AstNode, outerNames(arg, names));
+        else findCaptures(arg, names);
       }
       return;
     }
@@ -238,7 +251,17 @@ function hermesV1Checks(report: (message: string) => void): VisitorObject {
     const names = new Set<string>();
     blockBindings(loop.type === "ForStatement" ? loop.init : loop.left, names);
     blockBindings(loop.body, names);
-    if (names.size) findCaptures(loop.body as AstNode, names);
+    if (!names.size) return;
+    if (loop.type === "ForStatement") {
+      const { init } = loop;
+      const inits =
+        isAstNode(init) && init.type === "VariableDeclaration"
+          ? (init.declarations as AstNode[]).map((declarator) => declarator.init)
+          : [init];
+      for (const part of [...inits, loop.test, loop.update])
+        if (isAstNode(part)) findCaptures(part, names);
+    }
+    findCaptures(loop.body as AstNode, names);
   };
   const checkFunction = (fn: { async: boolean; generator: boolean }) => {
     if (fn.async && fn.generator) report("async generator");
@@ -417,6 +440,8 @@ describe("packaging, listing, and Hermes compatibility", () => {
       while (next()) { const value = read(); promise.then(() => value); }
       do { let n = 1; queue(() => { if (ok) return list.map(() => n); }); } while (more);
       for (const outer of a) for (const inner of b) defer(() => inner);
+      for (const id of ids) rows.map(async (row) => { await save(row); return id; });
+      for (let i = 0; i < n; i++, later(() => i)) {}
       async function* stream() {}
       async () => { for await (const chunk of source) use(chunk); };
     `;
@@ -427,6 +452,8 @@ describe("packaging, listing, and Hermes compatibility", () => {
       "bad.ts: closure in a loop captures value (Hermes reuses loop bindings)",
       "bad.ts: closure in a loop captures n (Hermes reuses loop bindings)",
       "bad.ts: closure in a loop captures inner (Hermes reuses loop bindings)",
+      "bad.ts: closure in a loop captures id (Hermes reuses loop bindings)",
+      "bad.ts: closure in a loop captures i (Hermes reuses loop bindings)",
       "bad.ts: async generator",
       "bad.ts: for await",
     ]);
@@ -439,6 +466,10 @@ describe("packaging, listing, and Hermes compatibility", () => {
       for (const x of xs) later((y: typeof x) => y);
       for (const row of rows) { const handler = (event) => event; register(handler); }
       items.forEach((item) => later(() => item));
+      for (const x of xs) later((x) => x * 2);
+      for (const id of ids) later(({ id }) => id);
+      for (const key of keys) later(() => { const key = next(); return key; });
+      for (const x of xs) xs.map((x) => later(() => x));
       async function run() { for (const step of steps) await step(); }
     `;
     expect(checkSource("ok.ts", safe, new Set())).toEqual([]);
