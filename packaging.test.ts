@@ -208,11 +208,11 @@ function unwrap(node: AstNode): AstNode {
 
 function isSyncCallbackCall(node: AstNode): boolean {
   const callee = unwrap(node.callee as AstNode);
-  return (
-    callee.type === "MemberExpression" &&
-    !callee.computed &&
-    SYNC_CALLBACKS.has((callee.property as AstNode).name as string)
-  );
+  if (callee.type !== "MemberExpression") return false;
+  const property = callee.property as AstNode;
+  // `rows.map` or `rows["map"]`.
+  const name = callee.computed ? property.type === "Literal" && property.value : property.name;
+  return typeof name === "string" && SYNC_CALLBACKS.has(name);
 }
 
 /** The binding a JSX tag reads: a component (not an intrinsic like `div`) or a member's root. */
@@ -347,7 +347,9 @@ function checkHermesV1(program: AstNode, report: (message: string) => void): voi
     const sync = node.type === "CallExpression" && isSyncCallbackCall(node);
     (node.arguments as AstNode[]).forEach((arg, index) => {
       const callback = unwrap(arg);
-      const inline = FUNCTIONS.has(callback.type) && !callback.async && !callback.generator;
+      // A named callback can pass itself on (`queue.push(retry)`), so only anonymous ones run inline.
+      const inline =
+        FUNCTIONS.has(callback.type) && !callback.async && !callback.generator && !callback.id;
       if (sync && index === 0 && inline) visitFunction(callback, true);
       else visit(arg);
     });
@@ -420,6 +422,8 @@ function checkHermesV1(program: AstNode, report: (message: string) => void): voi
     for (const node of nodes as unknown[]) if (isAstNode(node)) visit(node);
   }
   function visit(node: AstNode): void {
+    // Type-only declarations such as `type id = string` declare no runtime names.
+    if (node.type.startsWith("TS") && !("expression" in node)) return;
     const handler = handlers[node.type];
     if (handler) handler(node);
     else visitAll(childNodes(node));
@@ -603,6 +607,7 @@ describe("packaging, listing, and Hermes compatibility", () => {
       for (let x = 0; x < 3; x++) later(() => { [x] = arr; });
       for (const id of ids) { function named() { return id; } later(named); }
       for (const id of ids) switch (id) { case 1: later(() => id); }
+      for (const id of ids) rows.forEach(function retry(row) { if (!save(id, row)) queue.push(retry); });
       async function* stream() {}
       async () => { for await (const chunk of source) use(chunk); };
     `;
@@ -615,9 +620,22 @@ describe("packaging, listing, and Hermes compatibility", () => {
       "bad.tsx: closure in a loop captures inner (Hermes reuses loop bindings)",
       "bad.tsx: closure in a loop captures id (Hermes reuses loop bindings)",
       "bad.tsx: closure in a loop captures i (Hermes reuses loop bindings)",
-      ...["id", "id", "id", "Icon", "item", "_Row", "id", "id", "id", "id", "x", "id", "id"].map(
-        (name) => `bad.tsx: closure in a loop captures ${name} (Hermes reuses loop bindings)`,
-      ),
+      ...[
+        "id",
+        "id",
+        "id",
+        "Icon",
+        "item",
+        "_Row",
+        "id",
+        "id",
+        "id",
+        "id",
+        "x",
+        "id",
+        "id",
+        "id",
+      ].map((name) => `bad.tsx: closure in a loop captures ${name} (Hermes reuses loop bindings)`),
       "bad.tsx: async generator",
       "bad.tsx: for await",
     ]);
@@ -642,7 +660,8 @@ describe("packaging, listing, and Hermes compatibility", () => {
       for (const id of ids) rows.filter((row) => row === id)!.map((row) => row);
       for (const Icon of icons) rows.map(() => <Icon />);
       for (const div of divs) later(() => <div>{label}</div>);
-      for (const x of get(x)) use(x);
+      for (const id of ids) later(() => { type id = string; interface Row { id: id } return 1; });
+      for (const id of ids) rows["map"]((row) => row === id);
       async function run() { for (const step of steps) await step(); }
     `;
     expect(checkSource("ok.tsx", safe, new Set())).toEqual([]);
