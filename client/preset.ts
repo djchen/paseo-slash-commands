@@ -7,8 +7,8 @@
 // (even setting the same provider resets the model). Re-read `composer.agent` after each setter and
 // verify the earlier fields. Never time out a setter: Paseo already bounds running-agent setter
 // RPCs (60 s) and draft setters are local, so a plugin timeout would only race a late apply. Never
-// roll back partial changes. Catalog reads dispose their host clients and wait only for the
-// requested provider via `snapshot()`.
+// roll back partial changes. Unlike setters, host and catalog reads are bounded with timeouts; they
+// dispose their host clients and wait only for the requested provider via `snapshot()`.
 import type { PluginComposer, PluginPaseoApi } from "@getpaseo/plugin/client";
 import {
   PRESET_FIELDS,

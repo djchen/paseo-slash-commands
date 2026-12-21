@@ -11,7 +11,7 @@ updates:
       include: scope
     ignore:
       # Host-provided modules: their versions track the Paseo host (see AGENTS.md).
-      # Bump these by hand together with paseo-plugin.json, README.md and OVERVIEW.md.
+      # Bump these by hand together with paseo-plugin.json, README.md, OVERVIEW.md and AGENTS.md.
       - dependency-name: "@getpaseo/plugin"
       - dependency-name: react
       - dependency-name: react-native

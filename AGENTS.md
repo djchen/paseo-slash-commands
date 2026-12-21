@@ -17,11 +17,12 @@ Rules that live in one file are in that file's header comment: read it before ed
   after editing tests too.
 - Plugin and unit tests run on Linux, macOS, and Windows in CI, on the Node minimums listed in
   [CONTRIBUTING.md](CONTRIBUTING.md); the lowest is Paseo's own minimum. `paseo-sdk.test.ts` keeps
-  them in sync with CI. `scripts/`
-  harness tests are skipped on `win32` (matching the Linux/macOS-only E2E and screenshot harnesses).
-  UI tests mock hooks and inspect element trees without a DOM. `scripts/` and `e2e/` run under
-  Node's type stripping, so they and any `shared/` module they import need explicit `.ts`
-  relative imports. Only `scripts/screenshots.ts` gets a separate DOM typecheck.
+  them in sync with CI. `scripts/` harness tests are skipped on `win32` (matching the
+  Linux/macOS-only E2E and screenshot harnesses). UI tests mock hooks and inspect element trees
+  without a DOM. `scripts/` runs directly under Node's type stripping and `e2e/` imports from it,
+  so both (and any `shared/` module they import) need explicit `.ts` relative imports;
+  `tsconfig.json` already enforces erasable syntax and `import type` repo-wide. Only
+  `scripts/screenshots.ts` gets a separate DOM typecheck.
 - `npm ci`, `paseo plugin install .` once, then `paseo plugin reload slash-commands` after code
   or dependency changes. Directory installs (and screenshots) skip the manifest `build` and use the
   checkout's `node_modules/`. The daemon bundles source and watches command Markdown. E2E commits
@@ -35,24 +36,25 @@ Rules that live in one file are in that file's header comment: read it before ed
   `index.client.tsx`. Lint, `tsconfig.{client,shared}.json`, and `packaging.test.ts` enforce these
   rules. Use Paseo's
   [host modules](https://github.com/getpaseo/paseo/blob/v0.21.3/public-docs/plugins/reference.md#runtime-modules)
-  (the docs for the `requirements.paseo` minimum)
-  or declare exact runtime `dependencies` installed by the `paseo-plugin.json` build step. The only
-  one is `yaml`, imported by `server/` alone (`!yaml` in the server lint group).
+  (the docs for the `requirements.paseo` minimum) or declare exact runtime `dependencies` installed
+  by the `paseo-plugin.json` build step. The only one is `yaml`, imported by `server/` alone
+  (`!yaml` in the server lint group).
 - Paseo compiles client bundles at runtime on Hermes V1, which doesn't give loops per-iteration
   bindings ([getpaseo/paseo#13536](https://github.com/getpaseo/paseo/issues/13536)). In `client/`,
   `shared/` and `index.client.tsx`, a closure created in a loop must not read a `let`/`const`
-  declared in that loop's header or body: it would see the last iteration's value. Callbacks passed
-  straight to synchronous array methods (`map`, `some`, …) are fine; otherwise loop with
-  `forEach`/`map`. No async generators or `for await` either. `packaging.test.ts` enforces this.
+  declared in that loop's header or body: it would see the last iteration's value. Non-async,
+  non-generator callbacks passed as the first argument of eager array methods (`map`, `some`, …,
+  matched by name) are fine; otherwise loop with `forEach`/`map`. No async generators or
+  `for await` either. `packaging.test.ts` enforces this with a scope-aware check.
   Drop the rule once `requirements.paseo` requires a release with
   [getpaseo/paseo#13553](https://github.com/getpaseo/paseo/pull/13553).
 - SDK bumps: `paseo-sdk.test.ts` checks the manifest minimum, the Paseo version in `README.md`,
-  `OVERVIEW.md` and the host-modules link above, and SDK ranges for React, React Native, React types and Zod. CI checks
-  dependency compatibility with `npm ci --engine-strict`. Check `@getpaseo/cli`'s `engines.node`
-  when bumping Paseo. The `i18next` → `typescript: "$typescript"` override keeps npm 10 (Node 22)
-  and npm 11+ agreeing on the lockfile despite i18next's optional `typescript ^5 || ^6` peer; drop
-  it once Node 22 leaves CI or i18next accepts TypeScript 7. Keep lint/Knip exceptions narrow and
-  documented.
+  `OVERVIEW.md` and the host-modules link above, and SDK ranges for React, React Native, React
+  types and Zod. CI checks dependency compatibility with `npm ci --engine-strict`. Check
+  `@getpaseo/cli`'s `engines.node` when bumping Paseo. The `i18next` → `typescript: "$typescript"`
+  override keeps npm 10 (Node 22) and npm 11+ agreeing on the lockfile despite i18next's optional
+  `typescript ^5 || ^6` peer; drop it once Node 22 leaves CI, or i18next accepts TypeScript 7 or
+  leaves the dependency tree. Keep lint/Knip exceptions narrow and documented.
 - `OVERVIEW.md` is the registry listing, written to help someone decide whether to install the
   plugin. Update it when `README.md` changes what the plugin does, its setup or requirements, its
   data access or its limitations, not for finer UI details (individual buttons, menus, previews).

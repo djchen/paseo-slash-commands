@@ -4,9 +4,9 @@
 // - Count mounted pills/popovers (`owners`) separately from live SDK reads
 //   (`client.composers({ agentId })[0]`; never select by focus). Apply needs both a mounted owner
 //   and a live handle still invoking the same command revision (argument edits are fine).
-// - Post-send warnings come through `onPresetSent` and read live settings from
-//   `client.composers({ agentId })[0]` (falling back to the submitted settings), not the pill's
-//   last render: Enter can beat it.
+// - Post-send warnings arrive through `sends` (wired from `onPresetSent` in `client/register.ts`)
+//   and read live settings from `client.composers({ agentId })[0]` (falling back to the submitted
+//   settings), not the pill's last render: Enter can beat it.
 import {
   useComposers,
   usePaseo,
