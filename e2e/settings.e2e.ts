@@ -228,6 +228,243 @@ test("Cancel asks before discarding unsaved changes", async ({ settingsPage: pag
   expect(await commands.read("e2e-keep.md")).toBe(keepMd);
 });
 
+test("Find in template scrolls matches into view down, up, and on wrapped words", async ({
+  settingsPage: page,
+  commands,
+}) => {
+  const lines = Array.from({ length: 200 }, (_, i) => `- Step ${i}: check the diff.`);
+  await commands.write("e2e-find-long.md", commandMd("Long", lines.join("\n")));
+  await editButton(page, "e2e-find-long").click();
+  const template = page.getByLabel("Command template");
+  const find = page.getByLabel("Find text");
+  type MeasuredArea = {
+    value: string;
+    scrollTop: number;
+    scrollHeight: number;
+    clientHeight: number;
+    selectionStart: number;
+    selectionEnd: number;
+    ownerDocument: {
+      defaultView: {
+        getComputedStyle(node: unknown): { paddingTop: string; paddingBottom: string };
+      };
+    };
+  };
+  const readMetrics = () =>
+    template.evaluate((node) => {
+      const area = node as unknown as MeasuredArea;
+      const style = area.ownerDocument.defaultView.getComputedStyle(area);
+      return {
+        scrollTop: area.scrollTop,
+        scrollHeight: area.scrollHeight,
+        clientHeight: area.clientHeight,
+        paddingTop: Number.parseFloat(style.paddingTop) || 0,
+        paddingBottom: Number.parseFloat(style.paddingBottom) || 0,
+        selected: area.value.slice(area.selectionStart, area.selectionEnd),
+      };
+    });
+  const base = await readMetrics();
+  const lineHeight = (base.scrollHeight - base.paddingTop - base.paddingBottom) / lines.length;
+  const lineVisible = async (index: number, rowHeight = lineHeight) => {
+    const metrics = await readMetrics();
+    const top = metrics.paddingTop + index * rowHeight;
+    return top >= metrics.scrollTop && top + rowHeight <= metrics.scrollTop + metrics.clientHeight;
+  };
+
+  // 1. Clicking the match preview scrolls down to a match below the fold.
+  await button(page, "Find in template").click();
+  await find.fill("Step 185:");
+  await expect(page.getByText("1 of 1", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: /^Go to match on line 186\b/ }).click();
+  await expect(template).toBeFocused();
+  expect((await readMetrics()).selected).toBe("Step 185:");
+  await expect.poll(() => lineVisible(185)).toBe(true);
+
+  // 2. Clicking the match preview scrolls back up to an earlier match above the viewport.
+  expect(await lineVisible(15)).toBe(false);
+  await find.fill("Step 15:");
+  await page.getByRole("button", { name: /^Go to match on line 16\b/ }).click();
+  await expect(template).toBeFocused();
+  expect((await readMetrics()).selected).toBe("Step 15:");
+  await expect.poll(() => lineVisible(15)).toBe(true);
+
+  // 3. Narrow viewport where a long line wraps onto a new visual line below the fold: verify that
+  // wrapped visual line itself lands inside the visible viewport.
+  await page.setViewportSize({ width: 320, height: 700 });
+  // Enough short non-wrapping lines to overflow the textarea so scrollHeight reflects line height.
+  const sampleLines = Array.from({ length: 40 }, (_, i) => `L${i}`);
+  await template.fill(sampleLines.join("\n"));
+  const narrowBase = await readMetrics();
+  const narrowLineHeight =
+    (narrowBase.scrollHeight - narrowBase.paddingTop - narrowBase.paddingBottom) /
+    sampleLines.length;
+  const wrapped = [
+    ...Array.from({ length: 18 }, (_, i) => `Line ${i}`),
+    "one two three four five six seven eight nine ten eleven twelve target",
+    ...Array.from({ length: 18 }, (_, i) => `After ${i}`),
+  ].join("\n");
+  await template.fill(wrapped);
+  await template.evaluate((node) => {
+    (node as unknown as { scrollTop: number }).scrollTop = 0;
+  });
+  const beforeWrapped = await readMetrics();
+  const totalVisualLines = Math.round(
+    (beforeWrapped.scrollHeight - beforeWrapped.paddingTop - beforeWrapped.paddingBottom) /
+      narrowLineHeight,
+  );
+  // 18 lines before + at least 2 wrapped visual lines + 18 lines after; short final word stays on
+  // the last visual line of the wrapped paragraph.
+  expect(totalVisualLines).toBeGreaterThan(37);
+  const wrappedLine = 18 + (totalVisualLines - 37);
+  expect(await lineVisible(wrappedLine, narrowLineHeight)).toBe(false);
+
+  await find.fill("target");
+  await page.getByRole("button", { name: /^Go to match on line 19\b/ }).click();
+  await expect(template).toBeFocused();
+  expect((await readMetrics()).selected).toBe("target");
+  await expect.poll(() => lineVisible(wrappedLine, narrowLineHeight)).toBe(true);
+});
+
+const selection = (template: import("@playwright/test").Locator) =>
+  template.evaluate((node) => {
+    const area = node as unknown as {
+      value: string;
+      selectionStart: number;
+      selectionEnd: number;
+    };
+    return {
+      start: area.selectionStart,
+      text: area.value.slice(area.selectionStart, area.selectionEnd),
+    };
+  });
+
+test("Find in template steps through matches and selects one in the template", async ({
+  settingsPage: page,
+  commands,
+}) => {
+  const findMd = commandMd("Find", "Review the diff.\nThen REVIEW the tests.\nreview again");
+  await commands.write("e2e-find.md", findMd);
+  await editButton(page, "e2e-find").click();
+  const template = page.getByLabel("Command template");
+  const find = page.getByLabel("Find text");
+
+  // The bar searches from the template's caret: here just before the second match. React reports
+  // a selection only after a real key or pointer event, so arrow away and back.
+  await template.click();
+  await template.evaluate((node) =>
+    (node as unknown as { setSelectionRange(start: number, end: number): void }).setSelectionRange(
+      20,
+      20,
+    ),
+  );
+  await template.press("ArrowRight");
+  await template.press("ArrowLeft");
+  await button(page, "Find in template").click();
+  await expect(find).toBeFocused();
+  await find.fill("review");
+  await expect(page.getByText("2 of 3", { exact: true })).toBeVisible();
+  await expect(page.getByText("Line 2: Then REVIEW the tests.", { exact: true })).toBeVisible();
+  // Enter and Shift+Enter don't step; only the match buttons do.
+  await find.press("Enter");
+  await expect(page.getByText("2 of 3", { exact: true })).toBeVisible();
+  await find.press("Shift+Enter");
+  await expect(page.getByText("2 of 3", { exact: true })).toBeVisible();
+  // Clicking Previous/Next also selects the match in the template, with the bar left open.
+  await button(page, "Next match").click();
+  await expect(page.getByText("3 of 3", { exact: true })).toBeVisible();
+  await expect(template).toBeFocused();
+  expect(await selection(template)).toEqual({ start: 40, text: "review" });
+  await button(page, "Previous match").click();
+  await expect(page.getByText("2 of 3", { exact: true })).toBeVisible();
+  expect(await selection(template)).toEqual({ start: 22, text: "REVIEW" });
+  await button(page, "Previous match").click();
+  await expect(page.getByText("1 of 3", { exact: true })).toBeVisible();
+  expect(await selection(template)).toEqual({ start: 0, text: "Review" });
+  await expect(find).toBeVisible();
+  // A keyboard press steps but keeps focus on the button, so a second Enter can't replace the match.
+  await button(page, "Previous match").focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("3 of 3", { exact: true })).toBeVisible();
+  await expect(button(page, "Previous match")).toBeFocused();
+  expect(await selection(template)).toEqual({ start: 0, text: "Review" });
+
+  // Clicking the quoted match jumps to and selects it with the bar open; Close find dismisses the
+  // bar without moving the selection.
+  await button(page, "Go to match on line 3: review again").click();
+  await expect(template).toBeFocused();
+  expect(await selection(template)).toEqual({ start: 40, text: "review" });
+  await expect(find).toBeVisible();
+  await button(page, "Close find").click();
+  await expect(find).toHaveCount(0);
+  await expect(template).toBeFocused();
+  expect(await selection(template)).toEqual({ start: 40, text: "review" });
+
+  // The button reopens it with the last query on the selected match; single match disables stepping.
+  await button(page, "Find in template").click();
+  await expect(find).toBeFocused();
+  await expect(find).toHaveValue("review");
+  await expect(page.getByText("3 of 3", { exact: true })).toBeVisible();
+  await find.fill("tests");
+  await expect(page.getByText("1 of 1", { exact: true })).toBeVisible();
+  await expect(button(page, "Previous match")).toBeDisabled();
+  await expect(button(page, "Next match")).toBeDisabled();
+  await button(page, "Go to match on line 2: Then REVIEW the tests.").click();
+  await expect(template).toBeFocused();
+  expect(await selection(template)).toEqual({ start: 33, text: "tests" });
+  await expect(find).toBeVisible();
+  await find.fill("missing");
+  // The count, and the same words in the bar's (visually hidden) live region.
+  await expect(page.getByText("No matches", { exact: true })).toHaveCount(2);
+  await expect(page.getByRole("status").filter({ hasText: "No matches" })).toHaveCount(1);
+  await expect(button(page, "Next match")).toBeDisabled();
+
+  // Finding never edits the draft.
+  await expect(page.getByText("No changes", { exact: true })).toBeVisible();
+  expect(await commands.read("e2e-find.md")).toBe(findMd);
+
+  // Close find closes only the bar without hijacking edits or asking to discard.
+  await button(page, "Close find").click();
+  await template.press("End");
+  await template.pressSequentially("!");
+  const afterEdit = await selection(template);
+  await expect(page.getByText("Unsaved changes", { exact: true })).toBeVisible();
+  await button(page, "Find in template").click();
+  await expect(find).toBeFocused();
+  await find.fill("review");
+  await button(page, "Close find").click();
+  await expect(find).toHaveCount(0);
+  await expect(page.getByText("Discard changes?", { exact: true })).toHaveCount(0);
+  await expect(template).toBeFocused();
+  expect(await selection(template)).toEqual(afterEdit);
+  await expect(page.getByText("Unsaved changes", { exact: true })).toBeVisible();
+});
+
+test("Find tracks the same repeated line through web line endings and edits", async ({
+  settingsPage: page,
+  commands,
+}) => {
+  // The parser removes one CR; the textarea folds the remaining CRLF into one character.
+  const file = "review A\r\r\nreview B\nreview C\n";
+  await commands.write("e2e-find-lines.md", file);
+  await editButton(page, "e2e-find-lines").click();
+  const template = page.getByLabel("Command template");
+  await button(page, "Find in template").click();
+  await page.getByLabel("Find text").fill("review");
+  await button(page, "Next match").click();
+  await button(page, "Go to match on line 2: review B").click();
+  expect(await selection(template)).toEqual({ start: 9, text: "review" });
+  await expect(page.getByText("No changes", { exact: true })).toBeVisible();
+  expect(await commands.read("e2e-find-lines.md")).toBe(file);
+
+  await template.press(process.platform === "darwin" ? "Meta+ArrowUp" : "Control+Home");
+  await template.press("Shift+ArrowDown");
+  await template.press("Backspace");
+  await expect(template).toHaveValue("review B\nreview C");
+  await expect(button(page, "Go to match on line 1: review B")).toBeVisible();
+  await page.keyboard.insertText("review new\n");
+  await expect(button(page, "Go to match on line 2: review B")).toBeVisible();
+});
+
 test("Back to commands returns to the list and asks before discarding", async ({
   settingsPage: page,
   commands,

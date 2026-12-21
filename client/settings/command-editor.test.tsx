@@ -11,12 +11,14 @@ import { SnapshotSchema, type Command, type Snapshot } from "../../shared/comman
 import { deriveArgumentHint, usesShellBlocks } from "../../shared/template";
 import { loadNotice, type CommandStoreState } from "../command-store";
 import { CommandEditor, draftOf, type EditorTarget } from "./command-editor";
+import { useTemplateFind } from "./find-bar";
+import { findMatches } from "./template-find";
 import { PresetEditor } from "./preset-editor";
 import { PresetPicker } from "./preset-picker";
 import { filterOptions } from "./preset-model";
 import { samplePreview } from "./sample-preview";
 import { SlashCommandsSettings } from "./command-list";
-import type { Theme } from "./ui";
+import { ANNOUNCE_DELAY_MS, type Theme } from "./ui";
 import {
   cmd,
   controlIn,
@@ -111,6 +113,7 @@ vi.mock("./sample-preview", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./sample-preview")>();
   return { ...actual, samplePreview: vi.fn(actual.samplePreview) };
 });
+vi.mock("./template-find", { spy: true });
 vi.mock("./preset-model", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./preset-model")>();
   return { ...actual, filterOptions: vi.fn(actual.filterOptions) };
@@ -159,7 +162,7 @@ type UiProps = {
   multiline?: boolean;
   selectable?: boolean;
   value?: string;
-  onPress?: () => Promise<void> | void;
+  onPress?: (event?: unknown) => Promise<void> | void;
   onChangeText?: (text: string) => void;
 };
 
@@ -2210,5 +2213,411 @@ describe("editor render memoization", () => {
     controlIn(sampleOpened, "Sample arguments").onChangeText!("src/");
     render();
     expect(presetRenders).toBe(1);
+  });
+});
+
+describe("find in template", () => {
+  type FindProps = UiProps & {
+    ref?: { current: unknown };
+    selectTextOnFocus?: boolean;
+    onBlur?: () => void;
+    onSubmitEditing?: unknown;
+    onKeyPress?: unknown;
+  };
+  const setup = () => {
+    const command = cmd("review", "Review the diff.\nThen REVIEW the tests.\nreview again");
+    const target = { draft: draftOf(command), original: command };
+    const snapshot = { commands: [command], problems: [] };
+    const walk = createMemoElements<UiProps>();
+    return () => renderEditor(snapshot, target, undefined, true, walk);
+  };
+  const control = (nodes: ReturnType<typeof renderEditor>, label: string) =>
+    controlIn(nodes, label) as FindProps;
+  const has = (nodes: ReturnType<typeof renderEditor>, label: string) =>
+    nodes.some(({ props }) => props.accessibilityLabel === label);
+  const open = (render: () => ReturnType<typeof renderEditor>, query?: string) => {
+    control(render(), "Find in template").onPress!();
+    if (query !== undefined) control(render(), "Find text").onChangeText!(query);
+    return render();
+  };
+  /** A template input whose focus, blur and selection calls are recorded, as react-native-web's ref is. */
+  const fakeInput = (nodes: ReturnType<typeof renderEditor>, label: string) => {
+    const calls: string[] = [];
+    const input = {
+      calls,
+      blur: vi.fn(() => calls.push("blur")),
+      focus: vi.fn(() => calls.push("focus")),
+      setSelectionRange: vi.fn((start: number, end: number) =>
+        calls.push(`setSelectionRange:${start}:${end}`),
+      ),
+    };
+    control(nodes, label).ref!.current = input;
+    return input;
+  };
+
+  it("disables Find in template when the template is empty and the bar is closed", () => {
+    const render = setup();
+    expect(control(render(), "Find in template").disabled).toBe(false);
+    controlIn(render(), "Command template").onChangeText!("");
+    expect(control(render(), "Find in template").disabled).toBe(true);
+
+    // Emptying the template while the bar is open keeps Find in template enabled.
+    controlIn(render(), "Command template").onChangeText!("Review the diff.");
+    open(render, "review");
+    controlIn(render(), "Command template").onChangeText!("");
+    expect(control(render(), "Find in template").disabled).toBe(false);
+  });
+
+  it("shows no result count for an empty query and disables stepping for fewer than two matches", () => {
+    const render = setup();
+    const empty = open(render);
+    expect(control(empty, "Find text").value).toBe("");
+    expect(textIn(empty)).not.toContain("No matches");
+    expect(control(empty, "Previous match").disabled).toBe(true);
+    expect(control(empty, "Next match").disabled).toBe(true);
+
+    // A single match still quotes the match, but Previous/Next stay disabled.
+    control(empty, "Find text").onChangeText!("tests");
+    const single = render();
+    expect(textIn(single)).toContain("1 of 1");
+    expect(control(single, "Previous match").disabled).toBe(true);
+    expect(control(single, "Next match").disabled).toBe(true);
+  });
+
+  it("wraps in both directions with the arrow buttons", () => {
+    const render = setup();
+    const nodes = open(render, "review");
+    control(nodes, "Previous match").onPress!();
+    expect(textIn(render())).toContain("3 of 3");
+    control(render(), "Next match").onPress!();
+    expect(textIn(render())).toContain("1 of 3");
+  });
+
+  it("selects the stepped match in the template for clicks and taps, but not keyboard presses", () => {
+    const { render, restore } = withRefs(
+      cmd("review", "Review the diff.\nThen REVIEW the tests.\nreview again"),
+    );
+    try {
+      const nodes = open(render, "review");
+      const input = fakeInput(nodes, "Command template");
+      // Matches of "review" start at 0, 22 and 40; a keyboard press reports detail 0.
+      control(nodes, "Next match").onPress!({ nativeEvent: { detail: 0 } });
+      expect(textIn(render())).toContain("2 of 3");
+      expect(input.calls).toEqual([]);
+
+      control(render(), "Next match").onPress!({ nativeEvent: { detail: 1 } });
+      expect(textIn(render())).toContain("3 of 3");
+      expect(input.calls).toEqual([
+        "blur",
+        "setSelectionRange:40:40",
+        "focus",
+        "setSelectionRange:40:46",
+      ]);
+      expect(has(render(), "Find text")).toBe(true);
+
+      input.calls.length = 0;
+      control(render(), "Previous match").onPress!({ nativeEvent: { detail: 1 } });
+      expect(textIn(render())).toContain("2 of 3");
+      expect(input.calls.at(-1)).toBe("setSelectionRange:22:28");
+    } finally {
+      restore();
+    }
+  });
+
+  it("attaches no custom keyboard or submit shortcuts to Find text", () => {
+    const field = control(open(setup(), "review"), "Find text");
+    expect(field.onSubmitEditing).toBeUndefined();
+    expect(field.onKeyPress).toBeUndefined();
+  });
+
+  it("steps against the latest query and multiple presses before a re-render", () => {
+    const render = setup();
+    const nodes = open(render, "missing");
+    control(nodes, "Find text").onChangeText!("review");
+    control(nodes, "Next match").onPress!();
+    control(nodes, "Next match").onPress!();
+    expect(textIn(render())).toContain("3 of 3");
+  });
+
+  it("selects the remembered query only on reopen, clearing selectTextOnFocus after blur", () => {
+    const { render, restore } = withRefs(cmd("review", "Review the diff.\nThen REVIEW."));
+    try {
+      // First open has no remembered query, so selectTextOnFocus starts off.
+      const first = open(render);
+      expect(control(first, "Find text").selectTextOnFocus).toBe(false);
+      // Typing updates lastQuery immediately even if closed before a re-render.
+      control(first, "Find text").onChangeText!("review");
+      control(first, "Close find").onPress!();
+      expect(has(render(), "Find text")).toBe(false);
+
+      // Reopening remembers the query and enables selectTextOnFocus until the input blurs.
+      const reopened = open(render);
+      const field = control(reopened, "Find text");
+      expect(field.value).toBe("review");
+      expect(field.selectTextOnFocus).toBe(true);
+      field.onBlur!();
+      expect(control(render(), "Find text").selectTextOnFocus).toBe(false);
+    } finally {
+      restore();
+    }
+  });
+
+  it("searches only the new template on edit and reuses the matches when stepping", () => {
+    const render = setup();
+    const nodes = open(render, "review");
+    vi.mocked(findMatches).mockClear();
+    controlIn(nodes, "Command template").onChangeText!("review once, review twice");
+    const edited = render();
+    expect(textIn(edited)).toContain("1 of 2");
+    control(edited, "Next match").onPress!();
+    expect(textIn(render())).toContain("2 of 2");
+    expect(vi.mocked(findMatches).mock.calls).toEqual([["review once, review twice", "review"]]);
+  });
+
+  /** The line the quote points at, from its label (its text is a render-prop child). */
+  const quoteLine = (nodes: ReturnType<typeof renderEditor>) => {
+    const label = nodes
+      .map(({ props }) => props.accessibilityLabel)
+      .find((text) => text?.startsWith("Go to match on line "));
+    return label ? Number(label.slice("Go to match on line ".length).split(":")[0]) : null;
+  };
+  // Matches of "review" start at 0, 22 and 40; stepping puts the current match on 22.
+  it("keeps the current match when text before it is deleted", () => {
+    const render = setup();
+    control(open(render, "review"), "Next match").onPress!();
+    controlIn(render(), "Command template").onChangeText!("Then REVIEW the tests.\nreview again");
+    const nodes = render();
+    expect(textIn(nodes)).toContain("1 of 2");
+    expect(quoteLine(nodes)).toBe(1);
+  });
+
+  it("keeps the current match when text is inserted before it", () => {
+    const render = setup();
+    control(open(render, "review"), "Next match").onPress!();
+    const template = control(render(), "Command template");
+    template.onChangeText!(`Context first, then more context.\n${template.value}`);
+    const nodes = render();
+    expect(textIn(nodes)).toContain("2 of 3");
+    expect(quoteLine(nodes)).toBe(3);
+  });
+
+  it("keeps the current match when an earlier occurrence is inserted before stepping", () => {
+    const command = cmd("review", "Intro\nOriginal review");
+    const target = { draft: draftOf(command), original: command };
+    const snapshot = { commands: [command], problems: [] };
+    const walk = createMemoElements<UiProps>();
+    const render = () => renderEditor(snapshot, target, undefined, true, walk);
+
+    // Search from caret 0 without stepping: current match is "Original review" on line 2.
+    open(render, "review");
+    expect(quoteLine(render())).toBe(2);
+    // Editing the query before template edits still searches from caret 0.
+    control(render(), "Find text").onChangeText!("intro");
+    expect(quoteLine(render())).toBe(1);
+    control(render(), "Find text").onChangeText!("review");
+    expect(quoteLine(render())).toBe(2);
+
+    // Insert a new occurrence between caret 0 and "Original review".
+    control(render(), "Command template").onChangeText!("Intro\nNew review\nOriginal review");
+    const nodes = render();
+    expect(textIn(nodes)).toContain("2 of 2");
+    expect(quoteLine(nodes)).toBe(3);
+    const input = fakeInput(nodes, "Command template");
+    control(nodes, "Go to match on line 3: Original review").onPress!();
+    expect(input.calls).toEqual([
+      "blur",
+      "setSelectionRange:26:26",
+      "focus",
+      "setSelectionRange:26:32",
+    ]);
+  });
+
+  it("reveals and selects the match on web by collapsing before focus, then selecting the range", () => {
+    const render = setup();
+    const nodes = open(render, "diff");
+    const input = fakeInput(nodes, "Command template");
+    control(nodes, "Go to match on line 1: Review the diff.").onPress!();
+    expect(has(render(), "Find text")).toBe(true);
+    expect(input.calls).toEqual([
+      "blur",
+      "setSelectionRange:11:11",
+      "focus",
+      "setSelectionRange:11:15",
+    ]);
+  });
+
+  it("closes the bar and refocuses the template without moving its selection", () => {
+    const render = setup();
+    const nodes = open(render, "diff");
+    const input = fakeInput(nodes, "Command template");
+    control(nodes, "Close find").onPress!();
+    expect(has(render(), "Find text")).toBe(false);
+    expect(input.focus).toHaveBeenCalledOnce();
+    expect(input.setSelectionRange).not.toHaveBeenCalled();
+  });
+
+  it("goes to the quoted match with the bar left open, using native setSelection without blur", () => {
+    const render = setup();
+    const nodes = open(render, "tests");
+    const calls: string[] = [];
+    const input = {
+      blur: vi.fn(() => calls.push("blur")),
+      focus: vi.fn(() => calls.push("focus")),
+      setSelection: vi.fn((start: number, end: number) =>
+        calls.push(`setSelection:${start}:${end}`),
+      ),
+    };
+    control(nodes, "Command template").ref!.current = input;
+    controlIn(nodes, "Go to match on line 2: Then REVIEW the tests.").onPress!();
+    expect(calls).toEqual(["focus", "setSelection:33:38"]);
+    expect(has(render(), "Find text")).toBe(true);
+  });
+
+  /** Renders `command` with refs that persist across renders, as React's do; call `restore` after. */
+  const withRefs = (command: Command) => {
+    const refs: { current: unknown }[] = [];
+    let refIndex = 0;
+    vi.mocked(useRef).mockImplementation(((initial: unknown) => {
+      const index = refIndex++;
+      if (index === refs.length) refs.push({ current: initial });
+      return refs[index]!;
+    }) as typeof useRef);
+    const walk = createMemoElements<UiProps>();
+    let snapshot: Snapshot = { commands: [command], problems: [] };
+    const target = { draft: draftOf(command), original: command };
+    return {
+      render: () => {
+        refIndex = 0;
+        return renderEditor(snapshot, target, undefined, true, walk);
+      },
+      setOnDisk: (next: Command) => {
+        snapshot = { commands: [next], problems: [] };
+      },
+      restore: () =>
+        vi.mocked(useRef).mockImplementation(((initial: unknown) => ({
+          current: initial,
+        })) as typeof useRef),
+    };
+  };
+  const select = (nodes: ReturnType<typeof renderEditor>, start: number, end = start) =>
+    (
+      control(nodes, "Command template") as FindProps & {
+        onSelectionChange(event: {
+          nativeEvent: { selection: { start: number; end: number } };
+        }): void;
+      }
+    ).onSelectionChange({ nativeEvent: { selection: { start, end } } });
+
+  it("starts a bar opened after a reload from the template's start, not the old caret", () => {
+    const command = cmd("review", "review A\nreview B\nreview C");
+    const { render, setOnDisk, restore } = withRefs(command);
+    try {
+      select(render(), 18);
+      // The old caret, 18, would start the search on the reloaded file's third match.
+      const onDisk = "review W\nreview X\nreview Y\nreview Z";
+      setOnDisk({ ...command, revision: `${command.revision}-next`, template: onDisk });
+      control(render(), "Discard changes and reload").onPress!();
+      expect(control(render(), "Command template").value).toBe(onDisk);
+      const nodes = open(render, "review");
+      expect(textIn(nodes)).toContain("1 of 4");
+      expect(quoteLine(nodes)).toBe(1);
+    } finally {
+      restore();
+    }
+  });
+
+  it("announces searches, steps, and refocusing Find, but not template edits", () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const render = setup();
+      const status = (nodes: ReturnType<typeof renderEditor>) => {
+        const region = nodes.find(({ props }) => (props as { role?: string }).role === "status");
+        return Children.toArray(region!.props.children).join("");
+      };
+      open(render, "review");
+      // The region mounts empty and takes text once assistive tech has registered it.
+      for (const effect of effects.splice(0)) effect();
+      vi.advanceTimersByTime(ANNOUNCE_DELAY_MS);
+      expect(status(render())).toBe("Match 1 of 3, line 1");
+      control(render(), "Next match").onPress!();
+      expect(status(render())).toBe("Match 2 of 3, line 2");
+
+      // A line added above the match moves it, and a new occurrence changes the count, silently.
+      const template = control(render(), "Command template");
+      template.onChangeText!(`review\n${template.value}`);
+      const edited = render();
+      expect(textIn(edited)).toContain("3 of 4");
+      expect(quoteLine(edited)).toBe(3);
+      expect(status(edited)).toBe("");
+      expect(status(render())).toBe("");
+
+      // Pressing Find while open clears silence and re-announces the current match.
+      control(render(), "Find in template").onPress!();
+      expect(status(render())).toBe("Match 3 of 4, line 3");
+
+      control(render(), "Next match").onPress!();
+      expect(status(render())).toBe("Match 4 of 4, line 4");
+      control(render(), "Find text").onChangeText!("missing");
+      expect(status(render())).toBe("No matches");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("uses shorter leading context in compact mode", () => {
+    const useFind = (template: string, compact: boolean) => {
+      stateIndex = 0;
+      effectIndex = 0;
+      memoIndex = 0;
+      return useTemplateFind(template, compact);
+    };
+    const template = `${"x".repeat(30)}MATCH`;
+    useFind(template, true).openFind();
+    useFind(template, true).bar!.setQuery("MATCH");
+    expect(useFind(template, true).bar!.context!.before).toBe(`…${"x".repeat(8)}`);
+  });
+
+  it("keeps the current match across a template replaced with the bar open, as a reload does", () => {
+    // Driven through the hook: a reload re-renders PresetEditor, which the order-based hook mocks
+    // can't do while the bar's extra hooks are mounted.
+    const useFind = (template: string) => {
+      stateIndex = 0;
+      effectIndex = 0;
+      memoIndex = 0;
+      return useTemplateFind(template);
+    };
+    const before = "review A\nreview B\nreview C";
+    useFind(before).openFind();
+    useFind(before).bar!.setQuery("review");
+    useFind(before).bar!.step(1);
+    expect(useFind(before).bar!.count).toBe("2 of 3");
+    const after = `Intro line\n${before}`;
+    const reloaded = useFind(after);
+    expect(reloaded.bar!.count).toBe("2 of 3");
+    expect(reloaded.bar!.context!.line).toBe(3);
+  });
+
+  it("refocuses an open bar selecting its query without blur when Find in template is pressed again", () => {
+    const render = setup();
+    const nodes = open(render, "diff");
+    const field = fakeInput(nodes, "Find text");
+    control(nodes, "Find in template").onPress!();
+    expect(field.calls).toEqual(["focus", "setSelectionRange:0:4"]);
+    expect(has(render(), "Find text")).toBe(true);
+  });
+  it("uses short Copy/Find labels in the header and full Copy template on the disk warning", () => {
+    const command = cmd("review", "Review the diff.");
+    const onDisk = { ...command, revision: "rev-2" };
+    const nodes = renderEditor(
+      { commands: [onDisk], problems: [] },
+      { draft: draftOf(command), original: command },
+    );
+    const copyButtons = nodes.filter(({ props }) => props.accessibilityLabel === "Copy template");
+    expect(copyButtons).toHaveLength(2);
+    expect(textIn(elements(copyButtons[0]))).toBe("Copy");
+    expect(textIn(elements(copyButtons[1]))).toBe("Copy template");
+    expect(
+      textIn(elements(nodes.find(({ props }) => props.accessibilityLabel === "Find in template")!)),
+    ).toBe("Find");
   });
 });

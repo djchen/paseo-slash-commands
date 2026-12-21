@@ -22,6 +22,7 @@ import {
 } from "../../shared/commands";
 import { SHELL_BLOCK_WARNING, deriveArgumentHint, usesShellBlocks } from "../../shared/template";
 import { copyTemplate } from "./clipboard";
+import { FindBar, useTemplateFind } from "./find-bar";
 import { errorText, inlineReason, nameError, normalizeNameInput } from "./names";
 import { PresetEditor } from "./preset-editor";
 import { presetDraftProblem, type PresetDraft } from "./preset-model";
@@ -142,6 +143,8 @@ export function CommandEditor({
   // Ephemeral, not part of the draft: trying arguments never makes the form dirty.
   const [sampleOpen, setSampleOpen] = useState(false);
   const [sampleArgs, setSampleArgs] = useState("");
+  const templateFind = useTemplateFind(draft.template, compact);
+  const { onTemplateChange, resetSelection } = templateFind;
 
   const { onDisk, problemOnDisk } = useMemo(() => {
     if (!original || !snapshot) return { onDisk: undefined, problemOnDisk: undefined };
@@ -184,15 +187,19 @@ export function CommandEditor({
   const canSave =
     canWrite && changed && !nameProblem && !templateProblem && !presetProblem && !saving;
 
-  const update = useCallback((patch: Partial<Draft>) => {
-    if (savePending.current) return;
-    setDraft((current) => ({ ...current, ...patch }));
-    setEdited((current) => ({
-      ...current,
-      ...Object.fromEntries(Object.keys(patch).map((key) => [key, true])),
-    }));
-    setError(null);
-  }, []);
+  const update = useCallback(
+    (patch: Partial<Draft>) => {
+      if (savePending.current) return;
+      if (patch.template !== undefined) onTemplateChange(patch.template);
+      setDraft((current) => ({ ...current, ...patch }));
+      setEdited((current) => ({
+        ...current,
+        ...Object.fromEntries(Object.keys(patch).map((key) => [key, true])),
+      }));
+      setError(null);
+    },
+    [onTemplateChange],
+  );
 
   const reload = useCallback(() => {
     if (savePending.current || !onDisk) return;
@@ -203,7 +210,8 @@ export function CommandEditor({
     setUndo(null);
     setReplaced(false);
     setGeneration((current) => current + 1);
-  }, [onDisk]);
+    resetSelection();
+  }, [onDisk, resetSelection]);
 
   // Every preset edit replaces the undo state: a reset note makes it undoable, anything else clears it.
   // Removing the preset, or filling it from an agent profile, replaces the file's preset.
@@ -268,10 +276,11 @@ export function CommandEditor({
     [draft.template],
   );
   // Copies the draft, so unsaved edits can be kept when saving would fail.
-  const copyButton = (
+  const copyButton = (label: string) => (
     <Button
       theme={theme}
-      label="Copy template"
+      label={label}
+      accessibilityLabel="Copy template"
       disabled={!draft.template}
       onPress={() => void copyTemplate(toast, draft.template)}
     />
@@ -381,11 +390,21 @@ export function CommandEditor({
         </SettingsRow>
       </SettingsCard>
       <View style={styles.stack}>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-          <Text style={[styles.title, { flex: 1, minWidth: 0 }]}>Template</Text>
-          {copyButton}
+        {/* The buttons wrap under the title when they don't fit beside it. */}
+        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
+          <Text style={[styles.title, { flexGrow: 1 }]}>Template</Text>
+          {copyButton("Copy")}
+          <Button
+            theme={theme}
+            label="Find"
+            accessibilityLabel="Find in template"
+            disabled={!draft.template && !templateFind.open}
+            onPress={templateFind.openFind}
+          />
         </View>
+        <FindBar theme={theme} find={templateFind} />
         <TextInput
+          ref={templateFind.templateRef}
           accessibilityLabel="Command template"
           editable={!saving}
           multiline
@@ -401,6 +420,7 @@ export function CommandEditor({
           ]}
           value={draft.template}
           onChangeText={(template) => update({ template })}
+          onSelectionChange={templateFind.onTemplateSelectionChange}
         />
         <Notes
           theme={theme}
@@ -465,7 +485,7 @@ export function CommandEditor({
         <View style={styles.stack}>
           <Text style={styles.warning}>{diskWarning(onDisk, problemOnDisk)}</Text>
           <Row>
-            {copyButton}
+            {copyButton("Copy template")}
             {onDisk ? (
               <Button
                 theme={theme}
