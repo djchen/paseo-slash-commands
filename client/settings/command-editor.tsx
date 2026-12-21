@@ -9,7 +9,7 @@ import {
   useToast,
 } from "@getpaseo/plugin/client/ui";
 import { useCallback, useDeferredValue, useMemo, useRef, useState } from "react";
-import { Text, View } from "react-native";
+import { Platform, Text, View, useWindowDimensions } from "react-native";
 import {
   displayDescription,
   UNQUOTED_HINT_WARNING,
@@ -54,6 +54,8 @@ export interface EditorTarget {
 
 /** At Paseo's default Interface size; scaled with it to keep about the same number of lines. */
 const TEMPLATE_HEIGHT = 280;
+/** Cap on the expanded template height at Paseo's default Interface size. */
+const TEMPLATE_EXPANDED_MAX = 600;
 // Sample arguments can span lines, as a typed command's can; grow to a few before scrolling.
 const SAMPLE_MAX_HEIGHT = 120;
 
@@ -145,6 +147,8 @@ export function CommandEditor({
   const [sampleArgs, setSampleArgs] = useState("");
   const templateFind = useTemplateFind(draft.template, compact);
   const { onTemplateChange, resetSelection } = templateFind;
+  const [expanded, setExpanded] = useState(false);
+  const { height: windowHeight = 0 } = useWindowDimensions();
 
   const { onDisk, problemOnDisk } = useMemo(() => {
     if (!original || !snapshot) return { onDisk: undefined, problemOnDisk: undefined };
@@ -267,6 +271,17 @@ export function CommandEditor({
     setConfirmingDiscard(false);
     onClose();
   }, [onClose]);
+
+  const scale = interfaceScale(theme);
+  const inlineHeight = Math.round(TEMPLATE_HEIGHT * scale);
+  const expandedHeight = Math.max(
+    inlineHeight,
+    Math.min(Math.round(windowHeight * 0.65), Math.round(TEMPLATE_EXPANDED_MAX * scale)),
+  );
+  const templateHeight = expanded ? expandedHeight : inlineHeight;
+  // Collapse stays while expanded even if a shorter window leaves nothing to collapse: hiding it
+  // would drop focus from a pressed button and leave no way out of the expanded state.
+  const showExpand = expanded || expandedHeight > inlineHeight;
 
   let title = "New command";
   if (original) title = `Edit /${original.name}`;
@@ -401,6 +416,20 @@ export function CommandEditor({
             disabled={!draft.template && !templateFind.open}
             onPress={templateFind.openFind}
           />
+          {showExpand ? (
+            <Button
+              theme={theme}
+              label={expanded ? "Collapse" : "Expand"}
+              accessibilityLabel={expanded ? "Collapse template" : "Expand template"}
+              onPress={() => {
+                // Collapsing in a shrunk window unmounts this button; keep web keyboard focus in the editor.
+                if (Platform.OS === "web" && expanded && expandedHeight <= inlineHeight) {
+                  templateFind.templateRef.current?.focus();
+                }
+                setExpanded((on) => !on);
+              }}
+            />
+          ) : null}
         </View>
         <FindBar theme={theme} find={templateFind} />
         <TextInput
@@ -413,11 +442,7 @@ export function CommandEditor({
           textAlignVertical="top"
           placeholder="Review $ARGUMENTS for bugs."
           placeholderTextColor={theme.colors.foregroundMuted}
-          style={[
-            styles.input,
-            styles.mono,
-            { height: Math.round(TEMPLATE_HEIGHT * interfaceScale(theme)) },
-          ]}
+          style={[styles.input, styles.mono, { height: templateHeight }]}
           value={draft.template}
           onChangeText={(template) => update({ template })}
           onSelectionChange={templateFind.onTemplateSelectionChange}

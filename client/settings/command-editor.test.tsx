@@ -28,17 +28,20 @@ import {
   elements as walkElements,
 } from "../../test/fixtures";
 
-const { save, copyText, toast, hosts, paseo, effects, cleanups, ranDeps } = vi.hoisted(() => ({
-  save: vi.fn(),
-  copyText: vi.fn(),
-  toast: { show: vi.fn(), error: vi.fn() },
-  hosts: { value: [] as { serverId: string; label: string; status: string }[] },
-  paseo: { value: {} as unknown },
-  effects: [] as (() => void)[],
-  /** Each effect's latest cleanup, by hook index, so a test can unmount. */
-  cleanups: [] as ((() => void) | undefined)[],
-  ranDeps: [] as (readonly unknown[] | undefined)[],
-}));
+const { save, copyText, toast, hosts, paseo, effects, cleanups, ranDeps, windowSize } = vi.hoisted(
+  () => ({
+    save: vi.fn(),
+    copyText: vi.fn(),
+    toast: { show: vi.fn(), error: vi.fn() },
+    hosts: { value: [] as { serverId: string; label: string; status: string }[] },
+    paseo: { value: {} as unknown },
+    effects: [] as (() => void)[],
+    /** Each effect's latest cleanup, by hook index, so a test can unmount. */
+    cleanups: [] as ((() => void) | undefined)[],
+    ranDeps: [] as (readonly unknown[] | undefined)[],
+    windowSize: { value: { fontScale: 1, height: 0 } },
+  }),
+);
 const hookStates: unknown[] = [];
 const stateSetters: ((next: unknown) => void)[] = [];
 const memos: { deps?: readonly unknown[]; source: string; value: unknown }[] = [];
@@ -146,7 +149,7 @@ vi.mock("react-native", () => ({
   StyleSheet: { create: (styles: unknown) => styles },
   Text: "Text",
   View: "View",
-  useWindowDimensions: () => ({ fontScale: 1 }),
+  useWindowDimensions: () => windowSize.value,
 }));
 
 type UiProps = {
@@ -236,6 +239,7 @@ beforeEach(() => {
   toast.show.mockReset();
   toast.error.mockReset();
   hosts.value = [];
+  windowSize.value = { fontScale: 1, height: 0 };
   vi.mocked(useDeferredValue).mockClear();
   vi.mocked(samplePreview).mockClear();
   vi.mocked(deriveArgumentHint).mockClear();
@@ -252,6 +256,7 @@ function renderEditor(
   onClose = vi.fn(),
   canWrite = true,
   walk: (node: ReactNode) => ReactElement<UiProps>[] = elements,
+  editorTheme: Theme = theme,
 ) {
   if (hookStates.length === 0) memos.length = 0;
   stateIndex = 0;
@@ -260,7 +265,7 @@ function renderEditor(
   effects.length = 0;
   return walk(
     CommandEditor({
-      theme,
+      theme: editorTheme,
       hostId: "host",
       hostLabel: "Host",
       snapshot,
@@ -2605,6 +2610,81 @@ describe("find in template", () => {
     expect(field.calls).toEqual(["focus", "setSelectionRange:0:4"]);
     expect(has(render(), "Find text")).toBe(true);
   });
+});
+
+describe("expand template", () => {
+  type ExpandProps = UiProps & { style?: unknown };
+  const setup = (editorTheme: Theme = theme) => {
+    const command = cmd("review", "Review the diff.");
+    const target = { draft: draftOf(command), original: command };
+    const snapshot = { commands: [command], problems: [] };
+    return () => renderEditor(snapshot, target, undefined, true, elements, editorTheme);
+  };
+  const has = (nodes: ReturnType<typeof renderEditor>, label: string) =>
+    nodes.some(({ props }) => props.accessibilityLabel === label);
+  const buttonNode = (nodes: ReturnType<typeof renderEditor>, label: string) =>
+    nodes.find(({ props }) => props.accessibilityLabel === label)!;
+  const templateHeight = (nodes: ReturnType<typeof renderEditor>) =>
+    flatStyle((controlIn(nodes, "Command template") as ExpandProps).style).height;
+
+  it("hides Expand when the window height would not grow the template", () => {
+    windowSize.value = { fontScale: 1, height: 0 };
+    const render = setup();
+    expect(has(render(), "Expand template")).toBe(false);
+
+    windowSize.value = { fontScale: 1, height: 420 };
+    expect(has(render(), "Expand template")).toBe(false);
+    expect(templateHeight(render())).toBe(280);
+  });
+
+  it("expands up to 65% of the window height, capped at 600 scaled with Interface size", () => {
+    windowSize.value = { fontScale: 1, height: 800 };
+    const render = setup();
+    let nodes = render();
+    expect(templateHeight(nodes)).toBe(280);
+    const expand = buttonNode(nodes, "Expand template");
+    expect(expand.props["aria-expanded"]).toBeUndefined();
+    expect(textIn(elements(expand))).toBe("Expand");
+    expand.props.onPress!();
+
+    nodes = render();
+    expect(templateHeight(nodes)).toBe(520);
+    expect(has(nodes, "Command name")).toBe(true);
+    expect(has(nodes, "Test with sample arguments")).toBe(true);
+    const collapse = buttonNode(nodes, "Collapse template");
+    expect(collapse.props["aria-expanded"]).toBeUndefined();
+    expect(textIn(elements(collapse))).toBe("Collapse");
+
+    // Taller windows cap at 600 at default Interface size.
+    windowSize.value = { fontScale: 1, height: 1400 };
+    expect(templateHeight(render())).toBe(600);
+
+    // Shrinking the window while expanded keeps Collapse visible; collapsing returns focus to the
+    // template because the button unmounts.
+    windowSize.value = { fontScale: 1, height: 300 };
+    nodes = render();
+    expect(templateHeight(nodes)).toBe(280);
+    expect(has(nodes, "Collapse template")).toBe(true);
+
+    const templateFocus = vi.fn();
+    (
+      controlIn(nodes, "Command template") as ExpandProps & { ref?: { current: unknown } }
+    ).ref!.current = { focus: templateFocus };
+    controlIn(nodes, "Collapse template").onPress!();
+    nodes = render();
+    expect(templateFocus).toHaveBeenCalledOnce();
+    expect(templateHeight(nodes)).toBe(280);
+    expect(has(nodes, "Expand template")).toBe(false);
+  });
+
+  it("scales the expanded cap with the Interface size", () => {
+    windowSize.value = { fontScale: 1, height: 1600 };
+    const largeTheme = { colors: {}, fontSize: { base: 16, sm: 14 } } as Theme;
+    const render = setup(largeTheme);
+    controlIn(render(), "Expand template").onPress!();
+    expect(templateHeight(render())).toBe(Math.round(600 * (16 / 14)));
+  });
+
   it("uses short Copy/Find labels in the header and full Copy template on the disk warning", () => {
     const command = cmd("review", "Review the diff.");
     const onDisk = { ...command, revision: "rev-2" };
@@ -2616,8 +2696,6 @@ describe("find in template", () => {
     expect(copyButtons).toHaveLength(2);
     expect(textIn(elements(copyButtons[0]))).toBe("Copy");
     expect(textIn(elements(copyButtons[1]))).toBe("Copy template");
-    expect(
-      textIn(elements(nodes.find(({ props }) => props.accessibilityLabel === "Find in template")!)),
-    ).toBe("Find");
+    expect(textIn(elements(buttonNode(nodes, "Find in template")))).toBe("Find");
   });
 });

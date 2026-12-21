@@ -325,6 +325,37 @@ test("Find in template scrolls matches into view down, up, and on wrapped words"
   await expect.poll(() => lineVisible(wrappedLine, narrowLineHeight)).toBe(true);
 });
 
+test("Expand grows the template in place, keeping fields, edits, and undo history", async ({
+  settingsPage: page,
+  commands,
+}) => {
+  const body = Array.from({ length: 80 }, (_, i) => `- Step ${i}: check the diff.`).join("\n");
+  await commands.write("e2e-expand.md", commandMd("Expand", body));
+  await editButton(page, "e2e-expand").click();
+  const template = page.getByLabel("Command template");
+  const name = page.getByLabel("Command name");
+  const inline = (await template.boundingBox())!.height;
+
+  await button(page, "Expand template").click();
+  await expect(name).toHaveValue("e2e-expand");
+  await expect(button(page, "Test with sample arguments")).toBeVisible();
+  await expect.poll(async () => (await template.boundingBox())!.height).toBeGreaterThan(inline);
+  await template.focus();
+  await template.press(process.platform === "darwin" ? "Meta+ArrowDown" : "Control+End");
+  await template.pressSequentially(" More.");
+  await expect(page.getByText("Unsaved changes", { exact: true })).toBeVisible();
+
+  await button(page, "Collapse template").click();
+  await expect(template).toHaveValue(`${body} More.`);
+  expect((await template.boundingBox())!.height).toBe(inline);
+  // Chromium undoes typing in steps of a few characters; lost history would undo nothing.
+  await template.focus();
+  for (let step = 0; step < 10 && (await template.inputValue()) !== body; step++) {
+    await template.press("ControlOrMeta+z");
+  }
+  await expect(template).toHaveValue(body);
+});
+
 const selection = (template: import("@playwright/test").Locator) =>
   template.evaluate((node) => {
     const area = node as unknown as {

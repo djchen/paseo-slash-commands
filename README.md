@@ -217,6 +217,8 @@ In the editor, **Copy** copies the template as you've edited it, which helps whe
 on disk and saving would fail. **Test with sample arguments** shows what the template sends for
 the arguments you type, without changing the command. **Find** searches the template, ignoring
 case; click the match preview, or click Previous or Next, to select the match in the editor.
+**Expand** makes the template box taller for long templates, and **Collapse** restores its
+inline height.
 
 Under **Preset**, click **Provider**, **Model**, **Mode**, or **Thinking** to see the options
 available on your host. You can filter the model list by typing. If a saved option is unavailable,
