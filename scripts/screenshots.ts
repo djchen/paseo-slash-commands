@@ -764,8 +764,8 @@ const captures: Record<ShotName, (page: Page) => Promise<void>> = {
     const saveBox = await save.boundingBox();
     if (!saveBox || saveBox.y + saveBox.height > (page.viewportSize()?.height ?? 0))
       throw new Error("The editor doesn't fit the viewport; make the editor capture taller");
-    // The heading's right edge: the Template title shares its row with Copy template, so it no
-    // longer spans the editor's width.
+    // The heading's right edge: the Template title shares its row with Copy, Find and Expand, so it
+    // no longer spans the editor's width.
     const back = page.getByRole("button", { name: "Back to commands", exact: true });
     await shot(page, "editor", [title, back, cancel, save, SEL.editorBody(page)]);
     await cancel.click();

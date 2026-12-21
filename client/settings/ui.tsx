@@ -7,6 +7,7 @@ import {
   StyleSheet,
   Text,
   View,
+  type GestureResponderEvent,
   type StyleProp,
   type ViewStyle,
 } from "react-native";
@@ -259,7 +260,7 @@ export function HoverPressable({
   /** Whether keyboard focus (web Tab order) or accessibility focus can reach the control. */
   focusable?: boolean;
   expanded?: boolean;
-  onPress(): void;
+  onPress(event: GestureResponderEvent): void;
   style: StyleProp<ViewStyle>;
   children(active: boolean): ReactNode;
   /** For moving focus to the control; the web tooltip keeps working. */
@@ -331,7 +332,7 @@ export function IconButton({
   theme: Theme;
   name: string;
   label: string;
-  onPress(): void;
+  onPress(event: GestureResponderEvent): void;
   disabled?: boolean;
   focusable?: boolean;
   danger?: boolean;
