@@ -66,8 +66,10 @@
   },
   "overrides": [
     {
-      // Client and shared bundles run in web and React Native (Hermes): no Node modules, DOM/Node
-      // globals, or ES classes (Hermes rejects/breaks class declarations in bundled plugins).
+      // Client and shared bundles run in web and React Native: no Node modules or DOM/Node globals.
+      // No ES classes either. Hermes V1 supports them, but esbuild lowers class fields, private
+      // members and static blocks to es2020 with helper variables that two evaluations of the same
+      // class share (loops, field initializers, default parameters), and the plugin needs none.
       "files": [
         "index.client.{ts,tsx,mts,cts,js,jsx,mjs,cjs}",
         "client/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}",

@@ -29,12 +29,15 @@ Rules that live in one file are in that file's header comment: read it before ed
   the packed plugin plus `package-lock.json` to a throwaway Git repo and installs its `file://` URL,
   so Paseo runs `npm ci --omit=dev` from an isolated home (needs registry access).
   `packaging.test.ts` checks `npm pack --dry-run --json` against runtime files, manifest assets,
-  test exclusions, `OVERVIEW.md` listing rules, and Hermes-unsafe syntax.
+  test exclusions and `OVERVIEW.md` listing rules.
 - Even for type imports: no Node/server in `client/`, no React/client in `server/`, only
-  runtime-neutral code in `shared/`. No ES `class`, `instanceof` on custom error types, regex
-  lookbehind, `\p{…}`, `RegExp(...)`, or DOM/Node globals in `client/`, `shared/` or
+  runtime-neutral code in `shared/`. No ES `class` or DOM/Node globals in `client/`, `shared/` or
   `index.client.tsx`. Lint, `tsconfig.{client,shared}.json`, and `packaging.test.ts` enforce these
-  rules. Use Paseo's
+  rules. Paseo builds client code with esbuild (`es2020`) and the app runs it on Hermes V1, so
+  ES2018 regex is fine; revisit if `requirements.paseo` drops below 0.21.3 or `requirements.app`
+  is added. Hermes V1 runs classes too, but esbuild lowers class fields, private members and static
+  blocks with helper variables that two evaluations of the same class share. The plugin needs no
+  classes, so the ban stays until one does. Use Paseo's
   [host modules](https://github.com/getpaseo/paseo/blob/v0.21.3/public-docs/plugins/reference.md#runtime-modules)
   (the docs for the `requirements.paseo` minimum) or declare exact runtime `dependencies` installed
   by the `paseo-plugin.json` build step. The only one is `yaml`, imported by `server/` alone

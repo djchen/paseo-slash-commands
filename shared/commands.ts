@@ -33,7 +33,7 @@ export const PRESET_KEYS: Readonly<Record<PresetField, string>> = {
 };
 
 /** A Paseo ID as written in a preset: nonempty, with no whitespace or control characters. */
-// oxlint-disable-next-line no-control-regex -- Spell out Unicode Cc ranges for Hermes.
+// oxlint-disable-next-line no-control-regex -- Rejects Unicode Cc (same set as \p{Cc}).
 export const PRESET_ID = /^[^\s\x00-\x1f\x7f-\x9f]+$/;
 
 const PresetIdSchema = z.string().regex(PRESET_ID, "must be an ID without spaces");

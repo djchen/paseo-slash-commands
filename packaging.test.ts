@@ -2,23 +2,12 @@ import { execFileSync, type ExecFileSyncOptionsWithStringEncoding } from "node:c
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
-import {
-  parseSync,
-  Visitor,
-  type CallExpression,
-  type NewExpression,
-  type VisitorObject,
-} from "oxc-parser";
+import { parseSync, Visitor } from "oxc-parser";
 import { describe, expect, it } from "vitest";
 
 const ROOT = fileURLToPath(new URL(".", import.meta.url));
 const SOURCE_EXT = /\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs)$/;
 const TEST_FILE = /\.test(?:\.|$)/;
-const BUILTINS = new Set(
-  "Error TypeError RangeError SyntaxError ReferenceError URIError EvalError AggregateError Array Date RegExp Map Set WeakMap WeakSet Promise URL URLSearchParams".split(
-    " ",
-  ),
-);
 
 function readProjectFile(relPath: string): string {
   return readFileSync(join(ROOT, relPath), "utf8");
@@ -76,32 +65,6 @@ function extractOverviewLinks(markdown: string): string[] {
       ].map((match) => (match[1] ?? match[2] ?? match[3])!),
     ),
   );
-}
-
-function hermesChecks(report: (message: string) => void): VisitorObject {
-  const checkRegExp = ({ callee }: CallExpression | NewExpression) => {
-    if (
-      (callee.type === "Identifier" && callee.name === "RegExp") ||
-      (callee.type === "MemberExpression" && !callee.computed && callee.property.name === "RegExp")
-    )
-      report("RegExp constructor");
-  };
-  return {
-    Literal(node) {
-      if (!("regex" in node)) return;
-      const pattern = node.regex.pattern.replaceAll("\\\\", " ");
-      // Escapes and character classes can contain literal lookbehind punctuation.
-      const groups = pattern.replace(/\\.|\[(?:\\.|[^\]\\])*\]/g, " ");
-      if (/\(\?<[=!]/.test(groups)) report("regex lookbehind");
-      if (/\\[pP]\{/.test(pattern)) report("Unicode property escape");
-    },
-    CallExpression: checkRegExp,
-    NewExpression: checkRegExp,
-    BinaryExpression({ operator, right }) {
-      if (operator === "instanceof" && (right.type !== "Identifier" || !BUILTINS.has(right.name)))
-        report("custom instanceof");
-    },
-  };
 }
 
 interface AstNode {
@@ -443,7 +406,6 @@ function checkSource(path: string, code: string, targets: Set<string>): string[]
   };
   const server = path === "index.server.ts" || path.startsWith("server/");
   new Visitor({
-    ...(!server && hermesChecks(report)),
     TSImportType: () => report("use import type instead of inline import() types"),
     ImportDeclaration: ({ source }) => checkImport(source.value),
     ExportAllDeclaration: ({ source }) => checkImport(source.value),
@@ -567,21 +529,6 @@ describe("packaging, listing, and Hermes compatibility", () => {
       "index.client.tsx: unpacked import ./lazy",
       "index.client.tsx: use import type instead of inline import() types",
     ]);
-  });
-
-  it("flags unsafe Hermes syntax but ignores comments, strings and server code", () => {
-    const source = String.raw`/(?<=a)b/; /\p{Cc}/u; new RegExp("a"); globalThis.RegExp("b"); err instanceof CustomError`;
-    expect(checkSource("bad.ts", source, new Set())).toEqual([
-      "bad.ts: regex lookbehind",
-      "bad.ts: Unicode property escape",
-      "bad.ts: RegExp constructor",
-      "bad.ts: RegExp constructor",
-      "bad.ts: custom instanceof",
-    ]);
-    expect(checkSource("server/file.ts", source, new Set())).toEqual([]);
-    const safe = `// Avoid instanceof checks
-      "RegExp("; /[(?<=]/; /\\\\p{Cc}/; err instanceof Error && val instanceof TypeError`;
-    expect(checkSource("ok.ts", safe, new Set())).toEqual([]);
   });
 
   it("flags closures over loop bindings and async generators that Hermes V1 mis-scopes", () => {
