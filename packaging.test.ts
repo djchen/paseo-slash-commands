@@ -2,23 +2,12 @@ import { execFileSync, type ExecFileSyncOptionsWithStringEncoding } from "node:c
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
-import {
-  parseSync,
-  Visitor,
-  type CallExpression,
-  type NewExpression,
-  type VisitorObject,
-} from "oxc-parser";
+import { parseSync, Visitor } from "oxc-parser";
 import { describe, expect, it } from "vitest";
 
 const ROOT = fileURLToPath(new URL(".", import.meta.url));
 const SOURCE_EXT = /\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs)$/;
 const TEST_FILE = /\.test(?:\.|$)/;
-const BUILTINS = new Set(
-  "Error TypeError RangeError SyntaxError ReferenceError URIError EvalError AggregateError Array Date RegExp Map Set WeakMap WeakSet Promise URL URLSearchParams".split(
-    " ",
-  ),
-);
 
 function readProjectFile(relPath: string): string {
   return readFileSync(join(ROOT, relPath), "utf8");
@@ -76,32 +65,6 @@ function extractOverviewLinks(markdown: string): string[] {
       ].map((match) => (match[1] ?? match[2] ?? match[3])!),
     ),
   );
-}
-
-function hermesChecks(report: (message: string) => void): VisitorObject {
-  const checkRegExp = ({ callee }: CallExpression | NewExpression) => {
-    if (
-      (callee.type === "Identifier" && callee.name === "RegExp") ||
-      (callee.type === "MemberExpression" && !callee.computed && callee.property.name === "RegExp")
-    )
-      report("RegExp constructor");
-  };
-  return {
-    Literal(node) {
-      if (!("regex" in node)) return;
-      const pattern = node.regex.pattern.replaceAll("\\\\", " ");
-      // Escapes and character classes can contain literal lookbehind punctuation.
-      const groups = pattern.replace(/\\.|\[(?:\\.|[^\]\\])*\]/g, " ");
-      if (/\(\?<[=!]/.test(groups)) report("regex lookbehind");
-      if (/\\[pP]\{/.test(pattern)) report("Unicode property escape");
-    },
-    CallExpression: checkRegExp,
-    NewExpression: checkRegExp,
-    BinaryExpression({ operator, right }) {
-      if (operator === "instanceof" && (right.type !== "Identifier" || !BUILTINS.has(right.name)))
-        report("custom instanceof");
-    },
-  };
 }
 
 interface AstNode {
@@ -234,10 +197,10 @@ interface Binding {
 /**
  * Hermes V1 compiles plugin bundles at runtime without per-iteration bindings
  * (getpaseo/paseo#13536), so a closure created in a loop sees the loop's last `let`/`const` values.
- * Walks scopes and reports each closure that reads a `let`/`const` declared in a loop of an outer
- * function frame. Non-async, non-generator callbacks passed as the first argument of eager array
- * methods run within the iteration and are exempt. Runtime compilation also leaves async
- * generators off.
+ * Walks scopes and reports each closure (or class instance field initializer) that reads a
+ * `let`/`const` declared in a loop of an outer function frame. Non-async, non-generator callbacks
+ * passed as the first argument of eager array methods run within the iteration and are exempt.
+ * Runtime compilation also leaves async generators off.
  */
 function checkHermesV1(program: AstNode, report: (message: string) => void): void {
   const scopes: Array<Map<string, Binding>> = [];
@@ -370,6 +333,16 @@ function checkHermesV1(program: AstNode, report: (message: string) => void): voi
       }),
     );
   };
+  // Computed keys and static initializers run once, when the class is defined. An instance field's
+  // initializer runs at each construction (esbuild lowers it into the constructor), like a closure.
+  const visitField = (node: AstNode) => {
+    if (node.computed) visit(node.key as AstNode);
+    if (!isAstNode(node.value)) return;
+    if (node.static) return visit(node.value);
+    frames.push({ node, exempt: false, loops: 0 });
+    visit(node.value);
+    frames.pop();
+  };
   const skip = () => {};
   const handlers: Record<string, (node: AstNode) => void> = {
     Identifier: (node) => reference(node.name as string),
@@ -378,6 +351,8 @@ function checkHermesV1(program: AstNode, report: (message: string) => void): voi
     ArrowFunctionExpression: (node) => visitFunction(node, false),
     CallExpression: visitCall,
     NewExpression: visitCall,
+    PropertyDefinition: visitField,
+    AccessorProperty: visitField,
     Program: (node) => visitBlock(node.body as AstNode[], () => visitAll(node.body)),
     BlockStatement: (node) => visitBlock(node.body as AstNode[], () => visitAll(node.body)),
     StaticBlock: (node) => visitBlock(node.body as AstNode[], () => visitAll(node.body)),
@@ -443,7 +418,6 @@ function checkSource(path: string, code: string, targets: Set<string>): string[]
   };
   const server = path === "index.server.ts" || path.startsWith("server/");
   new Visitor({
-    ...(!server && hermesChecks(report)),
     TSImportType: () => report("use import type instead of inline import() types"),
     ImportDeclaration: ({ source }) => checkImport(source.value),
     ExportAllDeclaration: ({ source }) => checkImport(source.value),
@@ -569,21 +543,6 @@ describe("packaging, listing, and Hermes compatibility", () => {
     ]);
   });
 
-  it("flags unsafe Hermes syntax but ignores comments, strings and server code", () => {
-    const source = String.raw`/(?<=a)b/; /\p{Cc}/u; new RegExp("a"); globalThis.RegExp("b"); err instanceof CustomError`;
-    expect(checkSource("bad.ts", source, new Set())).toEqual([
-      "bad.ts: regex lookbehind",
-      "bad.ts: Unicode property escape",
-      "bad.ts: RegExp constructor",
-      "bad.ts: RegExp constructor",
-      "bad.ts: custom instanceof",
-    ]);
-    expect(checkSource("server/file.ts", source, new Set())).toEqual([]);
-    const safe = `// Avoid instanceof checks
-      "RegExp("; /[(?<=]/; /\\\\p{Cc}/; err instanceof Error && val instanceof TypeError`;
-    expect(checkSource("ok.ts", safe, new Set())).toEqual([]);
-  });
-
   it("flags closures over loop bindings and async generators that Hermes V1 mis-scopes", () => {
     const source = `
       for (let i = 0; i < 3; i++) fns.push(() => i);
@@ -608,6 +567,8 @@ describe("packaging, listing, and Hermes compatibility", () => {
       for (const id of ids) { function named() { return id; } later(named); }
       for (const id of ids) switch (id) { case 1: later(() => id); }
       for (const id of ids) rows.forEach(function retry(row) { if (!save(id, row)) queue.push(retry); });
+      for (let i = 0; i < 3; i++) xs.push(class { value = i; });
+      for (const id of ids) xs.push(class { accessor a = id; });
       async function* stream() {}
       async () => { for await (const chunk of source) use(chunk); };
     `;
@@ -634,6 +595,8 @@ describe("packaging, listing, and Hermes compatibility", () => {
         "x",
         "id",
         "id",
+        "id",
+        "i",
         "id",
       ].map((name) => `bad.tsx: closure in a loop captures ${name} (Hermes reuses loop bindings)`),
       "bad.tsx: async generator",
@@ -662,6 +625,8 @@ describe("packaging, listing, and Hermes compatibility", () => {
       for (const div of divs) later(() => <div>{label}</div>);
       for (const id of ids) later(() => { type id = string; interface Row { id: id } return 1; });
       for (const id of ids) rows["map"]((row) => row === id);
+      for (const id of ids) xs.push(class { static s = id; [id] = 1; });
+      for (const id of ids) xs.push(class { value = 1; });
       async function run() { for (const step of steps) await step(); }
     `;
     expect(checkSource("ok.tsx", safe, new Set())).toEqual([]);

@@ -66,8 +66,7 @@
   },
   "overrides": [
     {
-      // Client and shared bundles run in web and React Native (Hermes): no Node modules, DOM/Node
-      // globals, or ES classes (Hermes rejects/breaks class declarations in bundled plugins).
+      // Client and shared bundles run in web and React Native: no Node modules or DOM/Node globals.
       "files": [
         "index.client.{ts,tsx,mts,cts,js,jsx,mjs,cjs}",
         "client/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}",
@@ -95,8 +94,7 @@
             ],
             "checkGlobalObject": true
           }
-        ],
-        "max-classes-per-file": ["error", 0]
+        ]
       }
     },
     {
@@ -214,7 +212,7 @@
     },
     {
       // Test nesting comes from the framework (describe/it/vi.mock/act), and test tables build
-      // fresh rows by spreading. Tests run in Node and may use node: modules and classes.
+      // fresh rows by spreading. Tests run in Node and may use node: modules.
       // Placed after the layer overrides because oxlint file globs cannot negate.
       "files": [
         "**/*.test.{ts,tsx,mts,cts,js,jsx,mjs,cjs}",
@@ -225,8 +223,7 @@
         "oxc/no-map-spread": "off",
         "import/no-nodejs-modules": "off",
         "no-restricted-imports": "off",
-        "no-restricted-globals": "off",
-        "max-classes-per-file": "off"
+        "no-restricted-globals": "off"
       }
     },
     {
