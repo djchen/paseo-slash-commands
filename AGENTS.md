@@ -29,7 +29,7 @@ Rules that live in one file are in that file's header comment: read it before ed
   the packed plugin plus `package-lock.json` to a throwaway Git repo and installs its `file://` URL,
   so Paseo runs `npm ci --omit=dev` from an isolated home (needs registry access).
   `packaging.test.ts` checks `npm pack --dry-run --json` against runtime files, manifest assets,
-  test exclusions, `OVERVIEW.md` listing rules, and Hermes V1 loop captures (below).
+  test exclusions and `OVERVIEW.md` listing rules.
 - Even for type imports: no Node/server in `client/`, no React/client in `server/`, only
   runtime-neutral code in `shared/`. No DOM/Node globals in `client/`, `shared/` or
   `index.client.tsx`. Lint, `tsconfig.{client,shared}.json`, and `packaging.test.ts` enforce these
