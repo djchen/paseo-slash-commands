@@ -333,14 +333,21 @@ function checkHermesV1(program: AstNode, report: (message: string) => void): voi
       }),
     );
   };
-  // Computed keys and static initializers run once, when the class is defined. An instance field's
-  // initializer runs at each construction (esbuild lowers it into the constructor), like a closure.
+  // Decorators, static members and accessor keys run once, when the class is defined. An instance
+  // field's initializer runs at each construction (esbuild lowers it into the constructor), like a
+  // closure. esbuild also hoists a computed instance field name into one shared `var` that the
+  // constructor reads, so every class built in a loop gets the last name, on any engine.
   const visitField = (node: AstNode) => {
-    if (node.computed) visit(node.key as AstNode);
-    if (!isAstNode(node.value)) return;
-    if (node.static) return visit(node.value);
+    visitAll(node.decorators);
+    const deferKey = node.computed && !node.static && node.type === "PropertyDefinition";
+    if (node.computed && !deferKey) visit(node.key as AstNode);
+    if (node.static) {
+      if (isAstNode(node.value)) visit(node.value);
+      return;
+    }
     frames.push({ node, exempt: false, loops: 0 });
-    visit(node.value);
+    if (deferKey) visit(node.key as AstNode);
+    if (isAstNode(node.value)) visit(node.value);
     frames.pop();
   };
   const skip = () => {};
@@ -569,6 +576,9 @@ describe("packaging, listing, and Hermes compatibility", () => {
       for (const id of ids) rows.forEach(function retry(row) { if (!save(id, row)) queue.push(retry); });
       for (let i = 0; i < 3; i++) xs.push(class { value = i; });
       for (const id of ids) xs.push(class { accessor a = id; });
+      for (const id of ids) xs.push(class { [id] = 1; });
+      for (const id of ids) { class Entry { @register(() => id) value = 1; } }
+      class Entry { @register(async function* () {}) value = 1; }
       async function* stream() {}
       async () => { for await (const chunk of source) use(chunk); };
     `;
@@ -598,7 +608,10 @@ describe("packaging, listing, and Hermes compatibility", () => {
         "id",
         "i",
         "id",
+        "id",
+        "id",
       ].map((name) => `bad.tsx: closure in a loop captures ${name} (Hermes reuses loop bindings)`),
+      "bad.tsx: async generator",
       "bad.tsx: async generator",
       "bad.tsx: for await",
     ]);
@@ -625,7 +638,7 @@ describe("packaging, listing, and Hermes compatibility", () => {
       for (const div of divs) later(() => <div>{label}</div>);
       for (const id of ids) later(() => { type id = string; interface Row { id: id } return 1; });
       for (const id of ids) rows["map"]((row) => row === id);
-      for (const id of ids) xs.push(class { static s = id; [id] = 1; });
+      for (const id of ids) xs.push(class { static s = id; static [id] = 1; accessor [id] = 1; });
       for (const id of ids) xs.push(class { value = 1; });
       async function run() { for (const step of steps) await step(); }
     `;
