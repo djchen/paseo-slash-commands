@@ -49,6 +49,11 @@ Rules that live in one file are in that file's header comment: read it before ed
   No async generators or `for await` either. `packaging.test.ts` enforces this with a scope-aware
   check. Drop the rule once `requirements.paseo` requires a release with
   [getpaseo/paseo#13553](https://github.com/getpaseo/paseo/pull/13553).
+- Don't define classes in a loop in `client/`, `shared/` or `index.client.tsx`: lowering fields,
+  private members and static blocks, esbuild shares helper variables across iterations, so earlier
+  classes read later ones' data or throw, on any engine. Define them outside the loop, or loop
+  with `forEach`/`map`. This isn't the Hermes rule above: keep it, and its check in
+  `packaging.test.ts`, when that rule goes.
 - SDK bumps: `paseo-sdk.test.ts` checks the manifest minimum, the Paseo version in `README.md`,
   `OVERVIEW.md` and the host-modules link above, and SDK ranges for React, React Native, React
   types and Zod. CI checks dependency compatibility with `npm ci --engine-strict`. Check

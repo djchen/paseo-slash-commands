@@ -200,7 +200,8 @@ interface Binding {
  * Walks scopes and reports each closure (or class instance field initializer) that reads a
  * `let`/`const` declared in a loop of an outer function frame. Non-async, non-generator callbacks
  * passed as the first argument of eager array methods run within the iteration and are exempt.
- * Runtime compilation also leaves async generators off.
+ * Runtime compilation also leaves async generators off. Also reports classes evaluated in a loop,
+ * which esbuild breaks on any engine (see `visitClassBody`).
  */
 function checkHermesV1(program: AstNode, report: (message: string) => void): void {
   const scopes: Array<Map<string, Binding>> = [];
@@ -333,21 +334,25 @@ function checkHermesV1(program: AstNode, report: (message: string) => void): voi
       }),
     );
   };
-  // Decorators, static members and accessor keys run once, when the class is defined. An instance
-  // field's initializer runs at each construction (esbuild lowers it into the constructor), like a
-  // closure. esbuild also hoists a computed instance field name into one shared `var` that the
-  // constructor reads, so every class built in a loop gets the last name, on any engine.
+  // Not a Hermes issue, so keep it if the loop-binding rule goes: lowering class fields, private
+  // members and static blocks to es2020, esbuild declares helper variables (`_a`, a WeakMap per
+  // private name) in the nearest function and reassigns them each time the class is evaluated. A
+  // class evaluated in that function's loop shares them across iterations, so earlier classes read
+  // later ones' names, statics and private storage on any engine. Callbacks get fresh helpers.
+  const visitClassBody = (node: AstNode) => {
+    if (frame().loops > 0) report("class in a loop: define it outside the loop or use forEach");
+    visitAll(node.body);
+  };
+  // Decorators, computed keys and static initializers run once, when the class is defined. An
+  // instance field's initializer runs at each construction (esbuild lowers it into the
+  // constructor), like a closure.
   const visitField = (node: AstNode) => {
     visitAll(node.decorators);
-    const deferKey = node.computed && !node.static && node.type === "PropertyDefinition";
-    if (node.computed && !deferKey) visit(node.key as AstNode);
-    if (node.static) {
-      if (isAstNode(node.value)) visit(node.value);
-      return;
-    }
+    if (node.computed) visit(node.key as AstNode);
+    if (!isAstNode(node.value)) return;
+    if (node.static) return visit(node.value);
     frames.push({ node, exempt: false, loops: 0 });
-    if (deferKey) visit(node.key as AstNode);
-    if (isAstNode(node.value)) visit(node.value);
+    visit(node.value);
     frames.pop();
   };
   const skip = () => {};
@@ -358,6 +363,7 @@ function checkHermesV1(program: AstNode, report: (message: string) => void): voi
     ArrowFunctionExpression: (node) => visitFunction(node, false),
     CallExpression: visitCall,
     NewExpression: visitCall,
+    ClassBody: visitClassBody,
     PropertyDefinition: visitField,
     AccessorProperty: visitField,
     Program: (node) => visitBlock(node.body as AstNode[], () => visitAll(node.body)),
@@ -574,11 +580,6 @@ describe("packaging, listing, and Hermes compatibility", () => {
       for (const id of ids) { function named() { return id; } later(named); }
       for (const id of ids) switch (id) { case 1: later(() => id); }
       for (const id of ids) rows.forEach(function retry(row) { if (!save(id, row)) queue.push(retry); });
-      for (let i = 0; i < 3; i++) xs.push(class { value = i; });
-      for (const id of ids) xs.push(class { accessor a = id; });
-      for (const id of ids) xs.push(class { [id] = 1; });
-      for (const id of ids) { class Entry { @register(() => id) value = 1; } }
-      class Entry { @register(async function* () {}) value = 1; }
       async function* stream() {}
       async () => { for await (const chunk of source) use(chunk); };
     `;
@@ -606,12 +607,7 @@ describe("packaging, listing, and Hermes compatibility", () => {
         "id",
         "id",
         "id",
-        "i",
-        "id",
-        "id",
-        "id",
       ].map((name) => `bad.tsx: closure in a loop captures ${name} (Hermes reuses loop bindings)`),
-      "bad.tsx: async generator",
       "bad.tsx: async generator",
       "bad.tsx: for await",
     ]);
@@ -638,10 +634,50 @@ describe("packaging, listing, and Hermes compatibility", () => {
       for (const div of divs) later(() => <div>{label}</div>);
       for (const id of ids) later(() => { type id = string; interface Row { id: id } return 1; });
       for (const id of ids) rows["map"]((row) => row === id);
-      for (const id of ids) xs.push(class { static s = id; static [id] = 1; accessor [id] = 1; });
-      for (const id of ids) xs.push(class { value = 1; });
       async function run() { for (const step of steps) await step(); }
     `;
     expect(checkSource("ok.tsx", safe, new Set())).toEqual([]);
+  });
+
+  it("flags classes defined in a loop and class fields that capture loop bindings", () => {
+    const source = `
+      for (const id of ids) out.push(class Entry { static id = id; value = Entry.id; });
+      for (const id of ids) out.push(new (class { #value = 1; read() { return this.#value; } })());
+      for (const id of ids) out.push(class { [keys.shift()] = 1; });
+      for (const id of ids) { class Entry { #value = 1; } out.push(new Entry()); }
+      while (more()) out.push(class { static { init(); } });
+      for (let i = 0; i < 3; i++) xs.push(class { value = i; });
+      for (const id of ids) rows.map(() => class { value = id; });
+      for (const id of ids) rows.map(() => class { accessor a = id; });
+      for (const id of ids) rows.map(() => class { @register(() => id) value = 1; });
+      class Entry { @register(async function* () {}) value = 1; }
+    `;
+    const inLoop = "bad.ts: class in a loop: define it outside the loop or use forEach";
+    const captures = (name: string) =>
+      `bad.ts: closure in a loop captures ${name} (Hermes reuses loop bindings)`;
+    expect(checkSource("bad.ts", source, new Set())).toEqual([
+      inLoop,
+      inLoop,
+      inLoop,
+      inLoop,
+      inLoop,
+      inLoop,
+      captures("i"),
+      captures("id"),
+      captures("id"),
+      captures("id"),
+      "bad.ts: async generator",
+    ]);
+    expect(checkSource("server/file.ts", source, new Set())).toEqual([]);
+    const safe = `
+      ids.forEach((id) => out.push(class Entry { static id = id; value = Entry.id; }));
+      ids.forEach(() => out.push(new (class { #value = 1; read() { return this.#value; } })()));
+      for (const id of ids) rows.map(() => class { static s = id; static [id] = 1; [id] = 1; });
+      for (const id of ids) rows.map(() => class { accessor [id] = 1; value = 1; });
+      function make() { return class { #value = 1; }; }
+      for (const C of [class { #value = 1; }]) use(C);
+      class Outside { #value = 1; static s = 1; }
+    `;
+    expect(checkSource("ok.ts", safe, new Set())).toEqual([]);
   });
 });
