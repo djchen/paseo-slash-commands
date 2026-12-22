@@ -9,6 +9,8 @@
 //   `readAfterMutations` and started since the last `releaseCaches` (the watcher's `onIdle`)
 //   publishes its map; standalone reads use the cache without growing it. Copy warnings and preset
 //   values/errors out of the cache.
+// - EMFILE/ENFILE fail the whole read, never become a single entry's problem. A scan that hits them
+//   reruns serially once, and `mapLimit` settles in-flight reads before it rejects.
 // - `commands.set-pinned` reuses the in-place save transaction (`sourceChecks` + `replaceInPlace`)
 //   and returns the current revision for a no-op.
 import { isUtf8 } from "node:buffer";
@@ -33,7 +35,13 @@ import { errorMessage } from "../shared/errors";
 import { isReserved } from "../shared/reserved";
 import { normalizeTemplate } from "../shared/template";
 import { EXAMPLES } from "./examples";
-import { describeFsError, errorCode, FsFailure, fsFailureReason } from "./fs-errors";
+import {
+  describeFsError,
+  errorCode,
+  FsFailure,
+  fsFailureReason,
+  isFdLimitError,
+} from "./fs-errors";
 import {
   parseCommandFile,
   presetUnchanged,
@@ -170,7 +178,10 @@ async function readBounded(handle: FileHandle, initialSize: number): Promise<Buf
 /** Files a scan reads at once, so large folders stay well under the process's open-file limit. */
 const SCAN_CONCURRENCY = 16;
 
-/** Like `Promise.all(items.map(fn))`, but with at most `limit` calls in flight. Keeps item order. */
+/**
+ * Like `Promise.all(items.map(fn))`, but with at most `limit` calls in flight. Keeps item order. On
+ * failure it rejects with the first error once in-flight calls settle, so none outlive it.
+ */
 async function mapLimit<T, R>(
   items: readonly T[],
   limit: number,
@@ -179,20 +190,22 @@ async function mapLimit<T, R>(
   const results: R[] = [];
   let next = 0;
   let failed = false;
+  let firstError: unknown;
   async function work(): Promise<void> {
     while (!failed && next < items.length) {
       const index = next++;
       try {
         results[index] = await fn(items[index]!);
       } catch (error) {
-        // Stop handing out work; Promise.all rejects with this first error.
+        // Stop handing out work, and let the other workers finish their current call.
+        if (!failed) firstError = error;
         failed = true;
-        throw error;
       }
     }
   }
   const workers = Array.from({ length: Math.min(limit, items.length) }, work);
   await Promise.all(workers);
+  if (failed) throw firstError;
   return results;
 }
 
@@ -308,6 +321,7 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
         stat = entryStat;
       }
     } catch (error) {
+      if (isFdLimitError(error)) throw error;
       if (errorCode(error) === "ENOENT") {
         return entryStat ? problem("Symlink target is missing") : null;
       }
@@ -337,6 +351,7 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
         await handle.close();
       }
     } catch (error) {
+      if (isFdLimitError(error)) throw error;
       if (errorCode(error) === "ENOENT") {
         if (!entryStat.isSymbolicLink()) return null;
         symlinkTarget = undefined;
@@ -411,15 +426,24 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
   async function readSnapshot(): Promise<{ snapshot: Snapshot; cache: ParseCache }> {
     const names = await listNames();
     names.sort();
-    const cache: ParseCache = new Map(); // A fresh map per attempt.
+    // A fresh map per attempt, shared by the serial rerun so it doesn't parse files again.
+    const cache: ParseCache = new Map();
     // Keep only what the snapshot needs, so finished reads don't hold their bytes and metadata.
-    const results = await mapLimit(names, SCAN_CONCURRENCY, async (name) => {
+    async function read(name: string) {
       const entry = await inspect(name, cache);
       if (!entry) return null;
       return entry.kind === "command"
         ? { kind: entry.kind, command: entry.command }
         : { kind: entry.kind, problem: entry.problem };
-    });
+    }
+    let results;
+    try {
+      results = await mapLimit(names, SCAN_CONCURRENCY, read);
+    } catch (error) {
+      // Out of descriptors: one file at a time still works with a single free descriptor.
+      if (!isFdLimitError(error) || names.length <= 1) throw error;
+      results = await mapLimit(names, 1, read);
+    }
     const snapshot: Snapshot = { commands: [], problems: [] };
     for (const result of results) {
       if (!result) continue;

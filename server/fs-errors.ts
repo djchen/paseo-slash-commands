@@ -4,6 +4,12 @@ export function errorCode(error: unknown): string | undefined {
   return (error as NodeJS.ErrnoException | undefined)?.code;
 }
 
+/** The process or system is out of file descriptors: a failure of the read, not of one file. */
+export function isFdLimitError(error: unknown): boolean {
+  const code = errorCode(error);
+  return code === "EMFILE" || code === "ENFILE";
+}
+
 const REASONS: Record<string, string> = {
   EACCES: "permission denied",
   EPERM: "permission denied",
@@ -18,6 +24,8 @@ const REASONS: Record<string, string> = {
   ENOTSUP: "not supported",
   EOPNOTSUPP: "not supported",
   ENOSYS: "not supported",
+  EMFILE: "too many open files",
+  ENFILE: "too many open files",
 };
 
 /**

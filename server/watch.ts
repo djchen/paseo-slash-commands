@@ -67,10 +67,10 @@ export function createCommandsWatcher(options: WatcherOptions): CommandsWatcher 
   const loggedWatchFailures = new Set<string>();
   let scanning: Promise<void> | null = null;
 
-  /** Logs each failure once until `seen` is cleared. */
-  function logOnce(seen: Set<string>, line: string) {
-    if (seen.has(line)) return;
-    seen.add(line);
+  /** Logs each failure once until `seen` is cleared. Failures with the same `key` log once. */
+  function logOnce(seen: Set<string>, line: string, key = line) {
+    if (seen.has(key)) return;
+    seen.add(key);
     options.log?.(line);
   }
 
@@ -98,7 +98,12 @@ export function createCommandsWatcher(options: WatcherOptions): CommandsWatcher 
       snapshot = await options.scan();
     } catch (error) {
       if (active !== activation) return;
-      logOnce(loggedScanFailures, `scan failed: ${errorMessage(error)}`);
+      // Keyed by errno, since the message's path can change between polls.
+      logOnce(
+        loggedScanFailures,
+        `scan failed: ${errorMessage(error)}`,
+        errorCode(error) ?? errorMessage(error),
+      );
       // Clients show the reason without the errno prefix or path; the log keeps both. Listing
       // `<dir>/.` gives ENOTDIR when the folder itself is a file, not only a parent.
       const reason =

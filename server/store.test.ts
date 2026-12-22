@@ -7,6 +7,7 @@ import { createCommandStore, displayDir, MAX_FILE_BYTES, type CommandStore } fro
 import { parseCommandFile } from "./frontmatter";
 import { UNQUOTED_HINT_WARNING } from "../shared/commands";
 import { SHELL_BLOCK_WARNING } from "../shared/template";
+import { deferred } from "../test/deferred";
 
 // Spies on the real parser, so tests can count parses.
 vi.mock("./frontmatter", { spy: true });
@@ -481,6 +482,122 @@ describe("scan", () => {
     expect(peak).toBeLessThanOrEqual(16);
   });
 
+  it.each(["EMFILE", "ENFILE"])(
+    "rereads one file at a time after %s and recovers every command",
+    async (code) => {
+      const names = Array.from({ length: 40 }, (_, i) => `cmd-${String(i).padStart(2, "0")}`);
+      for (const name of names) await write(`${name}.md`, `Run ${name}`);
+      let open = 0;
+      let firstOpens = 0;
+      const rejected = deferred();
+      // Read handles already open when each open of the serial rerun starts.
+      const serialOpens: number[] = [];
+      spyOnRead(async (file, openHandle) => {
+        if (path.basename(String(file)) === "cmd-00.md") firstOpens++;
+        // The rerun starts again from the first file, which the parallel pass also opened.
+        if (firstOpens > 1) serialOpens.push(open);
+        if (open >= 2) {
+          rejected.resolve();
+          throw errno(code, `${code}: too many open files, open '${String(file)}'`);
+        }
+        open++;
+        const handle = afterClose(await openHandle(), () => void open--);
+        // The parallel pass's first two reads stay open until a sibling runs out of descriptors.
+        if (firstOpens <= 1) await rejected.promise;
+        return handle;
+      });
+
+      const snapshot = await store.scan();
+      expect(snapshot.commands.map((entry) => entry.name)).toEqual(names);
+      expect(snapshot.problems).toEqual([]);
+      // The parallel pass's reads all closed before the rerun, which opened one file at a time.
+      expect(serialOpens).toEqual(names.map(() => 0));
+      expect(open).toBe(0);
+    },
+  );
+
+  it.each([
+    ["every read open rejects EMFILE", "EMFILE", "open"],
+    ["lstat of the command files rejects ENFILE", "ENFILE", "lstat"],
+  ] as const)("rejects when %s", async (_case, code, call) => {
+    for (const name of ["a", "b", "c"]) await write(`${name}.md`, name.toUpperCase());
+    let open = 0;
+    spyOnRead(async (file, openHandle) => {
+      if (call === "open")
+        throw errno(code, `${code}: too many open files, open '${String(file)}'`);
+      open++;
+      return afterClose(await openHandle(), () => void open--);
+    });
+    if (call === "lstat") {
+      const lstat = fs.lstat.bind(fs);
+      vi.spyOn(fs, "lstat").mockImplementation(async (file, ...rest) => {
+        if (String(file).endsWith(".md")) throw errno(code, `${code}: lstat '${String(file)}'`);
+        return lstat(file, ...(rest as []));
+      });
+    }
+    await expect(store.scan()).rejects.toMatchObject({ code });
+    expect(open).toBe(0);
+  });
+
+  it("doesn't rerun a single file that runs out of descriptors", async () => {
+    await write("one.md", "One");
+    const { reads } = spyOnRead(() => Promise.reject(errno("EMFILE")));
+    await expect(store.scan()).rejects.toMatchObject({ code: "EMFILE" });
+    expect(reads).toHaveLength(1);
+  });
+
+  it.each([
+    ["EACCES", "permission denied"],
+    ["EIO", "I/O error"],
+  ])("still reports a read failing with %s as the file's problem", async (code, reason) => {
+    await write("one.md", "One");
+    await write("two.md", "Two");
+    spyOnRead((file, openHandle) =>
+      path.basename(String(file)) === "one.md" ? Promise.reject(errno(code)) : openHandle(),
+    );
+    const snapshot = await store.scan();
+    expect(snapshot.commands.map((entry) => entry.name)).toEqual(["two"]);
+    expect(snapshot.problems).toEqual([
+      expect.objectContaining({ fileName: "one.md", error: `Can't read the file: ${reason}` }),
+    ]);
+  });
+
+  it("lets in-flight reads settle before rejecting", async () => {
+    const names = Array.from({ length: 20 }, (_, i) => `cmd-${String(i).padStart(2, "0")}`);
+    for (const name of names) await write(`${name}.md`, `Run ${name}`);
+    let open = 0;
+    const gates: (() => void)[] = [];
+    const { reads } = spyOnRead(async (_file, openHandle) => {
+      const handle = afterClose(await openHandle(), () => void open--);
+      open++;
+      const gate = deferred();
+      gates.push(gate.resolve);
+      await gate.promise;
+      return handle;
+    });
+    vi.mocked(parseCommandFile).mockImplementationOnce(() => {
+      throw new Error("boom");
+    });
+
+    let settled = false;
+    let openAtSettle: number | undefined;
+    const scan = store.scan().finally(() => {
+      settled = true;
+      openAtSettle = open;
+    });
+    await vi.waitFor(() => expect(gates).toHaveLength(16));
+    gates[0]!();
+    await vi.waitFor(() => expect(parseCommandFile).toHaveBeenCalled());
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(settled).toBe(false);
+    expect(reads).toHaveLength(16);
+
+    for (const release of gates.slice(1)) release();
+    await expect(scan).rejects.toThrow("boom");
+    expect(openAtSettle).toBe(0);
+    expect(reads).toHaveLength(16);
+  });
+
   it("warns about shell blocks", async () => {
     await write("sh.md", "Status: !`git status`");
     const found = await command("sh");
@@ -621,6 +738,16 @@ describe("parse cache", () => {
     await store.scan();
     vi.spyOn(fs, "readdir").mockRejectedValueOnce(errno("EIO"));
     await expect(store.scan()).rejects.toThrow();
+    expect(names(await store.scan())).toEqual(["one"]);
+    expect(parses).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the cache after a scan runs out of file descriptors", async () => {
+    await write("one.md", "One\n");
+    await store.scan();
+    const { spy } = spyOnRead(() => Promise.reject(errno("EMFILE")));
+    await expect(store.scan()).rejects.toMatchObject({ code: "EMFILE" });
+    spy.mockRestore();
     expect(names(await store.scan())).toEqual(["one"]);
     expect(parses).toHaveBeenCalledTimes(1);
   });
@@ -2072,6 +2199,33 @@ describe("write failures", () => {
     vi.spyOn(fs, "readdir").mockRejectedValueOnce(errno("EACCES", "EACCES: raw, scandir"));
     await expect(store.get("fix")).rejects.toThrow("Couldn't read /fix: permission denied");
   });
+
+  it.each([
+    ["get", () => store.get("fix"), "Couldn't read /fix"],
+    ["save", (revision: string) => edit("fix", revision, "Mine"), "Couldn't save /fix"],
+    [
+      "remove",
+      (revision: string) => store.remove({ fileName: "fix.md", revision }),
+      "Couldn't delete fix.md",
+    ],
+    [
+      "setPinned",
+      (revision: string) => store.setPinned({ name: "fix", revision, pinned: true }),
+      "Couldn't pin /fix",
+    ],
+  ] as const)(
+    "%s reports running out of file descriptors, not a missing or changed file",
+    async (_method, run: (revision: string) => Promise<unknown>, failure) => {
+      await write("fix.md", "Old");
+      const { revision } = (await store.get("fix"))!;
+      spyOnRead(() => Promise.reject(errno("EMFILE", "EMFILE: too many open files, open")));
+      const unlink = vi.spyOn(fs, "unlink");
+      await expect(run(revision)).rejects.toThrow(new RegExp(`^${failure}: too many open files$`));
+      expect(unlink).not.toHaveBeenCalled();
+      expect(await fs.readdir(dir)).toEqual(["fix.md"]);
+      expect(await read("fix.md")).toBe("Old");
+    },
+  );
 });
 
 describe("remove", () => {
