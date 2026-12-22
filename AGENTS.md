@@ -31,29 +31,26 @@ Rules that live in one file are in that file's header comment: read it before ed
   `packaging.test.ts` checks `npm pack --dry-run --json` against runtime files, manifest assets,
   test exclusions and `OVERVIEW.md` listing rules.
 - Even for type imports: no Node/server in `client/`, no React/client in `server/`, only
-  runtime-neutral code in `shared/`. No DOM/Node globals in `client/`, `shared/` or
+  runtime-neutral code in `shared/`. No ES `class` or DOM/Node globals in `client/`, `shared/` or
   `index.client.tsx`. Lint, `tsconfig.{client,shared}.json`, and `packaging.test.ts` enforce these
   rules. Paseo builds client code with esbuild (`es2020`) and the app runs it on Hermes V1, so
-  classes, custom errors and ES2018 regex are fine; revisit if `requirements.paseo` drops below
-  0.21.3 or `requirements.app` is added. Use Paseo's
+  ES2018 regex is fine; revisit if `requirements.paseo` drops below 0.21.3 or `requirements.app`
+  is added. Hermes V1 runs classes too, but esbuild lowers class fields, private members and static
+  blocks with helper variables that two evaluations of the same class share. The plugin needs no
+  classes, so the ban stays until one does. Use Paseo's
   [host modules](https://github.com/getpaseo/paseo/blob/v0.21.3/public-docs/plugins/reference.md#runtime-modules)
   (the docs for the `requirements.paseo` minimum) or declare exact runtime `dependencies` installed
   by the `paseo-plugin.json` build step. The only one is `yaml`, imported by `server/` alone
   (`!yaml` in the server lint group).
 - Paseo compiles client bundles at runtime on Hermes V1, which doesn't give loops per-iteration
   bindings ([getpaseo/paseo#13536](https://github.com/getpaseo/paseo/issues/13536)). In `client/`,
-  `shared/` and `index.client.tsx`, a closure (or a class's instance field initializer) created in
-  a loop must not read a `let`/`const` declared in that loop's header or body: it would see the
-  last iteration's value. Non-async, non-generator callbacks passed as the first argument of eager
-  array methods (`map`, `some`, …, matched by name) are fine; otherwise loop with `forEach`/`map`.
-  No async generators or `for await` either. `packaging.test.ts` enforces this with a scope-aware
-  check. Drop the rule once `requirements.paseo` requires a release with
+  `shared/` and `index.client.tsx`, a closure created in a loop must not read a `let`/`const`
+  declared in that loop's header or body: it would see the last iteration's value. Non-async,
+  non-generator callbacks passed as the first argument of eager array methods (`map`, `some`, …,
+  matched by name) are fine; otherwise loop with `forEach`/`map`. No async generators or
+  `for await` either. `packaging.test.ts` enforces this with a scope-aware check.
+  Drop the rule once `requirements.paseo` requires a release with
   [getpaseo/paseo#13553](https://github.com/getpaseo/paseo/pull/13553).
-- Don't define classes in a loop in `client/`, `shared/` or `index.client.tsx`: lowering fields,
-  private members and static blocks, esbuild shares helper variables across iterations, so earlier
-  classes read later ones' data or throw, on any engine. Define them outside the loop, or loop
-  with `forEach`/`map`. This isn't the Hermes rule above: keep it, and its check in
-  `packaging.test.ts`, when that rule goes.
 - SDK bumps: `paseo-sdk.test.ts` checks the manifest minimum, the Paseo version in `README.md`,
   `OVERVIEW.md` and the host-modules link above, and SDK ranges for React, React Native, React
   types and Zod. CI checks dependency compatibility with `npm ci --engine-strict`. Check
