@@ -1,6 +1,9 @@
 Save prompts as slash commands you can reuse across providers in Paseo.
-Type `/` in the composer to see your commands alongside your agent's skills. Send a saved
-command directly, or open **Commands** to preview and edit the expanded prompt before sending.
+
+In an existing agent, type `/` to find and run your saved commands alongside the agent's skills.
+
+Use the **Commands** picker in a new agent or workspace, or whenever you want to review or edit
+the expanded prompt before sending.
 
 **Setup:** Requires Paseo 0.21.3 or later with plugins enabled. The daemon needs npm to
 install the plugin's dependencies.
@@ -9,26 +12,32 @@ Create and manage commands in **Settings → Plugins → Slash Commands**. Choos
 commands** to try two ready-to-use prompts.
 
 You can also save Markdown files in `~/.config/paseo-commands/` on the daemon host. For example,
-save `Explain $ARGUMENTS in plain language.` as `explain.md`, then send `/explain a merge conflict`
-in an existing agent.
+save `Explain $ARGUMENTS in plain language.` as `explain.md`. Sending `/explain a merge conflict`
+in an existing agent expands to `Explain a merge conflict in plain language.`
 
 Pin frequently used commands in Settings to see them first when you open **Commands**.
 
-Each command can have a preset for the provider, model, mode, and thinking level. Set these
-individually or copy them from an agent profile. Choosing a command in a new agent or workspace
-applies its preset. Existing agents keep their settings unless you choose **Apply preset**.
+Each command can have a preset for the provider, model, mode, and thinking level. Choose these
+settings individually or copy them from an agent profile.
 
-You can copy OpenCode command files into the same folder. OpenCode's agent and model settings
-don't carry over. Set a preset in **Settings → Plugins → Slash Commands** instead.
+In a new agent or workspace, picking a command applies its preset. Existing agents keep their
+settings unless you choose **Apply preset**. Switching providers requires a new agent.
+
+You can reuse many OpenCode command files by copying them into the same folder. The plugin
+ignores OpenCode's agent and model settings and rejects templates containing shell blocks.
+Use a preset to configure agent settings in Paseo.
 
 **Data access:** The plugin reads and writes Markdown files in `~/.config/paseo-commands/`
-on the daemon host. **Fill from agent profiles** reads the host's Paseo configuration so you
-can copy a profile's settings into a command's preset.
-When you run a command, your model provider receives the expanded prompt.
-The plugin makes no other network requests while running.
+on the daemon host and shares command templates with connected Paseo clients. **Fill from agent
+profiles** retrieves the host's full Paseo configuration, which may include credentials, and
+keeps only the profile information needed for presets.
 
-**Limitations:** In a new agent or workspace, or when using attachments, typed slash commands
-aren't expanded automatically. Use the **Expand** wand or **Commands** picker instead.
+When you send a command, your model provider receives the expanded prompt. The plugin contacts
+no external services directly.
+
+**Limitations:** In a new agent or workspace, typed commands are sent as plain text unless you
+expand them first. Existing agents won't run typed commands with attachments. In either case,
+use the **Expand** wand or **Commands** picker before sending.
 
 [Read the full guide](https://github.com/djchen/paseo-slash-commands#readme) for setup instructions,
 examples, and troubleshooting.
