@@ -246,6 +246,7 @@ function decodeContent(content: Buffer): { raw: string; validUtf8: boolean } {
 
 export function createCommandStore(dir: string, options: StoreOptions = {}): CommandStore {
   let mutationTail: Promise<unknown> = Promise.resolve();
+  let loggedSerialRecovery = false;
   /** The last accepted scan's parses, so unchanged files aren't parsed again on every poll. */
   let parseCache: ParseCache = new Map();
   /** Bumped by `releaseCaches`, so a scan that started before it doesn't publish its parses. */
@@ -439,10 +440,15 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
     let results;
     try {
       results = await mapLimit(names, SCAN_CONCURRENCY, read);
+      loggedSerialRecovery = false;
     } catch (error) {
       // Out of descriptors: one file at a time still works with a single free descriptor.
       if (!isFdLimitError(error) || names.length <= 1) throw error;
       results = await mapLimit(names, 1, read);
+      if (!loggedSerialRecovery) {
+        options.log?.(`scan recovered by reading one file at a time after ${errorCode(error)}`);
+        loggedSerialRecovery = true;
+      }
     }
     const snapshot: Snapshot = { commands: [], problems: [] };
     for (const result of results) {

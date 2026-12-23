@@ -516,6 +516,25 @@ describe("scan", () => {
     },
   );
 
+  it("logs serial recovery once until a parallel scan succeeds", async () => {
+    const log = vi.fn();
+    store = createCommandStore(dir, { log });
+    await write("a.md", "A");
+    await write("b.md", "B");
+    const { spy } = spyOnRead();
+    for (const code of ["EMFILE", "ENFILE"]) {
+      spy.mockRejectedValueOnce(errno(code));
+      await store.scan();
+    }
+    expect(log).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("EMFILE"));
+
+    await store.scan();
+    spy.mockRejectedValueOnce(errno("ENFILE"));
+    await store.scan();
+    expect(log).toHaveBeenCalledTimes(2);
+    expect(log).toHaveBeenLastCalledWith(expect.stringContaining("ENFILE"));
+  });
+
   it.each([
     ["every read open rejects EMFILE", "EMFILE", "open"],
     ["lstat of the command files rejects ENFILE", "ENFILE", "lstat"],
@@ -2220,7 +2239,9 @@ describe("write failures", () => {
       const { revision } = (await store.get("fix"))!;
       spyOnRead(() => Promise.reject(errno("EMFILE", "EMFILE: too many open files, open")));
       const unlink = vi.spyOn(fs, "unlink");
-      await expect(run(revision)).rejects.toThrow(new RegExp(`^${failure}: too many open files$`));
+      await expect(run(revision)).rejects.toMatchObject({
+        message: `${failure}: too many open files`,
+      });
       expect(unlink).not.toHaveBeenCalled();
       expect(await fs.readdir(dir)).toEqual(["fix.md"]);
       expect(await read("fix.md")).toBe("Old");
