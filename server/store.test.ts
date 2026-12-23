@@ -75,16 +75,6 @@ function spyOnRead(
   return { spy, reads };
 }
 
-/** Runs `hook` once the next `readdir` has listed the folder. */
-function afterNextReaddir(hook: () => void) {
-  const readdir = fs.readdir.bind(fs);
-  vi.spyOn(fs, "readdir").mockImplementationOnce(async (...args) => {
-    const result = await readdir(...(args as Parameters<typeof readdir>));
-    hook();
-    return result as never;
-  });
-}
-
 function afterClose(handle: FileHandle, hook: () => Promise<void> | void): FileHandle {
   const close = handle.close.bind(handle);
   vi.spyOn(handle, "close").mockImplementationOnce(async () => {
@@ -428,36 +418,31 @@ describe("scan", () => {
     },
   );
 
-  it("sorts commands and skips files that vanish after the listing", async () => {
+  it("reads one file at a time in sorted order, skipping files that vanish after the listing", async () => {
     for (const name of ["b", "a", "c"]) await write(`${name}.md`, name);
     const listed = ["c.md", "gone.md", "a.md", "b.md"].map((name) => Buffer.from(name));
     vi.spyOn(fs, "readdir").mockResolvedValueOnce(listed as never);
+    let open = 0;
+    let peak = 0;
+    spyOnRead(async (_file, openHandle) => {
+      peak = Math.max(peak, ++open);
+      return afterClose(await openHandle(), () => void open--);
+    });
     const { commands, problems } = await store.scan();
     expect(commands.map(({ name }) => name)).toEqual(["a", "b", "c"]);
     expect(problems).toEqual([]);
+    expect(peak).toBe(1);
+    expect(open).toBe(0);
   });
 
   it.each([
-    ["every read open rejects EMFILE", "EMFILE", "open"],
-    ["lstat of the command files rejects ENFILE", "ENFILE", "lstat"],
-  ] as const)("rejects when %s", async (_case, code, call) => {
+    ["one read open rejects EMFILE", "EMFILE", "open"],
+    ["one command file's lstat rejects ENFILE", "ENFILE", "lstat"],
+  ] as const)("stops and rejects when %s", async (_case, code, call) => {
     for (const name of ["a", "b", "c"]) await write(`${name}.md`, name.toUpperCase());
-    let open = 0;
-    spyOnRead(async (file, openHandle) => {
-      if (call === "open")
-        throw errno(code, `${code}: too many open files, open '${String(file)}'`);
-      open++;
-      return afterClose(await openHandle(), () => void open--);
-    });
-    if (call === "lstat") {
-      const lstat = fs.lstat.bind(fs);
-      vi.spyOn(fs, "lstat").mockImplementation(async (file, ...rest) => {
-        if (String(file).endsWith(".md")) throw errno(code, `${code}: lstat '${String(file)}'`);
-        return lstat(file, ...(rest as []));
-      });
-    }
+    const spy = vi.spyOn(fs, call).mockRejectedValueOnce(errno(code));
     await expect(store.scan()).rejects.toMatchObject({ code });
-    expect(open).toBe(0);
+    expect(spy).toHaveBeenCalledTimes(1);
   });
 
   it.each([
@@ -608,21 +593,26 @@ describe("parse cache", () => {
     expect(parses).toHaveBeenCalledTimes(1);
   });
 
-  it("publishes only the accepted attempt of an overlapping scan", async () => {
+  it("stops an overlapped scan early and publishes only the accepted attempt", async () => {
     await write("one.md", "One\n");
+    await write("two.md", "Two\n");
     let save: ReturnType<CommandStore["save"]> | undefined;
     const { revision } = (await store.get("one"))!;
     parses.mockClear();
-    afterNextReaddir(() => {
+    const { reads } = spyOnRead(async (_file, openHandle) => {
+      const handle = await openHandle();
+      if (save) return handle;
       // A mutation queued mid-read makes the scan retry; the first attempt is discarded.
-      save = edit("one", revision, "Edited");
+      return afterClose(handle, () => void (save = edit("one", revision, "Edited")));
     });
     try {
       expect((await store.scan()).commands[0]!.template).toBe("Edited");
     } finally {
       await save;
     }
-    // The accepted attempt parsed only the edited file, and holds it.
+    // The discarded attempt stopped after /one, so only the accepted attempt read /two.
+    expect(reads.filter(({ file }) => path.basename(String(file)) === "two.md")).toHaveLength(1);
+    // The accepted attempt's parses are kept.
     const attempts = parses.mock.calls.length;
     await store.scan();
     expect(parses).toHaveBeenCalledTimes(attempts);

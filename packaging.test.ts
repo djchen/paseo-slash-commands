@@ -193,12 +193,14 @@ describe("packaging, listing, and Hermes compatibility", () => {
 
     // Also matches inside code spans and fences. The tail puts the offending URL in the failure.
     const badLink =
-      /(?:(?:\]\(\s*<?|^[ \t]{0,3}\[[^\]]+\]:[ \t]*<?)(?!https:\/\/)[^\s<>)]|\s(?:href|src)\s*=\s*(?:["'](?!https:\/\/)|(?!https:\/\/)[^\s"'=<>`])|<http:)[^\s<>)"']*/gim;
+      /(?:(?:\]\(\s*|^[ \t]{0,3}\[[^\]]+\]:[ \t]*)(?:<[ \t]*)?(?!https:\/\/)[^\s<>)]|\s(?:href|src)\s*=\s*(?:["'](?!https:\/\/)|(?!https:\/\/)[^\s"'=<>`])|<http:)[^\s<>)"']*/gim;
     expect(overview.match(badLink)).toBeNull();
     const samples = `[a](./a.md) [![b](https://b.co)](./b.md) [c [c]](./c.md) <http://d.co> <img src = "e.png">
   [f]: ./f.md
 <a href='./g.md'> <img src=./h.png> [ok](<https://ok.co>) [ok]( https://ok.co) <img src="https://ok.co">
 [ok]: https://ok.co
+[i](< ./i.md>) [ok](< https://ok.co>)
+[j]: < ./j.md>
 <https://ok.co>`;
     expect(samples.match(badLink)?.map((link) => link.slice(-6))).toEqual([
       "./a.md",
@@ -209,6 +211,8 @@ describe("packaging, listing, and Hermes compatibility", () => {
       "./f.md",
       "./g.md",
       "/h.png",
+      "./i.md",
+      "./j.md",
     ]);
   });
 

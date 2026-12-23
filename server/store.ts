@@ -384,11 +384,14 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
 
   /** Reads every file, returning the parses it used for `scan` to keep if the result is accepted. */
   async function readSnapshot(): Promise<{ snapshot: Snapshot; cache: ParseCache }> {
+    const tail = mutationTail;
     const names = await listNames();
     names.sort();
     const cache: ParseCache = new Map();
     const snapshot: Snapshot = { commands: [], problems: [] };
     for (const name of names) {
+      // `readAfterMutations` discards this attempt and retries, so skip the remaining reads.
+      if (tail !== mutationTail) break;
       const entry = await inspect(name, cache);
       if (entry?.kind === "command") snapshot.commands.push(entry.command);
       else if (entry) snapshot.problems.push(entry.problem);
