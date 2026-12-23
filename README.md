@@ -248,11 +248,10 @@ or `opencode.json`.
 
 You can reuse the Markdown prompt, `description`, and [argument placeholders](#template-syntax).
 OpenCode ignores `argument-hint`, so files that set one still work there.
-Check for three differences:
+Key differences:
 
 - **Agent settings:** The plugin preserves OpenCode headers like `agent`, `model`, and `variant`
   but ignores them. Use a [preset](#agent-presets) to set agent preferences in Paseo.
-- **File references:** The plugin sends `@file` as plain text instead of inserting the file's contents.
 - **Shell commands:** Remove shell blocks like `` !`cmd` `` before running the command. The plugin
   rejects any template that contains one.
 
