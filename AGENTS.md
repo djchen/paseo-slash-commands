@@ -46,11 +46,11 @@ Rules that live in one file are in that file's header comment: read it before ed
   (`!yaml` in the server lint group).
 - Paseo compiles client bundles at runtime on Hermes V1, which doesn't give loops per-iteration
   bindings ([getpaseo/paseo#13536](https://github.com/getpaseo/paseo/issues/13536)). In `client/`,
-  `shared/` and `index.client.tsx`, a closure created in a loop must not read a `let`/`const`
-  declared in that loop's header or body: it would see the last iteration's value. Non-async,
+  `shared/` and `index.client.tsx`, don't create closures in a loop, whatever they read: one that
+  reads the loop's `let`/`const` sees the last iteration's value. Anonymous, non-async,
   non-generator callbacks passed as the first argument of eager array methods (`map`, `some`, …,
-  matched by name) are fine; otherwise loop with `forEach`/`map`. No async generators or
-  `for await` either. `packaging.test.ts` enforces this with a scope-aware check.
+  matched by name) are fine; otherwise loop with `forEach`/`map` or create the closure before the
+  loop. No async generators or `for await` either. `packaging.test.ts` enforces this.
   Drop the rule once `requirements.paseo` requires a release with
   [getpaseo/paseo#13553](https://github.com/getpaseo/paseo/pull/13553).
 - SDK bumps: `paseo-sdk.test.ts` checks the manifest minimum, the Paseo version in `README.md`,

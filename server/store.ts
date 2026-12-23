@@ -6,11 +6,9 @@
 //   Create and rename never overwrite: publish staged files with `fs.link`, links with `fs.symlink`.
 // - Revisions hash raw bytes and resolved link targets (see `server/watch.ts`).
 // - `ParsedFile`s (warnings included) are cached by revision per store. Only a scan accepted by
-//   `readAfterMutations` and started since the last `releaseCaches` (the watcher's `onIdle`)
-//   publishes its map; standalone reads use the cache without growing it. Copy warnings and preset
-//   values/errors out of the cache.
-// - EMFILE/ENFILE fail the whole read, never become a single entry's problem. A scan that hits them
-//   reruns serially once, and `mapLimit` settles in-flight reads before it rejects.
+//   `readAfterMutations` publishes its map; standalone reads use the cache without growing it. Copy
+//   warnings and preset values/errors out of the cache.
+// - EMFILE/ENFILE fail the whole read, never become a single entry's problem.
 // - `commands.set-pinned` reuses the in-place save transaction (`sourceChecks` + `replaceInPlace`)
 //   and returns the current revision for a no-op.
 import { isUtf8 } from "node:buffer";
@@ -175,40 +173,6 @@ async function readBounded(handle: FileHandle, initialSize: number): Promise<Buf
   return chunks.length === 1 ? chunks[0]! : Buffer.concat(chunks, total);
 }
 
-/** Files a scan reads at once, so large folders stay well under the process's open-file limit. */
-const SCAN_CONCURRENCY = 16;
-
-/**
- * Like `Promise.all(items.map(fn))`, but with at most `limit` calls in flight. Keeps item order. On
- * failure it rejects with the first error once in-flight calls settle, so none outlive it.
- */
-async function mapLimit<T, R>(
-  items: readonly T[],
-  limit: number,
-  fn: (item: T) => Promise<R>,
-): Promise<R[]> {
-  const results: R[] = [];
-  let next = 0;
-  let failed = false;
-  let firstError: unknown;
-  async function work(): Promise<void> {
-    while (!failed && next < items.length) {
-      const index = next++;
-      try {
-        results[index] = await fn(items[index]!);
-      } catch (error) {
-        // Stop handing out work, and let the other workers finish their current call.
-        if (!failed) firstError = error;
-        failed = true;
-      }
-    }
-  }
-  const workers = Array.from({ length: Math.min(limit, items.length) }, work);
-  await Promise.all(workers);
-  if (failed) throw firstError;
-  return results;
-}
-
 function decodeSavePath(bytes: Buffer, label: string): string {
   const text = bytes.toString("utf8");
   // shortcut: saves need UTF-8 paths, use byte-safe path construction to support other filenames.
@@ -227,8 +191,6 @@ export interface CommandStore {
   remove(input: { fileName: string; revision: string }): Promise<void>;
   setPinned(input: SetPinnedInput): Promise<{ revision: string }>;
   addExamples(): Promise<ExampleResult[]>;
-  /** Drops cached parses, for when nothing is watching. Scans already running don't refill it. */
-  releaseCaches(): void;
 }
 
 export interface StoreOptions {
@@ -246,11 +208,8 @@ function decodeContent(content: Buffer): { raw: string; validUtf8: boolean } {
 
 export function createCommandStore(dir: string, options: StoreOptions = {}): CommandStore {
   let mutationTail: Promise<unknown> = Promise.resolve();
-  let loggedSerialRecovery = false;
   /** The last accepted scan's parses, so unchanged files aren't parsed again on every poll. */
   let parseCache: ParseCache = new Map();
-  /** Bumped by `releaseCaches`, so a scan that started before it doesn't publish its parses. */
-  let cacheGeneration = 0;
 
   async function ensureDir(): Promise<void> {
     try {
@@ -427,49 +386,21 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
   async function readSnapshot(): Promise<{ snapshot: Snapshot; cache: ParseCache }> {
     const names = await listNames();
     names.sort();
-    // A fresh map per attempt, shared by the serial rerun so it doesn't parse files again.
     const cache: ParseCache = new Map();
-    // Keep only what the snapshot needs, so finished reads don't hold their bytes and metadata.
-    async function read(name: string) {
-      const entry = await inspect(name, cache);
-      if (!entry) return null;
-      return entry.kind === "command"
-        ? { kind: entry.kind, command: entry.command }
-        : { kind: entry.kind, problem: entry.problem };
-    }
-    let results;
-    try {
-      results = await mapLimit(names, SCAN_CONCURRENCY, read);
-      loggedSerialRecovery = false;
-    } catch (error) {
-      // Out of descriptors: one file at a time still works with a single free descriptor.
-      if (!isFdLimitError(error) || names.length <= 1) throw error;
-      results = await mapLimit(names, 1, read);
-      if (!loggedSerialRecovery) {
-        options.log?.(`scan recovered by reading one file at a time after ${errorCode(error)}`);
-        loggedSerialRecovery = true;
-      }
-    }
     const snapshot: Snapshot = { commands: [], problems: [] };
-    for (const result of results) {
-      if (!result) continue;
-      if (result.kind === "command") snapshot.commands.push(result.command);
-      else snapshot.problems.push(result.problem);
+    for (const name of names) {
+      const entry = await inspect(name, cache);
+      if (entry?.kind === "command") snapshot.commands.push(entry.command);
+      else if (entry) snapshot.problems.push(entry.problem);
     }
     return { snapshot, cache };
   }
 
   async function scan(): Promise<Snapshot> {
-    const generation = cacheGeneration;
     const { snapshot, cache } = await readAfterMutations(readSnapshot);
     // Only an accepted scan replaces the cache, which also drops parses of removed revisions.
-    if (generation === cacheGeneration) parseCache = cache;
+    parseCache = cache;
     return snapshot;
-  }
-
-  function releaseCaches(): void {
-    parseCache = new Map();
-    cacheGeneration++;
   }
 
   async function readAfterMutations<T>(read: () => Promise<T>): Promise<T> {
@@ -1011,6 +942,5 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
     remove: afterMutation(remove),
     setPinned: afterMutation(setPinned),
     addExamples: afterMutation(addExamples),
-    releaseCaches,
   };
 }

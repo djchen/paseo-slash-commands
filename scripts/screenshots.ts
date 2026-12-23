@@ -48,7 +48,7 @@ import {
 const REPO_ROOT = path.resolve(import.meta.dirname, "..");
 const IMAGES_DIR = path.join(REPO_ROOT, "docs", "images");
 const DEBUG_PREFIX = "paseo-screens-debug-";
-const DEFAULT_PROVIDER = "claude/claude-haiku-5-5";
+const AGENT_PROVIDER = "claude/claude-haiku-5-5";
 const VIEWPORT = { width: 1440, height: 900 };
 /** Keep the /review-panel description readable beside the new-agent picker in the README. */
 const NARROW_VIEWPORT = { width: 880, height: 720 };
@@ -113,8 +113,6 @@ interface Options {
   selected: ShotName[];
   /** Shots named with `--only` fail instead of skipping when the demo preset is unavailable. */
   only: readonly ShotName[];
-  provider: string;
-  inheritAnthropicEnv: boolean;
   keep: boolean;
 }
 
@@ -126,8 +124,6 @@ Options:
   --skip-agent              Skip the provider bootstrap turn, autocomplete, and listing-run.
                             editor and listing-write are skipped if the host reports
                             the example's Opus 5.5 preset as unavailable
-  --provider <claude/model> Claude model for the bootstrap agent (default: ${DEFAULT_PROVIDER})
-  --inherit-anthropic-env   Forward ambient ANTHROPIC_* vars (e.g. custom API gateways)
   --keep                    Don't clean up; leave the throwaway daemon running
   -h, --help                Show this help`;
 }
@@ -138,8 +134,6 @@ function parseCli(argv: string[]): Options {
     options: {
       only: { type: "string", multiple: true },
       "skip-agent": { type: "boolean", default: false },
-      provider: { type: "string", default: DEFAULT_PROVIDER },
-      "inherit-anthropic-env": { type: "boolean", default: false },
       keep: { type: "boolean", default: false },
       help: { type: "boolean", short: "h", default: false },
     },
@@ -159,19 +153,12 @@ function parseCli(argv: string[]): Options {
   if (values["skip-agent"] && needsAgent.length) {
     throw new Error(`--only ${needsAgent.join(", ")} needs the agent; drop --skip-agent.`);
   }
-  if (!/^claude\/[\w.:[\]-]+$/.test(values.provider)) {
-    throw new Error(
-      `--provider must be a Claude model like "${DEFAULT_PROVIDER}", got "${values.provider}"`,
-    );
-  }
   const selected = SHOTS.filter((name) => only.length === 0 || only.includes(name));
   return {
     selected: values["skip-agent"]
       ? selected.filter((name) => !AGENT_SHOTS.includes(name))
       : selected,
     only: only as ShotName[],
-    provider: values.provider,
-    inheritAnthropicEnv: values["inherit-anthropic-env"],
     keep: values.keep,
   };
 }
@@ -244,9 +231,6 @@ async function setup(opts: Options): Promise<void> {
     ? [
         "CLAUDE_CODE_OAUTH_TOKEN",
         "ANTHROPIC_API_KEY",
-        ...(opts.inheritAnthropicEnv
-          ? Object.keys(process.env).filter((key) => key.startsWith("ANTHROPIC_"))
-          : []),
         // Claude Code's macOS Keychain lookup is keyed to the login user.
         ...(process.platform === "darwin" ? ["USER"] : []),
       ]
@@ -264,7 +248,7 @@ async function setup(opts: Options): Promise<void> {
     async prepare({ home }) {
       if (!wantAgent) return;
       run.step = "credentials";
-      if (!(await copyClaudeCredentials(home, { inheritAnthropicEnv: opts.inheritAnthropicEnv }))) {
+      if (!(await copyClaudeCredentials(home))) {
         opts.selected = opts.selected.filter((name) => !AGENT_SHOTS.includes(name));
         if (opts.selected.length === 0) {
           throw new Error(
@@ -291,11 +275,11 @@ async function setup(opts: Options): Promise<void> {
 
   if (wantAgent) {
     run.step = "agent";
-    console.log(`Bootstrapping a ${opts.provider} agent (one short turn)`);
+    console.log(`Bootstrapping a ${AGENT_PROVIDER} agent (one short turn)`);
     try {
       await daemon.runAgent({
         workspaceId,
-        provider: opts.provider,
+        provider: AGENT_PROVIDER,
         thinking: "medium",
         mode: "default",
         title: AGENT_TITLE,

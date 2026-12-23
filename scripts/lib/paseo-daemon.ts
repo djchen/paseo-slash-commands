@@ -1168,16 +1168,8 @@ function credentialFiles(home: string): string[] {
  * the environment (forward them with `passEnv`) or were copied, false if none were found.
  * Copies are removed by `stop()`.
  */
-// oxlint-disable-next-line complexity -- per-platform credential sources with fallbacks
-export async function copyClaudeCredentials(
-  home: string,
-  opts: { inheritAnthropicEnv: boolean },
-): Promise<boolean> {
-  if (
-    process.env.CLAUDE_CODE_OAUTH_TOKEN ||
-    process.env.ANTHROPIC_API_KEY ||
-    (opts.inheritAnthropicEnv && process.env.ANTHROPIC_AUTH_TOKEN)
-  ) {
+export async function copyClaudeCredentials(home: string): Promise<boolean> {
+  if (process.env.CLAUDE_CODE_OAUTH_TOKEN || process.env.ANTHROPIC_API_KEY) {
     return true;
   }
   const realHome = os.homedir();

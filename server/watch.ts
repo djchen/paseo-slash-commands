@@ -23,11 +23,6 @@ export interface WatcherOptions {
   debounceMs?: number;
   pollMs?: number;
   log?: (message: string) => void;
-  /**
-   * Runs once per activation, when the last subscriber leaves or `close()` ends an active watch,
-   * to release what scans keep. Closing an idle watcher doesn't run it.
-   */
-  onIdle?: () => void;
 }
 
 function snapshotKey(snapshot: Snapshot): string {
@@ -230,7 +225,6 @@ export function createCommandsWatcher(options: WatcherOptions): CommandsWatcher 
     latestKey = "";
     loggedScanFailures.clear();
     loggedWatchFailures.clear();
-    options.onIdle?.();
   }
 
   return {
