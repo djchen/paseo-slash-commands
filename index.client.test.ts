@@ -4,23 +4,27 @@ import { createComposerItem } from "./client/composer-item";
 import { createPresetNoticePill } from "./client/preset-notice-pill";
 import contribute from "./index.client";
 
+const { dispose: disposeStore, removeAgentCommands } = vi.hoisted(() => ({
+  dispose: vi.fn(),
+  removeAgentCommands: vi.fn(),
+}));
+
 vi.mock("@getpaseo/plugin/client", () => ({ getPaseoClient: vi.fn() }));
-vi.mock("./client/command-store", () => ({ createCommandStore: () => ({ dispose: vi.fn() }) }));
+vi.mock("./client/command-store", () => ({
+  createCommandStore: () => ({ dispose: disposeStore }),
+}));
 vi.mock("./client/composer-item", () => ({ createComposerItem: vi.fn(() => () => null) }));
 vi.mock("./client/preset-notice-pill", () => ({ createPresetNoticePill: vi.fn(() => () => null) }));
-vi.mock("./client/register", () => ({ createRegistrar: () => vi.fn() }));
+vi.mock("./client/register", () => ({ createRegistrar: () => removeAgentCommands }));
 vi.mock("./client/settings/command-list", () => ({ SlashCommandsSettings: () => null }));
 
 describe("index.client", () => {
-  it("registers the picker action before its keybinding and Command Center row, and removes all three", () => {
+  it("registers the picker action before its keybinding and Command Center row, and cleans up its own state", () => {
     const calls: string[] = [];
-    const cleanups: string[] = [];
     const add = (name: string) =>
       vi.fn((_contribution: unknown) => {
         calls.push(name);
-        return () => {
-          cleanups.push(name);
-        };
+        return () => {};
       });
     const client = {
       addAction: add("action"),
@@ -51,10 +55,10 @@ describe("index.client", () => {
     expect(calls.indexOf("action")).toBeLessThan(calls.indexOf("keybinding"));
     expect(calls.indexOf("action")).toBeLessThan(calls.indexOf("commandCenter"));
 
+    // Paseo removes the client.add* registrations itself.
     dispose();
-    expect(cleanups).toEqual(
-      expect.arrayContaining(["action", "keybinding", "commandCenter", "composerPillItem"]),
-    );
+    expect(removeAgentCommands).toHaveBeenCalledOnce();
+    expect(disposeStore).toHaveBeenCalledOnce();
   });
 
   it("opens the registered settings screen from the composer item and the preset notice", () => {

@@ -105,50 +105,26 @@ export type ProviderCatalog =
   /** The catalog couldn't be read: offline, still loading, or a provider error. */
   | { status: "unverifiable"; message: string };
 
-/**
- * Whether a read was stopped, and a way to run cleanup when it is. A plain closure rather than
- * `AbortController`, which is a DOM global.
- */
-export interface StopSignal {
-  readonly stopped: boolean;
-  /** Runs `fn` once on stop (at once if already stopped); the returned function unregisters it. */
-  onStop(fn: () => void): () => void;
+/** Runs `fn` when `signal` aborts (at once if it already has); the returned function detaches it. */
+export function onAbort(signal: AbortSignal, fn: () => void): () => void {
+  if (signal.aborted) {
+    fn();
+    return () => {};
+  }
+  signal.addEventListener("abort", fn);
+  return () => signal.removeEventListener("abort", fn);
 }
 
-export function createStop(): StopSignal & { stop(): void } {
-  let stopped = false;
-  let listeners: (() => void)[] = [];
-  return {
-    get stopped() {
-      return stopped;
-    },
-    onStop(fn) {
-      if (stopped) {
-        fn();
-        return () => {};
-      }
-      listeners.push(fn);
-      return () => {
-        listeners = listeners.filter((listener) => listener !== fn);
-      };
-    },
-    stop() {
-      if (stopped) return;
-      stopped = true;
-      const pending = listeners;
-      listeners = [];
-      for (const fn of pending) fn();
-    },
-  };
-}
+const ABORTED = Symbol("Aborted");
 
-const STOPPED = Symbol("Stopped");
-
-/** `promise`'s result, or `STOPPED` as soon as `stop` fires. The promise itself keeps running. */
-function unlessStopped<T>(promise: PromiseLike<T>, stop: StopSignal): Promise<T | typeof STOPPED> {
+/** `promise`'s result, or `ABORTED` as soon as `signal` aborts. The promise itself keeps running. */
+function unlessAborted<T>(
+  promise: PromiseLike<T>,
+  signal: AbortSignal,
+): Promise<T | typeof ABORTED> {
   return new Promise((resolve, reject) => {
-    const off = stop.onStop(() => resolve(STOPPED));
-    Promise.resolve(promise).then(resolve, reject).finally(off);
+    const detach = onAbort(signal, () => resolve(ABORTED));
+    Promise.resolve(promise).then(resolve, reject).finally(detach);
   });
 }
 
@@ -156,32 +132,33 @@ function unlessStopped<T>(promise: PromiseLike<T>, stop: StopSignal): Promise<T 
  * Reads one provider's models and modes, listing them separately when the snapshot lacks them.
  * Only that provider has to finish loading: one slow provider doesn't hold up the others. Pass
  * `snapshot` when the caller already read one; it's re-read if the provider was still loading.
- * The read stops, and stops polling the host, after `CATALOG_TIMEOUT_MS` or once `stop` fires.
+ * The read stops, and stops polling the host, after `CATALOG_TIMEOUT_MS` or once `signal` aborts.
  */
 export async function loadProviderCatalog(
   providers: Providers,
   provider: string,
-  { stop, ...options }: { cwd?: string; snapshot?: ProvidersSnapshot; stop?: StopSignal } = {},
+  { signal, ...options }: { cwd?: string; snapshot?: ProvidersSnapshot; signal?: AbortSignal } = {},
 ): Promise<ProviderCatalog> {
-  const read = createStop();
-  const timer = setTimeout(read.stop, CATALOG_TIMEOUT_MS);
-  const unlink = stop?.onStop(read.stop);
+  const read = new AbortController();
+  const abort = () => read.abort();
+  const timer = setTimeout(abort, CATALOG_TIMEOUT_MS);
+  const detach = signal && onAbort(signal, abort);
   try {
-    const result = await unlessStopped(
-      readProviderCatalog(providers, provider, options, read),
-      read,
+    const result = await unlessAborted(
+      readProviderCatalog(providers, provider, options, read.signal),
+      read.signal,
     );
-    if (result !== STOPPED) return result;
+    if (result !== ABORTED) return result;
     return unverifiableCatalog(
       provider,
-      stop?.stopped ? "the read was stopped" : "it didn't respond in time",
+      signal?.aborted ? "the read was stopped" : "it didn't respond in time",
     );
   } catch (error) {
     return unverifiableCatalog(provider, errorMessage(error));
   } finally {
     clearTimeout(timer);
-    unlink?.();
-    read.stop();
+    detach?.();
+    abort();
   }
 }
 
@@ -205,7 +182,7 @@ const isLoading = (snapshot: ProvidersSnapshot, provider: string) =>
 /**
  * A snapshot in which `provider` has finished loading, or the last one read when it doesn't
  * finish in time. Re-reads on each provider update, and every `LOADING_POLL_MS` in case an update
- * arrived before the subscription was live. Returns `STOPPED` as soon as `read` stops, even while
+ * arrived before the subscription was live. Returns `ABORTED` as soon as `signal` aborts, even while
  * a snapshot is pending, so the subscription is always released.
  */
 async function providerSnapshot(
@@ -213,11 +190,11 @@ async function providerSnapshot(
   provider: string,
   options: { cwd?: string },
   known: ProvidersSnapshot | undefined,
-  read: StopSignal,
-): Promise<ProvidersSnapshot | typeof STOPPED> {
-  if (read.stopped) return STOPPED;
-  const first = known ?? (await unlessStopped(providers.snapshot(options), read));
-  if (first === STOPPED || read.stopped) return STOPPED;
+  signal: AbortSignal,
+): Promise<ProvidersSnapshot | typeof ABORTED> {
+  if (signal.aborted) return ABORTED;
+  const first = known ?? (await unlessAborted(providers.snapshot(options), signal));
+  if (first === ABORTED || signal.aborted) return ABORTED;
   let snapshot = first;
   if (!isLoading(snapshot, provider)) return snapshot;
   let wake: (() => void) | undefined;
@@ -232,9 +209,9 @@ async function providerSnapshot(
     CATALOG_TIMEOUT_MS - 2 * LOADING_POLL_MS,
   );
   const unsubscribe = providers.subscribe(() => wake?.());
-  const offStop = read.onStop(() => wake?.());
+  const detach = onAbort(signal, () => wake?.());
   try {
-    while (!read.stopped) {
+    while (!signal.aborted) {
       if (expired) break;
       const timer = setTimeout(() => wake?.(), LOADING_POLL_MS);
       await new Promise<void>((resolve) => {
@@ -242,16 +219,16 @@ async function providerSnapshot(
       });
       clearTimeout(timer);
       wake = undefined;
-      if (read.stopped) return STOPPED;
-      const next = await unlessStopped(providers.snapshot(options), read);
-      if (next === STOPPED) return STOPPED;
+      if (signal.aborted) return ABORTED;
+      const next = await unlessAborted(providers.snapshot(options), signal);
+      if (next === ABORTED) return ABORTED;
       snapshot = next;
       if (!isLoading(snapshot, provider)) break;
     }
     return snapshot;
   } finally {
     clearTimeout(deadline);
-    offStop();
+    detach();
     unsubscribe();
   }
 }
@@ -267,13 +244,13 @@ async function readProviderCatalog(
   providers: Providers,
   provider: string,
   { snapshot: known, ...options }: { cwd?: string; snapshot?: ProvidersSnapshot },
-  read: StopSignal,
+  signal: AbortSignal,
 ): Promise<ProviderCatalog> {
   const unverifiable = (detail: string) => unverifiableCatalog(provider, detail);
   // A stopped read's result is discarded by `loadProviderCatalog`; it only has to end here.
   const stopped = () => unverifiable("the read was stopped");
-  const snapshot = await providerSnapshot(providers, provider, options, known, read);
-  if (snapshot === STOPPED || read.stopped) return stopped();
+  const snapshot = await providerSnapshot(providers, provider, options, known, signal);
+  if (snapshot === ABORTED || signal.aborted) return stopped();
   const entry = snapshot.entries.find((candidate) => candidate.provider === provider);
   if (!entry)
     return { status: "unavailable", message: `The ${provider} provider isn't on this host` };
@@ -293,13 +270,13 @@ async function readProviderCatalog(
   let modes = entry.modes;
   if (!models) {
     const listed = await providers.listModels(provider, options);
-    if (read.stopped) return stopped();
+    if (signal.aborted) return stopped();
     if (listed.error) return unverifiable(listed.error);
     models = listed.models ?? [];
   }
   if (!modes) {
     const listed = await providers.listModes(provider, options);
-    if (read.stopped) return stopped();
+    if (signal.aborted) return stopped();
     if (listed.error) return unverifiable(listed.error);
     modes = listed.modes ?? [];
   }
@@ -399,14 +376,15 @@ export async function applyPreset(
 ): Promise<void> {
   // Nothing signals that the draft or agent is gone, so check while the catalog loads: a lost
   // read stops polling the host and releases the apply lock.
-  const stop = createStop();
+  const controller = new AbortController();
+  const { signal } = controller;
   let lost: unknown;
   const check = () => {
     try {
       owned();
     } catch (error) {
       lost = error;
-      stop.stop();
+      controller.abort();
       return;
     }
     timer = setTimeout(check, LOADING_POLL_MS);
@@ -415,10 +393,10 @@ export async function applyPreset(
   const catalog = await loadProviderCatalog(
     providers,
     preset.provider,
-    cwd === undefined ? { stop } : { cwd, stop },
+    cwd === undefined ? { signal } : { cwd, signal },
   );
   clearTimeout(timer);
-  if (stop.stopped) throw lost;
+  if (signal.aborted) throw lost;
   await settle();
   const current = owned().agent;
   if (catalog.status !== "ready") throw new Error(`/${name} wasn't applied. ${catalog.message}.`);

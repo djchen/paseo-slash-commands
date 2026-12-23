@@ -20,7 +20,6 @@ import {
   type PresetField,
 } from "../../shared/commands";
 import {
-  createStop,
   disposeHostClient,
   loadProviderCatalog,
   openHostClient,
@@ -157,15 +156,15 @@ function useCatalog(hostId: string, provider: string | undefined, enabled: boole
   useEffect(() => {
     if (!loaded || !provider) return;
     // Stops polling a provider that is still loading once the editor or provider changes.
-    const stop = createStop();
+    const controller = new AbortController();
     void (async () => {
       const catalog = await loadProviderCatalog(loaded.api.providers, provider, {
         snapshot: loaded.snapshot,
-        stop,
+        signal: controller.signal,
       });
-      if (!stop.stopped) setSelected({ loaded, provider, catalog });
+      if (!controller.signal.aborted) setSelected({ loaded, provider, catalog });
     })();
-    return stop.stop;
+    return () => controller.abort();
   }, [loaded, provider]);
   const retry = useCallback(() => setAttempt((value) => value + 1), []);
   // The same object until an input changes, so the open picker's memoized options stay valid.

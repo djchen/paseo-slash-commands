@@ -16,57 +16,32 @@
     "suspicious": "error",
     "perf": "error"
   },
+  // Only what the categories don't already enable, and what's turned off.
   "rules": {
     "react/react-in-jsx-scope": "off",
     "no-await-in-loop": "off",
-    "no-unused-expressions": "error",
-    "no-useless-catch": "error",
-    "preserve-caught-error": "error",
     "require-await": "off",
-    "no-async-promise-executor": "error",
-    "no-useless-escape": "error",
-    "no-empty-pattern": "error",
-    "no-self-assign": "error",
-    "no-shadow": "error",
     "unicorn/consistent-function-scoping": "off",
     "unicorn/no-array-sort": "off",
-    "unicorn/no-useless-spread": "error",
-    "unicorn/no-useless-fallback-in-spread": "error",
-    "unicorn/no-new-array": "error",
-    "unicorn/no-empty-file": "error",
-    "promise/always-return": "error",
-    "promise/no-multiple-resolved": "error",
-    "react/no-array-index-key": "error",
     "react/jsx-no-useless-fragment": "error",
-    "react/jsx-no-constructed-context-values": "error",
     "react/no-unescaped-entities": "error",
     "react/button-has-type": "error",
     "react/jsx-max-depth": ["error", { "max": 6 }],
     "react-hooks/rules-of-hooks": "error",
-    "react-hooks/exhaustive-deps": "error",
-    "oxc/no-map-spread": "error",
-    "oxc/no-async-endpoint-handlers": "error",
-    "oxc/only-used-in-recursion": "error",
     "typescript/no-explicit-any": "error",
-    "typescript/prefer-as-const": "error",
-    "typescript/no-this-alias": "error",
-    // Kept for upstream parity; needs type-aware linting, so it's inactive while typeAware is false.
-    "typescript/no-unnecessary-type-assertion": "error",
     // Deferred: `type` → `interface` is style only; do it as a separate mechanical change.
     "typescript/consistent-type-definitions": "off",
-    // Paseo's allow-list covers its own entry points; this repo has no side-effect imports.
-    // Client/server/shared bundle boundaries are enforced by the overrides below,
-    // tsconfig.{client,shared}.json, and packaging.test.ts.
-    "import/no-unassigned-import": "error",
     "no-nested-ternary": "error",
-    "no-unneeded-ternary": "error",
     "complexity": ["error", { "max": 20 }],
     "max-depth": ["error", { "max": 4 }],
     "max-nested-callbacks": ["error", { "max": 3 }]
   },
+  // These, tsconfig.{client,shared}.json, and packaging.test.ts enforce the client/server/shared
+  // bundle boundaries.
   "overrides": [
     {
-      // Client and shared bundles run in web and React Native: no Node modules or DOM/Node globals.
+      // Client and shared bundles run in web and React Native: no Node modules or DOM/Node globals,
+      // except AbortController and AbortSignal in client code, which React Native provides.
       // No ES classes either. Hermes V1 supports them, but esbuild lowers class fields, private
       // members and static blocks to es2020 with helper variables that two evaluations of the same
       // class share (loops, field initializers, default parameters), and the plugin needs none.

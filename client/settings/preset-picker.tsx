@@ -11,12 +11,12 @@ import {
 } from "react-native";
 import type { PresetField } from "../../shared/commands";
 import { useLiveRegion } from "../live-region";
+import { rowMetrics } from "../picker";
 import {
   PRESET_FIELD_TITLES,
   filterOptions,
   highlightedIndex,
   optionKey,
-  optionRowMetrics,
   stepHighlight,
   type PresetOption,
 } from "./preset-model";
@@ -221,7 +221,7 @@ function ModelOptions({
   const highlighted = highlightedIndex(filtered, search.key, query);
   const highlightedOption = filtered[highlighted];
   const { fontScale } = useWindowDimensions();
-  const metrics = optionRowMetrics(interfaceScale(theme), fontScale);
+  const metrics = rowMetrics(interfaceScale(theme), fontScale, 1, OPTION_MIN_HEIGHT);
   const input = useRef<NativeTextInput>(null);
   const list = useRef<NativeFlatList<PresetOption>>(null);
 
@@ -355,7 +355,7 @@ function OptionRow({
   /** Roving focus: whether Tab reaches this option; undefined leaves the default. */
   tabbable?: boolean;
   /** A fixed row height (the Model list); otherwise at least 44. */
-  metrics?: ReturnType<typeof optionRowMetrics>;
+  metrics?: ReturnType<typeof rowMetrics>;
   onFocus?(): void;
   onPress(): void;
 }) {
@@ -391,7 +391,7 @@ function OptionRow({
           numberOfLines={1}
           style={[
             styles.text,
-            metrics ? { lineHeight: metrics.label } : null,
+            metrics ? { lineHeight: metrics.title } : null,
             option.missing ? { color: colors.statusWarning } : null,
           ]}
         >
@@ -400,7 +400,7 @@ function OptionRow({
         {option.hint || option.missing ? (
           <Text
             numberOfLines={1}
-            style={[styles.muted, metrics ? { lineHeight: metrics.hint } : null]}
+            style={[styles.muted, metrics ? { lineHeight: metrics.detail } : null]}
           >
             {option.missing ? "Not on this host" : option.hint}
           </Text>

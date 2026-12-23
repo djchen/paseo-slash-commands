@@ -51,19 +51,10 @@ const TEMPLATE_RANK = 4;
 function searchCommands(commands: readonly Command[], query: string): CommandSearch {
   const search = searchText(query);
   if (!search) return pinnedFirst(commands);
-  const ranked: { command: Command; rank: number }[] = [];
-  const templateOnly = new Set<Command>();
-  for (const command of commands) {
-    const rank = matchRank(command, search);
-    if (rank < 0) continue;
-    ranked.push({ command, rank });
-    if (rank === TEMPLATE_RANK) templateOnly.add(command);
-  }
-  // Array.prototype.sort is stable, which keeps catalog order within a rank.
-  return {
-    matches: ranked.sort((a, b) => a.rank - b.rank).map(({ command }) => command),
-    templateOnly,
-  };
+  // One list per rank, each in catalog order; rank -1 (no match) has none.
+  const ranks: Command[][] = [[], [], [], [], []];
+  for (const command of commands) ranks[matchRank(command, search)]?.push(command);
+  return { matches: ranks.flat(), templateOnly: new Set(ranks[TEMPLATE_RANK]) };
 }
 
 /** Pinned commands, then the rest, each in catalog order. */
@@ -324,13 +315,17 @@ export function pickerAnnouncement(
  * Picker row geometry for an Interface size `scale` (`theme.fontSize.base / 14`) and the OS font
  * scale: explicit line heights, so a name and a two-line description (or a one-line description
  * and a preset line) fit the fixed row on every font. Rendering, `getItemLayout`, scroll offsets,
- * and the footer fit all use `row`.
+ * and the footer fit all use `row`. The Settings Model picker's rows have one detail line and a
+ * minimum height.
  */
 export function rowMetrics(
   scale: number,
   fontScale: number,
+  detailLines = 2,
+  minHeight = 0,
 ): { title: number; detail: number; row: number } {
   const title = Math.round(18 * scale);
   const detail = Math.round(16 * scale);
-  return { title, detail, row: Math.ceil((7 + title + 2 * detail + 7) * Math.max(1, fontScale)) };
+  const content = Math.ceil((7 + title + detailLines * detail + 7) * Math.max(1, fontScale));
+  return { title, detail, row: Math.max(minHeight, content) };
 }

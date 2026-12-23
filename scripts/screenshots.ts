@@ -13,7 +13,6 @@ import fs from "node:fs";
 import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { chromium, expect, type Browser, type Locator, type Page } from "@playwright/test";
 import { errorMessage } from "../shared/errors.ts";
@@ -46,7 +45,7 @@ import {
   visible,
 } from "./lib/paseo-ui.ts";
 
-const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const REPO_ROOT = path.resolve(import.meta.dirname, "..");
 const IMAGES_DIR = path.join(REPO_ROOT, "docs", "images");
 const DEBUG_PREFIX = "paseo-screens-debug-";
 const DEFAULT_PROVIDER = "claude/claude-haiku-5-5";

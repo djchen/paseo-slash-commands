@@ -32,8 +32,10 @@ Rules that live in one file are in that file's header comment: read it before ed
   test exclusions and `OVERVIEW.md` listing rules.
 - Even for type imports: no Node/server in `client/`, no React/client in `server/`, only
   runtime-neutral code in `shared/`. No ES `class` or DOM/Node globals in `client/`, `shared/` or
-  `index.client.tsx`. Lint, `tsconfig.{client,shared}.json`, and `packaging.test.ts` enforce these
-  rules. Paseo builds client code with esbuild (`es2020`) and the app runs it on Hermes V1, so
+  `index.client.tsx`, except `AbortController`/`AbortSignal` in client code, which React Native
+  provides. Don't use `AbortSignal.any`, `AbortSignal.timeout` or `signal.reason` there: React
+  Native's types lack them. Lint, `tsconfig.{client,shared}.json`, and `packaging.test.ts` enforce
+  these rules. Paseo builds client code with esbuild (`es2020`) and the app runs it on Hermes V1, so
   ES2018 regex is fine; revisit if `requirements.paseo` drops below 0.21.3 or `requirements.app`
   is added. Hermes V1 runs classes too, but esbuild lowers class fields, private members and static
   blocks with helper variables that two evaluations of the same class share. The plugin needs no

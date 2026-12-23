@@ -1,5 +1,5 @@
 import { Icon } from "@getpaseo/plugin/client/ui";
-import { Fragment, memo, type Ref } from "react";
+import { Fragment, memo, useCallback } from "react";
 import { Text, View } from "react-native";
 import {
   displayDescription,
@@ -24,7 +24,7 @@ export const CommandRow = memo(function CommandRow({
   disabled,
   conflicts,
   menuOpen,
-  moreRef,
+  buttons,
   pinPending,
   onEdit,
   onRename,
@@ -40,8 +40,11 @@ export const CommandRow = memo(function CommandRow({
   conflicts: readonly string[];
   /** Whether this row's action bar (Copy template, Duplicate, Delete) is shown. */
   menuOpen: boolean;
-  /** More actions, where focus returns after the Delete dialog is cancelled. */
-  moreRef?: Ref<View>;
+  /**
+   * Mounted More actions buttons by file name, where focus returns after the Delete dialog is
+   * cancelled. The row keeps its own entry.
+   */
+  buttons: Map<string, View>;
   /** A pin change is being saved. */
   pinPending: boolean;
   onEdit(command: Command): void;
@@ -54,7 +57,15 @@ export const CommandRow = memo(function CommandRow({
   onDelete(command: Command): void;
 }) {
   const styles = useStyles(theme);
-  const { name } = command;
+  const { name, fileName } = command;
+  // Handles detach as a null node: `HoverPressable`'s merged ref drops a returned cleanup.
+  const moreRef = useCallback(
+    (node: View | null) => {
+      if (node === null) buttons.delete(fileName);
+      else buttons.set(fileName, node);
+    },
+    [buttons, fileName],
+  );
   const description = displayDescription(name, command.description);
   const hasDescription = command.description.trim().length > 0;
   const reserved = isReserved(name);
@@ -123,7 +134,7 @@ export const CommandRow = memo(function CommandRow({
           name="Ellipsis"
           label={`More actions for /${name}`}
           expanded={menuOpen}
-          onPress={() => onToggleMenu(command.fileName)}
+          onPress={() => onToggleMenu(fileName)}
           ref={moreRef}
         />
       </View>

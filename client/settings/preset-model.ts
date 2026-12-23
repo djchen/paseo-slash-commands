@@ -417,20 +417,3 @@ export function summaryParts(
         : draft[field]!,
   }));
 }
-
-/**
- * A Model picker row's height for an Interface size `scale` and the OS font scale: a label and a
- * hint line, at least 44 px. Rendering, `getItemLayout`, and scrolling all use it.
- */
-export function optionRowMetrics(
-  scale: number,
-  fontScale: number,
-): { label: number; hint: number; row: number } {
-  const label = Math.round(18 * scale);
-  const hint = Math.round(16 * scale);
-  return {
-    label,
-    hint,
-    row: Math.max(44, Math.ceil((7 + label + hint + 7) * Math.max(1, fontScale))),
-  };
-}

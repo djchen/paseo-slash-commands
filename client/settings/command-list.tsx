@@ -419,7 +419,7 @@ function CommandList({
   const addExamplesPending = useRef(false);
   // The row whose action bar is open, so only one is open at a time.
   const [menuFile, setExpandedMenuFile] = useMenuFile(snapshot);
-  const { moreRef, focusAfterDialog, cancelFocus } = useRowFocus(searchRef);
+  const { buttons, focusAfterDialog, cancelFocus } = useRowFocus(searchRef);
   const pins = usePinToggle(canWrite, toast);
 
   // The query has whitespace collapsed, so collapse it in what we match against too. Problem
@@ -624,7 +624,7 @@ function CommandList({
                   disabled={!canWrite}
                   conflicts={warningsByName?.get(command.name) ?? NO_CONFLICTS}
                   menuOpen={menuFile === command.fileName}
-                  moreRef={moreRef(command.fileName)}
+                  buttons={buttons}
                   pinPending={pins.pending.has(command.fileName)}
                   onEdit={editRow}
                   onRename={renameRow}
@@ -700,33 +700,14 @@ function useMenuFile(snapshot: Snapshot) {
  * when that row is gone. Web only; native has no reliable focus target.
  */
 function useRowFocus(searchRef: RefObject<NativeTextInput | null>) {
-  // Each row's More actions button by file name, with one stable ref callback per file.
+  // Each row's More actions button by file name; rows add and remove their own.
   const [buttons] = useState(() => new Map<string, View>());
-  const [callbacks] = useState(() => new Map<string, (node: View | null) => void>());
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(
     () => () => {
       if (timer.current !== null) clearTimeout(timer.current);
     },
     [],
-  );
-  const moreRef = useCallback(
-    (fileName: string) => {
-      const existing = callbacks.get(fileName);
-      if (existing) return existing;
-      const callback = (node: View | null) => {
-        if (node) {
-          buttons.set(fileName, node);
-          callbacks.set(fileName, callback);
-        } else if (callbacks.get(fileName) === callback) {
-          buttons.delete(fileName);
-          callbacks.delete(fileName);
-        }
-      };
-      callbacks.set(fileName, callback);
-      return callback;
-    },
-    [buttons, callbacks],
   );
   const cancelFocus = useCallback(() => {
     if (timer.current !== null) clearTimeout(timer.current);
@@ -745,7 +726,7 @@ function useRowFocus(searchRef: RefObject<NativeTextInput | null>) {
     },
     [buttons, cancelFocus, searchRef],
   );
-  return { moreRef, focusAfterDialog, cancelFocus };
+  return { buttons, focusAfterDialog, cancelFocus };
 }
 
 function usePinToggle(canWrite: boolean, toast: ToastApi) {

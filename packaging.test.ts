@@ -1,11 +1,10 @@
 import { execFileSync, type ExecFileSyncOptionsWithStringEncoding } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, posix } from "node:path";
-import { fileURLToPath } from "node:url";
 import { parseSync, Visitor } from "oxc-parser";
 import { describe, expect, it } from "vitest";
 
-const ROOT = fileURLToPath(new URL(".", import.meta.url));
+const ROOT = import.meta.dirname;
 const SOURCE_EXT = /\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs)$/;
 const TEST_FILE = /\.test(?:\.|$)/;
 

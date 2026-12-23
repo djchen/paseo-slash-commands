@@ -551,4 +551,10 @@ describe("rowMetrics", () => {
   ])("at Interface size $size and OS font scale $fontScale", ({ size, fontScale, expected }) => {
     expect(rowMetrics(size / 14, fontScale)).toEqual(expected);
   });
+
+  it("sizes Settings Model rows for a label and a hint, at least 44 px", () => {
+    expect(rowMetrics(1, 1, 1, 44)).toEqual({ title: 18, detail: 16, row: 48 });
+    expect(rowMetrics(0.7, 1, 1, 44).row).toBe(44);
+    expect(rowMetrics(1.5, 1.3, 1, 44).row).toBe(Math.ceil((7 + 27 + 24 + 7) * 1.3));
+  });
 });
