@@ -12,7 +12,6 @@ import fsp from "node:fs/promises";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { errorMessage } from "../shared/errors.ts";
 import { acquireLock } from "./lib/e2e-lock.ts";
 import {
@@ -24,7 +23,7 @@ import {
   type DaemonState,
 } from "./lib/paseo-daemon.ts";
 
-const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const REPO_ROOT = path.resolve(import.meta.dirname, "..");
 const LOCK_DIR = path.join(REPO_ROOT, "node_modules", ".cache", "paseo-e2e");
 const LOG_DIR = path.join(REPO_ROOT, "test-results", "daemon");
 const PLAYWRIGHT_CLI = createRequire(import.meta.url).resolve("@playwright/test/cli");

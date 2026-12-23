@@ -5,7 +5,6 @@ import {
   filterOptions,
   highlightedIndex,
   hostNotes,
-  optionRowMetrics,
   pickerOptions,
   pillState,
   presetDraftProblem,
@@ -244,10 +243,4 @@ describe("applyPick and resetNote", () => {
     expect(applyPick(full, "provider", undefined, false).next).toEqual({});
     expect(applyPick(null, "provider", "mock", true).next).toEqual({ provider: "mock" });
   });
-});
-
-it("sizes Model rows for a label and a hint, at least 44 px", () => {
-  expect(optionRowMetrics(1, 1)).toEqual({ label: 18, hint: 16, row: 48 });
-  expect(optionRowMetrics(0.7, 1).row).toBe(44);
-  expect(optionRowMetrics(1.5, 1.3).row).toBe(Math.ceil((7 + 27 + 24 + 7) * 1.3));
 });

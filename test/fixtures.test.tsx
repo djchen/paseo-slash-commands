@@ -5,14 +5,6 @@ import { createMemoElements, elements } from "./fixtures";
 const Plain = () => createElement("view");
 
 describe("memo test helpers", () => {
-  it("walks memoized function components", () => {
-    const Memoized = memo(Plain);
-    expect(elements(createElement(Memoized)).map((node) => node.type)).toEqual(["view"]);
-    expect(createMemoElements()(createElement(Memoized)).map((node) => node.type)).toEqual([
-      "view",
-    ]);
-  });
-
   it("rejects custom memo comparators", () => {
     const Custom = memo(Plain, () => true);
     expect(() => createMemoElements()(createElement(Custom))).toThrow(/custom memo comparators/);

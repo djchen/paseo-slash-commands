@@ -15,17 +15,17 @@ export default function contribute(client: PluginClientContext) {
   const agentCatalogs = createAgentCatalogs();
   const presetSends = createPresetSends();
   const removeAgentCommands = createRegistrar(client, store, presetSends.emit);
-  const removePickerAction = client.addAction({
+  client.addAction({
     id: PICKER_ACTION,
     title: "Insert slash command",
     icon: "SquareSlash",
     context: "global",
   });
-  const removePickerKeybinding = client.addKeybinding({
+  client.addKeybinding({
     action: PICKER_ACTION,
     combo: "Mod+Alt+/",
   });
-  const removePickerCommandCenterItem = client.addCommandCenterItem({
+  client.addCommandCenterItem({
     id: "insert-command",
     action: PICKER_ACTION,
     keywords: ["slash", "command", "prompt", "template", "arguments"],
@@ -34,14 +34,14 @@ export default function contribute(client: PluginClientContext) {
   function Settings(props: PluginSurfaceProps) {
     return <SlashCommandsSettings {...props} store={store} />;
   }
-  const removeComposerItem = client.addComposerItem({
+  client.addComposerItem({
     id: "command-picker",
     Component: createComposerItem(store, agentCatalogs, () =>
       client.openSettings(SETTINGS_SCREEN_ID),
     ),
   });
 
-  const removeNoticePill = client.addComposerPillItem({
+  client.addComposerPillItem({
     id: "preset-notice",
     title: "Command preset",
     Component: createPresetNoticePill(store, presetSends, agentCatalogs, client, () =>
@@ -49,21 +49,16 @@ export default function contribute(client: PluginClientContext) {
     ),
   });
 
-  const removeSettings = client.addSettingsScreen({
+  client.addSettingsScreen({
     id: SETTINGS_SCREEN_ID,
     title: "Slash Commands",
     icon: "SquareSlash",
     Component: Settings,
   });
 
+  // Paseo removes the client.add* registrations itself after this cleanup.
   return () => {
     removeAgentCommands();
     store.dispose();
-    void removeNoticePill();
-    void removeComposerItem();
-    void removeSettings();
-    void removePickerCommandCenterItem();
-    void removePickerKeybinding();
-    void removePickerAction();
   };
 }

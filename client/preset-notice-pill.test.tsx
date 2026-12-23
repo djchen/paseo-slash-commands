@@ -932,16 +932,22 @@ describe("preset notice pill", () => {
     expect(catalogs.latest(hostId, "a1", "mock")).toBeUndefined();
   });
 
+  /** Mounts the pill for a sent `/review`, with a picker waiting on the same catalog lookup. */
+  function setupWaitingPicker() {
+    const active = composer("/review", { mode: null });
+    mocks.composers = [active];
+    const { renderPill, sends, catalogs } = setup(withPreset());
+    renderPill();
+    const waiting = catalogs.loadForComposer(mocks.paseo, "h1", active as never, "mock");
+    return { active, waiting, renderPill, sends, catalogs };
+  }
+
   it.each(["fails", "returns late"])(
     "uses send.cwd for the waiting picker and pill when the old lookup %s",
     async (outcome) => {
       const cwdRead = pendingCwd();
       mocks.snapshot.mockImplementation(snapshotByCwd);
-      const active = composer("/review", { mode: null });
-      mocks.composers = [active];
-      const { renderPill, sends, catalogs } = setup(withPreset());
-      renderPill();
-      const waiting = catalogs.loadForComposer(mocks.paseo, "h1", active as never, "mock");
+      const { active, waiting, renderPill, sends, catalogs } = setupWaitingPicker();
 
       sends.emit(sent(withPreset(), { mode: null }));
       await vi.advanceTimersByTimeAsync(0);
@@ -963,11 +969,7 @@ describe("preset notice pill", () => {
   it("keeps a ready lookup when a send replacement fails", async () => {
     const cwdRead = pendingCwd();
     mocks.snapshot.mockRejectedValueOnce(new Error("offline")).mockImplementation(snapshotByCwd);
-    const active = composer("/review", { mode: null });
-    mocks.composers = [active];
-    const { renderPill, sends, catalogs } = setup(withPreset());
-    renderPill();
-    const waiting = catalogs.loadForComposer(mocks.paseo, "h1", active as never, "mock");
+    const { waiting, renderPill, sends, catalogs } = setupWaitingPicker();
 
     sends.emit(sent(withPreset(), { mode: null }));
     await vi.advanceTimersByTimeAsync(0);
@@ -988,11 +990,7 @@ describe("preset notice pill", () => {
     const cwdRead = pendingCwd();
     const sendSnapshot = deferred<ReturnType<typeof snapshot>>();
     mocks.snapshot.mockReturnValueOnce(sendSnapshot.promise);
-    const active = composer("/review", { mode: null });
-    mocks.composers = [active];
-    const { renderPill, sends, catalogs } = setup(withPreset());
-    renderPill();
-    const waiting = catalogs.loadForComposer(mocks.paseo, "h1", active as never, "mock");
+    const { waiting, renderPill, sends, catalogs } = setupWaitingPicker();
 
     sends.emit(sent(withPreset(), { mode: null }));
     await vi.advanceTimersByTimeAsync(0);

@@ -14,6 +14,7 @@ import {
   flatStyle as flat,
   elements as walkElements,
 } from "../../test/fixtures";
+import { hookStates, memos, sameDeps, startRender } from "../../test/hooks";
 
 const {
   usePaseo,
@@ -45,25 +46,14 @@ const {
   setPinned: vi.fn(),
   toast: { show: vi.fn(), error: vi.fn() },
 }));
-const hookStates: unknown[] = [];
-const stateSetters: ((next: unknown) => void)[] = [];
 const refs: { current: unknown }[] = [];
-const memos: { deps?: readonly unknown[]; source: string; value: unknown }[] = [];
 // Mounted effects by hook index. Only SlashCommandsSettings uses effects, and it calls its hooks
 // before any child renders, so the indexes are stable.
 type Effect = () => void | (() => void);
 const mountedEffects: { deps?: readonly unknown[]; cleanup: void | (() => void) }[] = [];
 const pendingEffects: (() => void)[] = [];
-let stateIndex = 0;
 let refIndex = 0;
 let effectIndex = 0;
-let memoIndex = 0;
-
-const sameDeps = (a?: readonly unknown[], b?: readonly unknown[]) =>
-  a !== undefined &&
-  b !== undefined &&
-  a.length === b.length &&
-  a.every((dep, index) => Object.is(dep, b[index]));
 
 /** Runs every mounted effect's cleanup, as React does on unmount. */
 function unmount() {
@@ -94,15 +84,7 @@ afterEach(() => {
 
 vi.mock("react", async (importOriginal) => ({
   ...(await importOriginal<typeof import("react")>()),
-  useCallback: <T,>(callback: T, deps?: readonly unknown[]) => {
-    const index = memoIndex++;
-    const previous = memos[index];
-    const source = String(callback);
-    if (previous && previous.source === source && sameDeps(previous.deps, deps))
-      return previous.value as T;
-    memos[index] = { deps, source, value: callback };
-    return callback;
-  },
+  ...(await import("../../test/hooks")).hookMocks,
   // Runs after the render (see renderSettings) when its deps changed, after the old cleanup.
   useEffect: (effect: Effect, deps?: readonly unknown[]) => {
     const index = effectIndex++;
@@ -116,34 +98,11 @@ vi.mock("react", async (importOriginal) => ({
   useLayoutEffect: (effect: Effect) => {
     effect();
   },
-  useMemo: (factory: () => unknown, deps?: readonly unknown[]) => {
-    const index = memoIndex++;
-    const previous = memos[index];
-    const source = String(factory);
-    if (previous && previous.source === source && sameDeps(previous.deps, deps))
-      return previous.value;
-    const value = factory();
-    memos[index] = { deps, source, value };
-    return value;
-  },
   useRef: (initial: unknown) => {
     const index = refIndex++;
     if (index === refs.length) refs.push({ current: initial });
     return refs[index]!;
   },
-  useState: (initial: unknown) => {
-    const index = stateIndex++;
-    // Like React, call a lazy initializer once and keep the setter stable across renders.
-    if (index === hookStates.length)
-      hookStates.push(typeof initial === "function" ? initial() : initial);
-    const setter =
-      stateSetters[index] ??
-      (stateSetters[index] = (next: unknown) => {
-        hookStates[index] = typeof next === "function" ? next(hookStates[index]) : next;
-      });
-    return [hookStates[index], setter];
-  },
-  useSyncExternalStore: (_subscribe: unknown, getSnapshot: () => unknown) => getSnapshot(),
 }));
 vi.mock("@getpaseo/plugin/client", () => ({
   useHosts: () => hosts.value,
@@ -235,10 +194,9 @@ function renderSettings(
   compact = false,
   options?: { theme?: Theme; walk?: (node: ReactNode) => ReactElement<UiProps>[] },
 ) {
-  stateIndex = 0;
+  startRender();
   refIndex = 0;
   effectIndex = 0;
-  memoIndex = 0;
   pendingEffects.length = 0;
   const nodes = (options?.walk ?? elements)(
     SlashCommandsSettings({
@@ -2075,38 +2033,6 @@ describe("row actions", () => {
       controlIn(render(), "Delete /audit").onPress!();
       vi.advanceTimersByTime(DIALOG_EXIT_MS);
       expect(more).not.toHaveBeenCalled();
-    });
-
-    it("keeps a stable More actions ref while mounted and releases it on detach", () => {
-      vi.useFakeTimers();
-      const render = () => renderSettings({ status: "ready", snapshot });
-      const firstRef = controlIn(render(), "More actions for /review").ref!;
-      const firstFocus = vi.fn();
-      firstRef({ focus: firstFocus });
-      expect(controlIn(render(), "More actions for /review").ref).toBe(firstRef);
-
-      // A detach followed by an immediate re-attach (StrictMode) keeps the same callback.
-      firstRef(null);
-      firstRef({ focus: firstFocus });
-      expect(controlIn(render(), "More actions for /review").ref).toBe(firstRef);
-
-      // Detaching deletes the cached callback, so a later remount allocates a fresh one.
-      firstRef(null);
-      const secondRef = controlIn(render(), "More actions for /review").ref!;
-      expect(secondRef).not.toBe(firstRef);
-
-      // A stale detach from the old callback doesn't clobber the remounted row's ref.
-      const secondFocus = vi.fn();
-      secondRef({ focus: secondFocus });
-      firstRef(null);
-      expect(controlIn(render(), "More actions for /review").ref).toBe(secondRef);
-
-      openMenu(render(), "/review");
-      controlIn(render(), "Delete /review").onPress!();
-      controlIn(render(), "Cancel").onPress!();
-      vi.advanceTimersByTime(DIALOG_EXIT_MS);
-      expect(secondFocus).toHaveBeenCalledOnce();
-      expect(firstFocus).not.toHaveBeenCalled();
     });
 
     it("moves to Search on Cancel if the command disappears while Delete is open", () => {

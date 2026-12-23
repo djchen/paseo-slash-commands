@@ -6,7 +6,7 @@ import {
   type ReactElement,
   type ReactNode,
 } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SnapshotSchema, type Command, type Snapshot } from "../../shared/commands";
 import { deriveArgumentHint, usesShellBlocks } from "../../shared/template";
 import { loadNotice, type CommandStoreState } from "../command-store";
@@ -27,6 +27,7 @@ import {
   flatStyle,
   elements as walkElements,
 } from "../../test/fixtures";
+import { hookStates, memos, sameDeps, startRender } from "../../test/hooks";
 
 const { save, copyText, toast, hosts, paseo, effects, cleanups, ranDeps, windowSize } = vi.hoisted(
   () => ({
@@ -42,36 +43,16 @@ const { save, copyText, toast, hosts, paseo, effects, cleanups, ranDeps, windowS
     windowSize: { value: { fontScale: 1, height: 0 } },
   }),
 );
-const hookStates: unknown[] = [];
-const stateSetters: ((next: unknown) => void)[] = [];
-const memos: { deps?: readonly unknown[]; source: string; value: unknown }[] = [];
-let stateIndex = 0;
 let effectIndex = 0;
-let memoIndex = 0;
-
-const sameDeps = (a?: readonly unknown[], b?: readonly unknown[]) =>
-  a !== undefined &&
-  b !== undefined &&
-  a.length === b.length &&
-  a.every((dep, index) => Object.is(dep, b[index]));
 
 vi.mock("react", async (importOriginal) => ({
   ...(await importOriginal<typeof import("react")>()),
-  useCallback: <T,>(callback: T, deps?: readonly unknown[]) => {
-    const index = memoIndex++;
-    const previous = memos[index];
-    const source = String(callback);
-    if (previous && previous.source === source && sameDeps(previous.deps, deps))
-      return previous.value as T;
-    memos[index] = { deps, source, value: callback };
-    return callback;
-  },
+  ...(await import("../../test/hooks")).hookMocks,
   // Recorded, not run: preset tests run the latest render's effects with `loaded`. Like React,
   // an effect whose deps match its last run is skipped, and a re-run first runs its last cleanup.
   useEffect: (effect: () => void | (() => void), deps?: readonly unknown[]) => {
     const index = effectIndex++;
-    const last = ranDeps[index];
-    if (last && deps?.every((dep, i) => Object.is(dep, last[i]))) return;
+    if (sameDeps(ranDeps[index], deps)) return;
     effects.push(() => {
       ranDeps[index] = deps;
       cleanups[index]?.();
@@ -80,29 +61,7 @@ vi.mock("react", async (importOriginal) => ({
   },
   useDeferredValue: vi.fn(<T,>(value: T) => value),
   useId: () => ":preset:",
-  useMemo: (factory: () => unknown, deps?: readonly unknown[]) => {
-    const index = memoIndex++;
-    const previous = memos[index];
-    const source = String(factory);
-    if (previous && previous.source === source && sameDeps(previous.deps, deps))
-      return previous.value;
-    const value = factory();
-    memos[index] = { deps, source, value };
-    return value;
-  },
   useRef: vi.fn((initial: unknown) => ({ current: initial })),
-  useState: (initial: unknown) => {
-    const index = stateIndex++;
-    if (index === hookStates.length)
-      hookStates.push(typeof initial === "function" ? (initial as () => unknown)() : initial);
-    const setter =
-      stateSetters[index] ??
-      (stateSetters[index] = (next: unknown) => {
-        hookStates[index] = typeof next === "function" ? next(hookStates[index]) : next;
-      });
-    return [hookStates[index], setter];
-  },
-  useSyncExternalStore: (_subscribe: unknown, getSnapshot: () => unknown) => getSnapshot(),
 }));
 vi.mock("../../shared/template", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../shared/template")>();
@@ -246,6 +205,8 @@ beforeEach(() => {
   vi.mocked(usesShellBlocks).mockClear();
 });
 
+afterEach(() => vi.useRealTimers());
+
 const original = cmd("review", "Review this");
 const theme = { colors: {} } as Theme;
 
@@ -259,9 +220,8 @@ function renderEditor(
   editorTheme: Theme = theme,
 ) {
   if (hookStates.length === 0) memos.length = 0;
-  stateIndex = 0;
+  startRender();
   effectIndex = 0;
-  memoIndex = 0;
   effects.length = 0;
   return walk(
     CommandEditor({
@@ -276,11 +236,21 @@ function renderEditor(
   );
 }
 
+/** Renders the editor over a list holding only `command`, opened to edit it. */
+const renderCommand = (
+  command: Command,
+  ...rest: Parameters<typeof renderEditor> extends [unknown, unknown, ...infer Rest] ? Rest : never
+) =>
+  renderEditor(
+    { commands: [command], problems: [] },
+    { draft: draftOf(command), original: command },
+    ...rest,
+  );
+
 /** Renders Settings; seed `hookStates[0]` (its editor state) to open the editor. */
 function renderSettingsEditor(storeState: CommandStoreState) {
-  stateIndex = 0;
+  startRender();
   effectIndex = 0;
-  memoIndex = 0;
   effects.length = 0;
   return elements(
     SlashCommandsSettings({
@@ -432,8 +402,7 @@ it("keeps a complex description read-only and saves template edits with the orig
 
 it("shows the name for an empty read-only description and saves the description unchanged", async () => {
   const command = { ...original, description: "", descriptionEditable: false };
-  const snapshot = { commands: [command], problems: [] };
-  const render = () => renderEditor(snapshot, { draft: draftOf(command), original: command });
+  const render = () => renderCommand(command);
 
   const nodes = render();
   expect(descriptionIn(nodes)).toEqual({
@@ -961,8 +930,7 @@ describe("preset", () => {
         },
         presetEditable: true,
       };
-      const target = { draft: draftOf(command), original: command };
-      const render = () => renderEditor({ commands: [command], problems: [] }, target);
+      const render = () => renderCommand(command);
       expect(textIn(await loaded(render))).toContain("No changes");
       controlIn(render(), FILL).onPress!();
       await flush();
@@ -1036,8 +1004,7 @@ describe("preset", () => {
 
   it("resets thinking on a model change like the native controls, and saves the preset", async () => {
     useHost();
-    const target = { draft: draftOf(original), original };
-    const render = () => renderEditor({ commands: [original], problems: [] }, target);
+    const render = () => renderCommand(original);
     await loaded(render);
     controlIn(render(), "Add preset").onPress!();
     radio(render(), "Mock").onPress!();
@@ -1117,8 +1084,7 @@ describe("preset", () => {
       preset: { values: { provider: "mock", model: "five-minute-stream" }, errors: [] },
       presetEditable: true,
     };
-    const target = { draft: draftOf(command), original: command };
-    const render = () => renderEditor({ commands: [command], problems: [] }, target);
+    const render = () => renderCommand(command);
     await loaded(render);
     controlIn(openPill(render, "model"), "Filter models").onChangeText!("1");
     let nodes = render();
@@ -1158,8 +1124,7 @@ describe("preset", () => {
       preset: { values, errors: [] },
       presetEditable: true,
     };
-    const target = { draft: draftOf(command), original: command };
-    const render = () => renderEditor({ commands: [command], problems: [] }, target);
+    const render = () => renderCommand(command);
     await loaded(render);
     choose(render, "provider", "Other");
     // Mode IDs belong to the provider, so the mode resets even before the new catalog loads.
@@ -1190,9 +1155,8 @@ describe("preset", () => {
       preset: { values, errors },
       presetEditable: true,
     };
-    const target = { draft: draftOf(command), original: command };
     const onClose = vi.fn();
-    const render = () => renderEditor({ commands: [command], problems: [] }, target, onClose);
+    const render = () => renderCommand(command, onClose);
     await loaded(render);
     controlIn(render(), "Remove preset").onPress!();
     let nodes = render();
@@ -1223,8 +1187,7 @@ describe("preset", () => {
       preset: { values: { provider: "mock" }, errors: [] },
       presetEditable: true,
     };
-    const target = { draft: draftOf(command), original: command };
-    const render = () => renderEditor({ commands: [command], problems: [] }, target);
+    const render = () => renderCommand(command);
     await loaded(render);
     choose(render, "provider", "No preset");
     const nodes = render();
@@ -1278,8 +1241,7 @@ describe("preset", () => {
       ),
     };
     useHost(vi.fn(async () => ({ entries: [withDefaults] })));
-    const target = { draft: draftOf(original), original };
-    const render = () => renderEditor({ commands: [original], problems: [] }, target);
+    const render = () => renderCommand(original);
     await loaded(render);
     controlIn(render(), "Add preset").onPress!();
     radio(render(), "Mock").onPress!();
@@ -1322,8 +1284,7 @@ describe("preset", () => {
       },
       presetEditable: true,
     };
-    const target = { draft: draftOf(command), original: command };
-    const render = () => renderEditor({ commands: [command], problems: [] }, target);
+    const render = () => renderCommand(command);
     let nodes = await loaded(render);
     expect(pills(nodes).provider).toMatchObject({ value: "Not set, required" });
     expect(pills(nodes).model).toMatchObject({
@@ -1358,107 +1319,81 @@ describe("preset", () => {
 
   it("doesn't mark saved IDs unavailable while the provider can't be checked", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    try {
-      useHost(vi.fn(async () => ({ entries: [{ ...MOCK, status: "loading" }, OFF] })));
-      const command: Command = {
-        ...original,
-        preset: { values: { provider: "mock", model: "gone", mode: "plan" }, errors: [] },
-        presetEditable: true,
-      };
-      const render = () =>
-        renderEditor(
-          { commands: [command], problems: [] },
-          { draft: draftOf(command), original: command },
-        );
-      await loaded(render);
-      // The provider list shows at once; its catalog waits for the provider to finish loading.
-      await vi.advanceTimersByTimeAsync(10_000);
-      const nodes = await loaded(render);
-      expect(pills(nodes).model!.value).toBe("gone");
-      expect(pills(nodes).mode!.value).toBe("plan");
-      expect(pills(nodes).thinking!.value).toBe("Don't change");
-      expect(textIn(nodes)).not.toContain("changes nothing");
-      expect(textIn(nodes)).toContain(
-        "Couldn't check the mock provider on this host: it is loading",
-      );
-      const models = optionLabels(openPill(render, "model"));
-      expect(models).toContain("gone");
-      expect(models).not.toContain("gone, not on this host");
-      modal(render())!.onOpenChange(false);
-      const open = openPill(render, "thinking");
-      expect(optionLabels(open)).toEqual(["Don't change, Keep the new agent's thinking"]);
-      expect(textIn(open)).toContain("Can't list this model's thinking levels on this host");
-    } finally {
-      vi.useRealTimers();
-    }
+    useHost(vi.fn(async () => ({ entries: [{ ...MOCK, status: "loading" }, OFF] })));
+    const command: Command = {
+      ...original,
+      preset: { values: { provider: "mock", model: "gone", mode: "plan" }, errors: [] },
+      presetEditable: true,
+    };
+    const render = () => renderCommand(command);
+    await loaded(render);
+    // The provider list shows at once; its catalog waits for the provider to finish loading.
+    await vi.advanceTimersByTimeAsync(10_000);
+    const nodes = await loaded(render);
+    expect(pills(nodes).model!.value).toBe("gone");
+    expect(pills(nodes).mode!.value).toBe("plan");
+    expect(pills(nodes).thinking!.value).toBe("Don't change");
+    expect(textIn(nodes)).not.toContain("changes nothing");
+    expect(textIn(nodes)).toContain("Couldn't check the mock provider on this host: it is loading");
+    const models = optionLabels(openPill(render, "model"));
+    expect(models).toContain("gone");
+    expect(models).not.toContain("gone, not on this host");
+    modal(render())!.onOpenChange(false);
+    const open = openPill(render, "thinking");
+    expect(optionLabels(open)).toEqual(["Don't change, Keep the new agent's thinking"]);
+    expect(textIn(open)).toContain("Can't list this model's thinking levels on this host");
   });
 
   it("stops polling a loading provider when the editor unmounts", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    try {
-      const { readSnapshot } = useHost(
-        vi.fn(async () => ({ entries: [{ ...MOCK, status: "loading" }] })),
-      );
-      const command: Command = {
-        ...original,
-        preset: { values: { provider: "mock" }, errors: [] },
-        presetEditable: true,
-      };
-      const render = () =>
-        renderEditor(
-          { commands: [command], problems: [] },
-          { draft: draftOf(command), original: command },
-        );
-      await loaded(render);
-      const polled = readSnapshot.mock.calls.length;
-      await vi.advanceTimersByTimeAsync(500);
-      expect(readSnapshot).toHaveBeenCalledTimes(polled + 1);
-      for (const cleanup of cleanups.splice(0)) cleanup?.();
-      await vi.advanceTimersByTimeAsync(10_000);
-      expect(readSnapshot).toHaveBeenCalledTimes(polled + 1);
-      expect(vi.getTimerCount()).toBe(0);
-    } finally {
-      vi.useRealTimers();
-    }
+    const { readSnapshot } = useHost(
+      vi.fn(async () => ({ entries: [{ ...MOCK, status: "loading" }] })),
+    );
+    const command: Command = {
+      ...original,
+      preset: { values: { provider: "mock" }, errors: [] },
+      presetEditable: true,
+    };
+    const render = () => renderCommand(command);
+    await loaded(render);
+    const polled = readSnapshot.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(500);
+    expect(readSnapshot).toHaveBeenCalledTimes(polled + 1);
+    for (const cleanup of cleanups.splice(0)) cleanup?.();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(readSnapshot).toHaveBeenCalledTimes(polled + 1);
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it("stops polling a loading provider when another provider is picked", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    try {
-      const { readSnapshot } = useHost(
-        vi.fn(async () => ({
-          entries: [
-            { ...MOCK, status: "loading" },
-            { ...MOCK, provider: "other", label: "Other" },
-          ],
-        })),
-      );
-      const command: Command = {
-        ...original,
-        preset: { values: { provider: "mock" }, errors: [] },
-        presetEditable: true,
-      };
-      const render = () =>
-        renderEditor(
-          { commands: [command], problems: [] },
-          { draft: draftOf(command), original: command },
-        );
-      await loaded(render);
-      const polled = readSnapshot.mock.calls.length;
-      await vi.advanceTimersByTimeAsync(500);
-      expect(readSnapshot).toHaveBeenCalledTimes(polled + 1);
-      choose(render, "provider", "Other");
-      // Other's catalog comes from the provider list already read, so it needs no snapshot.
-      const nodes = await loaded(render);
-      expect(pills(nodes).model!.accessibilityState).not.toMatchObject({ disabled: true });
-      expect(optionLabels(openPill(render, "model"))).toContain("10s");
-      modal(render())!.onOpenChange(false);
-      await vi.advanceTimersByTimeAsync(10_000);
-      expect(readSnapshot).toHaveBeenCalledTimes(polled + 1);
-      expect(vi.getTimerCount()).toBe(0);
-    } finally {
-      vi.useRealTimers();
-    }
+    const { readSnapshot } = useHost(
+      vi.fn(async () => ({
+        entries: [
+          { ...MOCK, status: "loading" },
+          { ...MOCK, provider: "other", label: "Other" },
+        ],
+      })),
+    );
+    const command: Command = {
+      ...original,
+      preset: { values: { provider: "mock" }, errors: [] },
+      presetEditable: true,
+    };
+    const render = () => renderCommand(command);
+    await loaded(render);
+    const polled = readSnapshot.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(500);
+    expect(readSnapshot).toHaveBeenCalledTimes(polled + 1);
+    choose(render, "provider", "Other");
+    // Other's catalog comes from the provider list already read, so it needs no snapshot.
+    const nodes = await loaded(render);
+    expect(pills(nodes).model!.accessibilityState).not.toMatchObject({ disabled: true });
+    expect(optionLabels(openPill(render, "model"))).toContain("10s");
+    modal(render())!.onOpenChange(false);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(readSnapshot).toHaveBeenCalledTimes(polled + 1);
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it("shows the preset as a summary with Retry when the catalog fails, and saves without it", async () => {
@@ -1471,8 +1406,7 @@ describe("preset", () => {
       preset: { values: { provider: "mock", mode: "load-test" }, errors: [] },
       presetEditable: true,
     };
-    const target = { draft: draftOf(command), original: command };
-    const render = () => renderEditor({ commands: [command], problems: [] }, target);
+    const render = () => renderCommand(command);
     expect(textIn(render())).toContain("Loading this host's providers…");
     const nodes = await loaded(render);
     expect(pills(nodes)).toEqual({});
@@ -1501,8 +1435,7 @@ describe("preset", () => {
       },
       presetEditable: true,
     };
-    const target = { draft: draftOf(command), original: command };
-    const render = () => renderEditor({ commands: [command], problems: [] }, target);
+    const render = () => renderCommand(command);
     await loaded(render);
     choose(render, "mode", "Load Test");
     let nodes = render();
@@ -1538,8 +1471,7 @@ describe("preset", () => {
       },
       presetEditable: true,
     };
-    const target = { draft: draftOf(command), original: command };
-    const render = () => renderEditor({ commands: [command], problems: [] }, target);
+    const render = () => renderCommand(command);
     const warning = "Saving removes the paseo-model line, since its value couldn't be read.";
     const nodes = await loaded(render);
     expect(textIn(nodes)).not.toContain(warning);
@@ -1557,8 +1489,7 @@ describe("preset", () => {
       },
       presetEditable: true,
     };
-    const target = { draft: draftOf(command), original: command };
-    const render = () => renderEditor({ commands: [command], problems: [] }, target);
+    const render = () => renderCommand(command);
     expect(textIn(await loaded(render))).toContain("paseo-thinking needs paseo-model");
     choose(render, "model", "10s");
     expect(textIn(render())).not.toContain("paseo-thinking needs paseo-model");
@@ -1574,8 +1505,7 @@ describe("preset", () => {
       },
       presetEditable: true,
     };
-    const target = { draft: draftOf(command), original: command };
-    const render = () => renderEditor({ commands: [command], problems: [] }, target);
+    const render = () => renderCommand(command);
     const warning = "Saving removes the paseo-mode line, since its value couldn't be read.";
     await loaded(render);
     // Undoing the removal leaves nothing to save.
@@ -1607,8 +1537,7 @@ describe("preset", () => {
       },
       presetEditable: true,
     };
-    const target = { draft: draftOf(command), original: command };
-    const render = () => renderEditor({ commands: [command], problems: [] }, target);
+    const render = () => renderCommand(command);
     render();
     // The host's providers load; the provider's catalog effect hasn't run yet.
     for (const effect of effects.splice(0)) effect();
@@ -1647,9 +1576,8 @@ describe("preset", () => {
     const option = (value: string | undefined, label: string) => ({ value, label });
     const render = (options: { value: string | undefined; label: string }[]) => {
       refIndex = 0;
-      stateIndex = 0;
+      startRender();
       effectIndex = 0;
-      memoIndex = 0;
       return all(
         elements(
           PresetPicker({
@@ -1704,12 +1632,7 @@ describe("preset", () => {
       },
       presetEditable: false,
     };
-    const nodes = await loaded(() =>
-      renderEditor(
-        { commands: [command], problems: [] },
-        { draft: draftOf(command), original: command },
-      ),
-    );
+    const nodes = await loaded(() => renderCommand(command));
     expect(client).not.toHaveBeenCalled();
     expect(pills(nodes)).toEqual({});
     expect(textIn(nodes)).not.toContain("Remove preset");
@@ -1723,12 +1646,7 @@ describe("preset", () => {
   it("skips opening a host client for a locked preset-less command", async () => {
     const command: Command = { ...original, presetEditable: false };
     const { client } = useHost();
-    const nodes = await loaded(() =>
-      renderEditor(
-        { commands: [command], problems: [] },
-        { draft: draftOf(command), original: command },
-      ),
-    );
+    const nodes = await loaded(() => renderCommand(command));
     expect(client).not.toHaveBeenCalled();
     expect(deepTextIn(nodes)).toContain("None");
   });
@@ -1743,12 +1661,7 @@ describe("preset", () => {
       presetEditable: false,
     };
     const { client } = useHost();
-    const nodes = await loaded(() =>
-      renderEditor(
-        { commands: [command], problems: [] },
-        { draft: draftOf(command), original: command },
-      ),
-    );
+    const nodes = await loaded(() => renderCommand(command));
     expect(client).toHaveBeenCalledExactlyOnceWith("host");
     expect(deepTextIn(nodes)).toContain("Provider Mock");
     expect(deepTextIn(nodes)).toContain("· Model 10s");
@@ -1880,7 +1793,7 @@ it.each([
 ])(
   "scales the template editor's height with the Interface size ($height)",
   ({ fontSize, height }) => {
-    stateIndex = 0;
+    startRender();
     const nodes = elements(
       CommandEditor({
         theme: { colors: {}, fontSize } as Theme,
@@ -1913,8 +1826,7 @@ describe("argument hint", () => {
 
   it("edits and saves the hint, with the derived hint as the placeholder", async () => {
     const command: Command = { ...original, template: "Compare $1 with $2" };
-    const snapshot = { commands: [command], problems: [] };
-    const render = () => renderEditor(snapshot, { draft: draftOf(command), original: command });
+    const render = () => renderCommand(command);
 
     let field = hintField(render());
     expect(field.type).toBe("TextInput");
@@ -1939,8 +1851,7 @@ describe("argument hint", () => {
 
   it("enables Save for a hint-only change", () => {
     const command: Command = { ...original, argumentHint: "[file]" };
-    const snapshot = { commands: [command], problems: [] };
-    const render = () => renderEditor(snapshot, { draft: draftOf(command), original: command });
+    const render = () => renderCommand(command);
     expect(hintField(render()).props.value).toBe("[file]");
     expect(controlIn(render(), "Save").disabled).toBe(true);
     controlIn(render(), "Argument hint").onChangeText!("");
@@ -1953,8 +1864,7 @@ describe("argument hint", () => {
       argumentHint: "[file]",
       warnings: ["Quote the argument-hint so other tools (like OpenCode) can read this file"],
     };
-    const snapshot = { commands: [command], problems: [] };
-    const render = () => renderEditor(snapshot, { draft: draftOf(command), original: command });
+    const render = () => renderCommand(command);
     expect(hintRow(render()).props.hint).toContain(
       "Saving adds quotes so other tools (like OpenCode) can read the file.",
     );
@@ -1968,10 +1878,8 @@ describe("argument hint", () => {
       argumentHint: "[file]",
       warnings: ["Quote the argument-hint so other tools (like OpenCode) can read this file"],
     };
-    const snapshot = { commands: [command], problems: [] };
     const onClose = vi.fn();
-    const render = () =>
-      renderEditor(snapshot, { draft: draftOf(command), original: command }, onClose);
+    const render = () => renderCommand(command, onClose);
     const nodes = render();
     expect(controlIn(nodes, "Save").disabled).toBe(false);
     expect(textIn(nodes)).not.toContain("No changes");
@@ -1991,8 +1899,7 @@ describe("argument hint", () => {
       argumentHint: "[file] [focus]",
       argumentHintEditable: false,
     };
-    const snapshot = { commands: [command], problems: [] };
-    const render = () => renderEditor(snapshot, { draft: draftOf(command), original: command });
+    const render = () => renderCommand(command);
     const nodes = render();
     expect(hintRow(nodes).props.hint).toBe(
       "This file's header prevents editing the argument hint here. Edit it in the Markdown file.",
@@ -2012,10 +1919,7 @@ describe("argument hint", () => {
 
   it("shows the derived hint, or None, for an empty read-only hint", () => {
     const command: Command = { ...original, template: "$1 $2 $3", argumentHintEditable: false };
-    const nodes = renderEditor(
-      { commands: [command], problems: [] },
-      { draft: draftOf(command), original: command },
-    );
+    const nodes = renderCommand(command);
     expect(Children.toArray(hintField(nodes).props.children).join("")).toBe(
       "[arg1] [arg2] [arg3…]",
     );
@@ -2028,8 +1932,7 @@ describe("copy template", () => {
 
   it("copies the draft's template beside the Template title, and is off while it's empty", async () => {
     copyText.mockResolvedValue(undefined);
-    const target = { draft: draftOf(original), original };
-    const render = () => renderEditor({ commands: [original], problems: [] }, target);
+    const render = () => renderCommand(original);
     const [button] = copies(render());
     expect(copies(render())).toHaveLength(1);
     expect(button!.props.disabled).toBe(false);
@@ -2046,8 +1949,7 @@ describe("copy template", () => {
 
   it("toasts a failure and leaves the draft alone", async () => {
     copyText.mockRejectedValue(new Error("Clipboard unavailable."));
-    const target = { draft: draftOf(original), original };
-    const render = () => renderEditor({ commands: [original], problems: [] }, target);
+    const render = () => renderCommand(original);
     await copies(render())[0]!.props.onPress!();
     await vi.waitFor(() =>
       expect(toast.error).toHaveBeenCalledExactlyOnceWith(
@@ -2184,6 +2086,7 @@ describe("editor render memoization", () => {
     const walkMemo = createMemoElements<UiProps>(undefined, (type) => {
       if (type === PresetEditor) presetRenders += 1;
     });
+    // The same list and target objects each render, as while the user types.
     const target = { draft: draftOf(original), original };
     const snapshot = { commands: [original], problems: [] };
     const onClose = vi.fn();
@@ -2231,10 +2134,8 @@ describe("find in template", () => {
   };
   const setup = () => {
     const command = cmd("review", "Review the diff.\nThen REVIEW the tests.\nreview again");
-    const target = { draft: draftOf(command), original: command };
-    const snapshot = { commands: [command], problems: [] };
     const walk = createMemoElements<UiProps>();
-    return () => renderEditor(snapshot, target, undefined, true, walk);
+    return () => renderCommand(command, undefined, true, walk);
   };
   const control = (nodes: ReturnType<typeof renderEditor>, label: string) =>
     controlIn(nodes, label) as FindProps;
@@ -2408,10 +2309,8 @@ describe("find in template", () => {
 
   it("keeps the current match when an earlier occurrence is inserted before stepping", () => {
     const command = cmd("review", "Intro\nOriginal review");
-    const target = { draft: draftOf(command), original: command };
-    const snapshot = { commands: [command], problems: [] };
     const walk = createMemoElements<UiProps>();
-    const render = () => renderEditor(snapshot, target, undefined, true, walk);
+    const render = () => renderCommand(command, undefined, true, walk);
 
     // Search from caret 0 without stepping: current match is "Original review" on line 2.
     open(render, "review");
@@ -2533,47 +2432,42 @@ describe("find in template", () => {
 
   it("announces searches, steps, and refocusing Find, but not template edits", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    try {
-      const render = setup();
-      const status = (nodes: ReturnType<typeof renderEditor>) => {
-        const region = nodes.find(({ props }) => (props as { role?: string }).role === "status");
-        return Children.toArray(region!.props.children).join("");
-      };
-      open(render, "review");
-      // The region mounts empty and takes text once assistive tech has registered it.
-      for (const effect of effects.splice(0)) effect();
-      vi.advanceTimersByTime(ANNOUNCE_DELAY_MS);
-      expect(status(render())).toBe("Match 1 of 3, line 1");
-      control(render(), "Next match").onPress!();
-      expect(status(render())).toBe("Match 2 of 3, line 2");
+    const render = setup();
+    const status = (nodes: ReturnType<typeof renderEditor>) => {
+      const region = nodes.find(({ props }) => (props as { role?: string }).role === "status");
+      return Children.toArray(region!.props.children).join("");
+    };
+    open(render, "review");
+    // The region mounts empty and takes text once assistive tech has registered it.
+    for (const effect of effects.splice(0)) effect();
+    vi.advanceTimersByTime(ANNOUNCE_DELAY_MS);
+    expect(status(render())).toBe("Match 1 of 3, line 1");
+    control(render(), "Next match").onPress!();
+    expect(status(render())).toBe("Match 2 of 3, line 2");
 
-      // A line added above the match moves it, and a new occurrence changes the count, silently.
-      const template = control(render(), "Command template");
-      template.onChangeText!(`review\n${template.value}`);
-      const edited = render();
-      expect(textIn(edited)).toContain("3 of 4");
-      expect(quoteLine(edited)).toBe(3);
-      expect(status(edited)).toBe("");
-      expect(status(render())).toBe("");
+    // A line added above the match moves it, and a new occurrence changes the count, silently.
+    const template = control(render(), "Command template");
+    template.onChangeText!(`review\n${template.value}`);
+    const edited = render();
+    expect(textIn(edited)).toContain("3 of 4");
+    expect(quoteLine(edited)).toBe(3);
+    expect(status(edited)).toBe("");
+    expect(status(render())).toBe("");
 
-      // Pressing Find while open clears silence and re-announces the current match.
-      control(render(), "Find in template").onPress!();
-      expect(status(render())).toBe("Match 3 of 4, line 3");
+    // Pressing Find while open clears silence and re-announces the current match.
+    control(render(), "Find in template").onPress!();
+    expect(status(render())).toBe("Match 3 of 4, line 3");
 
-      control(render(), "Next match").onPress!();
-      expect(status(render())).toBe("Match 4 of 4, line 4");
-      control(render(), "Find text").onChangeText!("missing");
-      expect(status(render())).toBe("No matches");
-    } finally {
-      vi.useRealTimers();
-    }
+    control(render(), "Next match").onPress!();
+    expect(status(render())).toBe("Match 4 of 4, line 4");
+    control(render(), "Find text").onChangeText!("missing");
+    expect(status(render())).toBe("No matches");
   });
 
   it("uses shorter leading context in compact mode", () => {
     const useFind = (template: string, compact: boolean) => {
-      stateIndex = 0;
+      startRender();
       effectIndex = 0;
-      memoIndex = 0;
       return useTemplateFind(template, compact);
     };
     const template = `${"x".repeat(30)}MATCH`;
@@ -2586,9 +2480,8 @@ describe("find in template", () => {
     // Driven through the hook: a reload re-renders PresetEditor, which the order-based hook mocks
     // can't do while the bar's extra hooks are mounted.
     const useFind = (template: string) => {
-      stateIndex = 0;
+      startRender();
       effectIndex = 0;
-      memoIndex = 0;
       return useTemplateFind(template);
     };
     const before = "review A\nreview B\nreview C";
@@ -2616,9 +2509,7 @@ describe("expand template", () => {
   type ExpandProps = UiProps & { style?: unknown };
   const setup = (editorTheme: Theme = theme) => {
     const command = cmd("review", "Review the diff.");
-    const target = { draft: draftOf(command), original: command };
-    const snapshot = { commands: [command], problems: [] };
-    return () => renderEditor(snapshot, target, undefined, true, elements, editorTheme);
+    return () => renderCommand(command, undefined, true, elements, editorTheme);
   };
   const has = (nodes: ReturnType<typeof renderEditor>, label: string) =>
     nodes.some(({ props }) => props.accessibilityLabel === label);
