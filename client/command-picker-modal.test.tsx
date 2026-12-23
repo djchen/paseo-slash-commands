@@ -5,6 +5,7 @@ import { CommandPickerModal } from "./command-picker-modal";
 import { parsePickerQuery } from "./picker";
 import type { Theme } from "./settings/ui";
 import { flatStyle, pickerCmd } from "../test/fixtures";
+import { sameDeps } from "../test/hooks";
 
 const { platform, announce } = vi.hoisted(() => ({ platform: { OS: "web" }, announce: vi.fn() }));
 const state: unknown[] = [];
@@ -29,13 +30,7 @@ vi.mock("react", async (importOriginal) => ({
   useMemo: (factory: () => unknown, deps: readonly unknown[]) => {
     const index = memoIndex++;
     const previous = memos[index];
-    if (
-      previous &&
-      previous.deps.length === deps.length &&
-      previous.deps.every((dep, i) => Object.is(dep, deps[i]))
-    ) {
-      return previous.value;
-    }
+    if (previous && sameDeps(previous.deps, deps)) return previous.value;
     memos[index] = { deps, value: factory() };
     return memos[index]!.value;
   },
@@ -358,11 +353,6 @@ function renderEmpty(catalogEmpty = true) {
 }
 
 const committed: { deps: readonly unknown[] | undefined; cleanup: void | (() => void) }[] = [];
-const sameDeps = (a: readonly unknown[] | undefined, b: readonly unknown[] | undefined) =>
-  a !== undefined &&
-  b !== undefined &&
-  a.length === b.length &&
-  a.every((dep, i) => Object.is(dep, b[i]));
 
 /** Commits a render: runs its effects whose deps changed, after their old cleanups, like React. */
 function commitEffects(rendered: { effects: typeof effects }) {
@@ -1291,8 +1281,7 @@ describe("command picker modal", () => {
         ) => {
           const scrollToIndex = next.attachList();
           next.layoutEffects.forEach((effect, i) => {
-            const before = previous.layoutEffects[i]!.deps!;
-            if (!effect.deps!.every((dep, j) => Object.is(dep, before[j]))) effect.run();
+            if (!sameDeps(previous.layoutEffects[i]!.deps, effect.deps)) effect.run();
           });
           return scrollToIndex.mock.calls;
         };

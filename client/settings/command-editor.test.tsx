@@ -27,7 +27,7 @@ import {
   flatStyle,
   elements as walkElements,
 } from "../../test/fixtures";
-import { hookStates, memos, startRender } from "../../test/hooks";
+import { hookStates, memos, sameDeps, startRender } from "../../test/hooks";
 
 const { save, copyText, toast, hosts, paseo, effects, cleanups, ranDeps, windowSize } = vi.hoisted(
   () => ({
@@ -52,8 +52,7 @@ vi.mock("react", async (importOriginal) => ({
   // an effect whose deps match its last run is skipped, and a re-run first runs its last cleanup.
   useEffect: (effect: () => void | (() => void), deps?: readonly unknown[]) => {
     const index = effectIndex++;
-    const last = ranDeps[index];
-    if (last && deps?.every((dep, i) => Object.is(dep, last[i]))) return;
+    if (sameDeps(ranDeps[index], deps)) return;
     effects.push(() => {
       ranDeps[index] = deps;
       cleanups[index]?.();
