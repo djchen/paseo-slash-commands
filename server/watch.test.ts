@@ -234,6 +234,49 @@ describe("watcher", () => {
     ]);
   });
 
+  it("logs each errno once even when the failing path changes", async () => {
+    const failure = (code: string, file: string) =>
+      Object.assign(new Error(`${code}: too many open files, open '${file}'`), { code });
+    for (const error of [
+      failure("EMFILE", "a.md"),
+      failure("EMFILE", "b.md"),
+      failure("ENFILE", "c.md"),
+    ]) {
+      scanError = error;
+      await watcher.refresh();
+    }
+    expect(logs).toEqual([
+      "scan failed: EMFILE: too many open files, open 'a.md'",
+      "scan failed: ENFILE: too many open files, open 'c.md'",
+    ]);
+    expect(snapshots.map((snapshot) => snapshot.error)).toEqual([undefined, "too many open files"]);
+
+    scanError = undefined;
+    await watcher.refresh();
+    scanError = failure("EMFILE", "b.md");
+    await watcher.refresh();
+    expect(logs).toHaveLength(3);
+    expect(logs[2]).toBe("scan failed: EMFILE: too many open files, open 'b.md'");
+  });
+
+  it("reports a scan that runs out of file descriptors and recovers after", async () => {
+    await fs.writeFile(path.join(dir, "a.md"), "A");
+    await watcher.refresh();
+    expect(names()).toEqual(["a:A"]);
+
+    const open = vi
+      .spyOn(fs, "open")
+      .mockRejectedValue(
+        Object.assign(new Error("EMFILE: too many open files"), { code: "EMFILE" }),
+      );
+    await watcher.refresh();
+    expect(latest()).toEqual({ commands: [], problems: [], error: "too many open files" });
+
+    open.mockRestore();
+    await watcher.refresh();
+    expect(names()).toEqual(["a:A"]);
+  });
+
   it("empties the list when the folder is deleted and recovers when it's recreated", async () => {
     await fs.writeFile(path.join(dir, "a.md"), "A");
     await waitFor(() => names()?.length === 1);
