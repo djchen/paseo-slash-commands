@@ -313,6 +313,19 @@ test.describe("keyboard picker in existing agents", () => {
     await expect(search).toBeHidden();
     await expect(composer).toHaveValue("dismissed");
     await expect(composer).toBeFocused();
+
+    // So does a pick that fails.
+    await commands.write("shell-block.md", "Run !`ls`\n");
+    await composer.fill("refused");
+    await composer.press("ControlOrMeta+K");
+    await SEL.commandCenterInput(page).fill("Insert slash");
+    await SEL.commandCenterSlashCommand(page).click();
+    await expect(search).toBeFocused();
+    await SEL.slashCommandRow(page, "shell-block").click();
+    await expect(search).toBeHidden();
+    await expect(page.getByText("/shell-block has a shell block")).toBeVisible();
+    await expect(composer).toHaveValue("refused");
+    await expect(composer).toBeFocused();
     expect(await userMessages(daemon, demo.agentId)).toEqual(before);
   });
 });

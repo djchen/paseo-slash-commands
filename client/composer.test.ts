@@ -760,7 +760,7 @@ describe("composer picker", () => {
       "/review was removed or can't be read. See Settings → Plugins → Slash Commands.",
     );
     expect(setPrompt).not.toHaveBeenCalled();
-    expect(focus).not.toHaveBeenCalled();
+    expect(focus).toHaveBeenCalledExactlyOnceWith();
     expect(renderCurrent("Keep my prompt").modal).toBeUndefined();
   });
 
@@ -842,7 +842,7 @@ describe("composer picker", () => {
     );
     expect(renderCurrent("/sh args").modal).toBeUndefined();
     expect(setPrompt).not.toHaveBeenCalled();
-    expect(focus).not.toHaveBeenCalled();
+    expect(focus).toHaveBeenCalledExactlyOnceWith();
   });
 
   it("reports without calling focus when setPrompt throws synchronously", async () => {
@@ -2058,6 +2058,7 @@ describe("composer picker", () => {
         await drain();
         expect(p.toast.error).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(message));
         expect(modalOf(p)).toBeUndefined();
+        expect(p.focus).toHaveBeenCalledExactlyOnceWith();
         expectNothingChanged(p);
       });
 
