@@ -150,6 +150,39 @@ test("a host outage blocks Settings changes and keeps the editor's draft until i
   ).toBeVisible({ timeout: RECONNECT_MS });
 });
 
+test("the preset editor reads the host's providers again once it reconnects", async ({
+  page,
+  daemon,
+  commands,
+}) => {
+  await commands.write("e2e-preset.md", PRESET_MD);
+  const sockets = await proxyDaemonSockets(page, daemon.state.port);
+  await openPluginSettings(page, daemon.state);
+  const edit = page.getByRole("button", { name: /^Edit \/e2e-preset(,|$)/ });
+  await expect(edit).toBeEnabled();
+
+  try {
+    // The editor only opens online, so drop the host while the provider list is being read.
+    sockets.mute();
+    await edit.click();
+    await expect(page.getByText("Loading this host's providers…", { exact: true })).toBeVisible();
+    sockets.block();
+    // The whole message, so the host's internal ID isn't in it.
+    await expect(
+      page.getByText("Couldn't load this host's providers: the host couldn't be reached.", {
+        exact: true,
+      }),
+    ).toBeVisible({ timeout: RECONNECT_MS });
+  } finally {
+    sockets.unblock();
+  }
+
+  // Without pressing Retry.
+  await expect(page.getByRole("button", { name: /^Preset provider: / })).toBeVisible({
+    timeout: RECONNECT_MS,
+  });
+});
+
 test("typed /cmd during a host outage explains it didn't run, and runs once reconnected", async ({
   page,
   daemon,

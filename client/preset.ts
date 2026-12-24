@@ -23,6 +23,7 @@ import {
 } from "../shared/commands";
 import { errorMessage } from "../shared/errors";
 import { requireCommand, type CommandStore } from "./command-store";
+import { readErrorText } from "./connection";
 import { errorText, joinList } from "./settings/names";
 
 type Providers = Pick<
@@ -66,7 +67,8 @@ export function presetProviders(name: string, hostId: string): Providers {
 
 /**
  * `provider`'s catalog on `hostId`; a host that can't be reached is reported as unverifiable.
- * Takes `loadProviderCatalog`'s options.
+ * Takes `loadProviderCatalog`'s options. A `snapshot` that already answers needs no connection, so
+ * the editor can still switch providers while the host is offline.
  */
 export async function loadHostCatalog(
   hostId: string,
@@ -81,11 +83,16 @@ export async function loadHostCatalog(
     signal?: AbortSignal;
   } = {},
 ): Promise<ProviderCatalog> {
+  const { snapshot } = options;
+  if (directory === undefined && snapshot && !isLoading(snapshot, provider)) {
+    const known = snapshotCatalog(snapshot, provider);
+    if (known) return known;
+  }
   let providers: Providers;
   try {
     providers = getPaseoClient(hostId).providers;
   } catch (error) {
-    return { status: "unverifiable", message: errorMessage(error) };
+    return unverifiableCatalog(provider, readErrorText(error));
   }
   if (directory === undefined) return loadProviderCatalog(providers, provider, options);
   const cwd = await directory;
@@ -151,7 +158,7 @@ export async function loadProviderCatalog(
       signal?.aborted ? "the read was stopped" : "it didn't respond in time",
     );
   } catch (error) {
-    return unverifiableCatalog(provider, errorMessage(error));
+    return unverifiableCatalog(provider, readErrorText(error));
   } finally {
     clearTimeout(timer);
     detach?.();
@@ -238,17 +245,11 @@ function unverifiableCatalog(provider: string, detail: string): ProviderCatalog 
   };
 }
 
-async function readProviderCatalog(
-  providers: Providers,
-  provider: string,
-  { snapshot: known, ...options }: { cwd?: string; snapshot?: ProvidersSnapshot },
-  signal: AbortSignal,
-): Promise<ProviderCatalog> {
-  const unverifiable = (detail: string) => unverifiableCatalog(provider, detail);
-  // A stopped read's result is discarded by `loadProviderCatalog`; it only has to end here.
-  const stopped = () => unverifiable("the read was stopped");
-  const snapshot = await providerSnapshot(providers, provider, options, known, signal);
-  if (snapshot === ABORTED || signal.aborted) return stopped();
+/**
+ * What `snapshot` alone says about `provider`, or null when it's ready but its models or modes have
+ * to be listed separately.
+ */
+function snapshotCatalog(snapshot: ProvidersSnapshot, provider: string): ProviderCatalog | null {
   const entry = snapshot.entries.find((candidate) => candidate.provider === provider);
   if (!entry)
     return { status: "unavailable", message: `The ${provider} provider isn't on this host` };
@@ -262,7 +263,27 @@ async function readProviderCatalog(
       status: "unavailable",
       message: `The ${provider} provider isn't installed on this host`,
     };
-  if (entry.status !== "ready") return unverifiable(entry.error ?? `it is ${entry.status}`);
+  if (entry.status !== "ready")
+    return unverifiableCatalog(provider, entry.error ?? `it is ${entry.status}`);
+  const { models, modes } = entry;
+  return models && modes ? { status: "ready", entry, models, modes } : null;
+}
+
+async function readProviderCatalog(
+  providers: Providers,
+  provider: string,
+  { snapshot: known, ...options }: { cwd?: string; snapshot?: ProvidersSnapshot },
+  signal: AbortSignal,
+): Promise<ProviderCatalog> {
+  const unverifiable = (detail: string) => unverifiableCatalog(provider, detail);
+  // A stopped read's result is discarded by `loadProviderCatalog`; it only has to end here.
+  const stopped = () => unverifiable("the read was stopped");
+  const snapshot = await providerSnapshot(providers, provider, options, known, signal);
+  if (snapshot === ABORTED || signal.aborted) return stopped();
+  const answered = snapshotCatalog(snapshot, provider);
+  if (answered) return answered;
+  // `snapshotCatalog` returns null only for a listed, ready entry.
+  const entry = snapshot.entries.find((candidate) => candidate.provider === provider)!;
 
   let models = entry.models;
   let modes = entry.modes;

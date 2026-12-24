@@ -1424,6 +1424,80 @@ describe("preset", () => {
     expect(save.mock.lastCall![0]).not.toHaveProperty("preset");
   });
 
+  const setHostStatus = (status: string) => {
+    hosts.value = [{ serverId: "host", label: "Host", status }];
+  };
+  const offlineClient = () => {
+    throw new Error("Paseo host is disconnected: host-id");
+  };
+
+  it("reads the providers again once an offline host reconnects, but not after a good read", async () => {
+    const { client, readSnapshot } = useHost();
+    paseo.client = offlineClient;
+    setHostStatus("connecting");
+    const command: Command = {
+      ...original,
+      preset: { values: { provider: "mock" }, errors: [] },
+      presetEditable: true,
+    };
+    const render = () => renderCommand(command);
+    const failed = textIn(await loaded(render));
+    expect(failed).toContain("Couldn't load this host's providers: the host couldn't be reached.");
+    expect(failed).not.toContain("host-id");
+
+    paseo.client = client;
+    setHostStatus("online");
+    render();
+    expect(pills(await loaded(render))).toHaveProperty("provider");
+    expect(readSnapshot).toHaveBeenCalledTimes(1);
+
+    setHostStatus("offline");
+    expect(pills(await loaded(render))).toHaveProperty("provider");
+    setHostStatus("online");
+    render();
+    await loaded(render);
+    expect(readSnapshot).toHaveBeenCalledTimes(1);
+  });
+
+  it("lists a loaded provider's models offline, and reads one that was loading once reconnected", async () => {
+    const other = { ...MOCK, provider: "other", label: "Other" };
+    const { client, readSnapshot } = useHost(
+      vi.fn(async () => ({
+        entries: [MOCK, other, { ...MOCK, provider: "slow", label: "Slow", status: "loading" }],
+      })),
+    );
+    const command: Command = {
+      ...original,
+      preset: { values: { provider: "mock" }, errors: [] },
+      presetEditable: true,
+    };
+    const render = () => renderCommand(command);
+    await loaded(render);
+    paseo.client = offlineClient;
+    setHostStatus("offline");
+    choose(render, "provider", "Other");
+    expect(textIn(await loaded(render))).not.toContain("couldn't be reached");
+    expect(optionLabels(openPill(render, "model"))).toContain("10s");
+    modal(render())!.onOpenChange(false);
+
+    choose(render, "provider", "Slow");
+    const failed = textIn(await loaded(render));
+    expect(failed).toContain(
+      "Couldn't check the slow provider on this host: the host couldn't be reached.",
+    );
+    expect(failed).not.toContain("host-id");
+
+    paseo.client = client;
+    readSnapshot.mockResolvedValue({ entries: [{ ...MOCK, provider: "slow" }] });
+    setHostStatus("online");
+    render();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    await loaded(render);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(textIn(await loaded(render))).not.toContain("couldn't be reached");
+    expect(optionLabels(openPill(render, "model"))).toContain("10s");
+  });
+
   it("lets thinking without a model be cleared, and blocks saving it with another preset edit", async () => {
     useHost();
     const command: Command = {

@@ -1,4 +1,4 @@
-import { getPaseoClient } from "@getpaseo/plugin/client";
+import { getPaseoClient, useHosts } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import {
   memo,
@@ -19,13 +19,13 @@ import {
   type PresetError,
   type PresetField,
 } from "../../shared/commands";
+import { readErrorText } from "../connection";
 import {
   loadHostCatalog,
   readProviders,
   type ProviderCatalog,
   type ProvidersSnapshot,
 } from "../preset";
-import { errorText } from "./names";
 import { FILL_FROM_PROFILES, ProfilePicker, type ProfilesState } from "./profile-picker";
 import { readAgentProfiles, type ProfilePreset } from "./profiles";
 import { PresetPicker } from "./preset-picker";
@@ -104,7 +104,8 @@ const IDLE_HOST: { key: string; result: HostProviders } = {
 /**
  * The host's providers, and the selected provider's catalog, for the settings host. The provider
  * list loads once per host and Retry. Changing the provider only reads that provider's catalog, which
- * reports its own failures, so the pills stay.
+ * reports its own failures, so the pills stay. When the host comes back online, only a read that
+ * failed runs again: what already loaded stays.
  */
 function useCatalog(hostId: string, provider: string | undefined, enabled: boolean) {
   const [attempt, setAttempt] = useState(0);
@@ -113,8 +114,20 @@ function useCatalog(hostId: string, provider: string | undefined, enabled: boole
   const [selected, setSelected] = useState<{
     loaded: LoadedProviders;
     provider: string;
+    attempt: number;
     catalog: ProviderCatalog;
   } | null>(null);
+  // A missing entry means the host's status is unavailable, not that it's offline.
+  const status = useHosts().find((entry) => entry.serverId === hostId)?.status ?? "online";
+  const online = status === "online";
+  const [wasOnline, setWasOnline] = useState(online);
+  const [selectedAttempt, setSelectedAttempt] = useState(0);
+  if (online !== wasOnline) {
+    setWasOnline(online);
+    if (online && host.result.status === "error") setAttempt((value) => value + 1);
+    else if (online && selected?.catalog.status === "unverifiable")
+      setSelectedAttempt((value) => value + 1);
+  }
   // Clear cached results so a later re-enable reads again rather than showing an old snapshot.
   if (!enabled && (host !== IDLE_HOST || selected !== null)) {
     setHost(IDLE_HOST);
@@ -129,7 +142,7 @@ function useCatalog(hostId: string, provider: string | undefined, enabled: boole
         const { providers } = getPaseoClient(hostId);
         result = { status: "ready", snapshot: await readProviders(providers) };
       } catch (error) {
-        result = { status: "error", message: errorText(error) };
+        result = { status: "error", message: readErrorText(error) };
       }
       if (!cancelled) setHost({ key: hostKey, result });
     })();
@@ -148,10 +161,11 @@ function useCatalog(hostId: string, provider: string | undefined, enabled: boole
         snapshot: loaded.snapshot,
         signal: controller.signal,
       });
-      if (!controller.signal.aborted) setSelected({ loaded, provider, catalog });
+      if (!controller.signal.aborted)
+        setSelected({ loaded, provider, attempt: selectedAttempt, catalog });
     })();
     return () => controller.abort();
-  }, [loaded, hostId, provider]);
+  }, [loaded, hostId, provider, selectedAttempt]);
   const retry = useCallback(() => setAttempt((value) => value + 1), []);
   // The same object until an input changes, so the open picker's memoized options stay valid.
   const catalog = useMemo((): CatalogState => {
@@ -160,14 +174,17 @@ function useCatalog(hostId: string, provider: string | undefined, enabled: boole
     if (!provider)
       return { status: "ready", providers: host.result.snapshot.entries, selected: null };
     // Results for another provider or provider list are discarded; the list stays meanwhile.
-    const current = selected?.loaded === loaded && selected?.provider === provider;
+    const current =
+      selected?.loaded === loaded &&
+      selected?.provider === provider &&
+      selected?.attempt === selectedAttempt;
     return {
       status: "ready",
       providers: host.result.snapshot.entries,
       selected: current ? selected.catalog : null,
       pending: !current,
     };
-  }, [enabled, host, hostKey, loaded, provider, selected]);
+  }, [enabled, host, hostKey, loaded, provider, selected, selectedAttempt]);
   return { catalog, retry, loaded };
 }
 

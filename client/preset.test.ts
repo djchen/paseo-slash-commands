@@ -76,13 +76,39 @@ describe("loadHostCatalog", () => {
     expect(getPaseoClient.mock.calls).toEqual([["h"], ["h"]]);
   });
 
+  it("answers from a loaded snapshot while the host is offline", async () => {
+    getPaseoClient.mockImplementation(() => {
+      throw new Error("Paseo host is disconnected: h");
+    });
+    const listed = { ...ready, models: [], modes: [] } as Entry;
+    await expect(
+      loadHostCatalog("h", "mock", { snapshot: snapshotOf(listed) }),
+    ).resolves.toMatchObject({ status: "ready", models: [], modes: [] });
+    // These still need the host: a provider that was loading, and one without its models.
+    for (const entry of [loading, ready])
+      await expect(
+        loadHostCatalog("h", "mock", { snapshot: snapshotOf(entry) }),
+      ).resolves.toMatchObject({ status: "unverifiable" });
+  });
+
   it("is unverifiable at once when the host is offline", async () => {
     getPaseoClient.mockImplementation(() => {
       throw new Error("Paseo host is disconnected: h");
     });
     await expect(loadHostCatalog("h", "mock", { cwd: never() })).resolves.toEqual({
       status: "unverifiable",
-      message: "Paseo host is disconnected: h",
+      message: "Couldn't check the mock provider on this host: the host couldn't be reached",
+    });
+  });
+
+  it("leaves out the host's ID when it drops mid-read", async () => {
+    const { providers } = mockProviders(async () => {
+      throw new Error("Paseo host is disconnected: h");
+    });
+    getPaseoClient.mockReturnValue({ providers });
+    await expect(loadHostCatalog("h", "mock")).resolves.toEqual({
+      status: "unverifiable",
+      message: "Couldn't check the mock provider on this host: the host couldn't be reached",
     });
   });
 
