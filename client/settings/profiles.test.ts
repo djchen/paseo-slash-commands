@@ -1,5 +1,4 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { HostClient } from "../preset";
 import { profilePresets, readAgentProfiles } from "./profiles";
 
 describe("profilePresets", () => {
@@ -120,12 +119,18 @@ describe("profilePresets", () => {
   });
 });
 
+const getPaseoClient = vi.hoisted(() => vi.fn());
+vi.mock("@getpaseo/plugin/client", () => ({ getPaseoClient }));
+
 describe("readAgentProfiles", () => {
   afterEach(() => {
     vi.useRealTimers();
   });
 
-  const client = (config: unknown) => ({ config }) as unknown as HostClient;
+  const read = (config: unknown) => {
+    getPaseoClient.mockReturnValue({ config });
+    return readAgentProfiles("host");
+  };
 
   it("reads only agentProfiles from the config", async () => {
     const get = vi.fn(async () => ({
@@ -135,7 +140,7 @@ describe("readAgentProfiles", () => {
         providers: { claude: { env: { API_KEY: "secret" } } },
       },
     }));
-    const result = await readAgentProfiles(client({ get }));
+    const result = await read({ get });
     expect(get).toHaveBeenCalledOnce();
     expect(result).toEqual({
       status: "ready",
@@ -148,25 +153,32 @@ describe("readAgentProfiles", () => {
 
   it("reads a config without profiles as none", async () => {
     const get = vi.fn(async () => ({ requestId: "1", config: {} }));
-    expect(await readAgentProfiles(client({ get }))).toEqual({ status: "ready", profiles: [] });
+    expect(await read({ get })).toEqual({ status: "ready", profiles: [] });
   });
 
   it("reports a missing method, a rejection or a throw as an error without detail", async () => {
-    expect(await readAgentProfiles(client(undefined))).toEqual({ status: "error" });
-    expect(await readAgentProfiles(client({}))).toEqual({ status: "error" });
+    expect(await read(undefined)).toEqual({ status: "error" });
+    expect(await read({})).toEqual({ status: "error" });
     const rejected = vi.fn(async () => {
       throw new Error("API_KEY=secret");
     });
-    expect(await readAgentProfiles(client({ get: rejected }))).toEqual({ status: "error" });
+    expect(await read({ get: rejected })).toEqual({ status: "error" });
     const thrown = vi.fn(() => {
       throw new Error("sync");
     });
-    expect(await readAgentProfiles(client({ get: thrown }))).toEqual({ status: "error" });
+    expect(await read({ get: thrown })).toEqual({ status: "error" });
+  });
+
+  it("reports an offline host as an error without detail", async () => {
+    getPaseoClient.mockImplementationOnce(() => {
+      throw new Error("Paseo host is disconnected: host");
+    });
+    expect(await readAgentProfiles("host")).toEqual({ status: "error" });
   });
 
   it("gives up after 10 seconds", async () => {
     vi.useFakeTimers();
-    const pending = readAgentProfiles(client({ get: () => new Promise(() => {}) }));
+    const pending = read({ get: () => new Promise(() => {}) });
     await vi.advanceTimersByTimeAsync(10_000);
     expect(await pending).toEqual({ status: "error" });
   });

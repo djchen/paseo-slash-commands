@@ -1,7 +1,7 @@
 // Shared per-agent provider catalog cache and composer handle identity registry. The preset pill
 // observes composer handles with their agentId; existing-agent expansions look up the same handle
 // weakly so default checks reuse the agent's working-directory catalog instead of host defaults.
-import { getPaseoClient, type PluginComposer, type PluginPaseoApi } from "@getpaseo/plugin/client";
+import { getPaseoClient, type PluginComposer } from "@getpaseo/plugin/client";
 import { AGENT_TIMEOUT_MS, loadHostCatalog, withTimeout, type ProviderCatalog } from "./preset";
 
 /** How long a catalog loaded for an agent's own cwd is reused before it is read again. */
@@ -61,12 +61,11 @@ export interface AgentCatalogs {
    */
   latest(hostId: string, agentId: string, provider: string): ProviderCatalog | undefined;
   /**
-   * Shares reads for this agent, overlapping directory lookup with opening the host. A caller with
-   * a known `cwd` reuses an in-flight or ready entry for that exact directory and replaces
-   * pending-directory, failed, or different-directory reads.
+   * Shares reads for this agent. A caller with a known `cwd` reuses an in-flight or
+   * ready entry for that exact directory and replaces pending-directory, failed, or
+   * different-directory reads.
    */
   load(
-    paseo: Pick<PluginPaseoApi, "hosts">,
     hostId: string,
     agentId: string,
     provider: string,
@@ -77,7 +76,6 @@ export interface AgentCatalogs {
    * same-host handle match, or falls back to host defaults without populating the agent cache.
    */
   loadForComposer(
-    paseo: Pick<PluginPaseoApi, "hosts">,
     hostId: string,
     composer: PluginComposer,
     provider: string,
@@ -102,7 +100,7 @@ export function createAgentCatalogs(): AgentCatalogs {
     return cached && Date.now() < cached.expires ? cached : undefined;
   };
 
-  const load: AgentCatalogs["load"] = async (paseo, hostId, agentId, provider, cwd) => {
+  const load: AgentCatalogs["load"] = async (hostId, agentId, provider, cwd) => {
     const key = catalogKey(hostId, agentId, provider);
     const cached = freshEntry(key);
     let entry: CatalogEntry;
@@ -117,7 +115,7 @@ export function createAgentCatalogs(): AgentCatalogs {
         cwd,
         expires: Infinity,
         previous: shown(catalogs.get(key)),
-        promise: loadHostCatalog(paseo, hostId, provider, {
+        promise: loadHostCatalog(hostId, provider, {
           cwd:
             cwd ??
             agentCwd(hostId, agentId).then((value) => {
@@ -178,10 +176,10 @@ export function createAgentCatalogs(): AgentCatalogs {
       return shown(catalogs.get(catalogKey(hostId, agentId, provider)))?.catalog;
     },
     load,
-    async loadForComposer(paseo, hostId, composer, provider) {
+    async loadForComposer(hostId, composer, provider) {
       const tracked = composers.get(composer);
-      if (tracked?.hostId !== hostId) return loadHostCatalog(paseo, hostId, provider);
-      return (await load(paseo, hostId, tracked.agentId, provider)).catalog;
+      if (tracked?.hostId !== hostId) return loadHostCatalog(hostId, provider);
+      return (await load(hostId, tracked.agentId, provider)).catalog;
     },
   };
 }

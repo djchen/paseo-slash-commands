@@ -1,8 +1,9 @@
 // Agent profiles from the daemon config, as presets the editor can copy once. `config.get()` returns
 // the whole daemon config, including provider env and keys: only `agentProfiles` is read, the rest
 // is dropped as soon as the read settles, and neither the result nor its errors are ever logged.
+import { getPaseoClient } from "@getpaseo/plugin/client";
 import { PRESET_ID, collapseWhitespace, presetSummary } from "../../shared/commands";
-import { withTimeout, type HostClient } from "../preset";
+import { withTimeout } from "../preset";
 import { joinList } from "./names";
 import type { PresetDraft } from "./preset-model";
 
@@ -94,13 +95,15 @@ export function profilePresets(profiles: unknown): ProfilePreset[] {
 }
 
 /**
- * Reads the host's agent profiles. A missing `config.get`, a rejection or a timeout is an error
- * with no detail: the raw error could carry config values.
+ * Reads the host's agent profiles. An offline host, a missing `config.get`, a rejection or a timeout
+ * is an error with no detail: the raw error could carry config values.
  */
-export async function readAgentProfiles(api: HostClient): Promise<ProfilesResult> {
+export async function readAgentProfiles(hostId: string): Promise<ProfilesResult> {
   try {
     const profiles = await withTimeout(
-      api.config.get().then((read) => profilePresets(read.config.agentProfiles)),
+      getPaseoClient(hostId)
+        .config.get()
+        .then((read) => profilePresets(read.config.agentProfiles)),
       PROFILES_TIMEOUT_MS,
       "the host didn't respond in time",
     );

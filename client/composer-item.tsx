@@ -22,7 +22,6 @@ import {
 import {
   useActionHandler,
   useComposer,
-  usePaseo,
   type PluginComposer,
   type PluginComposerItemProps,
 } from "@getpaseo/plugin/client";
@@ -42,12 +41,11 @@ import {
 import { applyingLabel, PICKER_ACTION } from "./picker";
 import {
   applyPreset,
-  disposeHostClient,
   isOwnershipLost,
-  openHostClient,
   ownedCommand,
   ownershipLost,
   presetMismatch,
+  presetProviders,
 } from "./preset";
 import { errorText } from "./settings/names";
 
@@ -75,7 +73,6 @@ export function createComposerItem(
 ): ComponentType<PluginComposerItemProps> {
   return function SlashCommandPicker({ host, theme }) {
     const composer = useComposer();
-    const paseo = usePaseo();
     const toast = useToast();
     const state = useSyncExternalStore(store.listen, store.getState, store.getState);
     const commands = useMemo(
@@ -227,12 +224,7 @@ export function createComposerItem(
         return;
       }
       void (async () => {
-        const catalog = await agentCatalogs.loadForComposer(
-          paseo,
-          host.id,
-          target,
-          preset.provider,
-        );
+        const catalog = await agentCatalogs.loadForComposer(host.id, target, preset.provider);
         // The item unmounted or moved to another host or context; the warning would be out of place.
         if (active.current?.scope !== scope) return;
         const { mismatches, unresolved } = presetMismatch(preset, agent, catalog);
@@ -266,7 +258,7 @@ export function createComposerItem(
         );
       }
       const prompt = target.prompt;
-      // Read at the pick, like `prompt`: `applyPreset` compares against it after the host loads.
+      // Read at the pick, like `prompt`: `applyPreset` compares against it after the catalog loads.
       const start = target.agent;
       const signal = picker?.signal;
       const owned = () => {
@@ -284,8 +276,7 @@ export function createComposerItem(
       const run: PresetRun = { scope, name, picker };
       inFlight.add(lock);
       setApplying(run);
-      let api: Awaited<ReturnType<typeof openHostClient>> | undefined;
-      // Text typed just before the lookup or a setter finishes hasn't published yet, so wait for
+      // Text typed just before the catalog read or a setter finishes hasn't published yet, so wait for
       // it before each ownership check that guards a change. The plugin can't lock the
       // input, so keystrokes in the final frame can still be replaced.
       try {
@@ -293,20 +284,11 @@ export function createComposerItem(
           await typingPublished();
           owned();
         }
-        try {
-          api = await openHostClient(paseo, host.id, signal);
-        } catch (error) {
-          if (signal?.aborted) owned(); // Throws the dismissal rather than a host error.
-          throw new Error(
-            `/${name} wasn't applied because this host's providers couldn't be reached: ${errorText(error)}`,
-            { cause: error },
-          );
-        }
-        owned();
+        const providers = presetProviders(name, host.id);
         await applyPreset(
           name,
           preset,
-          api.providers,
+          providers,
           owned,
           start,
           typingPublished,
@@ -335,7 +317,6 @@ export function createComposerItem(
         }
         throw error;
       } finally {
-        if (api) disposeHostClient(api);
         inFlight.delete(lock);
         setApplying((current) => (current === run ? null : current));
       }

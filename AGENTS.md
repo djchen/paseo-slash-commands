@@ -111,7 +111,7 @@ Rules that live in one file are in that file's header comment: read it before ed
   the agent cache. Failed directory reads stop explicit Apply. Drafts and Settings still use host
   defaults.
 - **Fill from agent profiles** (`client/settings/profiles.ts`) calls `config.get()` only on the
-  first press, cached per `useCatalog` host client. It returns the whole daemon config, provider
+  first press, cached per `useCatalog` provider read. It returns the whole daemon config, provider
   env and keys included: map `agentProfiles` in the same `.then`, and never keep, log or show the
   rest or a raw error. Fills pass `replace: true` and an Undo note.
 - In Settings, a preset field's "Don't change" is `undefined`, never a sentinel string: `default`

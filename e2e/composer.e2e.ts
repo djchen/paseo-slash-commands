@@ -1,5 +1,6 @@
 import type { Locator, Page, WebSocketRoute } from "@playwright/test";
 import {
+  PRESET_MD,
   REVIEW_CHANGE_MD,
   SEL,
   agentCount,
@@ -643,16 +644,6 @@ test("a short window gives the picker's room to results instead of Manage comman
   await expect(SEL.manageCommandsButton(page)).toBeHidden();
   await expect(row).toBeInViewport({ ratio: 0.9 });
 });
-
-const PRESET_MD = `---
-description: Review with a preset
-paseo-provider: mock
-paseo-model: ten-second-stream
-paseo-mode: approval-test
-paseo-thinking: high
----
-Review $ARGUMENTS
-`;
 
 for (const surface of ["new workspace", "workspace draft"] as const) {
   test(`${surface}: picking a preset command sets the draft's controls and expands without sending`, async ({

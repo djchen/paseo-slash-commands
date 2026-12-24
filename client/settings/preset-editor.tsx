@@ -1,4 +1,4 @@
-import { usePaseo } from "@getpaseo/plugin/client";
+import { getPaseoClient } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import {
   memo,
@@ -20,11 +20,8 @@ import {
   type PresetField,
 } from "../../shared/commands";
 import {
-  disposeHostClient,
-  loadProviderCatalog,
-  openHostClient,
+  loadHostCatalog,
   readProviders,
-  type HostClient,
   type ProviderCatalog,
   type ProvidersSnapshot,
 } from "../preset";
@@ -95,10 +92,9 @@ function repaired(error: PresetError, draft: PresetDraft, saved: Preset): boolea
   );
 }
 
-type HostProviders =
-  | { status: "loading" }
-  | { status: "error"; message: string }
-  | { status: "ready"; api: HostClient; snapshot: ProvidersSnapshot };
+type HostProviders = { status: "loading" } | { status: "error"; message: string } | LoadedProviders;
+/** One successful read of a host's providers; a new object per read, so it also identifies it. */
+type LoadedProviders = { status: "ready"; snapshot: ProvidersSnapshot };
 
 const IDLE_HOST: { key: string; result: HostProviders } = {
   key: "",
@@ -107,22 +103,19 @@ const IDLE_HOST: { key: string; result: HostProviders } = {
 
 /**
  * The host's providers, and the selected provider's catalog, for the settings host. The provider
- * list loads once per host and Retry, and its host client stays open until the next one, disable,
- * or unmount. Changing the provider only reads that provider's catalog, which reports its own
- * failures, so the pills stay.
+ * list loads once per host and Retry. Changing the provider only reads that provider's catalog, which
+ * reports its own failures, so the pills stay.
  */
 function useCatalog(hostId: string, provider: string | undefined, enabled: boolean) {
-  const paseo = usePaseo();
   const [attempt, setAttempt] = useState(0);
   const hostKey = `${hostId}\n${attempt}`;
   const [host, setHost] = useState(IDLE_HOST);
   const [selected, setSelected] = useState<{
-    loaded: Extract<HostProviders, { status: "ready" }>;
+    loaded: LoadedProviders;
     provider: string;
     catalog: ProviderCatalog;
   } | null>(null);
-  // Disabling disposes the open client; clear cached results so a later re-enable never exposes
-  // the disposed client or retains its snapshot.
+  // Clear cached results so a later re-enable reads again rather than showing an old snapshot.
   if (!enabled && (host !== IDLE_HOST || selected !== null)) {
     setHost(IDLE_HOST);
     setSelected(null);
@@ -130,27 +123,20 @@ function useCatalog(hostId: string, provider: string | undefined, enabled: boole
   useEffect(() => {
     if (!enabled) return;
     let cancelled = false;
-    let api: HostClient | undefined;
     void (async () => {
       let result: HostProviders;
       try {
-        const opened = await openHostClient(paseo, hostId);
-        if (cancelled) return disposeHostClient(opened);
-        api = opened;
-        result = { status: "ready", api, snapshot: await readProviders(api.providers) };
+        const { providers } = getPaseoClient(hostId);
+        result = { status: "ready", snapshot: await readProviders(providers) };
       } catch (error) {
-        if (cancelled) return;
-        if (api) disposeHostClient(api);
-        api = undefined;
         result = { status: "error", message: errorText(error) };
       }
       if (!cancelled) setHost({ key: hostKey, result });
     })();
     return () => {
       cancelled = true;
-      if (api) disposeHostClient(api);
     };
-  }, [paseo, hostId, hostKey, enabled]);
+  }, [hostId, hostKey, enabled]);
   const loaded =
     enabled && host.key === hostKey && host.result.status === "ready" ? host.result : null;
   useEffect(() => {
@@ -158,14 +144,14 @@ function useCatalog(hostId: string, provider: string | undefined, enabled: boole
     // Stops polling a provider that is still loading once the editor or provider changes.
     const controller = new AbortController();
     void (async () => {
-      const catalog = await loadProviderCatalog(loaded.api.providers, provider, {
+      const catalog = await loadHostCatalog(hostId, provider, {
         snapshot: loaded.snapshot,
         signal: controller.signal,
       });
       if (!controller.signal.aborted) setSelected({ loaded, provider, catalog });
     })();
     return () => controller.abort();
-  }, [loaded, provider]);
+  }, [loaded, hostId, provider]);
   const retry = useCallback(() => setAttempt((value) => value + 1), []);
   // The same object until an input changes, so the open picker's memoized options stay valid.
   const catalog = useMemo((): CatalogState => {
@@ -182,7 +168,7 @@ function useCatalog(hostId: string, provider: string | undefined, enabled: boole
       pending: !current,
     };
   }, [enabled, host, hostKey, loaded, provider, selected]);
-  return { catalog, retry, api: loaded?.api ?? null };
+  return { catalog, retry, loaded };
 }
 
 /** The draft without a preset: one object, so memoized picker options survive a re-render. */
@@ -244,7 +230,7 @@ export const PresetEditor = memo(function PresetEditor({
 }) {
   const styles = useStyles(theme);
   const { colors } = theme;
-  const { catalog, retry, api } = useCatalog(
+  const { catalog, retry, loaded } = useCatalog(
     hostId,
     value?.provider,
     editable || value?.provider !== undefined,
@@ -271,10 +257,13 @@ export const PresetEditor = memo(function PresetEditor({
       pending.clear();
     };
   }, []);
-  // Agent profiles, read on the first Fill from agent profiles and kept for this host client, so a
-  // reconnect or Retry of the catalog reads them again.
-  const [profiles, setProfiles] = useState<{ api: HostClient; state: ProfilesState } | null>(null);
-  if (profiles && profiles.api !== api) setProfiles(null);
+  // Agent profiles, read on the first Fill from agent profiles and kept with this read of the
+  // host's providers, so changing the host or retrying the catalog reads them again.
+  const [profiles, setProfiles] = useState<{
+    loaded: LoadedProviders;
+    state: ProfilesState;
+  } | null>(null);
+  if (profiles && profiles.loaded !== loaded) setProfiles(null);
   // The generation the profile picker opened in; a reload closes it.
   const [profilesOpenedIn, setProfilesOpenedIn] = useState<number | null>(null);
   const later = (ms: number, run: () => void) => {
@@ -328,19 +317,19 @@ export const PresetEditor = memo(function PresetEditor({
   );
   const removing = value === null;
 
-  const cachedProfiles = api && profiles?.api === api ? profiles.state : null;
+  const cachedProfiles = loaded && profiles?.loaded === loaded ? profiles.state : null;
   const profilesShown = profilesOpenedIn === generation && cachedProfiles !== null;
   const canFill = editable && !disabled && ready !== null;
   const loadProfiles = (retrying: boolean) => {
-    if (!api || (cachedProfiles && !retrying)) return;
+    if (!loaded || (cachedProfiles && !retrying)) return;
     const loading: ProfilesState = { status: "loading" };
-    setProfiles({ api, state: loading });
-    void readAgentProfiles(api).then((state) =>
-      setProfiles((prev) => (prev?.state === loading ? { api, state } : prev)),
+    setProfiles({ loaded, state: loading });
+    void readAgentProfiles(hostId).then((state) =>
+      setProfiles((prev) => (prev?.state === loading ? { loaded, state } : prev)),
     );
   };
   const openProfiles = () => {
-    if (!canFill || !api) return;
+    if (!canFill || !loaded) return;
     picked.current = false;
     focusTurn.current += 1;
     setProfilesOpenedIn(generation);
