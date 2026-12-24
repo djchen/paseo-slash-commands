@@ -329,3 +329,6 @@ export function rowMetrics(
   const content = Math.ceil((7 + title + detailLines * detail + 7) * Math.max(1, fontScale));
   return { title, detail, row: Math.max(minHeight, content) };
 }
+
+/** Progress while a picked or expanded command's preset is being applied to a draft. */
+export const applyingLabel = (name: string) => `Applying /${name}…`;

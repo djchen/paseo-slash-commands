@@ -4,9 +4,11 @@ import {
   applyPreset,
   loadProviderCatalog,
   onAbort,
+  openHostClient,
   ownershipLost,
   type ProvidersSnapshot,
 } from "./preset";
+import { deferred } from "../test/deferred";
 
 type Entry = ProvidersSnapshot["entries"][number];
 
@@ -57,6 +59,89 @@ describe("onAbort", () => {
     const late = vi.fn();
     onAbort(controller.signal, late);
     expect(late).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("openHostClient", () => {
+  type Paseo = Parameters<typeof openHostClient>[0];
+  type Client = Awaited<ReturnType<typeof openHostClient>>;
+  function mockHost() {
+    const request = deferred<Client>();
+    const client = vi.fn(() => request.promise);
+    const dispose = vi.fn();
+    const controller = new AbortController();
+    const add = vi.spyOn(controller.signal, "addEventListener");
+    const remove = vi.spyOn(controller.signal, "removeEventListener");
+    return {
+      ...request,
+      client,
+      dispose,
+      controller,
+      paseo: { hosts: { client } } as unknown as Paseo,
+      api: { dispose } as unknown as Client,
+      /** Neither the timer nor the abort listener outlives the wait. */
+      expectCleanedUp: () => {
+        expect(vi.getTimerCount()).toBe(0);
+        expect(add).toHaveBeenCalledTimes(1);
+        expect(remove).toHaveBeenCalledExactlyOnceWith("abort", add.mock.calls[0]![1]);
+      },
+    };
+  }
+
+  it("doesn't ask for a client once stopped", async () => {
+    const host = mockHost();
+    host.controller.abort();
+    await expect(openHostClient(host.paseo, "h", host.controller.signal)).rejects.toThrow(
+      "the request was stopped",
+    );
+    expect(host.client).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it.each(["connects", "fails", "never answers"])(
+    "rejects at once when stopped, and the request then %s",
+    async (late) => {
+      const host = mockHost();
+      const result = openHostClient(host.paseo, "h", host.controller.signal);
+      host.controller.abort();
+      await expect(result).rejects.toThrow("the request was stopped");
+      host.expectCleanedUp();
+      if (late === "connects") host.resolve(host.api);
+      if (late === "fails") host.reject(new Error("offline"));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(host.dispose).toHaveBeenCalledTimes(late === "connects" ? 1 : 0);
+    },
+  );
+
+  it("times out a request that never answers, then disposes a late client", async () => {
+    const host = mockHost();
+    const result = openHostClient(host.paseo, "h", host.controller.signal);
+    const rejected = expect(result).rejects.toThrow("the host didn't respond in time");
+    await vi.advanceTimersByTimeAsync(15_000);
+    await rejected;
+    host.expectCleanedUp();
+    host.resolve(host.api);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(host.dispose).toHaveBeenCalledTimes(1);
+  });
+
+  it("hands over a client that connects, and leaves it alone if stopped later", async () => {
+    const host = mockHost();
+    const result = openHostClient(host.paseo, "h", host.controller.signal);
+    host.resolve(host.api);
+    await expect(result).resolves.toBe(host.api);
+    host.expectCleanedUp();
+    host.controller.abort();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(host.dispose).not.toHaveBeenCalled();
+  });
+
+  it("passes on the host's own error", async () => {
+    const host = mockHost();
+    const result = openHostClient(host.paseo, "h", host.controller.signal);
+    host.reject(new Error("offline"));
+    await expect(result).rejects.toThrow("offline");
+    host.expectCleanedUp();
   });
 });
 

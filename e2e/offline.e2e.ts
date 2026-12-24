@@ -8,6 +8,7 @@ import {
   SEL,
   commandMd,
   expect,
+  isDaemonSocket,
   reviewChangeExpanded,
   test,
   userMessages,
@@ -26,50 +27,40 @@ interface SocketBlocker {
   hanging(): number;
 }
 
-// The web UI reaches the daemon as `localhost` even though the host was added as 127.0.0.1.
-const LOOPBACK = new Set(["127.0.0.1", "localhost"]);
-
 /**
- * Proxies the page's WebSockets to the daemon so the test can cut them. Only `ws:`/`wss:` on the
- * daemon's loopback host and exact port; everything else stays with the context guard. Install it
- * before the page navigates: sockets opened earlier aren't routed.
+ * Proxies the page's WebSockets to the daemon so the test can cut them. Install it before the page
+ * navigates: sockets opened earlier aren't routed.
  */
 async function proxyDaemonSockets(page: Page, port: number): Promise<SocketBlocker> {
   let blocked: false | "refuse" | "hang" = false;
   const live = new Set<{ client: WebSocketRoute; server: WebSocketRoute }>();
   const hanging = new Set<WebSocketRoute>();
-  await page.routeWebSocket(
-    (url) =>
-      (url.protocol === "ws:" || url.protocol === "wss:") &&
-      LOOPBACK.has(url.hostname) &&
-      url.port === String(port),
-    (client) => {
-      if (blocked === "refuse") {
-        void client.close();
-        return;
-      }
-      if (blocked === "hang") {
-        // Never connected to the daemon: the page's frames go nowhere and nothing answers.
-        hanging.add(client);
-        client.onMessage(() => {});
-        client.onClose(() => hanging.delete(client));
-        return;
-      }
-      const server = client.connectToServer();
-      const pair = { client, server };
-      live.add(pair);
-      client.onMessage((message) => server.send(message));
-      server.onMessage((message) => client.send(message));
-      client.onClose((code, reason) => {
-        live.delete(pair);
-        void server.close({ code, reason });
-      });
-      server.onClose((code, reason) => {
-        live.delete(pair);
-        void client.close({ code, reason });
-      });
-    },
-  );
+  await page.routeWebSocket(isDaemonSocket(port), (client) => {
+    if (blocked === "refuse") {
+      void client.close();
+      return;
+    }
+    if (blocked === "hang") {
+      // Never connected to the daemon: the page's frames go nowhere and nothing answers.
+      hanging.add(client);
+      client.onMessage(() => {});
+      client.onClose(() => hanging.delete(client));
+      return;
+    }
+    const server = client.connectToServer();
+    const pair = { client, server };
+    live.add(pair);
+    client.onMessage((message) => server.send(message));
+    server.onMessage((message) => client.send(message));
+    client.onClose((code, reason) => {
+      live.delete(pair);
+      void server.close({ code, reason });
+    });
+    server.onClose((code, reason) => {
+      live.delete(pair);
+      void client.close({ code, reason });
+    });
+  });
   return {
     block({ hang = false } = {}) {
       blocked = hang ? "hang" : "refuse";

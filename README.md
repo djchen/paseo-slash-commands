@@ -182,6 +182,8 @@ Review the expanded prompt, then send. **Manage commands** opens Settings.
 **New agent or workspace:** Pick the command or click **Apply preset and expand /explain**. Paseo
 applies the [preset](#agent-presets) before filling in the prompt. Changed settings become
 **defaults for future drafts**, even if you never send. If the host lacks a preset ID, nothing changes.
+The picker stays open until the preset is applied. Closing it stops the remaining steps and leaves
+your prompt as it was, but settings already changed stay changed.
 
 **Existing agent:** Typed commands use the agent's current settings. The picker fills in only
 the prompt and warns if the settings differ.
@@ -271,8 +273,8 @@ Key differences:
 - **Failed commands:** Paseo clears the composer before running a command. If it fails, a
   notification explains why, but Paseo doesn't restore your text.
 - **Presets:** Wait for all settings to apply. **Send** stays active and can send with a
-  partial preset. If a step fails, the prompt won't expand. Changes already made stay in
-  effect, and a notification lists them.
+  partial preset. If a step fails, or you close the picker or the composer's settings sheet early,
+  the prompt won't expand. Changes already made stay in effect, and a notification lists them.
 - **Reconnects:** Autocomplete may briefly show outdated commands. Commands won't run while the
   list refreshes or the folder is unreadable.
 - **Last-minute edits:** Paseo reads the file when you send a typed command. If you edit or

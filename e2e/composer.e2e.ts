@@ -1,4 +1,4 @@
-import type { Locator, Page } from "@playwright/test";
+import type { Locator, Page, WebSocketRoute } from "@playwright/test";
 import {
   REVIEW_CHANGE_MD,
   SEL,
@@ -6,6 +6,7 @@ import {
   commandMd,
   expect,
   isCommandsSettings,
+  isDaemonSocket,
   reviewChangeExpanded,
   test,
 } from "./fixtures.ts";
@@ -686,6 +687,171 @@ for (const surface of ["new workspace", "workspace draft"] as const) {
     });
   });
 }
+
+/**
+ * Proxies the page's daemon sockets so a test can hold back what the daemon sends, as on a slow
+ * connection. Install it before the page navigates: sockets opened earlier aren't routed.
+ */
+async function holdableDaemonFrames(page: Page, port: number) {
+  let holding = false;
+  const live = new Set<{ client: WebSocketRoute; held: (string | Buffer)[] }>();
+  await page.routeWebSocket(isDaemonSocket(port), (client) => {
+    const server = client.connectToServer();
+    const socket = { client, held: [] as (string | Buffer)[] };
+    live.add(socket);
+    client.onMessage((message) => server.send(message));
+    server.onMessage((message) => {
+      if (holding) socket.held.push(message);
+      else client.send(message);
+    });
+    client.onClose((code, reason) => {
+      live.delete(socket);
+      void server.close({ code, reason });
+    });
+    server.onClose((code, reason) => {
+      live.delete(socket);
+      void client.close({ code, reason });
+    });
+  });
+  return {
+    hold: () => {
+      holding = true;
+    },
+    /** Delivers everything held, in order, then lets frames through again. */
+    release: () => {
+      for (const { client, held } of live)
+        for (const message of held.splice(0)) client.send(message);
+      holding = false;
+    },
+    held: () => [...live].reduce((total, { held }) => total + held.length, 0),
+  };
+}
+
+/** How far a text field's selection start and end are from the end of its text. Runs in the page. */
+const caretFromEnd = (node: unknown) => {
+  const { selectionStart, selectionEnd, value } = node as {
+    selectionStart: number;
+    selectionEnd: number;
+    value: string;
+  };
+  return [value.length - selectionStart, value.length - selectionEnd];
+};
+
+test.describe("a preset picked in the compact layout over a slow connection", () => {
+  const CLOSED = "/preset-review wasn't applied because the picker was closed.";
+  const PROGRESS = "Applying /preset-review…";
+
+  /** Picks /preset-review with the daemon's replies held back; resolves once the picker is busy. */
+  async function pickSlowly(
+    page: Page,
+    frames: Awaited<ReturnType<typeof holdableDaemonFrames>>,
+  ): Promise<Locator> {
+    const sheet = await openCompactSheet(page);
+    const row = sheet.getByRole("button", { name: /^\/preset-review(,|$)/ });
+    await expect(row).toBeVisible();
+    await expect(sheet.getByRole("status")).toHaveText(/^\/\S/);
+    frames.hold();
+    await row.click();
+    // The visible helper, then the hidden live region that announces the same text.
+    await expect(SEL.slashCommandSearch(page)).toHaveAccessibleDescription(PROGRESS);
+    await expect(sheet.getByRole("status")).toHaveText(PROGRESS);
+    await expect.poll(() => frames.held()).toBeGreaterThan(0);
+    return sheet;
+  }
+
+  /** Checks the selected values in the open settings sheet. */
+  async function expectControls(page: Page, model: string, mode: string, thinking: string) {
+    await expect(SEL.compactModel(page, model)).toBeVisible();
+    await expect(SEL.compactMode(page, mode)).toBeChecked();
+    await expect(SEL.compactThinking(page, thinking)).toBeVisible();
+  }
+
+  test("keeps the picker open with progress until it expands", async ({
+    page,
+    daemon,
+    commands,
+    openNewWorkspace,
+  }) => {
+    await commands.write("preset-review.md", PRESET_MD);
+    const agentsBefore = await agentCount(daemon);
+    const frames = await holdableDaemonFrames(page, daemon.state.port);
+    const composer = await openNewWorkspace();
+    await composer.fill("the last commit");
+    try {
+      const sheet = await pickSlowly(page, frames);
+      const search = SEL.slashCommandSearch(page);
+      await expect(search).not.toBeEditable();
+      for (const name of [
+        /^\/preset-review(,|$)/,
+        "Add arguments to /preset-review",
+        "Manage commands",
+      ])
+        await expect(sheet.getByRole("button", { name })).toBeDisabled();
+      // Focus moves from the disabled row to the search field, with Close reachable from there.
+      await expect(search).toBeFocused();
+      await page.keyboard.press("Shift+Tab");
+      await expect(SEL.sheetClose(sheet)).toBeFocused();
+      await expect(composer).toHaveValue("the last commit");
+    } finally {
+      frames.release();
+    }
+
+    await expect(composer).toHaveValue("Review the last commit");
+    await expect(SEL.bottomSheet(page)).toHaveCount(0);
+    await expect(composer).toBeFocused();
+    expect(await composer.evaluate(caretFromEnd)).toEqual([0, 0]);
+
+    await SEL.compactComposerSettings(page).click();
+    await expectControls(page, "Ten second stream", "Approval test", "High");
+    expect(await agentCount(daemon)).toBe(agentsBefore);
+  });
+
+  test("stops when the picker is closed, and applies on a retry", async ({
+    page,
+    daemon,
+    commands,
+    openNewWorkspace,
+  }) => {
+    await commands.write("preset-review.md", PRESET_MD);
+    // Earlier tests can leave the preset's values as the defaults, so start from different ones.
+    await commands.write(
+      "baseline.md",
+      PRESET_MD.replace("ten-second-stream", "five-minute-stream")
+        .replace("approval-test", "load-test")
+        .replace("paseo-thinking: high", "paseo-thinking: medium")
+        .replace("Review $ARGUMENTS", "Baseline"),
+    );
+    const frames = await holdableDaemonFrames(page, daemon.state.port);
+    const composer = await openNewWorkspace();
+    await SEL.commandsButton(page).click();
+    await SEL.slashCommandRow(page, "baseline").click();
+    await expect(composer).toHaveValue("Baseline");
+    await composer.fill("the last commit");
+    try {
+      const sheet = await pickSlowly(page, frames);
+      await SEL.sheetClose(sheet).click();
+      await expect(SEL.slashCommandSearch(page)).toBeHidden();
+    } finally {
+      frames.release();
+    }
+    await expect(SEL.text(page, CLOSED)).toBeVisible();
+    await expect(SEL.text(page, CLOSED)).toHaveCount(1);
+    await expect(composer).toHaveValue("the last commit");
+
+    // Refocusing the composer closed the settings sheet too; its controls are as they were.
+    await expect(SEL.bottomSheet(page)).toHaveCount(0);
+    await SEL.compactComposerSettings(page).click();
+    await expectControls(page, "Five minute stream", "Load test", "Medium");
+    await SEL.compactCommandsButton(page).click();
+    await SEL.slashCommandSheet(page)
+      .getByRole("button", { name: /^\/preset-review(,|$)/ })
+      .click();
+    await expect(composer).toHaveValue("Review the last commit");
+    await expect(SEL.bottomSheet(page)).toHaveCount(0);
+    await SEL.compactComposerSettings(page).click();
+    await expectControls(page, "Ten second stream", "Approval test", "High");
+  });
+});
 
 interface MeasureNode {
   textContent: string | null;

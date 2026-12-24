@@ -52,17 +52,31 @@ export type HostClient = Awaited<ReturnType<PluginPaseoApi["hosts"]["client"]>>;
 /**
  * A caller-owned client for `hostId`; pass it to `disposeHostClient` when done. Bounded, since
  * Paseo can hold the request while the host is unreachable; one that arrives late is disposed.
+ * Rejects as soon as `signal` aborts, though Paseo's own request keeps running.
  */
 export async function openHostClient(
   paseo: Pick<PluginPaseoApi, "hosts">,
   hostId: string,
+  signal?: AbortSignal,
 ): Promise<HostClient> {
+  const stopped = () => new Error("the request was stopped");
+  if (signal?.aborted) throw stopped();
   const pending = paseo.hosts.client(hostId);
+  let detach = () => {};
+  // Not `unlessAborted`: it listens until its promise settles, which this request may never do.
+  const wait = signal
+    ? new Promise<HostClient>((resolve, reject) => {
+        detach = onAbort(signal, () => reject(stopped()));
+        pending.then(resolve, reject);
+      })
+    : pending;
   try {
-    return await withTimeout(pending, HOST_TIMEOUT_MS, "the host didn't respond in time");
+    return await withTimeout(wait, HOST_TIMEOUT_MS, "the host didn't respond in time");
   } catch (error) {
     void pending.then(disposeHostClient, () => {});
     throw error;
+  } finally {
+    detach();
   }
 }
 
