@@ -198,6 +198,9 @@ async function providerSnapshot(
   let snapshot = first;
   if (!isLoading(snapshot, provider)) return snapshot;
   let wake: (() => void) | undefined;
+  // Outside the loop, where closures aren't allowed (see AGENTS.md).
+  const wakeUp = () => wake?.();
+  const setWake = (resolve: () => void) => void (wake = resolve);
   // Leaves time before CATALOG_TIMEOUT_MS to say the provider is still loading. Timed rather than
   // counted in polls, so a provider sending frequent updates while it loads still reaches it.
   let expired = false;
@@ -208,15 +211,13 @@ async function providerSnapshot(
     },
     CATALOG_TIMEOUT_MS - 2 * LOADING_POLL_MS,
   );
-  const unsubscribe = providers.subscribe(() => wake?.());
-  const detach = onAbort(signal, () => wake?.());
+  const unsubscribe = providers.subscribe(wakeUp);
+  const detach = onAbort(signal, wakeUp);
   try {
     while (!signal.aborted) {
       if (expired) break;
-      const timer = setTimeout(() => wake?.(), LOADING_POLL_MS);
-      await new Promise<void>((resolve) => {
-        wake = resolve;
-      });
+      const timer = setTimeout(wakeUp, LOADING_POLL_MS);
+      await new Promise<void>(setWake);
       clearTimeout(timer);
       wake = undefined;
       if (signal.aborted) return ABORTED;

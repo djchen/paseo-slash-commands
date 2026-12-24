@@ -26,7 +26,6 @@ export default function contribute(server: PluginServerContext) {
     dir,
     scan: () => store.scan(),
     log,
-    onIdle: () => store.releaseCaches(),
   });
 
   // Created empty if missing. Nothing is written automatically; the watcher polls until it exists.

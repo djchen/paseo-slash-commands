@@ -196,11 +196,9 @@ describe.skipIf(process.platform === "win32")("paseo harness (Linux/macOS only)"
       vi.stubEnv("HOME", realHome);
       vi.stubEnv("CLAUDE_CODE_OAUTH_TOKEN", "");
       vi.stubEnv("ANTHROPIC_API_KEY", "");
-      vi.stubEnv("ANTHROPIC_AUTH_TOKEN", "");
       vi.stubEnv("CLAUDE_CONFIG_DIR", "");
       delete process.env.CLAUDE_CODE_OAUTH_TOKEN;
       delete process.env.ANTHROPIC_API_KEY;
-      delete process.env.ANTHROPIC_AUTH_TOKEN;
       delete process.env.CLAUDE_CONFIG_DIR;
     }
 
@@ -218,9 +216,8 @@ describe.skipIf(process.platform === "win32")("paseo harness (Linux/macOS only)"
     it("short-circuits without copying when env credentials are present", async () => {
       const { realHome, sandboxHome } = await homes();
 
-      vi.stubEnv("ANTHROPIC_AUTH_TOKEN", "tok");
-      // An empty real home has nothing to copy, so a key that isn't inherited doesn't count.
-      expect(await copyClaudeCredentials(sandboxHome, { inheritAnthropicEnv: false })).toBe(false);
+      // An empty real home has nothing to copy.
+      expect(await copyClaudeCredentials(sandboxHome)).toBe(false);
 
       await fsp.mkdir(path.join(realHome, ".claude"));
       await fsp.writeFile(path.join(realHome, ".claude", ".credentials.json"), '{"token":"abc"}\n');
@@ -230,12 +227,8 @@ describe.skipIf(process.platform === "win32")("paseo harness (Linux/macOS only)"
           fs.existsSync(path.join(sandboxHome, file)),
         );
 
-      expect(await copyClaudeCredentials(sandboxHome, { inheritAnthropicEnv: true })).toBe(true);
-      expect(copied()).toEqual([]);
-
-      delete process.env.ANTHROPIC_AUTH_TOKEN;
       vi.stubEnv("CLAUDE_CODE_OAUTH_TOKEN", "oauth");
-      expect(await copyClaudeCredentials(sandboxHome, { inheritAnthropicEnv: false })).toBe(true);
+      expect(await copyClaudeCredentials(sandboxHome)).toBe(true);
       expect(copied()).toEqual([]);
     });
 
@@ -255,7 +248,7 @@ describe.skipIf(process.platform === "win32")("paseo harness (Linux/macOS only)"
         }),
       );
 
-      expect(await copyClaudeCredentials(sandboxHome, { inheritAnthropicEnv: false })).toBe(true);
+      expect(await copyClaudeCredentials(sandboxHome)).toBe(true);
 
       const credsDest = path.join(sandboxHome, ".claude", ".credentials.json");
       const configDest = path.join(sandboxHome, ".claude.json");
@@ -281,7 +274,7 @@ describe.skipIf(process.platform === "win32")("paseo harness (Linux/macOS only)"
         JSON.stringify({ userID: "custom", mcpServers: {} }),
       );
 
-      expect(await copyClaudeCredentials(sandboxHome, { inheritAnthropicEnv: false })).toBe(true);
+      expect(await copyClaudeCredentials(sandboxHome)).toBe(true);
       expect(
         JSON.parse(await fsp.readFile(path.join(sandboxHome, ".claude.json"), "utf8")),
       ).toEqual({
@@ -305,7 +298,7 @@ describe.skipIf(process.platform === "win32")("paseo harness (Linux/macOS only)"
         JSON.stringify({ userID: "u-default", mcpServers: {} }),
       );
 
-      expect(await copyClaudeCredentials(sandboxHome, { inheritAnthropicEnv: false })).toBe(true);
+      expect(await copyClaudeCredentials(sandboxHome)).toBe(true);
       expect(
         await fsp.readFile(path.join(sandboxHome, ".claude", ".credentials.json"), "utf8"),
       ).toBe('{"from":"default"}\n');

@@ -19,7 +19,6 @@ import {
   type Snapshot,
 } from "../shared/commands";
 import { createCommandStore, defaultCommandsDir, type CommandStore } from "./store";
-import * as serverStore from "./store";
 import * as commandWatch from "./watch";
 import { createCommandsWatcher, type CommandsWatcher } from "./watch";
 import { deferred } from "../test/deferred";
@@ -964,59 +963,5 @@ describe("watcher with controlled polls", () => {
     await restarted;
     expect(snapshots).toEqual([{ commands: [], problems: [] }]);
     expect(scan).toHaveBeenCalledTimes(2);
-  });
-});
-
-describe("onIdle", () => {
-  function idleWatcher() {
-    const onIdle = vi.fn();
-    watcher.close();
-    watcher = createCommandsWatcher({ dir, scan: () => store.scan(), pollMs, onIdle });
-    return onIdle;
-  }
-
-  it("runs when the last subscriber leaves, not when one of two does", async () => {
-    const onIdle = idleWatcher();
-    const first = watcher.subscribe(() => {});
-    const second = watcher.subscribe(() => {});
-    first();
-    expect(onIdle).not.toHaveBeenCalled();
-    second();
-    expect(onIdle).toHaveBeenCalledOnce();
-    watcher.close();
-    expect(onIdle).toHaveBeenCalledOnce();
-  });
-
-  it("runs on close", () => {
-    const onIdle = idleWatcher();
-    watcher.subscribe(() => {});
-    watcher.close();
-    expect(onIdle).toHaveBeenCalledOnce();
-    // Closing an idle watcher has nothing to release.
-    watcher.close();
-    expect(onIdle).toHaveBeenCalledOnce();
-  });
-
-  it("releases the store's caches when the plugin's last watch ends", async () => {
-    vi.spyOn(os, "homedir").mockReturnValue(root);
-    await fs.mkdir(defaultCommandsDir(), { recursive: true });
-    const storeFactory = vi.spyOn(serverStore, "createCommandStore");
-    const { dispose, watchHandler } = contributeServer();
-    try {
-      const releaseCaches = vi.spyOn(
-        storeFactory.mock.results[0]!.value as CommandStore,
-        "releaseCaches",
-      );
-      const push = async (snapshot: Snapshot) => void snapshots.push(snapshot);
-      const first = watchHandler({}, { push });
-      const second = watchHandler({}, { push });
-      await waitFor(() => snapshots.length > 0);
-      first();
-      expect(releaseCaches).not.toHaveBeenCalled();
-      second();
-      expect(releaseCaches).toHaveBeenCalledOnce();
-    } finally {
-      dispose();
-    }
   });
 });
