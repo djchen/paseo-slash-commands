@@ -35,7 +35,7 @@ const { save, copyText, toast, hosts, paseo, effects, cleanups, ranDeps, windowS
     copyText: vi.fn(),
     toast: { show: vi.fn(), error: vi.fn() },
     hosts: { value: [] as { serverId: string; label: string; status: string }[] },
-    paseo: { value: {} as unknown },
+    paseo: { client: (_hostId: string): unknown => ({}) },
     effects: [] as (() => void)[],
     /** Each effect's latest cleanup, by hook index, so a test can unmount. */
     cleanups: [] as ((() => void) | undefined)[],
@@ -82,7 +82,8 @@ vi.mock("./preset-model", async (importOriginal) => {
 });
 vi.mock("@getpaseo/plugin/client", () => ({
   useHosts: () => hosts.value,
-  usePaseo: () => paseo.value,
+  getPaseoClient: (hostId: string) => paseo.client(hostId),
+  usePaseo: () => ({}),
   useRpc: () => save,
 }));
 vi.mock("@getpaseo/plugin/client/ui", () => ({
@@ -192,7 +193,7 @@ beforeEach(() => {
   effects.length = 0;
   cleanups.length = 0;
   ranDeps.length = 0;
-  paseo.value = {};
+  paseo.client = () => ({});
   save.mockReset();
   copyText.mockReset();
   toast.show.mockReset();
@@ -714,9 +715,7 @@ describe("preset", () => {
     readSnapshot = vi.fn(async () => ({ entries: [MOCK, OFF] })),
     config?: { get?: () => Promise<unknown> },
   ) {
-    const dispose = vi.fn();
-    const client = vi.fn(async () => ({
-      dispose,
+    const client = vi.fn((_hostId: string) => ({
       providers: {
         snapshot: readSnapshot,
         subscribe: vi.fn(() => () => {}),
@@ -725,8 +724,8 @@ describe("preset", () => {
       },
       ...(config ? { config } : {}),
     }));
-    paseo.value = { hosts: { client } };
-    return { client, readSnapshot, dispose };
+    paseo.client = client;
+    return { client, readSnapshot };
   }
 
   /** Renders, then runs the catalog effects and renders again until they settle. */
@@ -1425,6 +1424,80 @@ describe("preset", () => {
     expect(save.mock.lastCall![0]).not.toHaveProperty("preset");
   });
 
+  const setHostStatus = (status: string) => {
+    hosts.value = [{ serverId: "host", label: "Host", status }];
+  };
+  const offlineClient = () => {
+    throw new Error("Paseo host is disconnected: host-id");
+  };
+
+  it("reads the providers again once an offline host reconnects, but not after a good read", async () => {
+    const { client, readSnapshot } = useHost();
+    paseo.client = offlineClient;
+    setHostStatus("connecting");
+    const command: Command = {
+      ...original,
+      preset: { values: { provider: "mock" }, errors: [] },
+      presetEditable: true,
+    };
+    const render = () => renderCommand(command);
+    const failed = textIn(await loaded(render));
+    expect(failed).toContain("Couldn't load this host's providers: the host couldn't be reached.");
+    expect(failed).not.toContain("host-id");
+
+    paseo.client = client;
+    setHostStatus("online");
+    render();
+    expect(pills(await loaded(render))).toHaveProperty("provider");
+    expect(readSnapshot).toHaveBeenCalledTimes(1);
+
+    setHostStatus("offline");
+    expect(pills(await loaded(render))).toHaveProperty("provider");
+    setHostStatus("online");
+    render();
+    await loaded(render);
+    expect(readSnapshot).toHaveBeenCalledTimes(1);
+  });
+
+  it("lists a loaded provider's models offline, and reads one that was loading once reconnected", async () => {
+    const other = { ...MOCK, provider: "other", label: "Other" };
+    const { client, readSnapshot } = useHost(
+      vi.fn(async () => ({
+        entries: [MOCK, other, { ...MOCK, provider: "slow", label: "Slow", status: "loading" }],
+      })),
+    );
+    const command: Command = {
+      ...original,
+      preset: { values: { provider: "mock" }, errors: [] },
+      presetEditable: true,
+    };
+    const render = () => renderCommand(command);
+    await loaded(render);
+    paseo.client = offlineClient;
+    setHostStatus("offline");
+    choose(render, "provider", "Other");
+    expect(textIn(await loaded(render))).not.toContain("couldn't be reached");
+    expect(optionLabels(openPill(render, "model"))).toContain("10s");
+    modal(render())!.onOpenChange(false);
+
+    choose(render, "provider", "Slow");
+    const failed = textIn(await loaded(render));
+    expect(failed).toContain(
+      "Couldn't check the slow provider on this host: the host couldn't be reached.",
+    );
+    expect(failed).not.toContain("host-id");
+
+    paseo.client = client;
+    readSnapshot.mockResolvedValue({ entries: [{ ...MOCK, provider: "slow" }] });
+    setHostStatus("online");
+    render();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    await loaded(render);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(textIn(await loaded(render))).not.toContain("couldn't be reached");
+    expect(optionLabels(openPill(render, "model"))).toContain("10s");
+  });
+
   it("lets thinking without a model be cleared, and blocks saving it with another preset edit", async () => {
     useHost();
     const command: Command = {
@@ -1643,7 +1716,7 @@ describe("preset", () => {
     expect(textIn(nodes)).toContain("paseo-provider appears more than once");
   });
 
-  it("skips opening a host client for a locked preset-less command", async () => {
+  it("reads nothing from the host for a locked preset-less command", async () => {
     const command: Command = { ...original, presetEditable: false };
     const { client } = useHost();
     const nodes = await loaded(() => renderCommand(command));
@@ -1651,7 +1724,7 @@ describe("preset", () => {
     expect(deepTextIn(nodes)).toContain("None");
   });
 
-  it("opens a host client to resolve names for a locked preset with a provider", async () => {
+  it("reads the host to resolve names for a locked preset with a provider", async () => {
     const command: Command = {
       ...original,
       preset: {
@@ -1662,14 +1735,14 @@ describe("preset", () => {
     };
     const { client } = useHost();
     const nodes = await loaded(() => renderCommand(command));
-    expect(client).toHaveBeenCalledExactlyOnceWith("host");
+    expect(client).toHaveBeenCalledWith("host");
     expect(deepTextIn(nodes)).toContain("Provider Mock");
     expect(deepTextIn(nodes)).toContain("· Model 10s");
   });
 
-  it("disposes the client only once if a provider read fails after reload disables it", async () => {
+  it("ignores a provider read that fails after reload disables it", async () => {
     const pending = deferred<never>();
-    const { readSnapshot, dispose } = useHost();
+    const { readSnapshot } = useHost();
     readSnapshot.mockReturnValueOnce(pending.promise);
     const locked = { ...original, revision: "locked", presetEditable: false };
     const target = { draft: draftOf(original), original };
@@ -1679,16 +1752,16 @@ describe("preset", () => {
     expect(readSnapshot).toHaveBeenCalledOnce();
     controlIn(nodes, "Discard changes and reload").onPress!();
     await loaded(render);
-    expect(dispose).toHaveBeenCalledOnce();
+    const before = structuredClone(deepTextIn(render()));
     pending.reject(new Error("offline"));
     await flush();
-    expect(dispose).toHaveBeenCalledOnce();
+    expect(deepTextIn(await loaded(render))).toEqual(before);
+    expect(readSnapshot).toHaveBeenCalledOnce();
   });
 
   it("drops cached profiles and catalog state when reload toggles catalog reads", async () => {
-    const { client, dispose } = useHost(undefined, {
-      get: async () => ({ config: { agentProfiles: [] } }),
-    });
+    const get = vi.fn(async () => ({ config: { agentProfiles: [] } }));
+    const { readSnapshot } = useHost(undefined, { get });
     const editable: Command = {
       ...original,
       revision: "r1",
@@ -1702,38 +1775,42 @@ describe("preset", () => {
     const render = () => renderEditor({ commands: [onDisk], problems: [] }, target);
 
     let nodes = await loaded(render);
-    expect(client).toHaveBeenCalledTimes(1);
-    expect(dispose).not.toHaveBeenCalled();
+    expect(readSnapshot).toHaveBeenCalledTimes(1);
     expect(pills(nodes).model?.value).toBe("10s");
     controlIn(nodes, "Fill from agent profiles").onPress!();
     await flush();
     modal(render())!.onOpenChange(false);
-    const firstClient = await client.mock.results[0]!.value;
-    const cachedProfiles = expect.objectContaining({ api: firstClient });
-    const cachedSelected = expect.objectContaining({
-      provider: "mock",
-      loaded: expect.objectContaining({ api: firstClient }),
+    expect(get).toHaveBeenCalledTimes(1);
+    const firstRead = expect.objectContaining({
+      snapshot: await readSnapshot.mock.results[0]!.value,
     });
+    const cachedProfiles = expect.objectContaining({
+      state: expect.objectContaining({ status: "ready" }),
+      loaded: firstRead,
+    });
+    const cachedSelected = expect.objectContaining({ provider: "mock", loaded: firstRead });
     expect(hookStates).toContainEqual(cachedProfiles);
     expect(hookStates).toContainEqual(cachedSelected);
 
-    // Reloading to a locked preset-less command disables catalog reads and disposes the client.
+    // Reloading to a locked preset-less command disables catalog reads.
     onDisk = locked;
     controlIn(render(), "Discard changes and reload").onPress!();
     nodes = await loaded(render);
-    expect(dispose).toHaveBeenCalledTimes(1);
     expect(hookStates).not.toContainEqual(cachedProfiles);
     expect(hookStates).not.toContainEqual(cachedSelected);
-    expect(client).toHaveBeenCalledTimes(1);
+    expect(readSnapshot).toHaveBeenCalledTimes(1);
     expect(deepTextIn(nodes)).toContain("None");
 
-    // Reloading back to editable opens a fresh client instead of reusing the disposed one.
+    // Reloading back to editable reads the providers and profiles again.
     onDisk = editableAgain;
     controlIn(render(), "Discard changes and reload").onPress!();
     expect(textIn(render())).toContain("Loading this host's providers…");
     nodes = await loaded(render);
-    expect(client).toHaveBeenCalledTimes(2);
+    expect(readSnapshot).toHaveBeenCalledTimes(2);
     expect(controlIn(nodes, "Add preset")).toBeDefined();
+    controlIn(nodes, "Fill from agent profiles").onPress!();
+    await flush();
+    expect(get).toHaveBeenCalledTimes(2);
   });
 });
 

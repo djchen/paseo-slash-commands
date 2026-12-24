@@ -1,3 +1,5 @@
+import { errorText } from "./settings/names";
+
 // Matched by shape rather than by importing Paseo's client internals into the plugin bundle.
 const CONNECTION_CODES = new Set(["DAEMON_CONNECTION_LOST", "DAEMON_REQUEST_TIMEOUT"]);
 const HOST_DISCONNECTED = "Paseo host is disconnected:";
@@ -19,6 +21,14 @@ export function isConnectionError(error: unknown): boolean {
   return (
     error.name === "DaemonConnectionError" && typeof code === "string" && CONNECTION_CODES.has(code)
   );
+}
+
+/**
+ * Why a read from a host failed, for the user. Connection errors are reworded: Paseo's own message
+ * for an offline host ends in the host's internal ID.
+ */
+export function readErrorText(error: unknown): string {
+  return isConnectionError(error) ? "the host couldn't be reached" : errorText(error);
 }
 
 /**

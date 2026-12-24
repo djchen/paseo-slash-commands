@@ -7,9 +7,14 @@
 // (even setting the same provider resets the model). Re-read `composer.agent` after each setter and
 // verify the earlier fields. Never time out a setter: Paseo already bounds running-agent setter
 // RPCs (60 s) and draft setters are local, so a plugin timeout would only race a late apply. Never
-// roll back partial changes. Unlike setters, host and catalog reads are bounded with timeouts; they
-// dispose their host clients and wait only for the requested provider via `snapshot()`.
-import type { PluginComposer, PluginPaseoApi } from "@getpaseo/plugin/client";
+// roll back partial changes. Unlike setters, catalog reads are bounded with timeouts, and wait only
+// for the requested provider via `snapshot()`.
+//
+// Reach a host with `getPaseoClient(hostId)` when a read starts, and don't keep or dispose the
+// result: it borrows the app's connection, returns at once, and throws if the host is offline.
+// `paseo.hosts.client()` is for reaching other hosts through this one; its wait needs a timeout,
+// cancellation and disposal.
+import { getPaseoClient, type PluginComposer, type PluginPaseoApi } from "@getpaseo/plugin/client";
 import {
   PRESET_FIELDS,
   type Command,
@@ -18,6 +23,7 @@ import {
 } from "../shared/commands";
 import { errorMessage } from "../shared/errors";
 import { requireCommand, type CommandStore } from "./command-store";
+import { readErrorText } from "./connection";
 import { errorText, joinList } from "./settings/names";
 
 type Providers = Pick<
@@ -31,7 +37,6 @@ type Mode = NonNullable<ProviderEntry["modes"]>[number];
 const CATALOG_TIMEOUT_MS = 10_000;
 /** How often a provider that is still loading is re-read, in case its update was missed. */
 const LOADING_POLL_MS = 500;
-const HOST_TIMEOUT_MS = 15_000;
 export const AGENT_TIMEOUT_MS = 10_000;
 
 /**
@@ -47,68 +52,53 @@ export function withTimeout<T>(promise: PromiseLike<T>, ms: number, message: str
   });
 }
 
-export type HostClient = Awaited<ReturnType<PluginPaseoApi["hosts"]["client"]>>;
+/** `hostId`'s providers, for applying `/name`'s preset. Throws a message for the user when offline. */
+export function presetProviders(name: string, hostId: string): Providers {
+  try {
+    return getPaseoClient(hostId).providers;
+  } catch (cause) {
+    // Paseo's own message ends in the host's internal ID.
+    throw new Error(
+      `/${name} wasn't applied because the host couldn't be reached. Try again once it reconnects.`,
+      { cause },
+    );
+  }
+}
 
 /**
- * A caller-owned client for `hostId`; pass it to `disposeHostClient` when done. Bounded, since
- * Paseo can hold the request while the host is unreachable; one that arrives late is disposed.
- * Rejects as soon as `signal` aborts, though Paseo's own request keeps running.
+ * `provider`'s catalog on `hostId`; a host that can't be reached is reported as unverifiable.
+ * Takes `loadProviderCatalog`'s options. A `snapshot` that already answers needs no connection, so
+ * the editor can still switch providers while the host is offline.
  */
-export async function openHostClient(
-  paseo: Pick<PluginPaseoApi, "hosts">,
-  hostId: string,
-  signal?: AbortSignal,
-): Promise<HostClient> {
-  const stopped = () => new Error("the request was stopped");
-  if (signal?.aborted) throw stopped();
-  const pending = paseo.hosts.client(hostId);
-  let detach = () => {};
-  // Not `unlessAborted`: it listens until its promise settles, which this request may never do.
-  const wait = signal
-    ? new Promise<HostClient>((resolve, reject) => {
-        detach = onAbort(signal, () => reject(stopped()));
-        pending.then(resolve, reject);
-      })
-    : pending;
-  try {
-    return await withTimeout(wait, HOST_TIMEOUT_MS, "the host didn't respond in time");
-  } catch (error) {
-    void pending.then(disposeHostClient, () => {});
-    throw error;
-  } finally {
-    detach();
-  }
-}
-
-/** Releases a host client without waiting, so cleanup never holds a lock or masks an error. */
-export function disposeHostClient(api: HostClient): void {
-  void Promise.resolve()
-    .then(() => api.dispose())
-    .catch(() => {});
-}
-
-/** `provider`'s catalog on `hostId`; a host that can't be reached is reported as unverifiable. */
 export async function loadHostCatalog(
-  paseo: Pick<PluginPaseoApi, "hosts">,
   hostId: string,
   provider: string,
-  /** Omit for host defaults. A pending directory lookup overlaps opening the host client. */
-  options: { cwd?: string | Promise<string | undefined> } = {},
+  /** Omit `cwd` for host defaults. */
+  {
+    cwd: directory,
+    ...options
+  }: {
+    cwd?: string | Promise<string | undefined>;
+    snapshot?: ProvidersSnapshot;
+    signal?: AbortSignal;
+  } = {},
 ): Promise<ProviderCatalog> {
-  let api: HostClient;
+  const { snapshot } = options;
+  if (directory === undefined && snapshot && !isLoading(snapshot, provider)) {
+    const known = snapshotCatalog(snapshot, provider);
+    if (known) return known;
+  }
+  let providers: Providers;
   try {
-    api = await openHostClient(paseo, hostId);
+    providers = getPaseoClient(hostId).providers;
   } catch (error) {
-    return { status: "unverifiable", message: errorMessage(error) };
+    return unverifiableCatalog(provider, readErrorText(error));
   }
-  try {
-    const cwd = await options.cwd;
-    if (options.cwd !== undefined && !cwd)
-      return { status: "unverifiable", message: "Couldn't read this agent's working directory" };
-    return await loadProviderCatalog(api.providers, provider, cwd === undefined ? {} : { cwd });
-  } finally {
-    disposeHostClient(api);
-  }
+  if (directory === undefined) return loadProviderCatalog(providers, provider, options);
+  const cwd = await directory;
+  if (!cwd)
+    return { status: "unverifiable", message: "Couldn't read this agent's working directory" };
+  return loadProviderCatalog(providers, provider, { ...options, cwd });
 }
 
 /** A provider's catalog, or why it couldn't be read. */
@@ -168,7 +158,7 @@ export async function loadProviderCatalog(
       signal?.aborted ? "the read was stopped" : "it didn't respond in time",
     );
   } catch (error) {
-    return unverifiableCatalog(provider, errorMessage(error));
+    return unverifiableCatalog(provider, readErrorText(error));
   } finally {
     clearTimeout(timer);
     detach?.();
@@ -255,17 +245,11 @@ function unverifiableCatalog(provider: string, detail: string): ProviderCatalog 
   };
 }
 
-async function readProviderCatalog(
-  providers: Providers,
-  provider: string,
-  { snapshot: known, ...options }: { cwd?: string; snapshot?: ProvidersSnapshot },
-  signal: AbortSignal,
-): Promise<ProviderCatalog> {
-  const unverifiable = (detail: string) => unverifiableCatalog(provider, detail);
-  // A stopped read's result is discarded by `loadProviderCatalog`; it only has to end here.
-  const stopped = () => unverifiable("the read was stopped");
-  const snapshot = await providerSnapshot(providers, provider, options, known, signal);
-  if (snapshot === ABORTED || signal.aborted) return stopped();
+/**
+ * What `snapshot` alone says about `provider`, or null when it's ready but its models or modes have
+ * to be listed separately.
+ */
+function snapshotCatalog(snapshot: ProvidersSnapshot, provider: string): ProviderCatalog | null {
   const entry = snapshot.entries.find((candidate) => candidate.provider === provider);
   if (!entry)
     return { status: "unavailable", message: `The ${provider} provider isn't on this host` };
@@ -279,7 +263,27 @@ async function readProviderCatalog(
       status: "unavailable",
       message: `The ${provider} provider isn't installed on this host`,
     };
-  if (entry.status !== "ready") return unverifiable(entry.error ?? `it is ${entry.status}`);
+  if (entry.status !== "ready")
+    return unverifiableCatalog(provider, entry.error ?? `it is ${entry.status}`);
+  const { models, modes } = entry;
+  return models && modes ? { status: "ready", entry, models, modes } : null;
+}
+
+async function readProviderCatalog(
+  providers: Providers,
+  provider: string,
+  { snapshot: known, ...options }: { cwd?: string; snapshot?: ProvidersSnapshot },
+  signal: AbortSignal,
+): Promise<ProviderCatalog> {
+  const unverifiable = (detail: string) => unverifiableCatalog(provider, detail);
+  // A stopped read's result is discarded by `loadProviderCatalog`; it only has to end here.
+  const stopped = () => unverifiable("the read was stopped");
+  const snapshot = await providerSnapshot(providers, provider, options, known, signal);
+  if (snapshot === ABORTED || signal.aborted) return stopped();
+  const answered = snapshotCatalog(snapshot, provider);
+  if (answered) return answered;
+  // `snapshotCatalog` returns null only for a listed, ready entry.
+  const entry = snapshot.entries.find((candidate) => candidate.provider === provider)!;
 
   let models = entry.models;
   let modes = entry.modes;

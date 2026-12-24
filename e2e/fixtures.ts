@@ -166,3 +166,14 @@ export async function agentCount(daemon: DaemonClient): Promise<number> {
 export function commandMd(description: string, template: string): string {
   return `---\ndescription: ${description}\n---\n${template}\n`;
 }
+
+/** A command whose preset differs from the mock provider's defaults. */
+export const PRESET_MD = `---
+description: Review with a preset
+paseo-provider: mock
+paseo-model: ten-second-stream
+paseo-mode: approval-test
+paseo-thinking: high
+---
+Review $ARGUMENTS
+`;

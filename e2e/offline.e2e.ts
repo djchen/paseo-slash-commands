@@ -4,6 +4,7 @@
 import type { Page, WebSocketRoute } from "@playwright/test";
 import { openPluginSettings } from "../scripts/lib/paseo-ui.ts";
 import {
+  PRESET_MD,
   REVIEW_CHANGE_MD,
   SEL,
   commandMd,
@@ -21,6 +22,10 @@ interface SocketBlocker {
    * (`connecting`) as on a dropped network, holding requests instead of failing them.
    */
   block(options?: { hang?: boolean }): void;
+  /** Drops everything the daemon sends from now on, so requests stay unanswered until `unblock`. */
+  mute(): void;
+  /** Messages dropped by `mute`. */
+  muted(): number;
   /** Lets new sockets through again, closing any left hanging so the page reconnects promptly. */
   unblock(): void;
   /** Sockets currently left hanging: reconnect attempts Paseo is waiting on. */
@@ -33,6 +38,8 @@ interface SocketBlocker {
  */
 async function proxyDaemonSockets(page: Page, port: number): Promise<SocketBlocker> {
   let blocked: false | "refuse" | "hang" = false;
+  let muted = 0;
+  let isMuted = false;
   const live = new Set<{ client: WebSocketRoute; server: WebSocketRoute }>();
   const hanging = new Set<WebSocketRoute>();
   await page.routeWebSocket(isDaemonSocket(port), (client) => {
@@ -51,7 +58,10 @@ async function proxyDaemonSockets(page: Page, port: number): Promise<SocketBlock
     const pair = { client, server };
     live.add(pair);
     client.onMessage((message) => server.send(message));
-    server.onMessage((message) => client.send(message));
+    server.onMessage((message) => {
+      if (isMuted) muted++;
+      else client.send(message);
+    });
     client.onClose((code, reason) => {
       live.delete(pair);
       void server.close({ code, reason });
@@ -70,8 +80,13 @@ async function proxyDaemonSockets(page: Page, port: number): Promise<SocketBlock
       }
       live.clear();
     },
+    mute() {
+      isMuted = true;
+    },
+    muted: () => muted,
     unblock() {
       blocked = false;
+      isMuted = false;
       for (const client of hanging) void client.close();
       hanging.clear();
     },
@@ -135,6 +150,39 @@ test("a host outage blocks Settings changes and keeps the editor's draft until i
   ).toBeVisible({ timeout: RECONNECT_MS });
 });
 
+test("the preset editor reads the host's providers again once it reconnects", async ({
+  page,
+  daemon,
+  commands,
+}) => {
+  await commands.write("e2e-preset.md", PRESET_MD);
+  const sockets = await proxyDaemonSockets(page, daemon.state.port);
+  await openPluginSettings(page, daemon.state);
+  const edit = page.getByRole("button", { name: /^Edit \/e2e-preset(,|$)/ });
+  await expect(edit).toBeEnabled();
+
+  try {
+    // The editor only opens online, so drop the host while the provider list is being read.
+    sockets.mute();
+    await edit.click();
+    await expect(page.getByText("Loading this host's providers…", { exact: true })).toBeVisible();
+    sockets.block();
+    // The whole message, so the host's internal ID isn't in it.
+    await expect(
+      page.getByText("Couldn't load this host's providers: the host couldn't be reached.", {
+        exact: true,
+      }),
+    ).toBeVisible({ timeout: RECONNECT_MS });
+  } finally {
+    sockets.unblock();
+  }
+
+  // Without pressing Retry.
+  await expect(page.getByRole("button", { name: /^Preset provider: / })).toBeVisible({
+    timeout: RECONNECT_MS,
+  });
+});
+
 test("typed /cmd during a host outage explains it didn't run, and runs once reconnected", async ({
   page,
   daemon,
@@ -195,3 +243,51 @@ test("typed /cmd during a host outage explains it didn't run, and runs once reco
     .poll(async () => (await userMessages(daemon, demo.agentId)).slice(before.length))
     .toEqual([reviewChangeExpanded("y")]);
 });
+
+for (const row of [
+  { when: "while the host is offline", midRead: false },
+  { when: "just before the host drops", midRead: true },
+])
+  test(`a preset picked ${row.when} says so promptly, and applies once reconnected`, async ({
+    page,
+    daemon,
+    commands,
+    openNewWorkspace,
+  }) => {
+    await commands.write("preset-review.md", PRESET_MD);
+    const sockets = await proxyDaemonSockets(page, daemon.state.port);
+    const composer = await openNewWorkspace();
+    await composer.fill("the last commit");
+    const pick = async () => {
+      await SEL.commandsButton(page).click();
+      await SEL.slashCommandRow(page, "preset-review").click();
+    };
+    const failed = page.getByText(/^\/preset-review wasn't applied/);
+    try {
+      if (row.midRead) {
+        sockets.mute();
+        await pick();
+        await expect.poll(() => sockets.muted()).toBeGreaterThan(0);
+        sockets.block({ hang: true });
+      } else {
+        sockets.block({ hang: true });
+        await expect.poll(() => sockets.hanging(), { timeout: RECONNECT_MS }).toBeGreaterThan(0);
+        await pick();
+      }
+      await expect(failed).toBeVisible({ timeout: FAIL_FAST_MS });
+      if (!row.midRead)
+        await expect(failed).toHaveText(
+          "/preset-review wasn't applied because the host couldn't be reached. Try again once it reconnects.",
+        );
+      await expect(composer).toHaveValue("the last commit");
+    } finally {
+      sockets.unblock();
+    }
+
+    // Nothing is left holding the lock, and the reconnected client is used without reopening.
+    await expect(async () => {
+      await expect(failed).toBeHidden({ timeout: 1_000 });
+      await pick();
+      await expect(composer).toHaveValue("Review the last commit", { timeout: FAIL_FAST_MS });
+    }).toPass({ timeout: RECONNECT_MS });
+  });

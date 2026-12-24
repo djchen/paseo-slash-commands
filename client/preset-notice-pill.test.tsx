@@ -4,7 +4,6 @@ import type {
   PluginComposerPillItemProps,
   PluginComposerPillPopoverProps,
   PluginComposerSelector,
-  PluginPaseoApi,
 } from "@getpaseo/plugin/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Command } from "../shared/commands";
@@ -18,18 +17,13 @@ import { cmd, deferred, elements } from "../test/fixtures";
 
 const mocks = vi.hoisted(() => {
   const snapshot = vi.fn();
-  const dispose = vi.fn();
   return {
     composers: [] as unknown[],
     applyPreset: vi.fn(async (..._args: unknown[]) => {}),
     snapshot,
     refresh: vi.fn(async (): Promise<unknown> => ({ agent: { cwd: "/repo" } })),
-    dispose,
-    paseo: {
-      hosts: {
-        client: async () => ({ providers: { snapshot }, dispose }),
-      },
-    } as unknown as Pick<PluginPaseoApi, "hosts">,
+    /** Throws while the host is offline. */
+    requireOnline: vi.fn(),
     toast: { show: vi.fn(), error: vi.fn() },
   };
 });
@@ -82,9 +76,14 @@ vi.mock("react", async (importOriginal) => ({
   },
 }));
 vi.mock("@getpaseo/plugin/client", () => ({
-  getPaseoClient: () => ({ agents: { ref: () => ({ refresh: mocks.refresh }) } }),
+  getPaseoClient: () => {
+    mocks.requireOnline();
+    return {
+      agents: { ref: () => ({ refresh: mocks.refresh }) },
+      providers: { snapshot: mocks.snapshot },
+    };
+  },
   useComposers: () => mocks.composers,
-  usePaseo: () => mocks.paseo,
 }));
 vi.mock("@getpaseo/plugin/client/ui", () => ({
   ComposerPill: "ComposerPill",
@@ -284,7 +283,7 @@ beforeEach(() => {
   mocks.applyPreset.mockReset();
   mocks.snapshot.mockReset().mockResolvedValue(snapshot("build"));
   mocks.refresh.mockClear();
-  mocks.dispose.mockReset();
+  mocks.requireOnline.mockReset();
   mocks.toast.show.mockClear();
   mocks.toast.error.mockClear();
 });
@@ -431,7 +430,6 @@ describe("preset notice pill", () => {
       expect.any(Function),
       "/repo",
     );
-    expect(mocks.dispose).toHaveBeenCalledOnce();
     await vi.waitFor(() =>
       expect((mocks.composers[0] as ReturnType<typeof composer>).focus).toHaveBeenCalled(),
     );
@@ -441,7 +439,7 @@ describe("preset notice pill", () => {
     mocks.applyPreset.mockRejectedValueOnce(new Error("/review wasn't applied: no mode plan."));
     const { renderDetails, close } = setup(withPreset());
     button(renderDetails(), "Apply preset")!.props.onPress();
-    await vi.waitFor(() => expect(mocks.dispose).toHaveBeenCalled());
+    await vi.waitFor(() => expect(mocks.toast.error).toHaveBeenCalled());
     expect(close).not.toHaveBeenCalled();
     expect(mocks.toast.error).toHaveBeenCalledExactlyOnceWith(
       "/review wasn't applied: no mode plan.",
@@ -464,9 +462,25 @@ describe("preset notice pill", () => {
     mocks.refresh.mockRejectedValueOnce(new Error("offline"));
     const { renderDetails } = setup(withPreset());
     button(renderDetails(), "Apply preset")!.props.onPress();
-    await vi.waitFor(() => expect(mocks.dispose).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(mocks.toast.error).toHaveBeenCalled());
     expect(mocks.applyPreset).not.toHaveBeenCalled();
     expect(mocks.toast.error).toHaveBeenCalledWith(expect.stringContaining("working directory"));
+  });
+
+  it("says to try again when the host is offline", async () => {
+    const { renderDetails, close } = setup(withPreset());
+    const details = renderDetails();
+    mocks.requireOnline.mockImplementation(() => {
+      throw new Error("Paseo host is disconnected: h1");
+    });
+    button(details, "Apply preset")!.props.onPress();
+    await vi.waitFor(() =>
+      expect(mocks.toast.error).toHaveBeenCalledExactlyOnceWith(
+        "/review wasn't applied because the host couldn't be reached. Try again once it reconnects.",
+      ),
+    );
+    expect(mocks.applyPreset).not.toHaveBeenCalled();
+    expect(close).not.toHaveBeenCalled();
   });
 
   it("offers no apply for another provider", () => {
@@ -533,7 +547,6 @@ describe("preset notice pill", () => {
       ),
     );
     expect(close).not.toHaveBeenCalled();
-    expect(mocks.dispose).toHaveBeenCalledOnce();
   });
 
   it("stops applying once the agent's tab closes", async () => {
@@ -593,7 +606,7 @@ describe("preset notice pill", () => {
     mocks.applyPreset.mockRejectedValueOnce(ownershipLost("the message no longer invokes it"));
     const { renderDetails } = setup(withPreset());
     button(renderDetails(), "Apply preset")!.props.onPress();
-    await vi.waitFor(() => expect(mocks.dispose).toHaveBeenCalled());
+    await vi.waitFor(() => expect(mocks.toast.error).toHaveBeenCalled());
     expect(mocks.toast.error).toHaveBeenCalledExactlyOnceWith(
       "/review's preset wasn't applied because the message no longer invokes it.",
     );
@@ -789,7 +802,7 @@ describe("preset notice pill", () => {
     await vi.advanceTimersByTimeAsync(35_000);
     expect(mocks.snapshot).toHaveBeenCalledTimes(4);
     mocks.snapshot.mockResolvedValue(snapshot("build"));
-    await catalogs.load(mocks.paseo, "h1", "a1", "mock", "/repo");
+    await catalogs.load("h1", "a1", "mock", "/repo");
     await vi.advanceTimersByTimeAsync(10 * 60_000);
     expect(mocks.snapshot).toHaveBeenCalledTimes(5);
     expect(renderPill()?.props.title).toContain("mode plan (agent: build)");
@@ -803,7 +816,7 @@ describe("preset notice pill", () => {
     renderPill();
     await vi.advanceTimersByTimeAsync(0);
     expect(mocks.snapshot).toHaveBeenLastCalledWith({ cwd: "/repo" });
-    await catalogs.load(mocks.paseo, "h1", "a1", "mock", "/work");
+    await catalogs.load("h1", "a1", "mock", "/work");
     await vi.advanceTimersByTimeAsync(10 * 60_000);
     expect(mocks.snapshot).toHaveBeenCalledTimes(2);
     expect(renderPill()?.props.title).toContain("mode plan (agent: build)");
@@ -896,7 +909,7 @@ describe("preset notice pill", () => {
     const { renderPill, catalogs } = setup(withPreset());
     expect(renderPill()).toBeNull();
 
-    const first = catalogs.loadForComposer(mocks.paseo, "h1", idle as never, "mock");
+    const first = catalogs.loadForComposer("h1", idle as never, "mock");
     const invoked = composer("/review", { mode: null });
     mocks.composers = [invoked];
     expect(renderPill()).toBeNull();
@@ -904,7 +917,7 @@ describe("preset notice pill", () => {
     cwdRead.resolve({ agent: { cwd: "/repo" } });
     const loaded = await first;
     await vi.advanceTimersByTimeAsync(0);
-    const reused = await catalogs.loadForComposer(mocks.paseo, "h1", invoked as never, "mock");
+    const reused = await catalogs.loadForComposer("h1", invoked as never, "mock");
 
     expect(loaded.status).toBe("ready");
     expect(reused).toBe(loaded);
@@ -923,7 +936,7 @@ describe("preset notice pill", () => {
     expect(renderPill()).toBeNull();
 
     const handle = useTracked ? tracked : composer("", { mode: null });
-    const catalog = await catalogs.loadForComposer(mocks.paseo, hostId, handle as never, "mock");
+    const catalog = await catalogs.loadForComposer(hostId, handle as never, "mock");
 
     expect(catalog.status).toBe("ready");
     expect(mocks.snapshot).toHaveBeenCalledExactlyOnceWith({});
@@ -938,7 +951,7 @@ describe("preset notice pill", () => {
     mocks.composers = [active];
     const { renderPill, sends, catalogs } = setup(withPreset());
     renderPill();
-    const waiting = catalogs.loadForComposer(mocks.paseo, "h1", active as never, "mock");
+    const waiting = catalogs.loadForComposer("h1", active as never, "mock");
     return { active, waiting, renderPill, sends, catalogs };
   }
 
@@ -958,7 +971,7 @@ describe("preset notice pill", () => {
       await vi.advanceTimersByTimeAsync(0);
 
       const callsAfterSettle = mocks.snapshot.mock.calls.length;
-      const next = await catalogs.loadForComposer(mocks.paseo, "h1", active as never, "mock");
+      const next = await catalogs.loadForComposer("h1", active as never, "mock");
       expect(next).toMatchObject({ status: "ready", entry: { defaultModeId: "build" } });
       expect(await waiting).toBe(next);
       expect(mocks.snapshot).toHaveBeenCalledTimes(callsAfterSettle);
@@ -1008,31 +1021,30 @@ describe("preset notice pill", () => {
 
   it("replaces a failed catalog on send even if agentCwd resolves after an early host failure", async () => {
     const cwdRead = pendingCwd();
-    const clientSpy = vi
-      .spyOn(mocks.paseo.hosts, "client")
-      .mockRejectedValueOnce(new Error("offline"));
-    try {
-      const active = composer("/review", { mode: null });
-      mocks.composers = [active];
-      const { renderPill, sends, catalogs } = setup(withPreset());
-      renderPill();
-      await vi.advanceTimersByTimeAsync(0);
-
-      cwdRead.resolve({ agent: { cwd: "/work" } });
-      await vi.advanceTimersByTimeAsync(0);
-
-      sends.emit(sent(withPreset(), { mode: null }));
-      await vi.advanceTimersByTimeAsync(0);
-
-      expect(mocks.snapshot).toHaveBeenCalledExactlyOnceWith({ cwd: "/work" });
-      expect(mocks.toast.show.mock.calls[0]?.[0]).toContain("mode plan (agent: build)");
-      expect(catalogs.latest("h1", "a1", "mock")).toMatchObject({
-        status: "ready",
-        entry: { defaultModeId: "build" },
+    // The directory lookup starts first; the catalog read is then refused.
+    mocks.requireOnline
+      .mockImplementationOnce(() => {})
+      .mockImplementationOnce(() => {
+        throw new Error("Paseo host is disconnected: h1");
       });
-    } finally {
-      clientSpy.mockRestore();
-    }
+    const active = composer("/review", { mode: null });
+    mocks.composers = [active];
+    const { renderPill, sends, catalogs } = setup(withPreset());
+    renderPill();
+    await vi.advanceTimersByTimeAsync(0);
+
+    cwdRead.resolve({ agent: { cwd: "/work" } });
+    await vi.advanceTimersByTimeAsync(0);
+
+    sends.emit(sent(withPreset(), { mode: null }));
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(mocks.snapshot).toHaveBeenCalledExactlyOnceWith({ cwd: "/work" });
+    expect(mocks.toast.show.mock.calls[0]?.[0]).toContain("mode plan (agent: build)");
+    expect(catalogs.latest("h1", "a1", "mock")).toMatchObject({
+      status: "ready",
+      entry: { defaultModeId: "build" },
+    });
   });
 });
 

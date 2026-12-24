@@ -2,13 +2,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PluginComposer } from "@getpaseo/plugin/client";
 import {
   applyPreset,
+  loadHostCatalog,
   loadProviderCatalog,
   onAbort,
-  openHostClient,
   ownershipLost,
   type ProvidersSnapshot,
 } from "./preset";
-import { deferred } from "../test/deferred";
+
+const getPaseoClient = vi.hoisted(() => vi.fn());
+vi.mock("@getpaseo/plugin/client", () => ({ getPaseoClient }));
 
 type Entry = ProvidersSnapshot["entries"][number];
 
@@ -37,6 +39,7 @@ function mockProviders(snapshot: () => Promise<ProvidersSnapshot>) {
 }
 
 beforeEach(() => {
+  getPaseoClient.mockReset();
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 });
 afterEach(() => {
@@ -62,86 +65,60 @@ describe("onAbort", () => {
   });
 });
 
-describe("openHostClient", () => {
-  type Paseo = Parameters<typeof openHostClient>[0];
-  type Client = Awaited<ReturnType<typeof openHostClient>>;
-  function mockHost() {
-    const request = deferred<Client>();
-    const client = vi.fn(() => request.promise);
-    const dispose = vi.fn();
-    const controller = new AbortController();
-    const add = vi.spyOn(controller.signal, "addEventListener");
-    const remove = vi.spyOn(controller.signal, "removeEventListener");
-    return {
-      ...request,
-      client,
-      dispose,
-      controller,
-      paseo: { hosts: { client } } as unknown as Paseo,
-      api: { dispose } as unknown as Client,
-      /** Neither the timer nor the abort listener outlives the wait. */
-      expectCleanedUp: () => {
-        expect(vi.getTimerCount()).toBe(0);
-        expect(add).toHaveBeenCalledTimes(1);
-        expect(remove).toHaveBeenCalledExactlyOnceWith("abort", add.mock.calls[0]![1]);
-      },
-    };
-  }
-
-  it("doesn't ask for a client once stopped", async () => {
-    const host = mockHost();
-    host.controller.abort();
-    await expect(openHostClient(host.paseo, "h", host.controller.signal)).rejects.toThrow(
-      "the request was stopped",
-    );
-    expect(host.client).not.toHaveBeenCalled();
-    expect(vi.getTimerCount()).toBe(0);
+describe("loadHostCatalog", () => {
+  it("reads the borrowed client's providers, for the host defaults or a directory", async () => {
+    const { providers } = mockProviders(async () => snapshotOf(ready));
+    getPaseoClient.mockReturnValue({ providers });
+    await expect(loadHostCatalog("h", "mock")).resolves.toMatchObject({ status: "ready" });
+    expect(providers.snapshot).toHaveBeenLastCalledWith({});
+    await loadHostCatalog("h", "mock", { cwd: Promise.resolve("/repo") });
+    expect(providers.snapshot).toHaveBeenLastCalledWith({ cwd: "/repo" });
+    expect(getPaseoClient.mock.calls).toEqual([["h"], ["h"]]);
   });
 
-  it.each(["connects", "fails", "never answers"])(
-    "rejects at once when stopped, and the request then %s",
-    async (late) => {
-      const host = mockHost();
-      const result = openHostClient(host.paseo, "h", host.controller.signal);
-      host.controller.abort();
-      await expect(result).rejects.toThrow("the request was stopped");
-      host.expectCleanedUp();
-      if (late === "connects") host.resolve(host.api);
-      if (late === "fails") host.reject(new Error("offline"));
-      await vi.advanceTimersByTimeAsync(0);
-      expect(host.dispose).toHaveBeenCalledTimes(late === "connects" ? 1 : 0);
-    },
-  );
-
-  it("times out a request that never answers, then disposes a late client", async () => {
-    const host = mockHost();
-    const result = openHostClient(host.paseo, "h", host.controller.signal);
-    const rejected = expect(result).rejects.toThrow("the host didn't respond in time");
-    await vi.advanceTimersByTimeAsync(15_000);
-    await rejected;
-    host.expectCleanedUp();
-    host.resolve(host.api);
-    await vi.advanceTimersByTimeAsync(0);
-    expect(host.dispose).toHaveBeenCalledTimes(1);
+  it("answers from a loaded snapshot while the host is offline", async () => {
+    getPaseoClient.mockImplementation(() => {
+      throw new Error("Paseo host is disconnected: h");
+    });
+    const listed = { ...ready, models: [], modes: [] } as Entry;
+    await expect(
+      loadHostCatalog("h", "mock", { snapshot: snapshotOf(listed) }),
+    ).resolves.toMatchObject({ status: "ready", models: [], modes: [] });
+    // These still need the host: a provider that was loading, and one without its models.
+    for (const entry of [loading, ready])
+      await expect(
+        loadHostCatalog("h", "mock", { snapshot: snapshotOf(entry) }),
+      ).resolves.toMatchObject({ status: "unverifiable" });
   });
 
-  it("hands over a client that connects, and leaves it alone if stopped later", async () => {
-    const host = mockHost();
-    const result = openHostClient(host.paseo, "h", host.controller.signal);
-    host.resolve(host.api);
-    await expect(result).resolves.toBe(host.api);
-    host.expectCleanedUp();
-    host.controller.abort();
-    await vi.advanceTimersByTimeAsync(0);
-    expect(host.dispose).not.toHaveBeenCalled();
+  it("is unverifiable at once when the host is offline", async () => {
+    getPaseoClient.mockImplementation(() => {
+      throw new Error("Paseo host is disconnected: h");
+    });
+    await expect(loadHostCatalog("h", "mock", { cwd: never() })).resolves.toEqual({
+      status: "unverifiable",
+      message: "Couldn't check the mock provider on this host: the host couldn't be reached",
+    });
   });
 
-  it("passes on the host's own error", async () => {
-    const host = mockHost();
-    const result = openHostClient(host.paseo, "h", host.controller.signal);
-    host.reject(new Error("offline"));
-    await expect(result).rejects.toThrow("offline");
-    host.expectCleanedUp();
+  it("leaves out the host's ID when it drops mid-read", async () => {
+    const { providers } = mockProviders(async () => {
+      throw new Error("Paseo host is disconnected: h");
+    });
+    getPaseoClient.mockReturnValue({ providers });
+    await expect(loadHostCatalog("h", "mock")).resolves.toEqual({
+      status: "unverifiable",
+      message: "Couldn't check the mock provider on this host: the host couldn't be reached",
+    });
+  });
+
+  it("doesn't fall back to the host defaults when the directory is unknown", async () => {
+    const { providers } = mockProviders(async () => snapshotOf(ready));
+    getPaseoClient.mockReturnValue({ providers });
+    await expect(
+      loadHostCatalog("h", "mock", { cwd: Promise.resolve(undefined) }),
+    ).resolves.toMatchObject({ status: "unverifiable" });
+    expect(providers.snapshot).not.toHaveBeenCalled();
   });
 });
 
