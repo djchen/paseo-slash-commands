@@ -1,7 +1,13 @@
 // Shared fixtures for the E2E suite. Run through `npm run test:e2e`, which starts the daemon these attach to.
 
 import { randomUUID } from "node:crypto";
-import { test as base, expect, type Locator, type Page } from "@playwright/test";
+import {
+  test as base,
+  expect,
+  type Locator,
+  type Page,
+  type WebSocketRoute,
+} from "@playwright/test";
 import {
   REVIEW_CHANGE_MD,
   attachDaemon,
@@ -58,10 +64,83 @@ const LOOPBACK = new Set(["127.0.0.1", "localhost"]);
  * Matches the page's WebSockets to the daemon, for `page.routeWebSocket`: only `ws:`/`wss:` on its
  * loopback host and exact port, so everything else stays with the context guard.
  */
-export const isDaemonSocket = (port: number) => (url: URL) =>
+const isDaemonSocket = (port: number) => (url: URL) =>
   (url.protocol === "ws:" || url.protocol === "wss:") &&
   LOOPBACK.has(url.hostname) &&
   url.port === String(port);
+
+/** Install before navigation: Playwright can't route sockets that are already open. */
+export async function proxyDaemonSockets(page: Page, port: number) {
+  let blocked: false | "refuse" | "hang" = false;
+  let replies: "send" | "hold" | "mute" = "send";
+  let muted = 0;
+  const live = new Set<{
+    client: WebSocketRoute;
+    server: WebSocketRoute;
+    held: (string | Buffer)[];
+  }>();
+  const hanging = new Set<WebSocketRoute>();
+  await page.routeWebSocket(isDaemonSocket(port), (client) => {
+    if (blocked === "refuse") {
+      void client.close();
+      return;
+    }
+    if (blocked === "hang") {
+      // Leave the handshake pending so Paseo holds requests instead of failing them.
+      hanging.add(client);
+      client.onMessage(() => {});
+      client.onClose(() => hanging.delete(client));
+      return;
+    }
+    const server = client.connectToServer();
+    const pair = { client, server, held: [] as (string | Buffer)[] };
+    live.add(pair);
+    client.onMessage((message) => server.send(message));
+    server.onMessage((message) => {
+      if (replies === "mute") muted++;
+      else if (replies === "hold") pair.held.push(message);
+      else client.send(message);
+    });
+    client.onClose((code, reason) => {
+      live.delete(pair);
+      void server.close({ code, reason });
+    });
+    server.onClose((code, reason) => {
+      live.delete(pair);
+      void client.close({ code, reason });
+    });
+  });
+  return {
+    block({ hang = false }: { hang?: boolean } = {}) {
+      blocked = hang ? "hang" : "refuse";
+      for (const { client, server } of live) {
+        void client.close();
+        void server.close();
+      }
+      live.clear();
+    },
+    mute() {
+      replies = "mute";
+    },
+    muted: () => muted,
+    unblock() {
+      blocked = false;
+      replies = "send";
+      for (const client of hanging) void client.close();
+      hanging.clear();
+    },
+    hanging: () => hanging.size,
+    hold() {
+      replies = "hold";
+    },
+    hasReplies: () => [...live].some(({ held }) => held.length > 0),
+    release() {
+      for (const { client, held } of live)
+        for (const message of held.splice(0)) client.send(message);
+      replies = "send";
+    },
+  };
+}
 
 function daemonState(): DaemonState {
   const raw = process.env.PASEO_E2E_STATE;
