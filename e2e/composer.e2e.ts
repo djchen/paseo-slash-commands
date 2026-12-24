@@ -48,9 +48,17 @@ async function seedLongCatalog(commands: CommandFiles): Promise<void> {
   );
 }
 
-async function openCompactSheet(page: Page, height = 844): Promise<Locator> {
+/**
+ * Switches to the phone-width layout. Do this before filling the composer: Paseo mounts a new one
+ * for the layout, which can come back without text filled just before the switch.
+ */
+async function switchToCompactLayout(page: Page, height = 844): Promise<void> {
   await page.setViewportSize({ width: 390, height });
   await expect(SEL.compactShell(page)).toBeAttached();
+}
+
+async function openCompactSheet(page: Page, height = 844): Promise<Locator> {
+  await switchToCompactLayout(page, height);
   await SEL.compactComposerSettings(page).click();
   await SEL.compactCommandsButton(page).click();
   return SEL.slashCommandSheet(page);
@@ -776,6 +784,7 @@ test.describe("a preset picked in the compact layout over a slow connection", ()
     const agentsBefore = await agentCount(daemon);
     const frames = await holdableDaemonFrames(page, daemon.state.port);
     const composer = await openNewWorkspace();
+    await switchToCompactLayout(page);
     await composer.fill("the last commit");
     try {
       const sheet = await pickSlowly(page, frames);
@@ -826,6 +835,7 @@ test.describe("a preset picked in the compact layout over a slow connection", ()
     await SEL.commandsButton(page).click();
     await SEL.slashCommandRow(page, "baseline").click();
     await expect(composer).toHaveValue("Baseline");
+    await switchToCompactLayout(page);
     await composer.fill("the last commit");
     try {
       const sheet = await pickSlowly(page, frames);
