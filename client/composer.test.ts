@@ -162,7 +162,8 @@ describe("composer picker", () => {
     const toast = { show: vi.fn(), error: vi.fn() };
     const states: unknown[] = [];
     let lastComposer: PluginComposer | undefined;
-    const activeRef = { current: null };
+    const refs: { current: unknown }[] = [];
+    let mounted = true;
     const memos: { deps: DependencyList; value: unknown }[] = [];
     let effectDeps: DependencyList | undefined;
     let cleanup: (() => void) | void;
@@ -200,7 +201,8 @@ describe("composer picker", () => {
       async (value: string) => {
         await beforeSet(field, value);
         agent = { ...agent, ...update(value) };
-        renderCurrent(...lastRender);
+        // An unmounted item gets no more renders.
+        if (mounted) renderCurrent(...lastRender);
       };
     const models = MOCK_ENTRY.models;
     const modelDefaults = (id: string) => {
@@ -270,7 +272,10 @@ describe("composer picker", () => {
       vi.mocked(useToast).mockReturnValue(toast);
       const actionHandler = vi.mocked(useActionHandler);
       actionHandler.mockClear();
-      vi.mocked(useRef).mockReturnValue(activeRef);
+      let refIndex = 0;
+      vi.mocked(useRef).mockImplementation(
+        (initial?: unknown) => (refs[refIndex++] ??= { current: initial }),
+      );
       let stateIndex = 0;
       vi.mocked(useState).mockImplementation(<S>(initial?: S | (() => S)) => {
         const index = stateIndex++;
@@ -388,7 +393,10 @@ describe("composer picker", () => {
       setState: (next: CommandStoreState) => {
         state = next;
       },
-      unmount: () => cleanup?.(),
+      unmount: () => {
+        mounted = false;
+        cleanup?.();
+      },
     };
   }
 
@@ -1087,7 +1095,7 @@ describe("composer picker", () => {
       p.renderCurrent("/review x");
       gate.resolve({ entries: [MOCK_ENTRY] });
       await expect(run).rejects.toThrow(
-        "/review wasn't applied because the mode changed while its preset was being checked. Pick it again to apply it.",
+        "/review wasn't applied because the mode changed while its preset was being checked. Try again to apply it.",
       );
       expect(calls(p.setters)).toEqual([]);
       expect(p.agent().mode).toBe("load-test");
@@ -1109,7 +1117,7 @@ describe("composer picker", () => {
       p.renderCurrent("/review x");
       gate.resolve({ entries: [MOCK_ENTRY] });
       await expect(run).rejects.toThrow(
-        "/review wasn't applied because the thinking changed while its preset was being checked. Pick it again to apply it.",
+        "/review wasn't applied because the thinking changed while its preset was being checked. Try again to apply it.",
       );
       expect(calls(p.setters)).toEqual([]);
       expect(p.agent().thinking).toBe("medium");
@@ -1360,7 +1368,7 @@ describe("composer picker", () => {
       p.renderCurrent("/review x", "draft", { hostId: "other" });
       gate.resolve({ entries: [MOCK_ENTRY] });
       await expect(run).rejects.toThrow(
-        "/review wasn't applied because the original composer is no longer active.",
+        "/review wasn't applied because the composer changed or closed. Try again to apply it.",
       );
       expect(calls(p.setters)).toEqual([]);
     });
@@ -1614,6 +1622,571 @@ describe("composer picker", () => {
         expect.stringContaining("has no model nope"),
       );
       expect(p.setPrompt).not.toHaveBeenCalled();
+    });
+
+    describe("from the picker in a draft", () => {
+      const BUSY = "A preset is still being applied. Wait for it to finish.";
+      const PICKER_CLOSED = "/review wasn't applied because the picker was closed.";
+      const COMPOSER_LOST =
+        "/review wasn't applied because the composer changed or closed. Try again to apply it.";
+      const PROMPT = "the diff";
+      type Picker = ReturnType<typeof picker>;
+      type HostApi = Awaited<ReturnType<Picker["hostsClient"]>>;
+      type Entries = { entries: (typeof MOCK_ENTRY)[] };
+
+      /** The picker as rendered now. */
+      const modalOf = (p: Picker) => p.renderCurrent(PROMPT).modal;
+      /** Opens the picker, lets it settle, and picks `/review`; returns the modal that was picked from. */
+      async function pick(p: Picker) {
+        p.openFromButton(PROMPT);
+        await drain();
+        const modal = modalOf(p)!;
+        modal.props.onPick("review");
+        return modal;
+      }
+      const dismiss = (modal: NonNullable<Controls["modal"]>, restoreFocus = true) =>
+        modal.props.onOpenChange(false, { restoreFocus });
+      function expectNothingChanged(p: Picker) {
+        expect(calls(p.setters)).toEqual([]);
+        expect(p.setPrompt).not.toHaveBeenCalled();
+      }
+      /** Picks again and expects it to apply and insert, whatever happened before. */
+      async function expectRetryWorks(p: Picker) {
+        p.setPrompt.mockClear();
+        p.focus.mockClear();
+        const errors = p.toast.error.mock.calls.length;
+        await pick(p);
+        await drain();
+        await drain();
+        expect(p.agent()).toMatchObject(FULL);
+        expect(p.setPrompt).toHaveBeenCalledExactlyOnceWith("Review the diff");
+        expect(p.focus).toHaveBeenCalledExactlyOnceWith({ selection: { start: 15, end: 15 } });
+        expect(p.toast.error).toHaveBeenCalledTimes(errors);
+        expect(modalOf(p)).toBeUndefined();
+      }
+      /** Runs `action` in the wait for typing between the applied preset and the insertion. */
+      function duringFinalWait(p: Picker, action: () => void) {
+        // Nothing to set, so the only waits are the one after the catalog loads and the final one.
+        p.setAgent(FULL);
+        const request = globalThis.requestAnimationFrame;
+        return () => {
+          let waits = 0;
+          vi.stubGlobal("requestAnimationFrame", (callback: (time: number) => void) => {
+            if (++waits === 2) action();
+            return request(callback);
+          });
+        };
+      }
+
+      it.each(
+        (["draft", "new-workspace"] as const).flatMap((context) => [
+          { context, when: "before typing settles", settled: false },
+          { context, when: "after typing settles", settled: true },
+        ]),
+      )("in a $context, shows progress until it inserts, picked $when", async (row) => {
+        const { context, settled } = row;
+        const p = picker();
+        const gate = deferred<HostApi>();
+        p.hostsClient.mockImplementationOnce(() => gate.promise);
+        p.render([withPreset()], PROMPT, context);
+        const opened = p.openFromButton(PROMPT, context);
+        if (settled) await drain();
+        (settled ? p.renderCurrent(PROMPT, context).modal! : opened).props.onPick("review");
+        await drain();
+
+        const busy = p.renderCurrent(PROMPT, context);
+        expect(busy.modal?.props.applyingName).toBe("review");
+        // Opening it again changes nothing, from the button or the shortcut.
+        void busy.commandsButton!.props.onPress({});
+        expect(busy.binding![1]({ action: "picker.open" })).toBeUndefined();
+        await drain();
+        expect(p.renderCurrent(PROMPT, context).modal?.props.applyingName).toBe("review");
+        expect(p.setPrompt).not.toHaveBeenCalled();
+
+        gate.resolve({ providers: p.providers, dispose: p.dispose });
+        await drain();
+        await drain();
+        expect(p.agent()).toMatchObject(FULL);
+        expect(p.setPrompt).toHaveBeenCalledExactlyOnceWith("Review the diff");
+        expect(p.focus).toHaveBeenCalledExactlyOnceWith({ selection: { start: 15, end: 15 } });
+        const done = p.renderCurrent(PROMPT, context);
+        expect(done.modal).toBeUndefined();
+        expect(p.dispose).toHaveBeenCalledOnce();
+        // The host can still report the close; it neither cancels nor focuses again.
+        dismiss(busy.modal!);
+        await drain();
+        expect(p.focus).toHaveBeenCalledOnce();
+        expect(p.toast.show).not.toHaveBeenCalled();
+        expect(p.toast.error).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        ["", "Review"],
+        ["/review foo", "Review /review foo"],
+      ])("uses explicit arguments %j as typed", async (args, expected) => {
+        const p = picker();
+        p.render([withPreset()], PROMPT);
+        p.openFromButton(PROMPT).props.onPick("review", args);
+        await drain();
+        await drain();
+        expect(p.setPrompt).toHaveBeenCalledExactlyOnceWith(expected);
+      });
+
+      it("shows progress for a fresh pick after refusing one for a changed message", async () => {
+        const p = picker();
+        const gate = deferred<HostApi>();
+        p.hostsClient.mockImplementationOnce(() => gate.promise);
+        p.render([withPreset()], PROMPT);
+        p.openFromButton(PROMPT);
+        await drain();
+        p.renderCurrent("newer").modal!.props.onPick("review");
+        expect(p.toast.show).toHaveBeenCalledOnce();
+        expect(p.hostsClient).not.toHaveBeenCalled();
+
+        p.renderCurrent("newer").modal!.props.onPick("review");
+        const busy = p.renderCurrent("newer").modal!;
+        expect(busy.props.applyingName).toBe("review");
+        dismiss(busy);
+        await drain();
+        expect(p.toast.error).toHaveBeenCalledExactlyOnceWith(PICKER_CLOSED);
+        expect(p.renderCurrent("newer").modal).toBeUndefined();
+        expectNothingChanged(p);
+      });
+
+      it.each([
+        { label: "a plain pick", preset: false, context: "draft" as const },
+        { label: "an existing agent's preset pick", preset: true, context: "agent" as const },
+      ])("closes and inserts at once for $label", ({ preset, context }) => {
+        const p = picker();
+        p.setAgent(FULL);
+        const command = preset ? withPreset() : cmd("review", "Review $ARGUMENTS");
+        p.render([command], PROMPT, context);
+        const modal = p.openFromButton(PROMPT, context);
+        modal.props.onPick("review");
+        expect(p.setPrompt).toHaveBeenCalledExactlyOnceWith("Review the diff");
+        expect(p.renderCurrent(PROMPT, context).modal).toBeUndefined();
+        // A repeated pick or close from the closed picker does nothing.
+        modal.props.onPick("review");
+        dismiss(modal);
+        expect(p.setPrompt).toHaveBeenCalledOnce();
+        expect(p.focus).toHaveBeenCalledOnce();
+      });
+
+      it("shows Quick Expand's progress and keeps it going when a picker is dismissed", async () => {
+        const p = picker();
+        const gate = deferred<Entries>();
+        p.providers.snapshot.mockImplementationOnce(() => gate.promise);
+        const { expandButton } = p.render([withPreset()], "/review x");
+        const idleTitle = expandButton!.props.title;
+        const { run } = await pressed(expandButton!);
+        await drain();
+        expect(p.renderCurrent("/review x").expandButton?.props).toMatchObject({
+          title: "Applying /review…",
+          disabled: true,
+        });
+        const modal = p.openFromButton("/review x");
+        expect(modal.props.applyingName).toBeUndefined();
+        dismiss(modal);
+        gate.resolve({ entries: [MOCK_ENTRY] });
+        await run;
+        expect(p.setPrompt).toHaveBeenCalledExactlyOnceWith("Review x");
+        expect(p.toast.error).not.toHaveBeenCalled();
+        expect(p.renderCurrent("/review x").expandButton?.props).toMatchObject({
+          title: idleTitle,
+          disabled: false,
+        });
+      });
+
+      it.each(
+        [
+          { from: "before progress renders", early: true, restoreFocus: true },
+          { from: "with progress showing", early: false, restoreFocus: true },
+          { from: "by Paseo hiding its panel", early: false, restoreFocus: false },
+        ].flatMap((row) => [
+          { ...row, late: "connects" },
+          { ...row, late: "fails" },
+        ]),
+      )("stops waiting for the host when dismissed $from; the request later $late", async (row) => {
+        const p = picker();
+        const request = deferred<HostApi>();
+        p.hostsClient.mockImplementationOnce(() => request.promise);
+        p.render([withPreset()], PROMPT);
+        const picked = await pick(p);
+        const modal = row.early ? picked : modalOf(p)!;
+        dismiss(modal, row.restoreFocus);
+        dismiss(modal, row.restoreFocus);
+        expect(p.focus).toHaveBeenCalledTimes(row.restoreFocus ? 1 : 0);
+        modal.props.onPick("review");
+        await drain();
+        expect(p.toast.error).toHaveBeenCalledExactlyOnceWith(PICKER_CLOSED);
+        expect(p.toast.show).not.toHaveBeenCalled();
+        expect(modalOf(p)).toBeUndefined();
+        expectNothingChanged(p);
+
+        // The abandoned request is still pending; it doesn't hold up another try.
+        await expectRetryWorks(p);
+        expect(p.dispose).toHaveBeenCalledOnce();
+        const settled = calls(p.setters);
+        if (row.late === "connects")
+          request.resolve({ providers: p.providers, dispose: p.dispose });
+        else request.reject(new Error("offline"));
+        await drain();
+        expect(p.dispose).toHaveBeenCalledTimes(row.late === "connects" ? 2 : 1);
+        expect(calls(p.setters)).toEqual(settled);
+        expect(p.setPrompt).toHaveBeenCalledOnce();
+        expect(p.toast.error).toHaveBeenCalledOnce();
+      });
+
+      it("disposes the client once when it connects as the picker is dismissed", async () => {
+        const p = picker();
+        const request = deferred<HostApi>();
+        p.hostsClient.mockImplementationOnce(() => request.promise);
+        p.render([withPreset()], PROMPT);
+        const modal = await pick(p);
+        request.resolve({ providers: p.providers, dispose: p.dispose });
+        dismiss(modal);
+        await drain();
+        expect(p.dispose).toHaveBeenCalledOnce();
+        expect(p.providers.snapshot).not.toHaveBeenCalled();
+        expect(p.toast.error).toHaveBeenCalledExactlyOnceWith(PICKER_CLOSED);
+        expectNothingChanged(p);
+      });
+
+      it("releases a stuck catalog read as soon as it is dismissed", async () => {
+        const p = picker();
+        p.providers.snapshot.mockImplementationOnce(() => new Promise(() => {}));
+        p.render([withPreset()], PROMPT);
+        const picked = await pick(p);
+        await drain();
+        dismiss(picked);
+        p.openFromButton(PROMPT);
+        // No timers advance, so this doesn't wait for the ownership poll.
+        await drain();
+        expect(p.toast.error).toHaveBeenCalledExactlyOnceWith(PICKER_CLOSED);
+        expect(p.dispose).toHaveBeenCalledOnce();
+        expectNothingChanged(p);
+        // The dismissed run's end leaves the new picker open and unfocused.
+        expect(modalOf(p)).toBeDefined();
+        expect(p.focus).toHaveBeenCalledOnce();
+        modalOf(p)!.props.onPick("review");
+        await drain();
+        await drain();
+        expect(p.setPrompt).toHaveBeenCalledExactlyOnceWith("Review the diff");
+        expect(p.toast.error).toHaveBeenCalledOnce();
+        expect(p.toast.show).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        {
+          outcome: "succeeds",
+          fails: false,
+          message:
+            "/review's preset wasn't fully applied: the picker was closed. Its provider may already have changed.",
+        },
+        {
+          outcome: "is refused",
+          fails: true,
+          message:
+            "/review's preset wasn't fully applied: Paseo refused provider mock (nope). Its provider may already have changed.",
+        },
+      ])("holds the lock through a setter that $outcome after dismissal", async (row) => {
+        const p = picker();
+        const gate = deferred();
+        p.beforeSet.mockImplementationOnce(() => gate.promise);
+        p.render([withPreset()], PROMPT);
+        const picked = await pick(p);
+        await drain();
+        expect(calls(p.setters)).toEqual(["setProvider(mock)"]);
+        dismiss(picked);
+        await drain();
+        const reopened = p.openFromButton(PROMPT);
+        // The new picker isn't shown as busy, though the lock is still held.
+        expect(reopened.props.applyingName).toBeUndefined();
+        reopened.props.onPick("review");
+        expect(p.toast.show).toHaveBeenCalledExactlyOnceWith(BUSY, { variant: "warning" });
+        expect(p.toast.error).not.toHaveBeenCalled();
+
+        if (row.fails) gate.reject(new Error("nope"));
+        else gate.resolve();
+        await drain();
+        expect(p.toast.error).toHaveBeenCalledExactlyOnceWith(row.message);
+        expect(calls(p.setters)).toEqual(["setProvider(mock)"]);
+        expect(p.setPrompt).not.toHaveBeenCalled();
+        expect(modalOf(p)).toBeDefined();
+      });
+
+      it("drops Quick Expand's progress, but not its lock, once the picker is dismissed", async () => {
+        const p = picker();
+        const gate = deferred();
+        p.beforeSet.mockImplementationOnce(() => gate.promise);
+        const idleTitle = p.render([withPreset()], "/review x").expandButton!.props.title;
+        const modal = p.openFromButton("/review x");
+        modal.props.onPick("review");
+        await drain();
+        const expandProps = () => p.renderCurrent("/review x").expandButton!.props;
+        expect(expandProps()).toMatchObject({ title: "Applying /review…", disabled: true });
+        dismiss(modal);
+        expect(expandProps()).toMatchObject({ title: idleTitle, disabled: true });
+        gate.resolve();
+        await drain();
+        expect(expandProps()).toMatchObject({ title: idleTitle, disabled: false });
+      });
+
+      it("calls a dismissal during the last setter a partial application", async () => {
+        const p = picker();
+        const gate = deferred();
+        p.beforeSet.mockImplementation((field) =>
+          field === "thinking" ? gate.promise : undefined,
+        );
+        p.render([withPreset()], PROMPT);
+        const picked = await pick(p);
+        await drain();
+        await drain();
+        expect(p.setters.setThinking).toHaveBeenCalledOnce();
+        dismiss(picked);
+        gate.resolve();
+        await drain();
+        expect(p.toast.error).toHaveBeenCalledExactlyOnceWith(
+          "/review's preset wasn't fully applied: the picker was closed. Its provider, model, mode and thinking may already have changed.",
+        );
+        expect(p.setPrompt).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        { how: "the picker is dismissed", reason: "the picker was closed" },
+        { how: "the composer unmounts", reason: "the composer changed or closed" },
+      ])("keeps the prompt when $how after the preset was applied", async ({ how, reason }) => {
+        const p = picker();
+        let modal: Controls["modal"];
+        const watch = duringFinalWait(p, () =>
+          how === "the composer unmounts" ? p.unmount() : dismiss(modal!),
+        );
+        p.render([withPreset()], PROMPT);
+        p.openFromButton(PROMPT);
+        await drain();
+        modal = modalOf(p)!;
+        watch();
+        modal.props.onPick("review");
+        await drain();
+        await drain();
+        expect(p.toast.error).toHaveBeenCalledExactlyOnceWith(
+          `/review's preset was applied, but the prompt wasn't expanded because ${reason}.`,
+        );
+        expect(p.setPrompt).not.toHaveBeenCalled();
+      });
+
+      it("asks for another pick when the composer unmounts before any setter", async () => {
+        const p = picker();
+        const gate = deferred<Entries>();
+        p.providers.snapshot.mockImplementationOnce(() => gate.promise);
+        p.render([withPreset()], PROMPT);
+        await pick(p);
+        await drain();
+        p.unmount();
+        gate.resolve({ entries: [MOCK_ENTRY] });
+        await drain();
+        expect(p.toast.error).toHaveBeenCalledExactlyOnceWith(COMPOSER_LOST);
+        expect(p.dispose).toHaveBeenCalledOnce();
+        expectNothingChanged(p);
+      });
+
+      it("reports a partial application when the composer unmounts during a setter", async () => {
+        const p = picker();
+        const gate = deferred();
+        p.beforeSet.mockImplementationOnce(() => gate.promise);
+        p.render([withPreset()], PROMPT);
+        await pick(p);
+        await drain();
+        p.unmount();
+        gate.resolve();
+        await drain();
+        expect(p.toast.error).toHaveBeenCalledExactlyOnceWith(
+          "/review's preset wasn't fully applied: the composer changed or closed. Its provider may already have changed.",
+        );
+        expect(calls(p.setters)).toEqual(["setProvider(mock)"]);
+        expect(p.setPrompt).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        {
+          change: "is removed",
+          commands: [] as Command[],
+          message: "/review was removed or can't be read",
+        },
+        {
+          change: "is edited",
+          commands: [{ ...withPreset(), revision: "r2" }],
+          message: "/review wasn't applied because /review changed.",
+        },
+      ])("closes and reports once when the command $change", async ({ commands, message }) => {
+        const p = picker();
+        const gate = deferred<Entries>();
+        p.providers.snapshot.mockImplementationOnce(() => gate.promise);
+        p.render([withPreset()], PROMPT);
+        await pick(p);
+        await drain();
+        expect(p.render(commands, PROMPT).modal?.props.applyingName).toBe("review");
+        await vi.advanceTimersByTimeAsync(500);
+        expect(p.toast.error).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(message));
+        expect(modalOf(p)).toBeUndefined();
+        expectNothingChanged(p);
+        gate.resolve({ entries: [MOCK_ENTRY] });
+        await drain();
+        expect(p.toast.error).toHaveBeenCalledOnce();
+      });
+
+      it.each([
+        {
+          problem: "an invalid preset",
+          command: withPreset({ model: "x" }, [{ field: "provider", message: "missing" }]),
+          message: "its preset has errors (missing)",
+        },
+        {
+          problem: "a template that can't expand",
+          command: withPreset(FULL, [], "Run !`ls`"),
+          message: "/review has a shell block",
+        },
+        {
+          problem: "an unknown model",
+          command: withPreset({ provider: "mock", model: "nope" }),
+          message: "has no model nope",
+        },
+      ])("closes and reports once for $problem", async ({ command, message }) => {
+        const p = picker();
+        p.render([command], PROMPT);
+        await pick(p);
+        await drain();
+        expect(p.toast.error).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(message));
+        expect(modalOf(p)).toBeUndefined();
+        expectNothingChanged(p);
+      });
+
+      it("leaves a picker reopened after a reconnect alone when the first pick stops", async () => {
+        const p = picker();
+        const gate = deferred<Entries>();
+        p.providers.snapshot.mockImplementationOnce(() => gate.promise);
+        const command = withPreset();
+        p.render([command], PROMPT);
+        await pick(p);
+        await drain();
+        p.setState({ status: "reconnecting", lastGood: { commands: [command], problems: [] } });
+        expectUnavailable(p.renderCurrent(PROMPT));
+        expect(p.render([{ ...command, revision: "r2" }], PROMPT).modal).toBeUndefined();
+        const reopened = p.openFromButton(PROMPT);
+        expect(reopened.props.applyingName).toBeUndefined();
+        await vi.advanceTimersByTimeAsync(500);
+        expect(p.toast.error).toHaveBeenCalledExactlyOnceWith(
+          "/review wasn't applied because /review changed.",
+        );
+        expect(modalOf(p)).toBeDefined();
+        expect(p.focus).not.toHaveBeenCalled();
+        expectNothingChanged(p);
+      });
+
+      it.each([
+        { during: "the host is connecting", gated: "host" },
+        { during: "the catalog loads", gated: "catalog" },
+      ])("stops when a brief reconnect drops the picker while $during", async ({ gated }) => {
+        const p = picker();
+        const host = deferred<HostApi>();
+        const catalog = deferred<Entries>();
+        if (gated === "host") p.hostsClient.mockImplementationOnce(() => host.promise);
+        else p.providers.snapshot.mockImplementationOnce(() => catalog.promise);
+        const command = withPreset();
+        const prompt = "/review x";
+        const idleTitle = p.render([command], prompt).expandButton!.props.title;
+        p.openFromButton(prompt).props.onPick("review");
+        await drain();
+        expect(p.renderCurrent(prompt).expandButton!.props.title).toBe("Applying /review…");
+        const reads = p.providers.snapshot.mock.calls.length;
+        p.setState({ status: "reconnecting", lastGood: { commands: [command], problems: [] } });
+        expectUnavailable(p.renderCurrent(prompt));
+        // Back with the same revision before the run looks again.
+        expect(p.render([command], prompt).expandButton!.props).toMatchObject({
+          title: idleTitle,
+          disabled: true,
+        });
+        p.openFromButton(prompt);
+        host.resolve({ providers: p.providers, dispose: p.dispose });
+        catalog.resolve({ entries: [MOCK_ENTRY] });
+        await drain();
+        await drain();
+        expect(p.toast.error).toHaveBeenCalledExactlyOnceWith(
+          "/review wasn't applied because the command list was briefly unavailable.",
+        );
+        expect(p.providers.snapshot).toHaveBeenCalledTimes(reads);
+        expect(p.dispose).toHaveBeenCalledOnce();
+        expect(p.focus).not.toHaveBeenCalled();
+        const done = p.renderCurrent(prompt);
+        expect(done.modal).toBeDefined();
+        expect(done.expandButton!.props.disabled).toBe(false);
+        expectNothingChanged(p);
+      });
+
+      it("keeps applying when a late Manage commands press can't open settings", async () => {
+        const p = picker();
+        const request = deferred<HostApi>();
+        p.hostsClient.mockImplementationOnce(() => request.promise);
+        p.openSettings.mockImplementationOnce(() => {
+          throw new Error("Plugin settings screen is unavailable");
+        });
+        p.render([withPreset()], PROMPT);
+        const idle = await pick(p);
+        idle.props.onManageCommands();
+        expect(p.toast.error).toHaveBeenCalledOnce();
+        expect(modalOf(p)?.props.applyingName).toBe("review");
+        request.resolve({ providers: p.providers, dispose: p.dispose });
+        await drain();
+        await drain();
+        expect(p.setPrompt).toHaveBeenCalledExactlyOnceWith("Review the diff");
+        expect(p.toast.error).toHaveBeenCalledOnce();
+      });
+
+      it("stops the preset when a late Manage commands press leaves the picker", async () => {
+        const p = picker();
+        const request = deferred<HostApi>();
+        p.hostsClient.mockImplementationOnce(() => request.promise);
+        p.render([withPreset()], PROMPT);
+        const idle = await pick(p);
+        idle.props.onManageCommands();
+        expect(p.openSettings).toHaveBeenCalledOnce();
+        expect(modalOf(p)).toBeUndefined();
+        await drain();
+        expect(p.toast.error).toHaveBeenCalledExactlyOnceWith(PICKER_CLOSED);
+        expect(p.focus).not.toHaveBeenCalled();
+        // Nor does the closed picker's button navigate away from the next one.
+        p.openFromButton(PROMPT);
+        idle.props.onManageCommands();
+        expect(p.openSettings).toHaveBeenCalledOnce();
+        expect(modalOf(p)).toBeDefined();
+        request.resolve({ providers: p.providers, dispose: p.dispose });
+        await drain();
+        expect(p.dispose).toHaveBeenCalledOnce();
+        expectNothingChanged(p);
+      });
+
+      it.each([
+        { change: "the picker is dismissed", reason: "the picker was closed" },
+        { change: "the message changes", reason: "the message changed" },
+      ])("doesn't read the catalog when $change as the host connects", async ({ reason }) => {
+        const p = picker();
+        const request = deferred<HostApi>();
+        p.hostsClient.mockImplementationOnce(() => request.promise);
+        p.render([withPreset()], PROMPT);
+        const modal = await pick(p);
+        request.resolve({ providers: p.providers, dispose: p.dispose });
+        // The host wait has settled, but the run hasn't resumed with the client.
+        await Promise.resolve();
+        if (reason === "the picker was closed") dismiss(modal);
+        else p.renderCurrent("newer");
+        await drain();
+        expect(p.dispose).toHaveBeenCalledOnce();
+        expect(p.providers.snapshot).not.toHaveBeenCalled();
+        expect(p.toast.error).toHaveBeenCalledExactlyOnceWith(
+          `/review wasn't applied because ${reason}.`,
+        );
+        expectNothingChanged(p);
+      });
     });
   });
 });

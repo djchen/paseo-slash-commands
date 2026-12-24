@@ -36,6 +36,7 @@ import {
   type Command,
 } from "../shared/commands";
 import {
+  applyingLabel,
   disarmHighlight,
   emptyCommandsMessage,
   firstHighlight,
@@ -81,6 +82,7 @@ export function CommandPickerModal({
   catalogEmpty,
   message,
   appliesPresets = false,
+  applyingName,
   onPick,
   onManageCommands,
   theme,
@@ -100,6 +102,11 @@ export function CommandPickerModal({
    * don't, so its picker omits presets.
    */
   appliesPresets?: boolean;
+  /**
+   * The picked command whose preset is being applied. Until it's cleared, the picker shows progress
+   * and can only be dismissed.
+   */
+  applyingName?: string;
   /** `args` is undefined for a plain pick, and the typed arguments (maybe empty) in arguments mode. */
   onPick(name: string, args?: string): void;
   /** Opens the plugin's settings; the caller closes the picker. */
@@ -133,26 +140,35 @@ export function CommandPickerModal({
   if (!parsedNow || highlight !== search.highlight)
     setSearch({ query, parsed, parsedAgainst: commands, highlight });
   const highlighted = highlightIndex(matches, highlight);
-  const isEmpty = commands.length === 0;
+  const applying = applyingName === undefined ? null : applyingLabel(applyingName);
+  const busy = applying !== null;
+  // While busy, losing the last command keeps the search and progress; the owner ends the pick.
+  const isEmpty = commands.length === 0 && !busy;
   const hasMessage = message.trim() !== "";
   const web = Platform.OS === "web";
   const announcement = isEmpty
     ? null
-    : pickerAnnouncement(parsed, highlight, commands, {
+    : (applying ??
+      pickerAnnouncement(parsed, highlight, commands, {
         arrowKeys: web,
         hasMessage,
         appliesPresets,
-      });
+      }));
   // Every query change highlights its first result, so a stale highlight isn't reported as lost.
-  const updateQuery = (next: string) => setSearch(searchFor(commands, next));
-  const pick = (name: string) => onPick(name, parsed.mode === "args" ? parsed.args : undefined);
+  const updateQuery = (next: string) => {
+    if (!busy) setSearch(searchFor(commands, next));
+  };
+  const pick = (name: string) => {
+    if (!busy) onPick(name, parsed.mode === "args" ? parsed.args : undefined);
+  };
   // Draft presets become future draft defaults, like manual settings changes. Intentionally no warning.
   let helper = helperText(parsed, argumentHint, hasMessage, web);
   if (!appliesPresets && commands.some((command) => command.preset)) {
     helper += " Presets skipped in existing agents.";
   }
+  helper = applying ?? helper;
   const descriptionId = useId();
-  const extraData = useMemo(() => ({ highlighted, parsed }), [highlighted, parsed]);
+  const extraData = useMemo(() => ({ highlighted, parsed, busy }), [highlighted, parsed, busy]);
 
   const input = useRef<NativeTextInput>(null);
   const list = useRef<NativeFlatList<Command>>(null);
@@ -225,6 +241,11 @@ export function CommandPickerModal({
     if (Platform.OS !== "web" && emptyStatus !== null)
       AccessibilityInfo.announceForAccessibility(emptyStatus);
   }, [emptyStatus]);
+  // A clicked row is disabled while focused, which drops focus out of a compact sheet (it has no
+  // focus trap), so return it to the search field: Escape and Shift+Tab to Close work from there.
+  useEffect(() => {
+    if (busy && Platform.OS === "web") input.current?.focus();
+  }, [busy]);
   // Until the list's first layout, FlatList takes its height as 0, so centering the first row would
   // scroll half a row past it. Its onLayout records the height before calling ours. A layout shorter
   // than a row (before the footer hides) scrolls the first row partly out of view, so re-center as
@@ -334,6 +355,8 @@ export function CommandPickerModal({
                 clearButtonMode={Platform.OS === "ios" ? "while-editing" : undefined}
                 style={styles.input}
                 value={query}
+                // Read-only on web, so the field keeps focus and Escape still reaches the dialog.
+                editable={!busy}
                 onChangeText={updateQuery}
                 blurOnSubmit={false}
                 submitBehavior="submit"
@@ -341,7 +364,8 @@ export function CommandPickerModal({
                   const { key, isComposing, shiftKey, altKey, ctrlKey, metaKey } =
                     event.nativeEvent as KeyEvent;
                   // Modified keys keep their usual meaning, such as Shift+Tab or Shift+ArrowUp to select text.
-                  if (isComposing || shiftKey || altKey || ctrlKey || metaKey) return;
+                  // While busy, Tab only moves focus.
+                  if (busy || isComposing || shiftKey || altKey || ctrlKey || metaKey) return;
                   if (key === "Tab") {
                     // Completes the highlighted name so arguments can follow; otherwise Tab moves focus.
                     // Not repeatable: `/name ` is already arguments mode.
@@ -406,7 +430,7 @@ export function CommandPickerModal({
                   index,
                 })}
                 ListEmptyComponent={
-                  parsed.mode === "search" ? (
+                  parsed.mode === "search" && !busy ? (
                     <Text style={[styles.muted, { paddingHorizontal: ROW_INSET }]}>
                       {emptyCommandsMessage(parsed)}
                     </Text>
@@ -457,8 +481,11 @@ export function CommandPickerModal({
                           pinnedLabel(command) +
                           presetLabel(command, appliesPresets)
                         }
+                        accessibilityState={{ disabled: busy }}
+                        disabled={busy}
                         onPress={() => pick(name)}
                         style={{
+                          opacity: busy ? 0.5 : 1,
                           flex: 1,
                           minWidth: 0,
                           height: "100%",
@@ -517,6 +544,7 @@ export function CommandPickerModal({
                           label={`Add arguments to /${name}`}
                           // On web, Tab does this from the search field; keep the button out of the Tab order.
                           focusable={!web}
+                          disabled={busy}
                           onPress={() => {
                             updateQuery(`/${name} `);
                             input.current?.focus();
@@ -536,6 +564,7 @@ export function CommandPickerModal({
                   <HoverPressable
                     theme={theme}
                     accessibilityLabel={MANAGE_COMMANDS_LABEL}
+                    disabled={busy}
                     onPress={onManageCommands}
                     style={{
                       flexDirection: "row",

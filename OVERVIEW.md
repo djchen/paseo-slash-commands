@@ -37,7 +37,8 @@ no external services directly.
 
 **Limitations:** In a new agent or workspace, typed commands are sent as plain text unless you
 expand them first. Existing agents won't run typed commands with attachments. In either case,
-use the **Expand** wand or **Commands** picker before sending.
+use the **Expand** wand or **Commands** picker before sending. Closing the picker while a preset is
+being applied stops the remaining steps but keeps settings that already changed.
 
 [Read the full guide](https://github.com/djchen/paseo-slash-commands#readme) for setup instructions,
 examples, and troubleshooting.

@@ -51,6 +51,18 @@ export interface TestFixtures {
   openNewWorkspace: () => Promise<Locator>;
 }
 
+// The web UI reaches the daemon as `localhost` even though the host was added as 127.0.0.1.
+const LOOPBACK = new Set(["127.0.0.1", "localhost"]);
+
+/**
+ * Matches the page's WebSockets to the daemon, for `page.routeWebSocket`: only `ws:`/`wss:` on its
+ * loopback host and exact port, so everything else stays with the context guard.
+ */
+export const isDaemonSocket = (port: number) => (url: URL) =>
+  (url.protocol === "ws:" || url.protocol === "wss:") &&
+  LOOPBACK.has(url.hostname) &&
+  url.port === String(port);
+
 function daemonState(): DaemonState {
   const raw = process.env.PASEO_E2E_STATE;
   if (!raw) throw new Error("Run E2E tests with npm run test:e2e");

@@ -61,11 +61,23 @@ export const SEL = {
   bottomSheet: (page: Page) => page.getByRole("slider", { name: "Bottom Sheet", exact: true }),
   /** The compact composer's model button, which opens the sheet holding its toolbar items. */
   compactComposerSettings: (page: Page) => page.getByRole("button", { name: /^Select model/ }),
+  /**
+   * The compact settings sheet's selected values. Its text also lists every option and the saved
+   * profiles, so matching a label there doesn't show that it's selected.
+   */
+  compactModel: (page: Page, label: string) =>
+    SEL.bottomSheet(page).getByRole("button", { name: `Select model (${label})`, exact: true }),
+  compactThinking: (page: Page, label: string) =>
+    SEL.bottomSheet(page).getByLabel(`Select thinking option (${label})`, { exact: true }),
+  compactMode: (page: Page, label: string) =>
+    SEL.bottomSheet(page).getByRole("radio", { name: label, exact: true }),
   compactCommandsButton: (page: Page) =>
     SEL.bottomSheet(page).getByRole("button", { name: "Commands", exact: true }),
   /** The slash command picker as a compact-layout sheet. */
   slashCommandSheet: (page: Page) =>
     SEL.bottomSheet(page).filter({ has: page.getByText("Slash Commands", { exact: true }) }),
+  /** A compact sheet's Close button. */
+  sheetClose: (sheet: Locator) => sheet.getByRole("button", { name: "Close", exact: true }),
   slashCommandShortcut: (picker: Locator) => picker.getByText(/^(?:Ctrl\+Alt\+|⌥⌘)\/$/),
   slashCommandSearch: (page: Page) => page.getByLabel("Search slash commands", { exact: true }),
   /** The picker's live status: the highlighted command, or why nothing is highlighted. */

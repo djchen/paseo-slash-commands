@@ -5,6 +5,10 @@
 // - Drafts apply a command's preset before inserting it. Lock by host + composer context, not by
 //   mounted item (the toolbar and compact sheet can coexist), and recheck scope, prompt and command
 //   revision before each step and before inserting.
+// - A draft's preset pick keeps its picker open until the preset settles: in compact layouts the
+//   picker holds open the settings sheet this item is mounted in. Dismissing the picker aborts its
+//   opening's controller, which stops the remaining steps but never a setter in progress or changes
+//   already made; only the run's own `finally` releases the lock. Other picks close and insert at once.
 // - Keep the button rendered for an empty ready catalog: a zero-width slot loses the shortcut.
 // - Don't focus the composer after Manage commands: for an agent, that reopens its tab.
 import {
@@ -35,7 +39,7 @@ import {
   PRESET_SKIPPED_MS,
   typingPublished,
 } from "./composer";
-import { PICKER_ACTION } from "./picker";
+import { applyingLabel, PICKER_ACTION } from "./picker";
 import {
   applyPreset,
   disposeHostClient,
@@ -49,8 +53,13 @@ import { errorText } from "./settings/names";
 
 type ActiveComposer = { scope: object; composer: PluginComposer };
 type CurrentComposer = ActiveComposer & { enabled: boolean };
-/** `settled` turns true once text typed before opening has reached the composer snapshot. */
-type OpenedPicker = ActiveComposer & { settled: boolean };
+/**
+ * `settled` turns true once text typed before opening has reached the composer snapshot. The
+ * controller identifies one opening across those updates, and aborts when the user dismisses it.
+ */
+type OpenedPicker = ActiveComposer & { settled: boolean; controller: AbortController };
+/** A preset being applied to a draft; `picker` is the opening it was picked from, if any. */
+type PresetRun = { scope: object; name: string; picker: AbortController | undefined };
 
 /**
  * The Commands button and slash command picker for drafts, the New workspace screen, and existing
@@ -83,10 +92,14 @@ export function createComposerItem(
     const scope = useMemo(() => ({}), [composer.context, host.id]);
     const active = useRef<CurrentComposer | null>(null);
     const [opened, setOpened] = useState<OpenedPicker | null>(null);
-    // The scope with a preset application in flight from this mounted item.
-    const [applying, setApplying] = useState<object | null>(null);
+    // The open picker as events see it, ahead of React's render: cleared before it closes, so late,
+    // repeated or programmatic close events and picks are ignored.
+    const live = useRef<OpenedPicker | null>(null);
+    const [applying, setApplying] = useState<PresetRun | null>(null);
     useLayoutEffect(() => {
       active.current = { scope, composer, enabled };
+      // The render below also drops the picker then.
+      if (live.current?.scope !== scope || !enabled) live.current = null;
       return () => {
         active.current = null;
       };
@@ -96,11 +109,14 @@ export function createComposerItem(
     const openPicker = () => {
       const current = active.current;
       if (current?.scope !== scope || !current.enabled) return false;
+      if (live.current) return true;
       const entry: OpenedPicker = {
         scope: current.scope,
         composer: current.composer,
         settled: false,
+        controller: new AbortController(),
       };
+      live.current = entry;
       setOpened(entry);
       // Focus is in the picker from here on, so a composer change before this fires is the late
       // publication of text typed just before opening; adopt it as the composer that opened the picker.
@@ -126,17 +142,25 @@ export function createComposerItem(
     if (opened && (opened.scope !== scope || !enabled)) setOpened(null);
     if (!enabled) return null;
 
+    /** Closes only the picker opened with `controller`, without canceling its preset. */
+    const close = (controller: AbortController) => {
+      if (live.current?.controller === controller) live.current = null;
+      setOpened((current) => (current?.controller === controller ? null : current));
+    };
+
     const lock = `${host.id}\n${composer.context}`;
     // Expand synchronously from the watched store snapshot rather than calling commands.get:
     // the snapshot already carries each command's template, and avoiding an RPC round-trip
     // prevents newer typing or draft switches from racing with expansion. Errors propagate on
     // purpose: Paseo reports a rejected Action handler promise (Expand /name) to the user.
     //
-    // `args` comes from the picker's arguments mode and is used as typed; going through
-    // `expandPrompt` could reinterpret arguments that start with `/name`.
-    const apply = async (name: string, onlyIfInvoked: boolean, args?: string) => {
+    // `picker` is the opening the command was picked from; Quick Expand has none, and only expands
+    // a command the prompt still invokes. `args` comes from the picker's arguments mode and is used
+    // as typed; going through `expandPrompt` could reinterpret arguments that start with `/name`.
+    const apply = async (name: string, picker?: AbortController, args?: string) => {
       const current = active.current;
       if (!current || current.scope !== scope) return;
+      // Check before closing the picker so a blocked pick keeps its search query.
       if (inFlight.has(lock)) {
         toast.show(PRESET_BUSY, { variant: "warning" });
         return;
@@ -145,15 +169,15 @@ export function createComposerItem(
       const command = requireCommand(store, name);
       const text =
         args === undefined
-          ? expandPrompt(command, target.prompt, onlyIfInvoked)
+          ? expandPrompt(command, target.prompt, !picker)
           : expand(command.name, command.template, args);
       if (text === null) return;
-      if (command.preset && target.context === "agent") warnPresetSkipped(command, target);
-      else if (command.preset) {
-        // Quick Expand read the prompt at the press; picker picks already waited for typing.
-        await applyPresetToDraft(command, target, text, onlyIfInvoked);
+      if (command.preset && target.context !== "agent") {
+        await applyPresetToDraft(command, target, text, picker);
         return;
       }
+      if (picker) close(picker);
+      if (command.preset) warnPresetSkipped(command, target);
       await insert(target, text);
     };
 
@@ -208,10 +232,12 @@ export function createComposerItem(
 
     /**
      * Sets the draft's agent controls, then expands. The draft must stay this pick's: the same
-     * mounted scope, the prompt as it was, and the command unchanged in the store. The plugin can't
-     * lock Send, so a send mid-way launches with whatever is set by then. With `waitForTyping`,
-     * text typed just before the press must publish first: unlike the synchronous plain Expand,
-     * this path awaits the host, and a late publication could otherwise be overwritten.
+     * mounted scope, the prompt as it was, and the command unchanged in the store, with the picker
+     * it came from, if any, not dismissed. The plugin can't lock Send, so a send mid-way launches
+     * with whatever is set by then. For Quick Expand (no `picker`), text typed just before the press
+     * must publish first: unlike the synchronous plain Expand, this path awaits the host, and a late
+     * publication could otherwise be overwritten. A pick made before its picker settles doesn't wait:
+     * a late publication then stops it with "the message changed" rather than being overwritten.
      * Paseo saves draft settings as defaults for future drafts, even if this one is never sent.
      * That's intended: presets behave like manual changes, so neither this path nor the picker warns.
      */
@@ -219,7 +245,7 @@ export function createComposerItem(
       command: Command,
       target: PluginComposer,
       text: string,
-      waitForTyping: boolean,
+      picker: AbortController | undefined,
     ) => {
       const name = command.name;
       const preset = validPreset(command);
@@ -232,35 +258,51 @@ export function createComposerItem(
       const prompt = target.prompt;
       // Read at the pick, like `prompt`: `applyPreset` compares against it after the host loads.
       const start = target.agent;
+      const signal = picker?.signal;
       const owned = () => {
+        if (signal?.aborted) throw ownershipLost("the picker was closed");
         const latest = active.current;
-        if (latest?.scope !== scope)
-          throw ownershipLost("the original composer is no longer active");
+        if (latest?.scope !== scope) throw ownershipLost(COMPOSER_LOST);
         if (latest.composer.prompt !== prompt) throw ownershipLost("the message changed");
         ownedCommand(store, name, command.revision);
+        // An outage drops the picker without a dismissal. Once the list is back, no picker shows
+        // this run's progress or can cancel it.
+        if (picker && live.current?.controller !== picker)
+          throw ownershipLost("the command list was briefly unavailable");
         return latest.composer;
       };
+      const run: PresetRun = { scope, name, picker };
       inFlight.add(lock);
-      setApplying(scope);
+      setApplying(run);
       let api: Awaited<ReturnType<typeof openHostClient>> | undefined;
       // Text typed just before the lookup or a setter finishes hasn't published yet, so wait for
       // it before each ownership check that guards a change. The plugin can't lock the
       // input, so keystrokes in the final frame can still be replaced.
       try {
-        if (waitForTyping) {
+        if (!picker) {
           await typingPublished();
           owned();
         }
         try {
-          api = await openHostClient(paseo, host.id);
+          api = await openHostClient(paseo, host.id, signal);
         } catch (error) {
+          if (signal?.aborted) owned(); // Throws the dismissal rather than a host error.
           throw new Error(
             `/${name} wasn't applied because this host's providers couldn't be reached: ${errorText(error)}`,
             { cause: error },
           );
         }
         owned();
-        await applyPreset(name, preset, api.providers, owned, start, typingPublished);
+        await applyPreset(
+          name,
+          preset,
+          api.providers,
+          owned,
+          start,
+          typingPublished,
+          undefined,
+          signal,
+        );
         await typingPublished();
         let latest: PluginComposer;
         try {
@@ -271,20 +313,28 @@ export function createComposerItem(
             { cause: error },
           );
         }
+        if (picker) close(picker);
         await insert(latest, text);
       } catch (error) {
         // `applyPreset` reports a loss after a setter ran; one that escapes it came before any did.
-        if (isOwnershipLost(error))
-          throw new Error(`/${name} wasn't applied because ${error.message}.`, { cause: error });
+        if (isOwnershipLost(error)) {
+          const retry = error.message === COMPOSER_LOST ? " Try again to apply it." : "";
+          throw new Error(`/${name} wasn't applied because ${error.message}.${retry}`, {
+            cause: error,
+          });
+        }
         throw error;
       } finally {
         if (api) disposeHostClient(api);
         inFlight.delete(lock);
-        setApplying((value) => (value === scope ? null : value));
+        setApplying((current) => (current === run ? null : current));
       }
     };
 
-    const close = () => setOpened((current) => (current === opened ? null : current));
+    const running = applying?.scope === scope ? applying : null;
+    // Dismissal or an outage can drop the picker before its run releases the lock.
+    const progress =
+      running && (!running.picker || opened?.controller === running.picker) ? running : null;
     // Also in agent composers: Paseo refuses to run a command with attachments, and expanding first
     // leaves the template text, which Paseo sends with them unless it starts with a /command.
     const invoked = parseInvocation(composer.prompt, commands);
@@ -292,10 +342,14 @@ export function createComposerItem(
       <>
         {invoked ? (
           <Action
-            title={expandTitle(invoked.command, composer.context)}
+            title={
+              progress
+                ? applyingLabel(progress.name)
+                : expandTitle(invoked.command, composer.context)
+            }
             icon="WandSparkles"
-            disabled={applying === scope}
-            onPress={() => apply(invoked.command.name, true)}
+            disabled={running !== null}
+            onPress={() => apply(invoked.command.name)}
           />
         ) : null}
         <Action
@@ -314,9 +368,12 @@ export function createComposerItem(
             }
             message={composer.prompt}
             appliesPresets={composer.context !== "agent"}
+            applyingName={progress?.picker === opened.controller ? progress.name : undefined}
             onOpenChange={(open, { restoreFocus }) => {
-              if (open) return;
-              close();
+              if (open || live.current?.controller !== opened.controller) return;
+              // Before closing and refocusing, so the preset can't take another step.
+              opened.controller.abort();
+              close(opened.controller);
               // Paseo restores focus to whatever had it when the picker opened, but when the
               // Command Center opened it, that input is gone; send focus back to the composer.
               // Not when Paseo closed the picker by hiding its panel: focusing an agent's composer
@@ -328,6 +385,11 @@ export function createComposerItem(
             onPick={(name, args) => {
               const current = active.current;
               if (!current || current.scope !== scope || opened.scope !== current.scope) return;
+              // Already closed. A picker dropped because the store became unavailable was never
+              // closed, so its queued pick goes on to say why the command can't run.
+              const { controller } = opened;
+              if (controller.signal.aborted) return;
+              if (current.enabled && live.current?.controller !== controller) return;
               // A non-prompt state change can replace the composer handle, so never use handle
               // equality to reject a pick or establish continued ownership. Each mounted item stays
               // pinned to one composer and `scope` resets on a context or host change, so only a
@@ -340,32 +402,28 @@ export function createComposerItem(
                   variant: "warning",
                 });
                 setOpened((prev) =>
-                  prev === opened
-                    ? { scope: current.scope, composer: current.composer, settled: true }
-                    : prev,
+                  prev === opened ? { ...opened, composer: current.composer, settled: true } : prev,
                 );
                 return;
               }
-              // Any insert would change the prompt under the preset being applied; keep the query.
-              if (inFlight.has(lock)) {
-                toast.show(PRESET_BUSY, { variant: "warning" });
-                return;
-              }
-              close();
-              void apply(name, false, args).catch((error: unknown) =>
-                toast.error(errorText(error)),
-              );
+              void apply(name, controller, args).catch((error: unknown) => {
+                close(controller);
+                toast.error(errorText(error));
+              });
             }}
             onManageCommands={() => {
               if (active.current?.scope !== scope) return;
+              if (live.current?.controller !== opened.controller) return;
               try {
                 openSettings();
               } catch (error) {
                 toast.error(errorText(error));
                 return;
               }
+              // A press can still land after a preset pick; leaving stops it, like a dismissal.
+              opened.controller.abort();
               // Not focusing the composer: for an agent, that reopens its tab and undoes the navigation.
-              close();
+              close(opened.controller);
             }}
           />
         ) : null}
@@ -383,6 +441,9 @@ function expandTitle(command: Command, context: PluginComposer["context"]): stri
       : `Apply preset and expand /${command.name} (${presetSummary(preset)})`;
   return command.preset ? `Expand /${command.name} (preset has errors)` : `Expand /${command.name}`;
 }
+
+/** Why a preset stopped when its composer unmounted or moved to another host or context. */
+const COMPOSER_LOST = "the composer changed or closed";
 
 const PRESET_BUSY = "A preset is still being applied. Wait for it to finish.";
 

@@ -123,6 +123,9 @@ interface Props {
   numberOfLines: number;
   scrollable: boolean;
   value: string;
+  editable: boolean;
+  disabled: boolean;
+  accessibilityState: { disabled: boolean };
   data: readonly Command[];
   extraData: unknown;
   windowSize: number;
@@ -166,6 +169,8 @@ let pickerTheme = {
 /** Renders the modal's tree, resetting the hook mocks' call order as a React render would. */
 /** Whether the rendered picker is a draft's (true) or a running agent's (false, the default). */
 let appliesPresets = false;
+/** The command whose preset the rendered picker shows as being applied. */
+let applyingName: string | undefined;
 
 function renderTree(commands: readonly Command[], message: string, catalogEmpty: boolean) {
   stateIndex = 0;
@@ -179,6 +184,7 @@ function renderTree(commands: readonly Command[], message: string, catalogEmpty:
     catalogEmpty,
     message,
     appliesPresets,
+    applyingName,
     onPick,
     onManageCommands,
     theme: pickerTheme,
@@ -382,6 +388,7 @@ beforeEach(() => {
   announce.mockReset();
   platform.OS = "web";
   appliesPresets = false;
+  applyingName = undefined;
   vi.useFakeTimers();
   vi.stubGlobal(
     "requestAnimationFrame",
@@ -1142,6 +1149,104 @@ describe("command picker modal", () => {
       expect(after.rows[0]!.detail).toBe("Arguments: ab");
     });
   });
+  describe("while a preset is applying", () => {
+    const commands = [pickerCmd("audit"), pickerCmd("review", "Find bugs"), pickerCmd("scan")];
+    const PROGRESS = "Applying /review…";
+    /** Opens the picker, types `query`, then renders it with `/review`'s preset being applied. */
+    function applying(query = "") {
+      open(commands).type(query);
+      const idle = render(commands);
+      applyingName = "review";
+      return { idle, busy: render(commands) };
+    }
+
+    it("shows and announces progress, and disables everything but dismissal", () => {
+      const { idle, busy } = applying("re");
+      expect(busy.helper.children).toBe(PROGRESS);
+      expect(busy.status).toBe(PROGRESS);
+      expect(busy.query).toBe("re");
+      expect(busy.input.editable).toBe(false);
+      expect(busy.rows.map((row) => row.name)).toEqual(idle.rows.map((row) => row.name));
+      for (const row of busy.rows) {
+        expect(row.props.disabled).toBe(true);
+        expect(row.props.accessibilityState).toEqual({ disabled: true });
+        expect(row.addArguments!.disabled).toBe(true);
+      }
+      expect(busy.footer!.disabled).toBe(true);
+      // FlatList re-renders its rows only when this changes.
+      expect(busy.extraData).not.toBe(idle.extraData);
+
+      busy.close(true);
+      expect(onOpenChange).toHaveBeenCalledExactlyOnceWith(false, { restoreFocus: true });
+    });
+
+    it("ignores typing, picks, arrows, and Tab completion, but lets Tab move focus", () => {
+      const { idle, busy } = applying("re");
+      busy.type("scan");
+      busy.enter();
+      busy.rows[0]!.props.onPress();
+      busy.rows[0]!.addArguments!.onPress();
+      expect(["ArrowDown", "ArrowUp", "Tab"].map((key) => busy.key(key))).toEqual([
+        false,
+        false,
+        false,
+      ]);
+      expect(onPick).not.toHaveBeenCalled();
+      const after = render(commands);
+      expect(after.query).toBe("re");
+      expect(after.highlighted).toEqual(idle.highlighted);
+    });
+
+    it("keeps the search and progress when the last command disappears", () => {
+      applying("re");
+      const emptied = render([]);
+      expect(emptied.query).toBe("re");
+      expect(emptied.helper.children).toBe(PROGRESS);
+      expect(emptied.status).toBe(PROGRESS);
+      expect(emptied.rows).toEqual([]);
+      expect(emptied.empty).toBeNull();
+      // Once it's no longer busy, the usual empty state takes over.
+      applyingName = undefined;
+      expect(renderEmpty().button.label).toBe("Manage commands");
+    });
+
+    it("works as before once it's no longer applying", () => {
+      const { idle } = applying("re");
+      applyingName = undefined;
+      const after = render(commands);
+      expect(after.helper.children).toBe(idle.helper.children);
+      expect(after.status).toBe(idle.status);
+      expect(after.input.editable).toBe(true);
+      expect(after.rows[0]!.props.disabled).toBe(false);
+      expect(after.rows[0]!.addArguments!.disabled).toBe(false);
+      expect(after.footer!.disabled).toBe(false);
+      after.enter();
+      expect(onPick).toHaveBeenCalledExactlyOnceWith("review", undefined);
+    });
+
+    it.each([
+      { os: "web", focuses: 1 },
+      { os: "ios", focuses: 0 },
+    ])("on $os, moves focus from a clicked row to the search field: $focuses", (row) => {
+      platform.OS = row.os;
+      const { idle, busy } = applying();
+      const focus = vi.fn();
+      busy.input.ref.current = { focus };
+      commitEffects(idle);
+      focus.mockClear();
+      commitEffects(busy);
+      expect(focus).toHaveBeenCalledTimes(row.focuses);
+    });
+
+    it("announces directly on iOS and describes the field there", () => {
+      platform.OS = "ios";
+      const { busy } = applying();
+      expect(busy.input.accessibilityHint).toBe(PROGRESS);
+      commitEffects(busy);
+      expect(announce).toHaveBeenLastCalledWith(PROGRESS);
+    });
+  });
+
   describe("manage commands", () => {
     const commands = [pickerCmd("audit"), pickerCmd("review")];
     const geometryCommands: Command[] = [
