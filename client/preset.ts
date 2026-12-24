@@ -376,6 +376,8 @@ export type OwnedComposer = () => PluginComposer;
  * Checks `preset` against the host catalog, then sets provider → model → mode → thinking.
  * A setter can reset later controls, but earlier ones must still match before we continue.
  * If any control changed since `start` while the catalog loaded, nothing is set.
+ * Aborting `stop` ends the catalog read at once, but never a setter in progress: once the catalog
+ * loads, only `owned()` can stop the preset.
  * Never rolls back; the error says what may have changed.
  */
 export async function applyPreset(
@@ -388,9 +390,10 @@ export async function applyPreset(
   settle: () => Promise<void> = async () => {},
   /** A running agent's working directory; drafts use the host default (the SDK exposes none). */
   cwd?: string,
+  stop?: AbortSignal,
 ): Promise<void> {
-  // Nothing signals that the draft or agent is gone, so check while the catalog loads: a lost
-  // read stops polling the host and releases the apply lock.
+  // `stop` only covers a dismissal. Nothing signals that the draft or agent is gone, so check while
+  // the catalog loads: a lost read stops polling the host and releases the apply lock.
   const controller = new AbortController();
   const { signal } = controller;
   let lost: unknown;
@@ -405,13 +408,18 @@ export async function applyPreset(
     timer = setTimeout(check, LOADING_POLL_MS);
   };
   let timer = setTimeout(check, LOADING_POLL_MS);
+  const detach = stop && onAbort(stop, () => controller.abort());
   const catalog = await loadProviderCatalog(
     providers,
     preset.provider,
     cwd === undefined ? { signal } : { cwd, signal },
   );
   clearTimeout(timer);
-  if (signal.aborted) throw lost;
+  detach?.();
+  if (signal.aborted) {
+    if (lost === undefined) owned(); // Throws the caller's reason for stopping.
+    throw lost ?? ownershipLost("the request was stopped");
+  }
   await settle();
   const current = owned().agent;
   if (catalog.status !== "ready") throw new Error(`/${name} wasn't applied. ${catalog.message}.`);

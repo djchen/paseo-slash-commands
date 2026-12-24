@@ -1852,7 +1852,7 @@ describe("composer picker", () => {
         expectNothingChanged(p);
       });
 
-      it("releases a stuck catalog read within one poll of being dismissed", async () => {
+      it("releases a stuck catalog read as soon as it is dismissed", async () => {
         const p = picker();
         p.providers.snapshot.mockImplementationOnce(() => new Promise(() => {}));
         p.render([withPreset()], PROMPT);
@@ -1860,13 +1860,8 @@ describe("composer picker", () => {
         await drain();
         dismiss(picked);
         p.openFromButton(PROMPT);
-        // The new picker isn't shown as busy, though the lock is still held.
-        expect(modalOf(p)?.props.applyingName).toBeUndefined();
-        modalOf(p)!.props.onPick("review");
-        expect(p.toast.show).toHaveBeenCalledExactlyOnceWith(BUSY, { variant: "warning" });
-        expect(p.toast.error).not.toHaveBeenCalled();
-
-        await vi.advanceTimersByTimeAsync(500);
+        // No timers advance, so this doesn't wait for the ownership poll.
+        await drain();
         expect(p.toast.error).toHaveBeenCalledExactlyOnceWith(PICKER_CLOSED);
         expect(p.dispose).toHaveBeenCalledOnce();
         expectNothingChanged(p);
@@ -1878,6 +1873,7 @@ describe("composer picker", () => {
         await drain();
         expect(p.setPrompt).toHaveBeenCalledExactlyOnceWith("Review the diff");
         expect(p.toast.error).toHaveBeenCalledOnce();
+        expect(p.toast.show).not.toHaveBeenCalled();
       });
 
       it.each([
@@ -1903,7 +1899,10 @@ describe("composer picker", () => {
         expect(calls(p.setters)).toEqual(["setProvider(mock)"]);
         dismiss(picked);
         await drain();
-        p.openFromButton(PROMPT).props.onPick("review");
+        const reopened = p.openFromButton(PROMPT);
+        // The new picker isn't shown as busy, though the lock is still held.
+        expect(reopened.props.applyingName).toBeUndefined();
+        reopened.props.onPick("review");
         expect(p.toast.show).toHaveBeenCalledExactlyOnceWith(BUSY, { variant: "warning" });
         expect(p.toast.error).not.toHaveBeenCalled();
 

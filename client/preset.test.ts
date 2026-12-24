@@ -308,6 +308,36 @@ describe("applyPreset", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it.each([
+    { reason: "the owner's reason", gone: true, message: "the picker was closed" },
+    { reason: "a fallback while still owned", gone: false, message: "the request was stopped" },
+  ])("stops reading the catalog at once when aborted, with $reason", async ({ gone, message }) => {
+    const { providers, unsubscribe } = mockProviders(async () => snapshotOf(loading));
+    const stop = new AbortController();
+    const detach = vi.spyOn(stop.signal, "removeEventListener");
+    const owned = () => {
+      if (gone && stop.signal.aborted) throw ownershipLost("the picker was closed");
+      return composer;
+    };
+    const result = applyPreset(
+      "review",
+      { provider: "mock" },
+      providers,
+      owned,
+      start,
+      undefined,
+      undefined,
+      stop.signal,
+    );
+    const settled = expect(result).rejects.toThrow(message);
+    await vi.advanceTimersByTimeAsync(0);
+    stop.abort();
+    await settled;
+    expect(unsubscribe).toHaveBeenCalledTimes(1);
+    expect(detach).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it("leaves no ownership check running once the catalog loads", async () => {
     const { providers } = mockProviders(async () => snapshotOf(ready));
     const owned = vi.fn(() => composer);

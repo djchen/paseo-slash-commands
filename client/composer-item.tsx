@@ -292,7 +292,16 @@ export function createComposerItem(
           );
         }
         owned();
-        await applyPreset(name, preset, api.providers, owned, start, typingPublished);
+        await applyPreset(
+          name,
+          preset,
+          api.providers,
+          owned,
+          start,
+          typingPublished,
+          undefined,
+          signal,
+        );
         await typingPublished();
         let latest: PluginComposer;
         try {
