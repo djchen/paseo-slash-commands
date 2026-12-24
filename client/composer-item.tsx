@@ -148,6 +148,16 @@ export function createComposerItem(
       setOpened((current) => (current?.controller === controller ? null : current));
     };
 
+    /**
+     * Focuses the composer after its picker closes without inserting. Paseo restores focus to
+     * whatever had it when the picker opened, but when the Command Center opened it, that input is
+     * gone.
+     */
+    const refocus = () => {
+      const current = active.current;
+      if (current?.scope === scope) void current.composer.focus().catch(() => {});
+    };
+
     const lock = `${host.id}\n${composer.context}`;
     // Expand synchronously from the watched store snapshot rather than calling commands.get:
     // the snapshot already carries each command's template, and avoiding an RPC round-trip
@@ -374,13 +384,9 @@ export function createComposerItem(
               // Before closing and refocusing, so the preset can't take another step.
               opened.controller.abort();
               close(opened.controller);
-              // Paseo restores focus to whatever had it when the picker opened, but when the
-              // Command Center opened it, that input is gone; send focus back to the composer.
               // Not when Paseo closed the picker by hiding its panel: focusing an agent's composer
               // reopens its tab, undoing the user's navigation.
-              if (!restoreFocus) return;
-              const current = active.current;
-              if (current?.scope === scope) void current.composer.focus().catch(() => {});
+              if (restoreFocus) refocus();
             }}
             onPick={(name, args) => {
               const current = active.current;
@@ -407,8 +413,12 @@ export function createComposerItem(
                 return;
               }
               void apply(name, controller, args).catch((error: unknown) => {
+                // Read before closing. A picker already dismissed, dropped or replaced by a newer
+                // opening must not move focus.
+                const wasOpen = live.current?.controller === controller;
                 close(controller);
                 toast.error(errorText(error));
+                if (wasOpen) refocus();
               });
             }}
             onManageCommands={() => {
