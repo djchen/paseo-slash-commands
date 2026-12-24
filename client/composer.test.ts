@@ -1095,7 +1095,7 @@ describe("composer picker", () => {
       p.renderCurrent("/review x");
       gate.resolve({ entries: [MOCK_ENTRY] });
       await expect(run).rejects.toThrow(
-        "/review wasn't applied because the mode changed while its preset was being checked. Pick it again to apply it.",
+        "/review wasn't applied because the mode changed while its preset was being checked. Try again to apply it.",
       );
       expect(calls(p.setters)).toEqual([]);
       expect(p.agent().mode).toBe("load-test");
@@ -1117,7 +1117,7 @@ describe("composer picker", () => {
       p.renderCurrent("/review x");
       gate.resolve({ entries: [MOCK_ENTRY] });
       await expect(run).rejects.toThrow(
-        "/review wasn't applied because the thinking changed while its preset was being checked. Pick it again to apply it.",
+        "/review wasn't applied because the thinking changed while its preset was being checked. Try again to apply it.",
       );
       expect(calls(p.setters)).toEqual([]);
       expect(p.agent().thinking).toBe("medium");
@@ -1368,7 +1368,7 @@ describe("composer picker", () => {
       p.renderCurrent("/review x", "draft", { hostId: "other" });
       gate.resolve({ entries: [MOCK_ENTRY] });
       await expect(run).rejects.toThrow(
-        "/review wasn't applied because the composer changed or closed. Pick it again to apply it.",
+        "/review wasn't applied because the composer changed or closed. Try again to apply it.",
       );
       expect(calls(p.setters)).toEqual([]);
     });
@@ -1628,7 +1628,7 @@ describe("composer picker", () => {
       const BUSY = "A preset is still being applied. Wait for it to finish.";
       const PICKER_CLOSED = "/review wasn't applied because the picker was closed.";
       const COMPOSER_LOST =
-        "/review wasn't applied because the composer changed or closed. Pick it again to apply it.";
+        "/review wasn't applied because the composer changed or closed. Try again to apply it.";
       const PROMPT = "the diff";
       type Picker = ReturnType<typeof picker>;
       type HostApi = Awaited<ReturnType<Picker["hostsClient"]>>;

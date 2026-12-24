@@ -317,7 +317,7 @@ export function createComposerItem(
       } catch (error) {
         // `applyPreset` reports a loss after a setter ran; one that escapes it came before any did.
         if (isOwnershipLost(error)) {
-          const retry = error.message === COMPOSER_LOST ? " Pick it again to apply it." : "";
+          const retry = error.message === COMPOSER_LOST ? " Try again to apply it." : "";
           throw new Error(`/${name} wasn't applied because ${error.message}.${retry}`, {
             cause: error,
           });

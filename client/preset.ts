@@ -429,7 +429,7 @@ export async function applyPreset(
   const moved = PRESET_FIELDS.filter((field) => current[field] !== start[field]);
   if (moved.length)
     throw new Error(
-      `/${name} wasn't applied because the ${joinList(moved)} changed while its preset was being checked. Pick it again to apply it.`,
+      `/${name} wasn't applied because the ${joinList(moved)} changed while its preset was being checked. Try again to apply it.`,
     );
 
   const changed: PresetField[] = [];
