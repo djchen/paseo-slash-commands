@@ -1741,6 +1741,7 @@ describe("preset", () => {
   });
 
   it("ignores a provider read that fails after reload disables it", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const pending = deferred<never>();
     const { readSnapshot } = useHost();
     readSnapshot.mockReturnValueOnce(pending.promise);
@@ -1752,9 +1753,12 @@ describe("preset", () => {
     expect(readSnapshot).toHaveBeenCalledOnce();
     controlIn(nodes, "Discard changes and reload").onPress!();
     await loaded(render);
-    const before = structuredClone(deepTextIn(render()));
+    // Let reload's announcement settle before comparing the editor text.
+    vi.advanceTimersByTime(ANNOUNCE_DELAY_MS);
+    const before = deepTextIn(render());
     pending.reject(new Error("offline"));
     await flush();
+    vi.advanceTimersByTime(ANNOUNCE_DELAY_MS);
     expect(deepTextIn(await loaded(render))).toEqual(before);
     expect(readSnapshot).toHaveBeenCalledOnce();
   });
