@@ -841,10 +841,11 @@ test.describe("a preset picked in the compact layout over a slow connection", ()
       const sheet = await pickSlowly(page, frames);
       await SEL.sheetClose(sheet).click();
       await expect(SEL.slashCommandSearch(page)).toBeHidden();
+      // Cancellation must arrive before replies resume or the 10 s catalog timeout expires.
+      await expect(SEL.text(page, CLOSED)).toBeVisible({ timeout: 5_000 });
     } finally {
       frames.release();
     }
-    await expect(SEL.text(page, CLOSED)).toBeVisible();
     await expect(SEL.text(page, CLOSED)).toHaveCount(1);
     await expect(composer).toHaveValue("the last commit");
 

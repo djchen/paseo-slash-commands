@@ -2093,15 +2093,20 @@ describe("composer picker", () => {
         if (gated === "host") p.hostsClient.mockImplementationOnce(() => host.promise);
         else p.providers.snapshot.mockImplementationOnce(() => catalog.promise);
         const command = withPreset();
-        p.render([command], PROMPT);
-        await pick(p);
+        const prompt = "/review x";
+        const idleTitle = p.render([command], prompt).expandButton!.props.title;
+        p.openFromButton(prompt).props.onPick("review");
         await drain();
+        expect(p.renderCurrent(prompt).expandButton!.props.title).toBe("Applying /review…");
         const reads = p.providers.snapshot.mock.calls.length;
         p.setState({ status: "reconnecting", lastGood: { commands: [command], problems: [] } });
-        expectUnavailable(p.renderCurrent(PROMPT));
+        expectUnavailable(p.renderCurrent(prompt));
         // Back with the same revision before the run looks again.
-        p.render([command], PROMPT);
-        p.openFromButton(PROMPT);
+        expect(p.render([command], prompt).expandButton!.props).toMatchObject({
+          title: idleTitle,
+          disabled: true,
+        });
+        p.openFromButton(prompt);
         host.resolve({ providers: p.providers, dispose: p.dispose });
         catalog.resolve({ entries: [MOCK_ENTRY] });
         await drain();
@@ -2112,7 +2117,9 @@ describe("composer picker", () => {
         expect(p.providers.snapshot).toHaveBeenCalledTimes(reads);
         expect(p.dispose).toHaveBeenCalledOnce();
         expect(p.focus).not.toHaveBeenCalled();
-        expect(modalOf(p)).toBeDefined();
+        const done = p.renderCurrent(prompt);
+        expect(done.modal).toBeDefined();
+        expect(done.expandButton!.props.disabled).toBe(false);
         expectNothingChanged(p);
       });
 

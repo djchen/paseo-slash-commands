@@ -160,6 +160,7 @@ export function createComposerItem(
     const apply = async (name: string, picker?: AbortController, args?: string) => {
       const current = active.current;
       if (!current || current.scope !== scope) return;
+      // Check before closing the picker so a blocked pick keeps its search query.
       if (inFlight.has(lock)) {
         toast.show(PRESET_BUSY, { variant: "warning" });
         return;
@@ -331,8 +332,9 @@ export function createComposerItem(
     };
 
     const running = applying?.scope === scope ? applying : null;
-    // A dismissed run can still hold the lock while a setter finishes, but it's no longer progress.
-    const progress = running && !running.picker?.signal.aborted ? running : null;
+    // Dismissal or an outage can drop the picker before its run releases the lock.
+    const progress =
+      running && (!running.picker || opened?.controller === running.picker) ? running : null;
     // Also in agent composers: Paseo refuses to run a command with attachments, and expanding first
     // leaves the template text, which Paseo sends with them unless it starts with a /command.
     const invoked = parseInvocation(composer.prompt, commands);
@@ -402,11 +404,6 @@ export function createComposerItem(
                 setOpened((prev) =>
                   prev === opened ? { ...opened, composer: current.composer, settled: true } : prev,
                 );
-                return;
-              }
-              // Any insert would change the prompt under the preset being applied; keep the query.
-              if (inFlight.has(lock)) {
-                toast.show(PRESET_BUSY, { variant: "warning" });
                 return;
               }
               void apply(name, controller, args).catch((error: unknown) => {
