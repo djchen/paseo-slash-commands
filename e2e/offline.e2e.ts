@@ -1,7 +1,7 @@
 // Host outages that Paseo 0.21 rides out without closing the plugin's subscription: Settings and
 // typed commands have to notice through `useHosts()` and connection errors instead.
 
-import type { Page, WebSocketRoute } from "@playwright/test";
+import type { Page } from "@playwright/test";
 import { openPluginSettings } from "../scripts/lib/paseo-ui.ts";
 import {
   PRESET_MD,
@@ -9,90 +9,11 @@ import {
   SEL,
   commandMd,
   expect,
-  isDaemonSocket,
+  proxyDaemonSockets,
   reviewChangeExpanded,
   test,
   userMessages,
 } from "./fixtures.ts";
-
-interface SocketBlocker {
-  /**
-   * Closes both sides of every live daemon socket. Until `unblock`, new ones are refused, or with
-   * `hang`, accepted but never connected to the daemon, so Paseo's client waits in its handshake
-   * (`connecting`) as on a dropped network, holding requests instead of failing them.
-   */
-  block(options?: { hang?: boolean }): void;
-  /** Drops everything the daemon sends from now on, so requests stay unanswered until `unblock`. */
-  mute(): void;
-  /** Messages dropped by `mute`. */
-  muted(): number;
-  /** Lets new sockets through again, closing any left hanging so the page reconnects promptly. */
-  unblock(): void;
-  /** Sockets currently left hanging: reconnect attempts Paseo is waiting on. */
-  hanging(): number;
-}
-
-/**
- * Proxies the page's WebSockets to the daemon so the test can cut them. Install it before the page
- * navigates: sockets opened earlier aren't routed.
- */
-async function proxyDaemonSockets(page: Page, port: number): Promise<SocketBlocker> {
-  let blocked: false | "refuse" | "hang" = false;
-  let muted = 0;
-  let isMuted = false;
-  const live = new Set<{ client: WebSocketRoute; server: WebSocketRoute }>();
-  const hanging = new Set<WebSocketRoute>();
-  await page.routeWebSocket(isDaemonSocket(port), (client) => {
-    if (blocked === "refuse") {
-      void client.close();
-      return;
-    }
-    if (blocked === "hang") {
-      // Never connected to the daemon: the page's frames go nowhere and nothing answers.
-      hanging.add(client);
-      client.onMessage(() => {});
-      client.onClose(() => hanging.delete(client));
-      return;
-    }
-    const server = client.connectToServer();
-    const pair = { client, server };
-    live.add(pair);
-    client.onMessage((message) => server.send(message));
-    server.onMessage((message) => {
-      if (isMuted) muted++;
-      else client.send(message);
-    });
-    client.onClose((code, reason) => {
-      live.delete(pair);
-      void server.close({ code, reason });
-    });
-    server.onClose((code, reason) => {
-      live.delete(pair);
-      void client.close({ code, reason });
-    });
-  });
-  return {
-    block({ hang = false } = {}) {
-      blocked = hang ? "hang" : "refuse";
-      for (const { client, server } of live) {
-        void client.close();
-        void server.close();
-      }
-      live.clear();
-    },
-    mute() {
-      isMuted = true;
-    },
-    muted: () => muted,
-    unblock() {
-      blocked = false;
-      isMuted = false;
-      for (const client of hanging) void client.close();
-      hanging.clear();
-    },
-    hanging: () => hanging.size,
-  };
-}
 
 const RECONNECTED = "Review a change, after reconnecting";
 

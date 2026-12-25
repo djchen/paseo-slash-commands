@@ -1,4 +1,4 @@
-import type { Locator, Page, WebSocketRoute } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import {
   PRESET_MD,
   REVIEW_CHANGE_MD,
@@ -7,7 +7,7 @@ import {
   commandMd,
   expect,
   isCommandsSettings,
-  isDaemonSocket,
+  proxyDaemonSockets,
   reviewChangeExpanded,
   test,
 } from "./fixtures.ts";
@@ -687,45 +687,6 @@ for (const surface of ["new workspace", "workspace draft"] as const) {
   });
 }
 
-/**
- * Proxies the page's daemon sockets so a test can hold back what the daemon sends, as on a slow
- * connection. Install it before the page navigates: sockets opened earlier aren't routed.
- */
-async function holdableDaemonFrames(page: Page, port: number) {
-  let holding = false;
-  const live = new Set<{ client: WebSocketRoute; held: (string | Buffer)[] }>();
-  await page.routeWebSocket(isDaemonSocket(port), (client) => {
-    const server = client.connectToServer();
-    const socket = { client, held: [] as (string | Buffer)[] };
-    live.add(socket);
-    client.onMessage((message) => server.send(message));
-    server.onMessage((message) => {
-      if (holding) socket.held.push(message);
-      else client.send(message);
-    });
-    client.onClose((code, reason) => {
-      live.delete(socket);
-      void server.close({ code, reason });
-    });
-    server.onClose((code, reason) => {
-      live.delete(socket);
-      void client.close({ code, reason });
-    });
-  });
-  return {
-    hold: () => {
-      holding = true;
-    },
-    /** Delivers everything held, in order, then lets frames through again. */
-    release: () => {
-      for (const { client, held } of live)
-        for (const message of held.splice(0)) client.send(message);
-      holding = false;
-    },
-    held: () => [...live].reduce((total, { held }) => total + held.length, 0),
-  };
-}
-
 /** How far a text field's selection start and end are from the end of its text. Runs in the page. */
 const caretFromEnd = (node: unknown) => {
   const { selectionStart, selectionEnd, value } = node as {
@@ -743,7 +704,7 @@ test.describe("a preset picked in the compact layout over a slow connection", ()
   /** Picks /preset-review with the daemon's replies held back; resolves once the picker is busy. */
   async function pickSlowly(
     page: Page,
-    frames: Awaited<ReturnType<typeof holdableDaemonFrames>>,
+    frames: Awaited<ReturnType<typeof proxyDaemonSockets>>,
   ): Promise<Locator> {
     const sheet = await openCompactSheet(page);
     const row = sheet.getByRole("button", { name: /^\/preset-review(,|$)/ });
@@ -754,7 +715,7 @@ test.describe("a preset picked in the compact layout over a slow connection", ()
     // The visible helper, then the hidden live region that announces the same text.
     await expect(SEL.slashCommandSearch(page)).toHaveAccessibleDescription(PROGRESS);
     await expect(sheet.getByRole("status")).toHaveText(PROGRESS);
-    await expect.poll(() => frames.held()).toBeGreaterThan(0);
+    await expect.poll(frames.hasReplies).toBe(true);
     return sheet;
   }
 
@@ -773,7 +734,7 @@ test.describe("a preset picked in the compact layout over a slow connection", ()
   }) => {
     await commands.write("preset-review.md", PRESET_MD);
     const agentsBefore = await agentCount(daemon);
-    const frames = await holdableDaemonFrames(page, daemon.state.port);
+    const frames = await proxyDaemonSockets(page, daemon.state.port);
     const composer = await openNewWorkspace();
     await switchToCompactLayout(page);
     await composer.fill("the last commit");
@@ -821,7 +782,7 @@ test.describe("a preset picked in the compact layout over a slow connection", ()
         .replace("paseo-thinking: high", "paseo-thinking: medium")
         .replace("Review $ARGUMENTS", "Baseline"),
     );
-    const frames = await holdableDaemonFrames(page, daemon.state.port);
+    const frames = await proxyDaemonSockets(page, daemon.state.port);
     const composer = await openNewWorkspace();
     await SEL.commandsButton(page).click();
     await SEL.slashCommandRow(page, "baseline").click();
