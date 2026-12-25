@@ -8,6 +8,7 @@ import {
   commandMd,
   expect,
   isCommandsSettings,
+  proxyDaemonSockets,
   reviewChangeExpanded,
   test,
   userMessages,
@@ -327,7 +328,7 @@ test.describe("keyboard picker in existing agents", () => {
     });
 
     await test.step("Presets hidden and warned in existing agents", async () => {
-      await commands.write("preset-cmd.md", presetMd("approval-test"));
+      await commands.write("preset-cmd.md", presetMd("paseo-mode: approval-test"));
       await composer.fill("");
       await SEL.commandsButton(page).click();
       await expect(search).toHaveAccessibleDescription(
@@ -419,11 +420,11 @@ function hasVerticalScroll(root: unknown): boolean {
   return false;
 }
 
-/** `/review-change` with a mock preset that sets `mode`. */
-const presetMd = (mode: string) => `---
+/** `/review-change` with a mock preset that sets `fields`. */
+const presetMd = (fields: string) => `---
 description: Review a change for bugs
 paseo-provider: mock
-paseo-mode: ${mode}
+${fields}
 ---
 Review $ARGUMENTS
 `;
@@ -435,7 +436,7 @@ test("typed /cmd with a preset warns before and after sending, applies the prese
   agent,
   openAgent,
 }) => {
-  await commands.write("review-change.md", presetMd("approval-test"));
+  await commands.write("review-change.md", presetMd("paseo-mode: approval-test"));
   const demo = await agent("Preset");
   const composer = await openAgent(demo);
   const pill = page.getByRole("button", {
@@ -616,4 +617,50 @@ Review $ARGUMENTS
   }
   // The value column keeps most of the 420px popover.
   expect(await width(page.getByText("approval-test", { exact: true }))).toBeGreaterThan(150);
+});
+
+test("a preset is unverified until Paseo resolves the agent's defaults, then matches or differs", async ({
+  page,
+  daemon,
+  commands,
+  agent,
+  openAgent,
+}) => {
+  // The agent starts without a thinking level, so it runs on its model's default, `low`.
+  const thinking = (level: string) => `paseo-model: five-minute-stream\npaseo-thinking: ${level}`;
+  await commands.write("matches.md", presetMd(thinking("low")));
+  await commands.write("differs.md", presetMd(thinking("high")));
+  const demo = await agent("Preset defaults");
+  const pill = (name: string, problem: string) =>
+    page.getByRole("button", {
+      name: `/${name} will use this agent's settings. ${problem}.`,
+      exact: true,
+    });
+  const unverified = pill(
+    "matches",
+    "Couldn't verify the agent's defaults: thinking low (agent: default (unknown))",
+  );
+  // Paseo resolves defaults from its provider catalog for the agent's directory; hold that back, as
+  // a slow provider would. Paseo doesn't load plugins until it has the host's own catalog.
+  const frames = await proxyDaemonSockets(page, daemon.state.port);
+  frames.hold(
+    (reply) => reply.includes("get_providers_snapshot_response") && reply.includes('"cwd"'),
+  );
+  try {
+    const composer = await openAgent(demo);
+    await composer.fill("/matches x");
+    await expect(unverified).toBeVisible();
+    frames.release();
+    await expect(unverified).toBeHidden();
+    await expect(composer).toHaveValue("/matches x");
+    await composer.fill("/differs x");
+    await expect(pill("differs", "Its preset differs: thinking high (agent: low)")).toBeVisible();
+    // Only the current command can have a pill, so /matches still has none.
+    await composer.fill("/matches x");
+    await expect(page.getByRole("button", { name: /will use this agent's settings/ })).toHaveCount(
+      0,
+    );
+  } finally {
+    frames.release();
+  }
 });

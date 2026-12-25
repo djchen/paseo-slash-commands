@@ -28,7 +28,6 @@ import {
 import { Action, useToast } from "@getpaseo/plugin/client/ui";
 import { presetSummary, validPreset, type Command } from "../shared/commands";
 import { expand } from "../shared/template";
-import type { AgentCatalogs } from "./agent-catalog";
 import { CommandPickerModal } from "./command-picker-modal";
 import { requireCommand, runnableCommands, type CommandStore } from "./command-store";
 import {
@@ -44,7 +43,7 @@ import {
   isOwnershipLost,
   ownedCommand,
   ownershipLost,
-  presetMismatch,
+  presetDifferences,
   presetProviders,
 } from "./preset";
 import { errorText } from "./settings/names";
@@ -68,7 +67,6 @@ type PresetRun = { scope: object; name: string; picker: AbortController | undefi
  */
 export function createComposerItem(
   store: CommandStore,
-  agentCatalogs: AgentCatalogs,
   openSettings: () => void,
 ): ComponentType<PluginComposerItemProps> {
   return function SlashCommandPicker({ host, theme }) {
@@ -195,10 +193,7 @@ export function createComposerItem(
     };
 
     /**
-     * Warns that the agent keeps settings that differ from the preset. Null (default) settings are
-     * resolved from the agent's cwd catalog when the pill tracked this handle on the same host (or
-     * host defaults otherwise), so an agent already on the preset's defaults isn't warned; the
-     * expansion doesn't wait for that check.
+     * Warns that the agent keeps settings that differ from the preset, or that can't be confirmed.
      */
     const warnPresetSkipped = (command: Command, target: PluginComposer) => {
       const preset = validPreset(command);
@@ -210,26 +205,13 @@ export function createComposerItem(
         return;
       }
       // A null provider means Paseo hasn't loaded the agent yet (every field is null then). Nothing
-      // can be confirmed, so it warns, as an unresolved default does; the text holds either way.
+      // can be confirmed, so it warns, as an unknown default does; the text holds either way.
       const agent = { ...target.agent, provider: target.agent.provider ?? "" };
-      const warn = () =>
-        toast.show(
-          `Inserted /${command.name} without its preset. This agent keeps its own settings; start a new agent to use the preset.`,
-          { variant: "warning", durationMs: PRESET_SKIPPED_MS },
-        );
-      // A setting that already differs needs no catalog; only defaults are resolved from it.
-      const known = presetMismatch(preset, agent, null);
-      if (known.mismatches.length || !known.unresolved.length) {
-        if (known.mismatches.length) warn();
-        return;
-      }
-      void (async () => {
-        const catalog = await agentCatalogs.loadForComposer(host.id, target, preset.provider);
-        // The item unmounted or moved to another host or context; the warning would be out of place.
-        if (active.current?.scope !== scope) return;
-        const { mismatches, unresolved } = presetMismatch(preset, agent, catalog);
-        if (mismatches.length || unresolved.length) warn();
-      })();
+      if (!presetDifferences(preset, agent).length) return;
+      toast.show(
+        `Inserted /${command.name} without its preset. This agent keeps its own settings; start a new agent to use the preset.`,
+        { variant: "warning", durationMs: PRESET_SKIPPED_MS },
+      );
     };
 
     /**

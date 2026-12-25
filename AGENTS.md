@@ -80,10 +80,10 @@ editing `server/store.ts`, `server/watch.ts`, `server/frontmatter.ts`, `shared/t
 
 - Use `applyPreset` in `client/preset.ts` before draft insertion and only on **Apply preset** for
   running agents.
-- `client/agent-catalog.ts` weakly maps composer handles to `{ hostId, agentId }`. On an exact
-  same-host match, expansions reuse the pill's pending or fresh `cwd` catalog reads. Warn on
-  failure without retrying against host defaults; a failed `cwd` read blocks Apply. Unmatched
-  handles use host defaults without populating the agent cache. Drafts and Settings use host defaults.
+- Compare a preset with a running agent through `PluginComposer.agent`, not a catalog read: Paseo
+  fills in the default model and thinking from its own catalog for the agent's `cwd`. Null means it
+  couldn't (yet); warn that it's unverified. Apply checks IDs in `useAgent()`'s `cwd` and refuses
+  without one. Drafts and Settings use host defaults.
 - Load profiles on the first **Fill from agent profiles** press and cache per `useCatalog`
   provider-list read; the profile picker's **Retry** reads again. `config.get()` includes provider
   keys and environment variables. Map `agentProfiles` in the same `.then` in

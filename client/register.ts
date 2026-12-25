@@ -148,7 +148,6 @@ export function createRegistrar(
                 mode: agent.currentModeId,
                 thinking: agent.thinkingOptionId,
               },
-              cwd: agent.cwd,
             });
           }
         }

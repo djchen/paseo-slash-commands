@@ -37,7 +37,6 @@ type Mode = NonNullable<ProviderEntry["modes"]>[number];
 const CATALOG_TIMEOUT_MS = 10_000;
 /** How often a provider that is still loading is re-read, in case its update was missed. */
 const LOADING_POLL_MS = 500;
-export const AGENT_TIMEOUT_MS = 10_000;
 
 /**
  * Rejects with `message` unless `promise` settles within `ms`. The read itself isn't cancelled, so
@@ -66,25 +65,17 @@ export function presetProviders(name: string, hostId: string): Providers {
 }
 
 /**
- * `provider`'s catalog on `hostId`; a host that can't be reached is reported as unverifiable.
- * Takes `loadProviderCatalog`'s options. A `snapshot` that already answers needs no connection, so
- * the editor can still switch providers while the host is offline.
+ * `provider`'s catalog on `hostId`, with host defaults; a host that can't be reached is reported as
+ * unverifiable. A `snapshot` that already answers needs no connection, so the editor can still switch
+ * providers while the host is offline.
  */
 export async function loadHostCatalog(
   hostId: string,
   provider: string,
-  /** Omit `cwd` for host defaults. */
-  {
-    cwd: directory,
-    ...options
-  }: {
-    cwd?: string | Promise<string | undefined>;
-    snapshot?: ProvidersSnapshot;
-    signal?: AbortSignal;
-  } = {},
+  options: { snapshot?: ProvidersSnapshot; signal?: AbortSignal } = {},
 ): Promise<ProviderCatalog> {
   const { snapshot } = options;
-  if (directory === undefined && snapshot && !isLoading(snapshot, provider)) {
+  if (snapshot && !isLoading(snapshot, provider)) {
     const known = snapshotCatalog(snapshot, provider);
     if (known) return known;
   }
@@ -94,16 +85,12 @@ export async function loadHostCatalog(
   } catch (error) {
     return unverifiableCatalog(provider, readErrorText(error));
   }
-  if (directory === undefined) return loadProviderCatalog(providers, provider, options);
-  const cwd = await directory;
-  if (!cwd)
-    return { status: "unverifiable", message: "Couldn't read this agent's working directory" };
-  return loadProviderCatalog(providers, provider, { ...options, cwd });
+  return loadProviderCatalog(providers, provider, options);
 }
 
 /** A provider's catalog, or why it couldn't be read. */
 export type ProviderCatalog =
-  | { status: "ready"; entry: ProviderEntry; models: readonly Model[]; modes: readonly Mode[] }
+  | { status: "ready"; models: readonly Model[]; modes: readonly Mode[] }
   /** The host lists the provider as missing, disabled, or not installed. */
   | { status: "unavailable"; message: string }
   /** The catalog couldn't be read: offline, still loading, or a provider error. */
@@ -266,7 +253,7 @@ function snapshotCatalog(snapshot: ProvidersSnapshot, provider: string): Provide
   if (entry.status !== "ready")
     return unverifiableCatalog(provider, entry.error ?? `it is ${entry.status}`);
   const { models, modes } = entry;
-  return models && modes ? { status: "ready", entry, models, modes } : null;
+  return models && modes ? { status: "ready", models, modes } : null;
 }
 
 async function readProviderCatalog(
@@ -299,7 +286,7 @@ async function readProviderCatalog(
     if (listed.error) return unverifiable(listed.error);
     modes = listed.modes ?? [];
   }
-  return { status: "ready", entry, models, modes };
+  return { status: "ready", models, modes };
 }
 
 /** The model with this exact ID, if it can be selected. Aliases don't count. */
@@ -492,7 +479,11 @@ function setField(composer: PluginComposer, field: PresetField, value: string): 
   }
 }
 
-/** A running agent's settings as Paseo reports them; null means the provider's default. */
+/**
+ * A running agent's settings as its composer reports them. Paseo fills in the default model and
+ * thinking from its own catalog for the agent's working directory, so null means it couldn't: that
+ * catalog hasn't loaded or failed, or the provider reports no default. It never fills in the mode.
+ */
 export interface AgentSettings {
   provider: string;
   model: string | null;
@@ -500,52 +491,17 @@ export interface AgentSettings {
   thinking: string | null;
 }
 
-/** `agent`'s settings with null (default) values filled in from `ready` where it reports one. */
-function resolveDefaults(
-  agent: AgentSettings,
-  ready: Extract<ProviderCatalog, { status: "ready" }> | null,
-): Record<PresetField, string | null> {
-  const model = agent.model ?? ready?.models.find((candidate) => candidate.isDefault)?.id ?? null;
-  const entry =
-    model === null ? undefined : ready?.models.find((candidate) => candidate.id === model);
-  return {
-    provider: agent.provider,
-    model,
-    mode: agent.mode ?? ready?.entry.defaultModeId ?? null,
-    thinking:
-      agent.thinking ??
-      entry?.defaultThinkingOptionId ??
-      entry?.thinkingOptions?.find((option) => option.isDefault)?.id ??
-      null,
-  };
-}
-
-/** A preset field the agent doesn't match. */
+/** A preset field the agent doesn't match, or that can't be confirmed. */
 export interface PresetDifference {
   field: PresetField;
-  /** The agent's value, with defaults resolved; null when its default couldn't be confirmed. */
+  /** The agent's value; null when Paseo doesn't report one. */
   actual: string | null;
 }
 
-/**
- * The fields where `agent` differs from `preset`, resolving null (default) settings from
- * `catalog`, and the fields whose default couldn't be resolved.
- */
-export function presetMismatch(
-  preset: PresetValues,
-  agent: AgentSettings,
-  catalog: ProviderCatalog | null,
-): { mismatches: PresetDifference[]; unresolved: PresetField[] } {
-  if (agent.provider !== preset.provider)
-    return { mismatches: [{ field: "provider", actual: agent.provider }], unresolved: [] };
-  const resolved = resolveDefaults(agent, catalog?.status === "ready" ? catalog : null);
-  const mismatches: PresetDifference[] = [];
-  const unresolved: PresetField[] = [];
-  for (const field of PRESET_FIELDS) {
-    const value = preset[field];
-    if (value === undefined || resolved[field] === value) continue;
-    if (resolved[field] === null) unresolved.push(field);
-    else mismatches.push({ field, actual: resolved[field] });
-  }
-  return { mismatches, unresolved };
+/** The fields where `agent` differs from `preset`; only the provider when that differs. */
+export function presetDifferences(preset: PresetValues, agent: AgentSettings): PresetDifference[] {
+  if (agent.provider !== preset.provider) return [{ field: "provider", actual: agent.provider }];
+  return PRESET_FIELDS.filter(
+    (field) => preset[field] !== undefined && agent[field] !== preset[field],
+  ).map((field) => ({ field, actual: agent[field] }));
 }

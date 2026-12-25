@@ -668,7 +668,6 @@ describe("typed commands with presets", () => {
       agentId: "agent-1",
       command: latest,
       agent: { provider: "mock", model: "m1", mode: "build", thinking: null },
-      cwd: "/repo",
     });
 
     const failed = setup(withPreset());

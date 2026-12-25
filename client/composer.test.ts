@@ -21,7 +21,6 @@ import {
 } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Command } from "../shared/commands";
-import { createAgentCatalogs } from "./agent-catalog";
 import { CommandPickerModal } from "./command-picker-modal";
 import type { CommandStoreState } from "./command-store";
 import { createComposerItem } from "./composer-item";
@@ -186,13 +185,8 @@ describe("composer picker", () => {
       listModels: vi.fn(),
       listModes: vi.fn(),
     };
-    const catalogs = createAgentCatalogs();
-    const refresh = vi.fn(async (): Promise<unknown> => ({ agent: { cwd: "/project" } }));
     // Paseo borrows the app's connection, so this returns at once, or throws while it's offline.
-    const getClient = vi.fn((_hostId: string) => ({
-      agents: { ref: () => ({ refresh }) },
-      providers,
-    }));
+    const getClient = vi.fn((_hostId: string) => ({ providers }));
     vi.mocked(getPaseoClient).mockImplementation(getClient as never);
     const setter =
       (field: string, update: (value: string) => Partial<PluginComposer["agent"]>) =>
@@ -225,7 +219,6 @@ describe("composer picker", () => {
         listen: () => () => {},
         dispose: () => {},
       },
-      catalogs,
       openSettings,
     ) as FunctionComponent<PluginComposerItemProps>;
 
@@ -379,9 +372,6 @@ describe("composer picker", () => {
       providers,
       unsubscribe,
       getClient,
-      catalogs,
-      refresh,
-      composer: () => lastComposer!,
       agent: () => agent,
       setAgent: (next: Partial<PluginComposer["agent"]>) => {
         agent = { ...agent, ...next };
@@ -1518,93 +1508,19 @@ describe("composer picker", () => {
       expect(p.toast.show).not.toHaveBeenCalled();
     });
 
-    const PROJECT_ENTRY = {
-      ...MOCK_ENTRY,
-      models: MOCK_ENTRY.models.map((candidate) => ({
-        ...candidate,
-        isDefault: candidate.id === "ten-second-stream",
-      })),
-    };
-
-    // `snapshotArg` is the expected host catalog read, or null when none should happen. Tracked
-    // handles read the agent's directory once; untracked ones never do.
-    it.each([
-      {
-        label: "untracked, already runs the host defaults, without a warning",
-        tracked: false,
-        model: "five-minute-stream",
-        warns: false,
-        snapshotArg: {},
-      },
-      {
-        label: "untracked, runs other host defaults, with a warning",
-        tracked: false,
-        model: "ten-second-stream",
-        warns: true,
-        snapshotArg: {},
-      },
-      {
-        label: "tracked, matches project defaults (opposite of host), without a warning",
-        tracked: true,
-        model: "ten-second-stream",
-        warns: false,
-        snapshotArg: { cwd: "/project" },
-      },
-      {
-        label: "tracked, differs from project defaults (even if host matches), with a warning",
-        tracked: true,
-        model: "five-minute-stream",
-        warns: true,
-        snapshotArg: { cwd: "/project" },
-      },
-      {
-        label: "tracked, fails to read its directory, warns without querying host defaults",
-        tracked: true,
-        cwdError: true,
-        model: "five-minute-stream",
-        warns: true,
-        snapshotArg: null,
-      },
-    ])("in an agent that is $label", async ({ tracked, cwdError, model, warns, snapshotArg }) => {
+    it("in an agent whose default Paseo hasn't resolved, expands and warns without a catalog read", async () => {
       const p = picker();
-      p.providers.snapshot.mockImplementation(async (options?: { cwd?: string }) => ({
-        entries: [options?.cwd === "/project" ? PROJECT_ENTRY : MOCK_ENTRY],
-      }));
-      if (cwdError) p.refresh.mockRejectedValueOnce(new Error("offline"));
-      p.setAgent({ provider: "mock", model: null });
-      p.render(
-        [withPreset({ provider: "mock", model, mode: "load-test", thinking: "low" })],
-        "",
-        "agent",
-      );
-      const modal = p.openFromButton("the diff", "agent");
-      if (tracked) p.catalogs.trackComposer("host", "a1", p.composer());
-      modal.props.onPick("review");
-      await drain();
-      await drain();
-      expect(p.setPrompt).toHaveBeenCalledOnce();
-      expect(calls(p.setters)).toEqual([]);
-      expect(p.getClient).toHaveBeenCalledWith("host");
-      expect(p.refresh).toHaveBeenCalledTimes(tracked ? 1 : 0);
-      if (snapshotArg) expect(p.providers.snapshot).toHaveBeenCalledExactlyOnceWith(snapshotArg);
-      else expect(p.providers.snapshot).not.toHaveBeenCalled();
-      expect(p.toast.show).toHaveBeenCalledTimes(warns ? 1 : 0);
-    });
-
-    it("drops the warning when the item unmounts while the catalog loads", async () => {
-      const p = picker();
-      const ready = deferred<{ entries: (typeof MOCK_ENTRY)[] }>();
-      p.providers.snapshot.mockReturnValueOnce(ready.promise);
-      p.setAgent({ provider: "mock" });
-      p.render([withPreset({ provider: "mock", model: "ten-second-stream" })], "", "agent");
+      p.setAgent({ ...FULL, thinking: null });
+      p.render([withPreset()], "", "agent");
       p.openFromButton("the diff", "agent").props.onPick("review");
       await drain();
-      expect(p.setPrompt).toHaveBeenCalledOnce();
-      p.unmount();
-      ready.resolve({ entries: [MOCK_ENTRY] });
-      await drain();
-      await drain();
-      expect(p.toast.show).not.toHaveBeenCalled();
+      expect(p.setPrompt).toHaveBeenCalledExactlyOnceWith("Review the diff");
+      expect(calls(p.setters)).toEqual([]);
+      expect(p.getClient).not.toHaveBeenCalled();
+      expect(p.toast.show).toHaveBeenCalledExactlyOnceWith(
+        expect.stringContaining("This agent keeps its own settings"),
+        { variant: "warning", durationMs: 6000 },
+      );
     });
 
     it("reports a failed picker pick with a toast", async () => {
