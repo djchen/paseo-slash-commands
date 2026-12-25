@@ -82,13 +82,6 @@ interface Turn {
   status: string;
 }
 
-export interface TimelineItem {
-  type: string;
-  text?: string;
-  status?: string;
-  [key: string]: unknown;
-}
-
 interface PluginEntry {
   id: string;
   status: string;
@@ -114,8 +107,6 @@ export interface DaemonClient {
   paseo(args: string[], opts?: { timeoutMs?: number }): Promise<string>;
   paseoJson<T = unknown>(args: string[], opts?: { timeoutMs?: number }): Promise<T>;
   runAgent(opts: RunAgentOptions): Promise<Turn>;
-  /** `paseo logs <id> --json` items, oldest first. */
-  agentTimeline(agentId: string): Promise<TimelineItem[]>;
 }
 
 export interface Daemon extends DaemonClient {
@@ -398,6 +389,7 @@ function createRunner(): Runner {
     const label = `${path.basename(command)} ${args.join(" ")}`;
     const timeoutMs = opts.timeoutMs ?? 120_000;
     return new Promise((resolve, reject) => {
+      let entry: { child: ChildProcess; done: Promise<unknown> } | undefined;
       const child = execFile(
         command,
         args,
@@ -409,7 +401,12 @@ function createRunner(): Runner {
           maxBuffer: 64 * 1024 * 1024,
         },
         (error, stdout, stderr) => {
-          if (!error) return resolve(stdout);
+          if (entry) active.delete(entry);
+          if (!error) {
+            // abort() may have cut the output short, or the child may exit 0 on SIGTERM.
+            if (aborted && !opts.duringShutdown) return reject(new AbortedError());
+            return resolve(stdout);
+          }
           const code = (error as { code?: unknown }).code;
           if (typeof code === "string" && code !== "ERR_CHILD_PROCESS_STDIO_MAXBUFFER")
             return reject(error);
@@ -425,8 +422,9 @@ function createRunner(): Runner {
       );
       child.stdin?.end();
       if (opts.duringShutdown) return;
-      // Track the process's actual exit, not the callback, so abort() can wait for it.
-      const entry = {
+      // `done` is the process's actual exit, so abort() can wait for it. The entry stays active until
+      // the callback, so abort() can also release pipes a grandchild holds after the child exits.
+      entry = {
         child,
         done: new Promise((done) => {
           child.once("exit", done);
@@ -434,7 +432,6 @@ function createRunner(): Runner {
         }),
       };
       active.add(entry);
-      void entry.done.then(() => active.delete(entry));
     });
   }
 
@@ -444,9 +441,20 @@ function createRunner(): Runner {
     if (entries.length === 0) return true;
     for (const { child } of entries) killIfRunning(child, "SIGTERM");
     const allDone = Promise.all(entries.map((e) => e.done));
-    if (await raceTimeout(allDone, 5_000)) return true;
-    for (const { child } of entries) killIfRunning(child, "SIGKILL");
-    return raceTimeout(allDone, 2_000);
+    let exited = await raceTimeout(allDone, 5_000);
+    if (!exited) {
+      for (const { child } of entries) killIfRunning(child, "SIGKILL");
+      exited = await raceTimeout(allDone, 2_000);
+    }
+    // Release stdout/stderr pipes for exited children so an orphaned grandchild inheriting them
+    // cannot keep `execFile`'s callback pending or pin Node's event loop open on shutdown.
+    for (const { child } of entries) {
+      if (child.exitCode !== null || child.signalCode !== null) {
+        child.stdout?.destroy();
+        child.stderr?.destroy();
+      }
+    }
+    return exited;
   }
 
   return { run, abort };
@@ -608,15 +616,6 @@ function createClient(state: DaemonState, runner: Runner, env: Record<string, st
     return parseJson<T>(stdout, `paseo ${args.join(" ")}`);
   }
 
-  async function agentTimeline(agentId: string): Promise<TimelineItem[]> {
-    const result = await paseoJson<{ items?: TimelineItem[] } | TimelineItem[]>(["logs", agentId], {
-      timeoutMs: 30_000,
-    });
-    const items = Array.isArray(result) ? result : result?.items;
-    if (!Array.isArray(items)) throw new Error(`paseo logs ${agentId} returned no items`);
-    return items;
-  }
-
   async function runAgent(opts: RunAgentOptions): Promise<Turn> {
     const wait = opts.wait ?? true;
     const waitTimeoutSec = opts.waitTimeoutSec ?? 120;
@@ -646,7 +645,7 @@ function createClient(state: DaemonState, runner: Runner, env: Record<string, st
     return { agentId: turn.agentId, status: turn.status };
   }
 
-  return { state, paseo, paseoJson, runAgent, agentTimeline };
+  return { state, paseo, paseoJson, runAgent };
 }
 
 /** CLI access to a daemon started elsewhere (e.g. by the E2E launcher, from a Playwright worker). */
