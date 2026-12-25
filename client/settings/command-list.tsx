@@ -419,7 +419,7 @@ function CommandList({
   const addExamplesPending = useRef(false);
   // The row whose action bar is open, so only one is open at a time.
   const [menuFile, setExpandedMenuFile] = useMenuFile(snapshot);
-  const { buttons, focusAfterDialog, cancelFocus } = useRowFocus(searchRef);
+  const { buttons, focusAfterDialog } = useRowFocus(deleteOpen, searchRef);
   const pins = usePinToggle(canWrite, toast);
 
   // The query has whitespace collapsed, so collapse it in what we match against too. Problem
@@ -443,22 +443,23 @@ function CommandList({
   const askDelete = useCallback(
     (label: string, { fileName, revision }: Command | Problem, fromMenu?: boolean) => {
       if (!latest.current.canWrite) return;
-      // A pending refocus from an earlier dialog would land behind this one.
-      cancelFocus();
       latest.current.setDeleteDialog(() => ({
         open: true,
         target: { label, fileName, revision, ...(fromMenu ? { fromMenu } : {}) },
       }));
     },
-    [cancelFocus],
+    [],
   );
-  // Cancel and Escape. A problem row's Delete stays mounted; the action bar's closed with it.
+  // Cancel and Escape. The action bar closed with its Delete. A problem row's Delete is still there
+  // for Paseo to return focus to, unless the file went away meanwhile.
   const closeDelete = () => {
-    if (deletePending.current || !deleteOpen) return;
+    if (deletePending.current || !deleteOpen || !deleteTarget) return;
     setDeleteDialog(closeDialog);
-    if (!deleteTarget?.fromMenu) return;
-    if (Platform.OS === "web") focusAfterDialog(deleteTarget.fileName);
-    else AccessibilityInfo.announceForAccessibility("Delete cancelled");
+    const { fileName, fromMenu } = deleteTarget;
+    if (fromMenu || !snapshot.problems.some((problem) => problem.fileName === fileName))
+      focusAfterDialog(fileName);
+    if (fromMenu && Platform.OS !== "web")
+      AccessibilityInfo.announceForAccessibility("Delete cancelled");
   };
 
   const confirmDelete = useCallback(async () => {
@@ -696,37 +697,28 @@ function useMenuFile(snapshot: Snapshot) {
 }
 
 /**
- * Returns focus after the Delete dialog's exit animation: to a row's More actions, or to Search
- * when that row is gone. Web only; native has no reliable focus target.
+ * Returns focus as the Delete dialog closes: to a row's More actions, or to Search when that row is
+ * gone. In the commit that closes it, not after its exit animation, when the user may already be
+ * typing somewhere else. Web only; native has no reliable focus target.
  */
-function useRowFocus(searchRef: RefObject<NativeTextInput | null>) {
+function useRowFocus(dialogOpen: boolean, searchRef: RefObject<NativeTextInput | null>) {
   // Each row's More actions button by file name; rows add and remove their own.
   const [buttons] = useState(() => new Map<string, View>());
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(
-    () => () => {
-      if (timer.current !== null) clearTimeout(timer.current);
-    },
-    [],
-  );
-  const cancelFocus = useCallback(() => {
-    if (timer.current !== null) clearTimeout(timer.current);
-    timer.current = null;
+  // The file whose row takes focus, or null for Search; undefined when nothing is pending.
+  const pending = useRef<string | null | undefined>(undefined);
+  // The dialog's own layout effect runs first and releases its focus trap.
+  useLayoutEffect(() => {
+    const fileName = pending.current;
+    if (dialogOpen || fileName === undefined) return;
+    pending.current = undefined;
+    const more = fileName === null ? undefined : buttons.get(fileName);
+    if (more) more.focus?.();
+    else searchRef.current?.focus?.();
+  }, [dialogOpen, buttons, searchRef]);
+  const focusAfterDialog = useCallback((fileName: string | null) => {
+    if (Platform.OS === "web") pending.current = fileName;
   }, []);
-  const focusAfterDialog = useCallback(
-    (fileName: string | null) => {
-      cancelFocus();
-      if (Platform.OS !== "web") return;
-      timer.current = setTimeout(() => {
-        timer.current = null;
-        const more = fileName === null ? undefined : buttons.get(fileName);
-        if (more) more.focus?.();
-        else searchRef.current?.focus?.();
-      }, DIALOG_EXIT_MS);
-    },
-    [buttons, cancelFocus, searchRef],
-  );
-  return { buttons, focusAfterDialog, cancelFocus };
+  return { buttons, focusAfterDialog };
 }
 
 function usePinToggle(canWrite: boolean, toast: ToastApi) {

@@ -90,7 +90,8 @@ editing `server/store.ts`, `server/watch.ts`, `server/frontmatter.ts`, `shared/t
   `client/settings/profiles.ts`; never retain, log or display the raw config or errors. Fills use
   `replace: true` and an Undo note.
 - “Don't change” is `undefined` in `PresetDraft`; `default` can be a real ID.
-- Mount live regions empty. Wait `DIALOG_EXIT_MS` before returning focus from Settings modals.
+- Mount live regions empty. When a Settings modal closes, return focus in that commit, never on a
+  timer: the user may already be typing elsewhere. `DIALOG_EXIT_MS` delays announcements only.
 
 ## Command files
 

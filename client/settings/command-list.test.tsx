@@ -5,7 +5,7 @@ import type { CommandStoreState } from "../command-store";
 import type { EditorTarget } from "./command-editor";
 import { SlashCommandsSettings } from "./command-list";
 import { CommandRow } from "./command-row";
-import { DIALOG_EXIT_MS, type Theme } from "./ui";
+import type { Theme } from "./ui";
 import {
   cmd,
   controlIn,
@@ -1988,55 +1988,40 @@ describe("row actions", () => {
       return { more, search };
     };
 
-    it.each(["Cancel", "Escape"])(
-      "returns to More actions after the exit animation on %s",
-      (how) => {
-        vi.useFakeTimers();
-        const render = () => renderSettings({ status: "ready", snapshot });
-        openMenu(render(), "/review");
-        controlIn(render(), "Delete /review").onPress!();
-        const nodes = render();
-        const { more, search } = focusSpies(nodes);
-        if (how === "Cancel") controlIn(nodes, "Cancel").onPress!();
-        else modal.lastProps!.onOpenChange!(false);
-        render();
-        vi.advanceTimersByTime(DIALOG_EXIT_MS - 1);
-        expect(more).not.toHaveBeenCalled();
-        vi.advanceTimersByTime(1);
-        expect(more).toHaveBeenCalledOnce();
-        expect(search).not.toHaveBeenCalled();
-        expect(announce).not.toHaveBeenCalled();
-      },
-    );
+    it.each(["Cancel", "Escape"])("returns to More actions as the dialog closes on %s", (how) => {
+      vi.useFakeTimers();
+      const render = () => renderSettings({ status: "ready", snapshot });
+      openMenu(render(), "/review");
+      controlIn(render(), "Delete /review").onPress!();
+      const nodes = render();
+      const { more, search } = focusSpies(nodes);
+      if (how === "Cancel") controlIn(nodes, "Cancel").onPress!();
+      else modal.lastProps!.onOpenChange!(false);
+      expect(more).not.toHaveBeenCalled();
+      render();
+      expect(more).toHaveBeenCalledOnce();
+      // Never again on a timer, which would take focus from wherever the user went next.
+      vi.runAllTimers();
+      render();
+      expect(more).toHaveBeenCalledOnce();
+      expect(search).not.toHaveBeenCalled();
+      expect(announce).not.toHaveBeenCalled();
+    });
 
     it("moves to Search once the command is deleted", async () => {
-      vi.useFakeTimers();
       remove.mockResolvedValue({});
       const render = () => renderSettings({ status: "ready", snapshot });
       openMenu(render(), "/review");
       controlIn(render(), "Delete /review").onPress!();
       const nodes = render();
-      const { search } = focusSpies(nodes);
+      const { more, search } = focusSpies(nodes);
       await controlIn(nodes, "Delete").onPress!();
-      vi.advanceTimersByTime(DIALOG_EXIT_MS);
+      render();
       expect(search).toHaveBeenCalledOnce();
-    });
-
-    it("doesn't refocus behind a dialog opened during the exit animation", () => {
-      vi.useFakeTimers();
-      const render = () => renderSettings({ status: "ready", snapshot });
-      openMenu(render(), "/review");
-      controlIn(render(), "Delete /review").onPress!();
-      const { more } = focusSpies(render());
-      controlIn(render(), "Cancel").onPress!();
-      openMenu(render(), "/audit");
-      controlIn(render(), "Delete /audit").onPress!();
-      vi.advanceTimersByTime(DIALOG_EXIT_MS);
       expect(more).not.toHaveBeenCalled();
     });
 
     it("moves to Search on Cancel if the command disappears while Delete is open", () => {
-      vi.useFakeTimers();
       let current = snapshot;
       const render = () => renderSettings({ status: "ready", snapshot: current });
       openMenu(render(), "/review");
@@ -2049,8 +2034,32 @@ describe("row actions", () => {
       const afterRemoval = render();
       moreRef(null);
       controlIn(afterRemoval, "Cancel").onPress!();
-      vi.advanceTimersByTime(DIALOG_EXIT_MS);
+      render();
       expect(more).not.toHaveBeenCalled();
+      expect(search).toHaveBeenCalledOnce();
+    });
+
+    it("moves to Search on Cancel only if a problem file disappears while Delete is open", () => {
+      const problem = {
+        name: "broken",
+        fileName: "broken.md",
+        revision: "r",
+        error: "Empty",
+        deletable: true,
+      };
+      let current = { commands: [review], problems: [problem] };
+      const render = () => renderSettings({ status: "ready", snapshot: current });
+      controlIn(render(), "Delete broken.md").onPress!();
+      const { search } = focusSpies(render());
+      // Its Delete is still there, so Paseo returns focus to it.
+      controlIn(render(), "Cancel").onPress!();
+      render();
+      expect(search).not.toHaveBeenCalled();
+
+      controlIn(render(), "Delete broken.md").onPress!();
+      current = { commands: [review], problems: [] };
+      controlIn(render(), "Cancel").onPress!();
+      render();
       expect(search).toHaveBeenCalledOnce();
     });
   });

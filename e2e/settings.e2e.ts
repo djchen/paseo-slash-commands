@@ -636,6 +636,42 @@ test("Check conflicts reports the mock provider's /mock", async ({
   await expect(button(page, "Check conflicts")).toBeFocused();
 });
 
+test("the Delete dialog returns focus as it closes, not after", async ({
+  settingsPage: page,
+  commands,
+}) => {
+  await commands.write("keep.md", commandMd("Keep", "Keep"));
+  await commands.write("remove.md", commandMd("Remove", "Remove"));
+  const more = button(page, "More actions for /remove");
+  const search = page.getByLabel("Search commands");
+  const dialog = page.getByRole("dialog");
+  const openDialog = async () => {
+    await more.click();
+    await button(page, "Delete /remove").click();
+    await expect(button(page, "Cancel")).toBeVisible();
+  };
+
+  await openDialog();
+  await page.keyboard.press("Escape");
+  await expect(more).toBeFocused();
+  await expect(dialog).toHaveCount(0);
+
+  // Moving on during the dialog's fade keeps focus, and what's typed, in Search. Not a click, which
+  // would wait for the fading backdrop.
+  await openDialog();
+  await page.keyboard.press("Escape");
+  await search.focus();
+  await search.pressSequentially("remove a command", { delay: 30 });
+  await expect(search).toHaveValue("remove a command");
+  await expect(search).toBeFocused();
+  await search.fill("");
+
+  await openDialog();
+  await button(page, "Delete").click();
+  await expect(button(page, "Edit /remove, Remove")).toHaveCount(0);
+  await expect(search).toBeFocused();
+});
+
 /** A preset pill, named `Preset field: value`. */
 const pill = (page: import("@playwright/test").Page, field: string) =>
   page.getByRole("button", { name: new RegExp(`^Preset ${field}: `) });
@@ -666,8 +702,7 @@ test("Settings edits presets through pills, rapid picker reopen, and agent profi
     await expect(pill(page, "provider")).toHaveCount(0);
     await button(page, "Add preset").click();
     await option(page, "Mock Load Test").click();
-    // Open Model immediately — before the provider picker's focus return (DIALOG_EXIT_MS) fires —
-    // with no intervening assertions that could wait out the 250ms window.
+    // Open Model at once: the provider picker's focus return mustn't reach into it.
     await pill(page, "model").click();
     const filter = picker(page).getByLabel("Filter models");
     await filter.focus();
@@ -762,4 +797,23 @@ test("preset pickers work by keyboard and return focus", async ({
   await button(page, "Undo").click();
   await expect(pill(page, "provider")).toHaveAccessibleName("Preset provider: Mock Load Test");
   await expect(page.getByText("Preset removed.", { exact: true })).toHaveCount(0);
+});
+
+test("typing right after a preset pick stays in the template", async ({
+  settingsPage: page,
+  commands,
+}) => {
+  await commands.write("preset-type.md", commandMd("Type", "Type"));
+  await editButton(page, "preset-type").click();
+  await button(page, "Add preset").click();
+  await option(page, "Mock Load Test").click();
+  await expect(pill(page, "provider")).toBeFocused();
+  await pill(page, "mode").click();
+  await option(page, "Approval Test").click();
+  // Slow enough to outlast any delayed focus return to the pill.
+  const template = page.getByLabel("Command template");
+  await template.fill("");
+  await template.pressSequentially("Review the last commit", { delay: 30 });
+  await expect(template).toHaveValue("Review the last commit");
+  await expect(template).toBeFocused();
 });
