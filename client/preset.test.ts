@@ -21,20 +21,13 @@ const never = () => new Promise<never>(() => {});
 const after = <T>(ms: number, value: T) =>
   new Promise<T>((resolve) => setTimeout(() => resolve(value), ms));
 
-function mockProviders(snapshot: () => Promise<ProvidersSnapshot>) {
-  const unsubscribe = vi.fn();
+function mockProviders(snapshot: () => Promise<ProvidersSnapshot>, listModes = async () => ({})) {
   return {
-    unsubscribe,
-    providers: {
-      snapshot: vi.fn(snapshot),
-      subscribe: vi.fn(() => unsubscribe),
-      listModels: vi.fn(async () => ({ models: [] })),
-      listModes: vi.fn(async () => ({ modes: [] })),
-    } as unknown as Parameters<typeof loadProviderCatalog>[0] & {
-      snapshot: ReturnType<typeof vi.fn>;
-      listModels: ReturnType<typeof vi.fn>;
-      listModes: ReturnType<typeof vi.fn>;
-    },
+    snapshot: vi.fn(snapshot),
+    listModes: vi.fn(listModes),
+  } as unknown as Parameters<typeof loadProviderCatalog>[0] & {
+    snapshot: ReturnType<typeof vi.fn>;
+    listModes: ReturnType<typeof vi.fn>;
   };
 }
 
@@ -67,7 +60,7 @@ describe("onAbort", () => {
 
 describe("loadHostCatalog", () => {
   it("reads the borrowed client's providers, for the host defaults", async () => {
-    const { providers } = mockProviders(async () => snapshotOf(ready));
+    const providers = mockProviders(async () => snapshotOf(ready));
     getPaseoClient.mockReturnValue({ providers });
     await expect(loadHostCatalog("h", "mock")).resolves.toMatchObject({ status: "ready" });
     expect(providers.snapshot).toHaveBeenCalledExactlyOnceWith({});
@@ -78,15 +71,13 @@ describe("loadHostCatalog", () => {
     getPaseoClient.mockImplementation(() => {
       throw new Error("Paseo host is disconnected: h");
     });
-    const listed = { ...ready, models: [], modes: [] } as Entry;
     await expect(
-      loadHostCatalog("h", "mock", { snapshot: snapshotOf(listed) }),
+      loadHostCatalog("h", "mock", { snapshot: snapshotOf(ready) }),
     ).resolves.toMatchObject({ status: "ready", models: [], modes: [] });
-    // These still need the host: a provider that was loading, and one without its models.
-    for (const entry of [loading, ready])
-      await expect(
-        loadHostCatalog("h", "mock", { snapshot: snapshotOf(entry) }),
-      ).resolves.toMatchObject({ status: "unverifiable" });
+    // A provider that was loading still needs the host.
+    await expect(
+      loadHostCatalog("h", "mock", { snapshot: snapshotOf(loading) }),
+    ).resolves.toMatchObject({ status: "unverifiable" });
   });
 
   it("is unverifiable at once when the host is offline", async () => {
@@ -100,7 +91,7 @@ describe("loadHostCatalog", () => {
   });
 
   it("leaves out the host's ID when it drops mid-read", async () => {
-    const { providers } = mockProviders(async () => {
+    const providers = mockProviders(async () => {
       throw new Error("Paseo host is disconnected: h");
     });
     getPaseoClient.mockReturnValue({ providers });
@@ -112,135 +103,160 @@ describe("loadHostCatalog", () => {
 });
 
 describe("loadProviderCatalog", () => {
-  it("stops polling a loading provider at the timeout and unsubscribes once", async () => {
-    // Slow snapshots keep the poll count under its cap, so only the timeout ends the read.
-    const { providers, unsubscribe } = mockProviders(() => after(1_000, snapshotOf(loading)));
-    const result = loadProviderCatalog(providers, "mock");
-    await vi.advanceTimersByTimeAsync(10_000);
-    await expect(result).resolves.toEqual({
-      status: "unverifiable",
-      message: "Couldn't check the mock provider on this host: it didn't respond in time",
+  const timedOut = {
+    status: "unverifiable",
+    message: "Couldn't check the mock provider on this host: it didn't respond in time",
+  };
+  const stopped = {
+    status: "unverifiable",
+    message: "Couldn't check the mock provider on this host: the read was stopped",
+  };
+
+  it("reads a loaded provider's catalog from one snapshot, whatever the others are doing", async () => {
+    const models = [{ provider: "mock", id: "m1", label: "M1" }];
+    const providers = mockProviders(async () => ({
+      ...snapshotOf({ ...ready, models } as Entry),
+      entries: [{ ...loading, provider: "slow" }, { ...ready, models } as Entry],
+    }));
+    await expect(loadProviderCatalog(providers, "mock", { cwd: "/repo" })).resolves.toEqual({
+      status: "ready",
+      models,
+      modes: [],
     });
-    const calls = providers.snapshot.mock.calls.length;
-    await vi.advanceTimersByTimeAsync(10_000);
-    expect(providers.snapshot).toHaveBeenCalledTimes(calls);
-    expect(unsubscribe).toHaveBeenCalledTimes(1);
+    expect(providers.snapshot).toHaveBeenCalledExactlyOnceWith({ cwd: "/repo" });
+    expect(providers.listModes).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { result: "is ready", entry: ready, expected: { status: "ready", models: [], modes: [] } },
+    {
+      result: "fails",
+      entry: { ...ready, status: "error", error: "no key" } as Entry,
+      expected: {
+        status: "unverifiable",
+        message: "Couldn't check the mock provider on this host: no key",
+      },
+    },
+    {
+      result: "isn't installed",
+      entry: { ...ready, status: "unavailable" } as Entry,
+      expected: {
+        status: "unavailable",
+        message: "The mock provider isn't installed on this host",
+      },
+    },
+    {
+      result: "is turned off",
+      entry: { ...ready, status: "unavailable", enabled: false } as Entry,
+      expected: { status: "unavailable", message: "The mock provider is turned off on this host" },
+    },
+    {
+      result: "is loading again",
+      entry: loading,
+      expected: {
+        status: "unverifiable",
+        message: "Couldn't check the mock provider on this host: it is loading",
+      },
+    },
+  ])("waits for a loading provider, then reads it again when it $result", async (row) => {
+    let loaded = false;
+    const providers = mockProviders(
+      async () => snapshotOf(loaded ? row.entry : loading),
+      async () => {
+        await after(3_000, null);
+        loaded = true;
+        return { error: "ignored" };
+      },
+    );
+    const result = loadProviderCatalog(providers, "mock", { cwd: "/repo" });
+    await vi.advanceTimersByTimeAsync(2_999);
+    expect(providers.snapshot).toHaveBeenCalledOnce();
+    expect(providers.listModes).toHaveBeenCalledExactlyOnceWith("mock", { cwd: "/repo" });
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(result).resolves.toEqual(row.expected);
+    expect(providers.snapshot).toHaveBeenCalledTimes(2);
+    expect(providers.snapshot).toHaveBeenLastCalledWith({ cwd: "/repo" });
+    expect(providers.listModes).toHaveBeenCalledOnce();
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it("doesn't list models or modes once a late snapshot arrives after the timeout", async () => {
-    const { providers } = mockProviders(() => after(12_000, snapshotOf(ready)));
-    const result = loadProviderCatalog(providers, "mock");
-    await vi.advanceTimersByTimeAsync(10_000);
-    await expect(result).resolves.toMatchObject({ status: "unverifiable" });
-    await vi.advanceTimersByTimeAsync(5_000);
-    expect(providers.listModels).not.toHaveBeenCalled();
-    expect(providers.listModes).not.toHaveBeenCalled();
+  it("waits at once for a provider that was loading in a snapshot passed in", async () => {
+    const providers = mockProviders(async () => snapshotOf(ready));
+    await expect(
+      loadProviderCatalog(providers, "mock", { snapshot: snapshotOf(loading) }),
+    ).resolves.toMatchObject({ status: "ready" });
+    expect(providers.listModes.mock.invocationCallOrder[0]).toBeLessThan(
+      providers.snapshot.mock.invocationCallOrder[0]!,
+    );
+    expect(providers.snapshot).toHaveBeenCalledOnce();
   });
 
-  it("doesn't list modes when the read stops while models are listed", async () => {
-    const { providers } = mockProviders(async () => snapshotOf(ready));
-    providers.listModels.mockImplementation(() => after(12_000, { models: [] }));
-    const result = loadProviderCatalog(providers, "mock");
-    await vi.advanceTimersByTimeAsync(15_000);
-    await expect(result).resolves.toMatchObject({ status: "unverifiable" });
-    expect(providers.listModels).toHaveBeenCalledTimes(1);
-    expect(providers.listModes).not.toHaveBeenCalled();
+  it("reports a wait failure without re-reading the snapshot", async () => {
+    const providers = mockProviders(
+      async () => snapshotOf(loading),
+      async () => {
+        throw new Error("Paseo host is disconnected: h");
+      },
+    );
+    await expect(loadProviderCatalog(providers, "mock")).resolves.toEqual({
+      status: "unverifiable",
+      message: "Couldn't check the mock provider on this host: the host couldn't be reached",
+    });
+    expect(providers.snapshot).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(0);
   });
 
-  it("unsubscribes once stopped even while a snapshot hangs", async () => {
-    let calls = 0;
-    const { providers, unsubscribe } = mockProviders(() =>
-      calls++ === 0 ? Promise.resolve(snapshotOf(loading)) : never(),
+  it("gives up at the timeout and sends nothing once the provider answers late", async () => {
+    const providers = mockProviders(
+      async () => snapshotOf(loading),
+      () => after(12_000, {}),
     );
     const result = loadProviderCatalog(providers, "mock");
-    await vi.advanceTimersByTimeAsync(500);
-    expect(providers.snapshot).toHaveBeenCalledTimes(2);
-    expect(unsubscribe).not.toHaveBeenCalled();
-    await vi.advanceTimersByTimeAsync(9_500);
-    await expect(result).resolves.toMatchObject({ status: "unverifiable" });
-    expect(unsubscribe).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(10_000);
+    await expect(result).resolves.toEqual(timedOut);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(providers.snapshot).toHaveBeenCalledOnce();
+    expect(providers.listModes).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(0);
   });
 
-  it("stops polling at once when the caller stops", async () => {
-    const { providers, unsubscribe } = mockProviders(async () => snapshotOf(loading));
+  it("doesn't wait for a provider once a late snapshot arrives after the timeout", async () => {
+    const providers = mockProviders(() => after(12_000, snapshotOf(loading)));
+    const result = loadProviderCatalog(providers, "mock");
+    await vi.advanceTimersByTimeAsync(10_000);
+    await expect(result).resolves.toEqual(timedOut);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(providers.listModes).not.toHaveBeenCalled();
+  });
+
+  it("stops at once when the caller stops, and sends nothing more", async () => {
+    const providers = mockProviders(
+      async () => snapshotOf(loading),
+      () => after(1_000, {}),
+    );
     const controller = new AbortController();
     const result = loadProviderCatalog(providers, "mock", { signal: controller.signal });
-    await vi.advanceTimersByTimeAsync(750);
-    expect(providers.snapshot).toHaveBeenCalledTimes(2);
-    controller.abort();
-    await expect(result).resolves.toEqual({
-      status: "unverifiable",
-      message: "Couldn't check the mock provider on this host: the read was stopped",
-    });
-    expect(unsubscribe).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(500);
-    expect(providers.snapshot).toHaveBeenCalledTimes(2);
+    controller.abort();
+    await expect(result).resolves.toEqual(stopped);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(providers.snapshot).toHaveBeenCalledOnce();
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it("doesn't read at all when the caller already stopped", async () => {
-    const { providers } = mockProviders(async () => snapshotOf(ready));
-    const controller = new AbortController();
-    controller.abort();
-    await expect(
-      loadProviderCatalog(providers, "mock", { signal: controller.signal }),
-    ).resolves.toMatchObject({
-      status: "unverifiable",
-    });
-    expect(providers.snapshot).not.toHaveBeenCalled();
-  });
-
-  it("doesn't list models or modes when stopped right after a ready snapshot is passed in", async () => {
-    const { providers } = mockProviders(async () => snapshotOf(ready));
-    const controller = new AbortController();
-    const result = loadProviderCatalog(providers, "mock", {
-      snapshot: snapshotOf(ready),
-      signal: controller.signal,
-    });
-    controller.abort();
-    await expect(result).resolves.toMatchObject({ status: "unverifiable" });
-    await vi.advanceTimersByTimeAsync(0);
-    expect(providers.snapshot).not.toHaveBeenCalled();
-    expect(providers.listModels).not.toHaveBeenCalled();
-    expect(providers.listModes).not.toHaveBeenCalled();
-  });
-
-  it("reports a provider that keeps sending updates while loading before the timeout", async () => {
-    const { providers, unsubscribe } = mockProviders(async () =>
-      snapshotOf({ ...loading, error: "still starting" } as Entry),
-    );
-    const result = loadProviderCatalog(providers, "mock");
-    await vi.advanceTimersByTimeAsync(0);
-    const update = (providers.subscribe as ReturnType<typeof vi.fn>).mock
-      .calls[0]![0] as () => void;
-    setTimeout(function tick() {
-      update();
-      setTimeout(tick, 100);
-    }, 100);
-    let settled = false;
-    void result.then(() => (settled = true));
-    await vi.advanceTimersByTimeAsync(9_500);
-    expect(settled).toBe(true);
-    await expect(result).resolves.toEqual({
-      status: "unverifiable",
-      message: "Couldn't check the mock provider on this host: still starting",
-    });
-    expect(unsubscribe).toHaveBeenCalledTimes(1);
-    vi.clearAllTimers();
-  });
-
-  it("still waits for a loading provider to finish", async () => {
-    let calls = 0;
-    const { providers, unsubscribe } = mockProviders(async () =>
-      snapshotOf(calls++ < 2 ? loading : ready),
-    );
-    const result = loadProviderCatalog(providers, "mock");
-    await vi.advanceTimersByTimeAsync(1_000);
-    await expect(result).resolves.toMatchObject({ status: "ready", models: [], modes: [] });
-    expect(unsubscribe).toHaveBeenCalledTimes(1);
-    expect(vi.getTimerCount()).toBe(0);
-  });
+  it.each([undefined, snapshotOf(loading)])(
+    "sends nothing when the caller already stopped (snapshot: %o)",
+    async (snapshot) => {
+      const providers = mockProviders(async () => snapshotOf(ready));
+      const controller = new AbortController();
+      controller.abort();
+      await expect(
+        loadProviderCatalog(providers, "mock", { snapshot, signal: controller.signal }),
+      ).resolves.toEqual(stopped);
+      expect(providers.snapshot).not.toHaveBeenCalled();
+      expect(providers.listModes).not.toHaveBeenCalled();
+    },
+  );
 });
 
 describe("applyPreset", () => {
@@ -255,7 +271,7 @@ describe("applyPreset", () => {
   const composer = { agent: start } as unknown as PluginComposer;
 
   it("stops reading the catalog once the draft or agent is no longer owned", async () => {
-    const { providers, unsubscribe } = mockProviders(async () => snapshotOf(loading));
+    const providers = mockProviders(async () => snapshotOf(loading), never);
     let gone = false;
     const owned = () => {
       if (gone) throw ownershipLost("the agent's tab closed");
@@ -264,13 +280,10 @@ describe("applyPreset", () => {
     const result = applyPreset("review", { provider: "mock" }, providers, owned, start);
     void result.catch(() => {});
     await vi.advanceTimersByTimeAsync(750);
-    const calls = providers.snapshot.mock.calls.length;
     gone = true;
     await vi.advanceTimersByTimeAsync(500);
     await expect(result).rejects.toThrow("the agent's tab closed");
-    expect(unsubscribe).toHaveBeenCalledTimes(1);
-    await vi.advanceTimersByTimeAsync(10_000);
-    expect(providers.snapshot.mock.calls.length).toBeLessThanOrEqual(calls + 1);
+    expect(providers.snapshot).toHaveBeenCalledOnce();
     expect(vi.getTimerCount()).toBe(0);
   });
 
@@ -278,7 +291,7 @@ describe("applyPreset", () => {
     { reason: "the owner's reason", gone: true, message: "the picker was closed" },
     { reason: "a fallback while still owned", gone: false, message: "the request was stopped" },
   ])("stops reading the catalog at once when aborted, with $reason", async ({ gone, message }) => {
-    const { providers, unsubscribe } = mockProviders(async () => snapshotOf(loading));
+    const providers = mockProviders(async () => snapshotOf(loading), never);
     const stop = new AbortController();
     const detach = vi.spyOn(stop.signal, "removeEventListener");
     const owned = () => {
@@ -299,13 +312,12 @@ describe("applyPreset", () => {
     await vi.advanceTimersByTimeAsync(0);
     stop.abort();
     await settled;
-    expect(unsubscribe).toHaveBeenCalledTimes(1);
     expect(detach).toHaveBeenCalledOnce();
     expect(vi.getTimerCount()).toBe(0);
   });
 
   it("leaves no ownership check running once the catalog loads", async () => {
-    const { providers } = mockProviders(async () => snapshotOf(ready));
+    const providers = mockProviders(async () => snapshotOf(ready));
     const owned = vi.fn(() => composer);
     await applyPreset("review", { provider: "mock" }, providers, owned, start).catch(() => {});
     expect(vi.getTimerCount()).toBe(0);

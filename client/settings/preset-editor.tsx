@@ -154,7 +154,7 @@ function useCatalog(hostId: string, provider: string | undefined, enabled: boole
     enabled && host.key === hostKey && host.result.status === "ready" ? host.result : null;
   useEffect(() => {
     if (!loaded || !provider) return;
-    // Stops polling a provider that is still loading once the editor or provider changes.
+    // Stops waiting for a provider that is still loading once the editor or provider changes.
     const controller = new AbortController();
     void (async () => {
       const catalog = await loadHostCatalog(hostId, provider, {

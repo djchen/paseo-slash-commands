@@ -176,14 +176,11 @@ describe("composer picker", () => {
     };
     let lastRender: Parameters<typeof renderCurrent> = [];
     const beforeSet = vi.fn<(field: string, value: string) => void | Promise<void>>();
-    const unsubscribe = vi.fn();
     const providers = {
       snapshot: vi.fn(async (_options?: { cwd?: string }): Promise<{ entries: unknown[] }> => ({
         entries: [MOCK_ENTRY],
       })),
-      subscribe: vi.fn((_handler: () => void) => unsubscribe),
-      listModels: vi.fn(),
-      listModes: vi.fn(),
+      listModes: vi.fn(async (_provider: string, _options?: object): Promise<object> => ({})),
     };
     // Paseo borrows the app's connection, so this returns at once, or throws while it's offline.
     const getClient = vi.fn((_hostId: string) => ({ providers }));
@@ -370,7 +367,6 @@ describe("composer picker", () => {
       setters,
       beforeSet,
       providers,
-      unsubscribe,
       getClient,
       agent: () => agent,
       setAgent: (next: Partial<PluginComposer["agent"]>) => {
@@ -1205,30 +1201,30 @@ describe("composer picker", () => {
     it("refuses when the provider is still loading at the deadline", async () => {
       const p = picker();
       p.providers.snapshot.mockResolvedValue({ entries: [LOADING] } as never);
+      p.providers.listModes.mockReturnValueOnce(new Promise(() => {}));
       const { expandButton } = p.render([withPreset()], "/review x");
       const run = expect(press(expandButton!)).rejects.toThrow(
-        "Couldn't check the mock provider on this host: it is loading",
+        "Couldn't check the mock provider on this host: it didn't respond in time",
       );
       await vi.advanceTimersByTimeAsync(10_000);
       await run;
-      expect(p.unsubscribe).toHaveBeenCalledOnce();
       expect(calls(p.setters)).toEqual([]);
       expect(p.setPrompt).not.toHaveBeenCalled();
     });
 
-    it("applies once the provider finishes loading, re-reading on its update", async () => {
+    it("applies once the provider finishes loading", async () => {
       const p = picker();
       p.providers.snapshot.mockResolvedValueOnce({ entries: [LOADING] } as never);
+      const loaded = deferred<object>();
+      p.providers.listModes.mockReturnValueOnce(loaded.promise);
       const { expandButton } = p.render([withPreset()], "/review x");
       const { run } = await pressed(expandButton!);
       await drain();
       expect(p.setPrompt).not.toHaveBeenCalled();
-      // The update wakes the read before the next poll.
-      p.providers.subscribe.mock.lastCall![0]();
+      loaded.resolve({});
       await drain();
       await run;
       expect(p.providers.snapshot).toHaveBeenCalledTimes(2);
-      expect(p.unsubscribe).toHaveBeenCalledOnce();
       expect(p.setPrompt).toHaveBeenCalledExactlyOnceWith("Review x");
     });
 
@@ -1240,21 +1236,8 @@ describe("composer picker", () => {
       const { expandButton } = p.render([withPreset()], "/review x");
       await press(expandButton!);
       expect(p.providers.snapshot).toHaveBeenCalledOnce();
-      expect(p.providers.subscribe).not.toHaveBeenCalled();
+      expect(p.providers.listModes).not.toHaveBeenCalled();
       expect(p.setPrompt).toHaveBeenCalledExactlyOnceWith("Review x");
-    });
-
-    it("lists models and modes when the snapshot lacks them", async () => {
-      const p = picker();
-      p.providers.snapshot.mockResolvedValueOnce({
-        entries: [{ ...MOCK_ENTRY, models: undefined, modes: undefined }],
-      } as never);
-      p.providers.listModels.mockResolvedValueOnce({ models: MOCK_ENTRY.models });
-      p.providers.listModes.mockResolvedValueOnce({ modes: MOCK_ENTRY.modes });
-      const { expandButton } = p.render([withPreset()], "/review x");
-      await press(expandButton!);
-      expect(p.providers.listModels).toHaveBeenCalledWith("mock", {});
-      expect(p.setPrompt).toHaveBeenCalledOnce();
     });
 
     it("stops at a rejected setter and says which controls may have changed", async () => {
