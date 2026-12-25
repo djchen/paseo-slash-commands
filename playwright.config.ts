@@ -28,7 +28,9 @@ export default defineConfig({
     timezoneId: "UTC",
     reducedMotion: "reduce",
     serviceWorkers: "block",
-    trace: "retain-on-failure",
+    // Passing runs skip trace recording to save CPU/disk; pass `--trace retain-on-failure` locally
+    // (or in CI) when investigating a first-attempt flake.
+    trace: CI ? "on-first-retry" : "off",
     screenshot: "only-on-failure",
   },
 });

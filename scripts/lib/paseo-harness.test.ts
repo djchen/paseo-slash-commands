@@ -1006,6 +1006,76 @@ else if (args[0] === "plugin" && args[1] === "install") {
       }
     });
 
+    it.each([
+      { when: "the child is still running", childExits: false },
+      { when: "the child already exited 0", childExits: true },
+    ])(
+      "abort() releases stdio pipes a grandchild holds when $when",
+      async ({ childExits }) => {
+        const work = await makeTempDir();
+        const childPidFile = path.join(work, "child.pid");
+        const grandchildPidFile = path.join(work, "grandchild.pid");
+        const paseo = await writeFakePaseo(
+          work,
+          withDaemonStop(`
+${fakeDaemonRun(fakeSupervisor({ checkAuth: true }))}
+else if (args[0] === "leave-grandchild") {
+  const grandchild = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)"], {
+    detached: true,
+    stdio: ["ignore", 1, 2],
+  });
+  fs.writeFileSync(${JSON.stringify(childPidFile)}, String(process.pid));
+  fs.writeFileSync(${JSON.stringify(grandchildPidFile)}, String(grandchild.pid));
+  grandchild.unref();
+  if (!${childExits}) setTimeout(() => {}, 30000);
+}
+`),
+        );
+
+        const daemon = await startThrowawayDaemon({
+          paseo,
+          tmpPrefix: uniquePrefix("grandchild-pipe"),
+          signal: new AbortController().signal,
+        });
+        let grandchildPid: number | null = null;
+        try {
+          const inflight = daemon.paseo(["leave-grandchild"]);
+          inflight.catch(() => {});
+          grandchildPid = await waitFor(
+            async () => {
+              const pid = Number(await fsp.readFile(grandchildPidFile, "utf8").catch(() => ""));
+              return Number.isInteger(pid) && pid > 0 ? pid : null;
+            },
+            { timeoutMs: 5_000, intervalMs: 25 },
+          );
+          expect(grandchildPid).toBeGreaterThan(0);
+          if (childExits) {
+            const childPid = Number(await fsp.readFile(childPidFile, "utf8"));
+            const exited = await waitFor(async () => !isAlive(childPid), {
+              timeoutMs: 5_000,
+              intervalMs: 25,
+            });
+            expect(exited).toBe(true);
+          }
+
+          const started = Date.now();
+          expect(await daemon.abort()).toBe(true);
+          await expect(inflight).rejects.toBeInstanceOf(AbortedError);
+          // Settled immediately via pipe destruction instead of waiting for the 30s grandchild.
+          expect(Date.now() - started).toBeLessThan(3_000);
+          expect(isAlive(grandchildPid!)).toBe(true);
+        } finally {
+          if (grandchildPid) {
+            try {
+              process.kill(grandchildPid, "SIGKILL");
+            } catch {}
+          }
+          await daemon.stop().catch(() => {});
+        }
+      },
+      20_000,
+    );
+
     it("waits for the worker reported as workerPid before removing tmp", async () => {
       const work = await makeTempDir();
       const paseo = await writeFakePaseo(

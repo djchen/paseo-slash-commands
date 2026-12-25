@@ -33,24 +33,38 @@ const FAIL_FAST_MS = 5_000;
 // Paseo backs off between reconnect attempts.
 test.describe.configure({ timeout: 3 * RECONNECT_MS });
 
-test("a host outage blocks Settings changes and keeps the editor's draft until it reconnects", async ({
+test("a host outage blocks Settings changes, keeps the editor's draft, and reloads providers on reconnect", async ({
   page,
   daemon,
   commands,
 }) => {
-  await commands.write("e2e-draft.md", commandMd("Draft", "Original $ARGUMENTS"));
+  await commands.write(
+    "e2e-draft.md",
+    PRESET_MD.replace("Review $ARGUMENTS", "Original $ARGUMENTS"),
+  );
   await commands.write("e2e-other.md", commandMd("Other before", "Other"));
   const sockets = await proxyDaemonSockets(page, daemon.state.port);
   await openPluginSettings(page, daemon.state);
+  const edit = page.getByRole("button", { name: /^Edit \/e2e-draft(,|$)/ });
+  await expect(edit).toBeEnabled();
 
-  await page.getByRole("button", { name: /^Edit \/e2e-draft(,|$)/ }).click();
   const template = page.getByLabel("Command template");
-  await template.fill("Edited $ARGUMENTS");
-  await expect(button(page, "Save")).toBeEnabled();
-
   try {
+    // The editor only opens online, so drop the host while the provider list is being read.
+    sockets.mute();
+    await edit.click();
+    await expect(page.getByText("Loading this host's providers…", { exact: true })).toBeVisible();
+    await template.fill("Edited $ARGUMENTS");
+    await expect(button(page, "Save")).toBeEnabled();
+
     sockets.block();
     await expect(offlineNotice(page)).toBeVisible({ timeout: RECONNECT_MS });
+    // The whole message, so the host's internal ID isn't in it.
+    await expect(
+      page.getByText("Couldn't load this host's providers: the host couldn't be reached.", {
+        exact: true,
+      }),
+    ).toBeVisible({ timeout: RECONNECT_MS });
     await expect(button(page, "Save")).toBeDisabled();
     await expect(template).toHaveValue("Edited $ARGUMENTS");
     await expect(button(page, "Cancel")).toBeEnabled();
@@ -61,6 +75,10 @@ test("a host outage blocks Settings changes and keeps the editor's draft until i
   }
 
   await expect(offlineNotice(page)).toBeHidden({ timeout: RECONNECT_MS });
+  // Without pressing Retry.
+  await expect(page.getByRole("button", { name: /^Preset provider: / })).toBeVisible({
+    timeout: RECONNECT_MS,
+  });
   await expect(button(page, "Save")).toBeEnabled({ timeout: RECONNECT_MS });
   await expect(template).toHaveValue("Edited $ARGUMENTS");
   await button(page, "Save").click();
@@ -71,50 +89,16 @@ test("a host outage blocks Settings changes and keeps the editor's draft until i
   ).toBeVisible({ timeout: RECONNECT_MS });
 });
 
-test("the preset editor reads the host's providers again once it reconnects", async ({
-  page,
-  daemon,
-  commands,
-}) => {
-  await commands.write("e2e-preset.md", PRESET_MD);
-  const sockets = await proxyDaemonSockets(page, daemon.state.port);
-  await openPluginSettings(page, daemon.state);
-  const edit = page.getByRole("button", { name: /^Edit \/e2e-preset(,|$)/ });
-  await expect(edit).toBeEnabled();
-
-  try {
-    // The editor only opens online, so drop the host while the provider list is being read.
-    sockets.mute();
-    await edit.click();
-    await expect(page.getByText("Loading this host's providers…", { exact: true })).toBeVisible();
-    sockets.block();
-    // The whole message, so the host's internal ID isn't in it.
-    await expect(
-      page.getByText("Couldn't load this host's providers: the host couldn't be reached.", {
-        exact: true,
-      }),
-    ).toBeVisible({ timeout: RECONNECT_MS });
-  } finally {
-    sockets.unblock();
-  }
-
-  // Without pressing Retry.
-  await expect(page.getByRole("button", { name: /^Preset provider: / })).toBeVisible({
-    timeout: RECONNECT_MS,
-  });
-});
-
 test("typed /cmd during a host outage explains it didn't run, and runs once reconnected", async ({
   page,
   daemon,
   commands,
-  agent,
+  sharedAgent,
   openAgent,
 }) => {
   await commands.write("review-change.md", REVIEW_CHANGE_MD);
-  const demo = await agent("Offline");
   const sockets = await proxyDaemonSockets(page, daemon.state.port);
-  const composer = await openAgent(demo);
+  const composer = await openAgent(sharedAgent);
 
   // Registered: autocomplete offers it.
   await expect(SEL.commandsButton(page)).toBeVisible();
@@ -122,7 +106,7 @@ test("typed /cmd during a host outage explains it didn't run, and runs once reco
   await composer.pressSequentially("/review-change");
   await expect(SEL.autocomplete(page).getByText("/review-change", { exact: true })).toBeVisible();
   await composer.fill("");
-  const before = await userMessages(daemon, demo.agentId);
+  const before = await userMessages(daemon, sharedAgent.agentId);
 
   try {
     // Hanging, so the client waits in `connecting` and would hold the lookup rather than fail it.
@@ -148,7 +132,7 @@ test("typed /cmd during a host outage explains it didn't run, and runs once reco
   } finally {
     sockets.unblock();
   }
-  expect(await userMessages(daemon, demo.agentId)).toEqual(before);
+  expect(await userMessages(daemon, sharedAgent.agentId)).toEqual(before);
 
   // Wait for the list to be back (the command won't run until it is), then send once (never retry:
   // a retry could duplicate the message). Daemon traffic and the Commands button don't prove it:
@@ -159,9 +143,11 @@ test("typed /cmd during a host outage explains it didn't run, and runs once reco
     timeout: RECONNECT_MS,
   });
   await composer.fill("/review-change y");
+  // Enter would pick a suggestion instead of sending while the list is still open.
+  await expect(SEL.autocomplete(page)).toBeHidden();
   await composer.press("Enter");
   await expect
-    .poll(async () => (await userMessages(daemon, demo.agentId)).slice(before.length))
+    .poll(async () => (await userMessages(daemon, sharedAgent.agentId)).slice(before.length))
     .toEqual([reviewChangeExpanded("y")]);
 });
 

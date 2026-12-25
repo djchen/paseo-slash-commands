@@ -14,32 +14,6 @@ import {
 import { openWorkspaceDraft } from "../scripts/lib/paseo-ui.ts";
 import type { CommandFiles } from "../scripts/lib/sandbox-files.ts";
 
-test("Commands button in a new workspace expands without sending", async ({
-  page,
-  daemon,
-  commands,
-  openNewWorkspace,
-}) => {
-  await commands.write("review-change.md", REVIEW_CHANGE_MD);
-  const agentsBefore = await agentCount(daemon);
-  const composer = await openNewWorkspace();
-
-  await composer.fill("the last commit");
-  await SEL.commandsButton(page).click();
-  await SEL.slashCommandRow(page, "review-change").click();
-  await expect(composer).toHaveValue(reviewChangeExpanded("the last commit"));
-  await expect(composer).toBeFocused();
-
-  // $& and $$ in arguments stay literal.
-  await composer.fill("/review-change HEAD~1 $& $$");
-  await page.getByRole("button", { name: "Expand /review-change", exact: true }).click();
-  await expect(composer).toHaveValue(reviewChangeExpanded("HEAD~1 $& $$"));
-
-  // Nothing was sent by either path.
-  expect(new URL(page.url()).pathname).toBe("/new");
-  expect(await agentCount(daemon)).toBe(agentsBefore);
-});
-
 /** Writes cmd-10 … cmd-39: more commands than the picker shows at once. */
 async function seedLongCatalog(commands: CommandFiles): Promise<void> {
   await Promise.all(
@@ -84,7 +58,53 @@ async function openSurface(
   return composer;
 }
 
-test("keyboard picker expands in new workspace without sending", async ({
+/** Waits two animation frames in the page and returns `window.innerWidth`. */
+function nextRenderedWidth(): Promise<number> {
+  const win = globalThis as unknown as {
+    innerWidth: number;
+    requestAnimationFrame(cb: () => void): void;
+  };
+  return new Promise<number>((resolve) => {
+    win.requestAnimationFrame(() => win.requestAnimationFrame(() => resolve(win.innerWidth)));
+  });
+}
+
+/**
+ * Resizes the viewport across Paseo's 1200px breakpoint and waits two animation frames after
+ * `window.innerWidth` updates as a settle heuristic for React/Unistyles (Paseo toggles no DOM
+ * landmark at 1200px, unlike `compact-shell` at 600px).
+ */
+async function resizeAcrossBreakpoint(page: Page, width: number, height: number): Promise<void> {
+  await page.setViewportSize({ width, height });
+  await expect.poll(() => page.evaluate(nextRenderedWidth)).toBe(width);
+}
+
+/**
+ * Crossing Paseo's 1200px breakpoint (staying above the compact layout) gives the composer a new
+ * snapshot with the same prompt; picking with Enter must still insert and return focus.
+ */
+async function assertResizeKeepsPick(
+  page: Page,
+  composer: Locator,
+  expectedStatus: string,
+): Promise<void> {
+  const search = SEL.slashCommandSearch(page);
+  await composer.fill("the last commit");
+  await composer.press("ControlOrMeta+Alt+Slash");
+  await expect(search).toBeFocused();
+  await expect(SEL.slashCommandStatus(page)).toHaveText(expectedStatus);
+  await resizeAcrossBreakpoint(page, 1000, 900);
+  await expect(search).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(search).toBeHidden();
+  await expect(composer).toHaveValue(reviewChangeExpanded("the last commit"));
+  await expect(composer).toBeFocused();
+  await expect(
+    SEL.text(page, "Your message changed, so nothing was inserted. Pick again to insert."),
+  ).toBeHidden();
+}
+
+test("new workspace: Commands button, Expand, keyboard picker, and resize re-snapshot insert without sending", async ({
   page,
   daemon,
   commands,
@@ -95,61 +115,82 @@ test("keyboard picker expands in new workspace without sending", async ({
   await commands.write("summarize.md", commandMd("Summarize a change", "Summarize $ARGUMENTS"));
   const agentsBefore = await agentCount(daemon);
   const composer = await openSurface(page, "new workspace", daemon.state.baseUrl, openNewWorkspace);
-
   const search = SEL.slashCommandSearch(page);
   const status = SEL.slashCommandStatus(page);
-  await expect(SEL.commandsButton(page)).toBeVisible();
-  await composer.fill("the last commit");
-  await composer.press("ControlOrMeta+Alt+Slash");
-  await expect(search).toBeFocused();
-  const dialog = page.getByRole("dialog").filter({ has: search });
-  await expect(SEL.slashCommandShortcut(dialog)).toBeVisible();
-  await search.fill("nosuchcommand");
-  await expect(status).toHaveText("No matching commands.");
-  // The empty list, not the status region that repeats it.
-  const emptyList = (text: string) =>
-    dialog.getByText(text, { exact: true }).and(page.locator(":not([role=status])"));
-  await expect(emptyList("No matching commands.")).toBeVisible();
-  await search.fill("no such command");
-  const hint = "No matching commands. To add arguments, start with /name, like /review src.";
-  await expect(status).toHaveText(hint);
-  await expect(emptyList(hint)).toBeVisible();
-  await page.keyboard.press("Enter");
-  await expect(status).toHaveText(hint);
-  await expect(search).toBeFocused();
-  await page.keyboard.press("Escape");
-  await expect(search).toBeHidden();
-  await expect(composer).toHaveValue("the last commit");
-  await expect(composer).toBeFocused();
 
-  await page.keyboard.press("ControlOrMeta+Alt+Slash");
-  await expect(search).toBeFocused();
-  await expect(search).toHaveValue("");
-  const review = SEL.slashCommandRow(page, "review-change");
-  const scan = SEL.slashCommandRow(page, "scan-change");
-  const summarize = SEL.slashCommandRow(page, "summarize");
-  await expect(summarize).toBeVisible();
-  await expect(status).toHaveText("/review-change, Review a change for bugs, 1 of 3");
-  await search.fill("BUGS");
-  await expect(summarize).toBeHidden();
-  await expect(review).toBeVisible();
-  await expect(scan).toBeVisible();
-  await expect(status).toHaveText("/review-change, Review a change for bugs, 1 of 2");
-  await page.keyboard.press("ArrowUp");
-  await expect(status).toHaveText("/scan-change, Scan a change for bugs, 2 of 2");
-  await page.keyboard.press("ArrowDown");
-  await expect(status).toHaveText("/review-change, Review a change for bugs, 1 of 2");
-  await page.keyboard.press("ArrowDown");
-  await expect(status).toHaveText("/scan-change, Scan a change for bugs, 2 of 2");
-  await expect(search).toBeFocused();
-  await page.keyboard.press("Enter");
-  await expect(search).toBeHidden();
-  await expect(composer).toHaveValue("Scan the last commit");
-  await expect(composer).toBeFocused();
+  await test.step("Commands button and Expand button", async () => {
+    await composer.fill("the last commit");
+    await SEL.commandsButton(page).click();
+    await SEL.slashCommandRow(page, "review-change").click();
+    await expect(composer).toHaveValue(reviewChangeExpanded("the last commit"));
+    await expect(composer).toBeFocused();
+
+    // $& and $$ in arguments stay literal when expanding a typed command.
+    await composer.fill("/review-change HEAD~1 $& $$");
+    await page.getByRole("button", { name: "Expand /review-change", exact: true }).click();
+    await expect(composer).toHaveValue(reviewChangeExpanded("HEAD~1 $& $$"));
+  });
+
+  await test.step("Keyboard picker search, empty states, and arrow wrapping", async () => {
+    await composer.fill("the last commit");
+    await composer.press("ControlOrMeta+Alt+Slash");
+    await expect(search).toBeFocused();
+    const dialog = page.getByRole("dialog").filter({ has: search });
+    await expect(SEL.slashCommandShortcut(dialog)).toBeVisible();
+    await search.fill("nosuchcommand");
+    await expect(status).toHaveText("No matching commands.");
+    // The empty list, not the status region that repeats it.
+    const emptyList = (text: string) =>
+      dialog.getByText(text, { exact: true }).and(page.locator(":not([role=status])"));
+    await expect(emptyList("No matching commands.")).toBeVisible();
+    await search.fill("no such command");
+    const hint = "No matching commands. To add arguments, start with /name, like /review src.";
+    await expect(status).toHaveText(hint);
+    await expect(emptyList(hint)).toBeVisible();
+    await page.keyboard.press("Enter");
+    await expect(status).toHaveText(hint);
+    await expect(search).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(search).toBeHidden();
+    await expect(composer).toHaveValue("the last commit");
+    await expect(composer).toBeFocused();
+
+    await page.keyboard.press("ControlOrMeta+Alt+Slash");
+    await expect(search).toBeFocused();
+    await expect(search).toHaveValue("");
+    const review = SEL.slashCommandRow(page, "review-change");
+    const scan = SEL.slashCommandRow(page, "scan-change");
+    const summarize = SEL.slashCommandRow(page, "summarize");
+    await expect(summarize).toBeVisible();
+    await expect(status).toHaveText("/review-change, Review a change for bugs, 1 of 3");
+    await search.fill("BUGS");
+    await expect(summarize).toBeHidden();
+    await expect(review).toBeVisible();
+    await expect(scan).toBeVisible();
+    await expect(status).toHaveText("/review-change, Review a change for bugs, 1 of 2");
+    await page.keyboard.press("ArrowUp");
+    await expect(status).toHaveText("/scan-change, Scan a change for bugs, 2 of 2");
+    await page.keyboard.press("ArrowDown");
+    await expect(status).toHaveText("/review-change, Review a change for bugs, 1 of 2");
+    await page.keyboard.press("ArrowDown");
+    await expect(status).toHaveText("/scan-change, Scan a change for bugs, 2 of 2");
+    await expect(search).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(search).toBeHidden();
+    await expect(composer).toHaveValue("Scan the last commit");
+    await expect(composer).toBeFocused();
+  });
+
+  await test.step("Resize re-snapshots the composer without blocking insertion", async () => {
+    await assertResizeKeepsPick(page, composer, "/review-change, Review a change for bugs, 1 of 3");
+  });
+
+  // Nothing was sent by any path.
+  expect(new URL(page.url()).pathname).toBe("/new");
   expect(await agentCount(daemon)).toBe(agentsBefore);
 });
 
-test("keyboard picker expands in a workspace draft without sending", async ({
+test("workspace draft: keyboard picker and resize re-snapshot expand without sending", async ({
   page,
   daemon,
   commands,
@@ -166,61 +207,36 @@ test("keyboard picker expands in a workspace draft without sending", async ({
   const search = SEL.slashCommandSearch(page);
   const status = SEL.slashCommandStatus(page);
   await expect(SEL.commandsButton(page)).toBeVisible();
-  await composer.fill("the last commit");
-  await composer.press("ControlOrMeta+Alt+Slash");
-  await expect(search).toBeFocused();
-  // The draft composer handles the empty list, Escape, and refocus on its own path.
-  await search.fill("no such command");
-  const hint = "No matching commands. To add arguments, start with /name, like /review src.";
-  await expect(status).toHaveText(hint);
-  await page.keyboard.press("Enter");
-  await expect(status).toHaveText(hint);
-  await page.keyboard.press("Escape");
-  await expect(search).toBeHidden();
-  await expect(composer).toHaveValue("the last commit");
-  await expect(composer).toBeFocused();
 
-  await page.keyboard.press("ControlOrMeta+Alt+Slash");
-  await expect(search).toBeFocused();
-  await page.keyboard.press("Enter");
-  await expect(search).toBeHidden();
-  await expect(composer).toHaveValue(reviewChangeExpanded("the last commit"));
-  await expect(composer).toBeFocused();
-  expect(await agentCount(daemon)).toBe(agentsBefore);
-});
-
-for (const surface of ["new workspace", "workspace draft"] as const) {
-  test(`keyboard picker in ${surface} inserts after a resize re-snapshots the composer`, async ({
-    page,
-    daemon,
-    commands,
-    openNewWorkspace,
-  }) => {
-    await commands.write("review-change.md", REVIEW_CHANGE_MD);
-    const agentsBefore = await agentCount(daemon);
-    const composer = await openSurface(page, surface, daemon.state.baseUrl, openNewWorkspace);
-    const search = SEL.slashCommandSearch(page);
-    await expect(SEL.commandsButton(page)).toBeVisible();
+  await test.step("Empty match, Escape refocus, and ordinary keyboard insertion", async () => {
     await composer.fill("the last commit");
     await composer.press("ControlOrMeta+Alt+Slash");
     await expect(search).toBeFocused();
-    await expect(SEL.slashCommandStatus(page)).toHaveText(
-      "/review-change, Review a change for bugs, 1 of 1",
-    );
+    // The draft composer handles the empty list, Escape, and refocus on its own path.
+    await search.fill("no such command");
+    const hint = "No matching commands. To add arguments, start with /name, like /review src.";
+    await expect(status).toHaveText(hint);
+    await page.keyboard.press("Enter");
+    await expect(status).toHaveText(hint);
+    await page.keyboard.press("Escape");
+    await expect(search).toBeHidden();
+    await expect(composer).toHaveValue("the last commit");
+    await expect(composer).toBeFocused();
 
-    // Crossing the 1200px breakpoint (staying above the compact layout) gives the draft a new
-    // composer snapshot with the same prompt; the pick still inserts.
-    await page.setViewportSize({ width: 1000, height: 900 });
+    await page.keyboard.press("ControlOrMeta+Alt+Slash");
     await expect(search).toBeFocused();
     await page.keyboard.press("Enter");
     await expect(search).toBeHidden();
     await expect(composer).toHaveValue(reviewChangeExpanded("the last commit"));
-    await expect(
-      SEL.text(page, "Your message changed, so nothing was inserted. Pick again to insert."),
-    ).toBeHidden();
-    expect(await agentCount(daemon)).toBe(agentsBefore);
+    await expect(composer).toBeFocused();
   });
-}
+
+  await test.step("Resize re-snapshots the draft composer without blocking insertion", async () => {
+    await assertResizeKeepsPick(page, composer, "/review-change, Review a change for bugs, 1 of 1");
+  });
+
+  expect(await agentCount(daemon)).toBe(agentsBefore);
+});
 
 test("keyboard picker keeps its highlight across catalog updates and drops it when the command is removed", async ({
   page,
@@ -272,31 +288,40 @@ test("keyboard picker keeps its highlight across catalog updates and drops it wh
   ).toBeHidden();
 });
 
-test.describe("picker arguments", () => {
-  test.beforeEach(async ({ commands }) => {
-    await commands.write("review-change.md", REVIEW_CHANGE_MD);
-    await commands.write("review.md", commandMd("Review", "Look over $ARGUMENTS"));
-    await commands.write("summarize.md", commandMd("Summarize a change", "Summarize $ARGUMENTS"));
-  });
+test("picker arguments: /name, Tab, →, template search, empty replacement, and helper text", async ({
+  page,
+  daemon,
+  commands,
+  openNewWorkspace,
+}) => {
+  await commands.write("review-change.md", REVIEW_CHANGE_MD);
+  await commands.write("review.md", commandMd("Review", "Look over $ARGUMENTS"));
+  await commands.write("summarize.md", commandMd("Summarize a change", "Summarize $ARGUMENTS"));
+  const agentsBefore = await agentCount(daemon);
+  const composer = await openNewWorkspace();
+  const search = SEL.slashCommandSearch(page);
+  const status = SEL.slashCommandStatus(page);
+  const open = async () => {
+    await composer.press("ControlOrMeta+Alt+Slash");
+    await expect(search).toBeFocused();
+  };
+  const description = async () => {
+    const id = await search.getAttribute("aria-describedby");
+    expect(id).toBeTruthy();
+    const helper = page.locator(`[id="${id}"]`);
+    await expect(helper).toBeVisible();
+    return helper;
+  };
 
-  test("/name arguments, Tab, and → insert without sending", async ({
-    page,
-    daemon,
-    openNewWorkspace,
-  }) => {
-    const agentsBefore = await agentCount(daemon);
-    const composer = await openNewWorkspace();
-    const search = SEL.slashCommandSearch(page);
-    const status = SEL.slashCommandStatus(page);
-    const open = async () => {
-      await composer.press("ControlOrMeta+Alt+Slash");
-      await expect(search).toBeFocused();
-    };
-
+  await test.step("/name arguments, Tab, and →", async () => {
     // `/name arguments` narrows to the command and uses the arguments as typed.
     await composer.fill("");
     await open();
+    await expect(search).toHaveAttribute("placeholder", "Search, or /name arguments");
+    await expect(await description()).toHaveText("Press Tab to add arguments.");
     await search.fill("/review-change some args");
+    await expect(await description()).toHaveText("Arguments are optional.");
+    await expect(search).toHaveAccessibleDescription("Arguments are optional.");
     await expect(SEL.slashCommandRow(page, "review-change")).toHaveAccessibleName(
       "/review-change, arguments: some args",
     );
@@ -342,31 +367,41 @@ test.describe("picker arguments", () => {
     await page.keyboard.press("Enter");
     await expect(search).toBeHidden();
     await expect(composer).toHaveValue("Summarize via arrow");
-
-    expect(new URL(page.url()).pathname).toBe("/new");
-    expect(await agentCount(daemon)).toBe(agentsBefore);
   });
 
-  test("bare text that starts with a command name searches templates instead of adding arguments", async ({
-    page,
-    daemon,
-    commands,
-    openNewWorkspace,
-  }) => {
+  await test.step("`/name ` empty replacement and helper descriptions", async () => {
+    await composer.fill("the last commit");
+    await open();
+    await expect(await description()).toHaveText(
+      "Picking a command uses your message as its arguments.",
+    );
+    await search.fill("/summarize ");
+    await expect(await description()).toHaveText(
+      "Arguments are optional. Your message will be replaced.",
+    );
+    await expect(SEL.slashCommandRow(page, "summarize")).toHaveAccessibleName(
+      "/summarize, no arguments",
+    );
+    await expect(status).toHaveText(
+      "/summarize selected. Type arguments, then press Enter. Your message will be replaced.",
+    );
+    await search.fill("summ");
+    await expect(await description()).toHaveText(
+      "Picking a command uses your message as its arguments.",
+    );
+    await search.fill("/summarize ");
+    await page.keyboard.press("Enter");
+    await expect(search).toBeHidden();
+    await expect(composer).toHaveValue("Summarize");
+  });
+
+  await test.step("Bare-text template search and argument hints", async () => {
     await commands.write(
       "audit.md",
       commandMd("Audit", "First summarize the change, then audit $ARGUMENTS"),
     );
-    const agentsBefore = await agentCount(daemon);
-    const composer = await openNewWorkspace();
-    const search = SEL.slashCommandSearch(page);
-    const status = SEL.slashCommandStatus(page);
-
-    // A phrase starting with /summarize's name finds /audit's template and uses the composer
-    // message as its arguments.
     await composer.fill("my message");
-    await composer.press("ControlOrMeta+Alt+Slash");
-    await expect(search).toBeFocused();
+    await open();
     await search.fill("summarize the change");
     await expect(SEL.slashCommandRow(page, "audit")).toHaveAccessibleName(
       "/audit, Audit, matches template",
@@ -377,137 +412,33 @@ test.describe("picker arguments", () => {
     await expect(search).toBeHidden();
     await expect(composer).toHaveValue("First summarize the change, then audit my message");
 
-    expect(await agentCount(daemon)).toBe(agentsBefore);
-  });
-
-  test("`/name ` with no arguments replaces the message instead of using it", async ({
-    page,
-    openNewWorkspace,
-  }) => {
-    const composer = await openNewWorkspace();
-    const search = SEL.slashCommandSearch(page);
-    await composer.fill("the last commit");
-    await composer.press("ControlOrMeta+Alt+Slash");
-    await search.fill("/summarize ");
-    await expect(SEL.slashCommandRow(page, "summarize")).toHaveAccessibleName(
-      "/summarize, no arguments",
-    );
-    await expect(SEL.slashCommandStatus(page)).toHaveText(
-      "/summarize selected. Type arguments, then press Enter. Your message will be replaced.",
-    );
-    await page.keyboard.press("Enter");
-    await expect(search).toBeHidden();
-    await expect(composer).toHaveValue("Summarize");
-  });
-
-  test("the search field describes how arguments work", async ({
-    page,
-    commands,
-    openNewWorkspace,
-  }) => {
-    const composer = await openNewWorkspace();
-    const search = SEL.slashCommandSearch(page);
-    const description = async () => {
-      const id = await search.getAttribute("aria-describedby");
-      expect(id).toBeTruthy();
-      const helper = page.locator(`[id="${id}"]`);
-      await expect(helper).toBeVisible();
-      return helper;
-    };
-
-    await composer.fill("");
-    await composer.press("ControlOrMeta+Alt+Slash");
-    await expect(search).toHaveAttribute("placeholder", "Search, or /name arguments");
-    await expect(await description()).toHaveText("Press Tab to add arguments.");
-    await search.fill("/summarize x");
-    await expect(await description()).toHaveText("Arguments are optional.");
-    await expect(search).toHaveAccessibleDescription("Arguments are optional.");
-    await page.keyboard.press("Escape");
-
-    await composer.fill("the last commit");
-    await composer.press("ControlOrMeta+Alt+Slash");
-    await expect(await description()).toHaveText(
-      "Picking a command uses your message as its arguments.",
-    );
-    await search.fill("/summarize x");
-    await expect(await description()).toHaveText(
-      "Arguments are optional. Your message will be replaced.",
-    );
-    await search.fill("summ");
-    await expect(await description()).toHaveText(
-      "Picking a command uses your message as its arguments.",
-    );
-    await page.keyboard.press("Escape");
-
+    // Explicit argument hints appear in helper text; template-only matches show an excerpt.
     await commands.write(
       "e2e-hinted.md",
       '---\nargument-hint: "[file] [focus]"\n---\nFix $1 for $2\n',
     );
     await composer.fill("");
-    await composer.press("ControlOrMeta+Alt+Slash");
+    await open();
     await search.fill("/e2e-hinted x");
     await expect(await description()).toHaveText("Arguments: [file] [focus].");
-    // A template-only match shows an excerpt and says why it's listed.
     await search.fill("for $2");
     await expect(
       page.getByRole("button", { name: "/e2e-hinted, matches template", exact: true }),
     ).toBeVisible();
     await expect(page.getByText("Fix $1 for $2", { exact: true })).toBeVisible();
   });
+
+  expect(new URL(page.url()).pathname).toBe("/new");
+  expect(await agentCount(daemon)).toBe(agentsBefore);
 });
 
-test("an empty picker opens Settings with Manage commands", async ({
+test("empty picker, disappearing last command, and Manage commands in desktop picker", async ({
   page,
   daemon,
-  openNewWorkspace,
-}) => {
-  const composer = await openNewWorkspace();
-  const manage = SEL.manageCommandsButton(page);
-
-  await composer.press("ControlOrMeta+Alt+Slash");
-  await expect(
-    page.getByText("No commands yet. Create one in Manage commands.", { exact: true }),
-  ).toBeVisible();
-  await expect(manage).toBeVisible();
-  await expect(manage).toBeFocused();
-  await expect(manage).toHaveAccessibleDescription(
-    "No commands yet. Create one in Manage commands.",
-  );
-  await expect(SEL.slashCommandSearch(page)).toBeHidden();
-
-  // Dismissing the empty picker returns focus to the composer.
-  await page.keyboard.press("Escape");
-  await expect(manage).toBeHidden();
-  await expect(composer).toBeFocused();
-
-  await composer.press("ControlOrMeta+Alt+Slash");
-  await expect(manage).toBeFocused();
-  await page.keyboard.press("Enter");
-  await expect(page).toHaveURL(isCommandsSettings(daemon.state.serverId));
-  await expect(SEL.pluginHeader(page)).toBeVisible();
-});
-
-test("a compact-layout empty picker focuses Manage commands in its sheet", async ({
-  page,
-  openNewWorkspace,
-}) => {
-  await openNewWorkspace();
-  // The sheet mounts its content a frame after opening, so the first focus attempt finds nothing.
-  const sheet = await openCompactSheet(page);
-  const manage = sheet.getByRole("button", {
-    name: "Manage commands",
-    exact: true,
-  });
-  await expect(manage).toBeVisible();
-  await expect(manage).toBeFocused();
-  await expect(SEL.slashCommandShortcut(sheet)).toBeHidden();
-});
-
-test("the picker focuses the empty message when the last command disappears while searching", async ({
-  page,
   commands,
   openNewWorkspace,
 }) => {
+  const agentsBefore = await agentCount(daemon);
   const composer = await openNewWorkspace();
   const manage = SEL.manageCommandsButton(page);
   const search = SEL.slashCommandSearch(page);
@@ -515,6 +446,20 @@ test("the picker focuses the empty message when the last command disappears whil
     exact: true,
   });
 
+  // Empty picker focuses Manage commands; Escape returns focus to the composer.
+  await composer.press("ControlOrMeta+Alt+Slash");
+  await expect(message).toBeVisible();
+  await expect(manage).toBeVisible();
+  await expect(manage).toBeFocused();
+  await expect(manage).toHaveAccessibleDescription(
+    "No commands yet. Create one in Manage commands.",
+  );
+  await expect(search).toBeHidden();
+  await page.keyboard.press("Escape");
+  await expect(manage).toBeHidden();
+  await expect(composer).toBeFocused();
+
+  // Removing the last command while searching focuses the empty message without triggering Manage.
   await composer.fill("the last commit");
   await composer.press("ControlOrMeta+Alt+Slash");
   await expect(manage).toBeFocused();
@@ -535,16 +480,52 @@ test("the picker focuses the empty message when the last command disappears whil
   await expect(manage).toBeHidden();
   await expect(composer).toBeFocused();
   await expect(composer).toHaveValue("the last commit");
+
+  // Enter on the empty picker's Manage commands opens Settings too.
+  await composer.press("ControlOrMeta+Alt+Slash");
+  await expect(manage).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(isCommandsSettings(daemon.state.serverId));
+  await expect(SEL.pluginHeader(page)).toBeVisible();
+
+  await page.goBack();
+  await expect(SEL.composerInput(page)).toBeVisible();
+  expect(new URL(page.url()).pathname).toBe("/new");
+
+  // Manage commands in a populated picker opens Settings without sending; Back finds it closed.
+  await commands.write("review-change.md", REVIEW_CHANGE_MD);
+  await composer.fill("the last commit");
+  await SEL.commandsButton(page).click();
+  await expect(SEL.slashCommandRow(page, "review-change")).toBeVisible();
+  await manage.click();
+  await expect(page).toHaveURL(isCommandsSettings(daemon.state.serverId));
+  await expect(SEL.pluginHeader(page)).toBeVisible();
+  expect(await agentCount(daemon)).toBe(agentsBefore);
+
+  await page.goBack();
+  await expect(SEL.composerInput(page)).toBeVisible();
+  expect(new URL(page.url()).pathname).toBe("/new");
+  await expect(search).toBeHidden();
+  await expect(manage).toBeHidden();
 });
 
-test("a compact-layout picker focuses the empty message when the last command disappears", async ({
+test("compact-layout picker focuses Manage commands when empty and the empty message when the last command disappears", async ({
   page,
   commands,
   openNewWorkspace,
 }) => {
-  await commands.write("review-change.md", REVIEW_CHANGE_MD);
   await openNewWorkspace();
+  // The sheet mounts its content a frame after opening, so the first focus attempt finds nothing.
   const sheet = await openCompactSheet(page);
+  const manage = sheet.getByRole("button", {
+    name: "Manage commands",
+    exact: true,
+  });
+  await expect(manage).toBeVisible();
+  await expect(manage).toBeFocused();
+  await expect(SEL.slashCommandShortcut(sheet)).toBeHidden();
+
+  await commands.write("review-change.md", REVIEW_CHANGE_MD);
   await expect(SEL.slashCommandSearch(page)).toBeFocused();
 
   // The sheet commits its new content after the picker's effects run.
@@ -554,95 +535,53 @@ test("a compact-layout picker focuses the empty message when the last command di
   ).toBeFocused();
 });
 
-test("Manage commands in a populated picker opens Settings without sending", async ({
-  page,
-  daemon,
-  commands,
-  openNewWorkspace,
-}) => {
-  // Written before the page loads, so the first snapshot already has it.
-  await commands.write("review-change.md", REVIEW_CHANGE_MD);
-  const agentsBefore = await agentCount(daemon);
-  const composer = await openNewWorkspace();
-
-  await composer.fill("the last commit");
-  await SEL.commandsButton(page).click();
-  await expect(SEL.slashCommandRow(page, "review-change")).toBeVisible();
-  await SEL.manageCommandsButton(page).click();
-
-  await expect(page).toHaveURL(isCommandsSettings(daemon.state.serverId));
-  await expect(SEL.pluginHeader(page)).toBeVisible();
-  expect(await agentCount(daemon)).toBe(agentsBefore);
-
-  // Going back finds the composer with the picker closed.
-  await page.goBack();
-  await expect(SEL.composerInput(page)).toBeVisible();
-  expect(new URL(page.url()).pathname).toBe("/new");
-  await expect(SEL.slashCommandSearch(page)).toBeHidden();
-  await expect(SEL.manageCommandsButton(page)).toBeHidden();
-});
-
-test("a long picker opens scrolled to its first command", async ({
+test("long picker scrolling, shrinking height, and short-window footer visibility", async ({
   page,
   commands,
   openNewWorkspace,
 }) => {
   // More commands than fit, so the list scrolls. Written before the page loads.
   await seedLongCatalog(commands);
-  await openNewWorkspace();
+  const composer = await openNewWorkspace();
 
   await SEL.commandsButton(page).click();
-  await expect(SEL.slashCommandSearch(page)).toBeFocused();
+  const search = SEL.slashCommandSearch(page);
+  await expect(search).toBeFocused();
   // Fully visible: not half-scrolled under the search field.
   await expect(SEL.slashCommandRow(page, "cmd-10")).toBeInViewport({ ratio: 1 });
   await expect(SEL.slashCommandRow(page, "cmd-39")).not.toBeInViewport();
   // With room to spare, the footer stays pinned below the scrolling list.
   await expect(SEL.manageCommandsButton(page)).toBeInViewport({ ratio: 1 });
-});
 
-test("a shrinking window keeps the picker's highlight in view", async ({
-  page,
-  commands,
-  openNewWorkspace,
-}) => {
-  await seedLongCatalog(commands);
-  await openNewWorkspace();
-  await SEL.commandsButton(page).click();
-  const search = SEL.slashCommandSearch(page);
-  await expect(search).toBeFocused();
+  // A shrinking window keeps the highlight in view.
   for (let k = 0; k < 6; k++) await search.press("ArrowDown");
-  await expect(SEL.slashCommandRow(page, "cmd-16")).toBeInViewport({ ratio: 1 });
-
+  const highlighted = SEL.slashCommandRow(page, "cmd-16");
+  await expect(highlighted).toBeInViewport({ ratio: 1 });
   await page.setViewportSize({ width: 1440, height: 500 });
-  await expect(SEL.slashCommandRow(page, "cmd-16")).toBeInViewport({ ratio: 1 });
+  await expect(highlighted).toBeInViewport({ ratio: 1 });
   await expect(search).toBeFocused();
-});
 
-test("a short window gives the picker's room to results instead of Manage commands", async ({
-  page,
-  commands,
-  openNewWorkspace,
-}) => {
-  await commands.write("review-change.md", REVIEW_CHANGE_MD);
-  const composer = await openNewWorkspace();
+  // A short window gives its room to results instead of Manage commands, and resizing toggles it.
+  await page.keyboard.press("Escape");
+  await expect(search).toBeHidden();
   await page.setViewportSize({ width: 900, height: 330 });
-
   await SEL.commandsButton(page).click();
-  const row = SEL.slashCommandRow(page, "review-change");
+  const first = SEL.slashCommandRow(page, "cmd-10");
   // The list can end a few pixels short of a whole row; with the footer it was 0px tall.
-  await expect(row).toBeInViewport({ ratio: 0.9 });
+  await expect(first).toBeInViewport({ ratio: 0.9 });
   await expect(SEL.manageCommandsButton(page)).toBeHidden();
-  await row.click();
-  await expect(composer).toHaveValue(/^Review /);
+  await first.click();
+  await expect(composer).toHaveValue("Run 10");
 
-  // Growing the window brings the footer back, and shrinking it drops it again.
+  // Filter to a single result so the short-window layout is also exercised without overflow.
   await SEL.commandsButton(page).click();
-  await expect(row).toBeVisible();
+  await search.fill("cmd-10");
+  await expect(first).toBeVisible();
   await page.setViewportSize({ width: 900, height: 700 });
   await expect(SEL.manageCommandsButton(page)).toBeInViewport({ ratio: 1 });
   await page.setViewportSize({ width: 900, height: 330 });
   await expect(SEL.manageCommandsButton(page)).toBeHidden();
-  await expect(row).toBeInViewport({ ratio: 0.9 });
+  await expect(first).toBeInViewport({ ratio: 0.9 });
 });
 
 for (const surface of ["new workspace", "workspace draft"] as const) {
@@ -653,7 +592,7 @@ for (const surface of ["new workspace", "workspace draft"] as const) {
     openNewWorkspace,
   }) => {
     await commands.write("preset-review.md", PRESET_MD);
-    const agentsBefore = await agentCount(daemon);
+    const beforeIds = new Set((await daemon.listAgents()).map((a) => a.id));
     const composer = await openSurface(page, surface, daemon.state.baseUrl, openNewWorkspace);
     await composer.fill("the last commit");
     await SEL.commandsButton(page).click();
@@ -670,20 +609,24 @@ for (const surface of ["new workspace", "workspace draft"] as const) {
     const box = SEL.composerBox(page);
     for (const label of ["Ten second stream", "High", "Approval test"])
       await expect(box).toContainText(label);
-    expect(await agentCount(daemon)).toBe(agentsBefore);
+    expect(await agentCount(daemon)).toBe(beforeIds.size);
     if (surface !== "new workspace") return;
 
     // The launched agent runs with the preset.
     await composer.press("Enter");
-    await expect.poll(() => agentCount(daemon), { timeout: 30_000 }).toBe(agentsBefore + 1);
-    const agents = await daemon.paseoJson<{ id: string; createdAt: string }[]>(["ls", "--all"]);
-    const newest = agents.toSorted((a, b) => b.createdAt.localeCompare(a.createdAt))[0]!;
-    expect(await daemon.paseoJson(["inspect", newest.id])).toMatchObject({
-      Provider: "mock",
-      Model: "ten-second-stream",
-      Mode: "approval-test",
-      Thinking: "high",
-    });
+    await expect
+      .poll(async () => (await daemon.listAgents()).filter((a) => !beforeIds.has(a.id)), {
+        timeout: 30_000,
+      })
+      .toMatchObject([
+        {
+          provider: "mock",
+          model: "ten-second-stream",
+          mode: "approval-test",
+          thinking: "high",
+        },
+      ]);
+    expect(await agentCount(daemon)).toBe(beforeIds.size + 1);
   });
 }
 
@@ -863,7 +806,7 @@ async function assertRowFits(row: Locator, tokens: string[], summary: string): P
   await expect.poll(() => row.evaluate(rowFits, { tokens, summary })).toBe(true);
 }
 
-test("long command names and preset models keep mode and thinking visible at desktop and phone widths", async ({
+test("long command names, preset models, and single-badge presets fit at desktop and phone widths", async ({
   page,
   commands,
   openNewWorkspace,
@@ -880,28 +823,6 @@ paseo-thinking: high
 Ship $ARGUMENTS
 `,
   );
-  await openNewWorkspace();
-  const tokens = ["approval-test", "high"];
-  const summary = "mock/neuralwatt/deepseek-v4.1-flash-extended-context-preview";
-
-  await SEL.commandsButton(page).click();
-  await assertRowFits(SEL.slashCommandRow(page, "branch-commit-push-open-pr"), tokens, summary);
-  await page.keyboard.press("Escape");
-  await expect(SEL.slashCommandSearch(page)).toBeHidden();
-
-  const sheet = await openCompactSheet(page, 700);
-  await assertRowFits(
-    sheet.getByRole("button", { name: /^\/branch-commit-push-open-pr(,|$)/ }),
-    tokens,
-    summary,
-  );
-});
-
-test("a preset's only mode or thinking value gets more of a phone-width row", async ({
-  page,
-  commands,
-  openNewWorkspace,
-}) => {
   await commands.write(
     "yolo.md",
     `---
@@ -913,7 +834,22 @@ Do $ARGUMENTS
 `,
   );
   await openNewWorkspace();
+  const tokens = ["approval-test", "high"];
+  const summary = "mock/neuralwatt/deepseek-v4.1-flash-extended-context-preview";
+
+  await SEL.commandsButton(page).click();
+  await assertRowFits(SEL.slashCommandRow(page, "branch-commit-push-open-pr"), tokens, summary);
+  await page.keyboard.press("Escape");
+  await expect(SEL.slashCommandSearch(page)).toBeHidden();
+
   const sheet = await openCompactSheet(page, 700);
+  await expect(SEL.slashCommandSearch(page)).toBeFocused();
+  await assertRowFits(
+    sheet.getByRole("button", { name: /^\/branch-commit-push-open-pr(,|$)/ }),
+    tokens,
+    summary,
+  );
+  // A preset's only mode or thinking value gets more of a phone-width row.
   await assertRowFits(
     sheet.getByRole("button", { name: /^\/yolo(,|$)/ }),
     ["bypassPermissions"],
