@@ -419,7 +419,7 @@ function CommandList({
   const addExamplesPending = useRef(false);
   // The row whose action bar is open, so only one is open at a time.
   const [menuFile, setExpandedMenuFile] = useMenuFile(snapshot);
-  const { buttons, focusAfterDialog } = useRowFocus(deleteOpen, searchRef);
+  const { buttons, focusAfterDialog } = useRowFocus(deleteDialog, snapshot, searchRef);
   const pins = usePinToggle(canWrite, toast);
 
   // The query has whitespace collapsed, so collapse it in what we match against too. Problem
@@ -450,19 +450,12 @@ function CommandList({
     },
     [],
   );
-  // Paseo can restore focus to a problem row's Delete only while it is mounted and enabled.
   const closeDelete = () => {
     if (deletePending.current || !deleteOpen || !deleteTarget) return;
     setDeleteDialog(closeDialog);
     const { fileName, fromMenu } = deleteTarget;
-    if (
-      fromMenu ||
-      !canWrite ||
-      !snapshot.problems.some(
-        (problem) => problem.fileName === fileName && problem.deletable === true,
-      )
-    )
-      focusAfterDialog(fileName);
+    // Paseo returns focus to a problem row's Delete itself, but can't while it is disabled.
+    if (fromMenu || !canWrite) focusAfterDialog(fileName);
     if (fromMenu && Platform.OS !== "web")
       AccessibilityInfo.announceForAccessibility("Delete cancelled");
   };
@@ -706,7 +699,12 @@ function useMenuFile(snapshot: Snapshot) {
  * gone. In the commit that closes it, not after its exit animation, when the user may already be
  * typing somewhere else. Web only; native has no reliable focus target.
  */
-function useRowFocus(dialogOpen: boolean, searchRef: RefObject<NativeTextInput | null>) {
+function useRowFocus(
+  dialog: DeleteDialog | null,
+  snapshot: Snapshot,
+  searchRef: RefObject<NativeTextInput | null>,
+) {
+  const dialogOpen = dialog?.open ?? false;
   // Each row's More actions button by file name; rows add and remove their own.
   const [buttons] = useState(() => new Map<string, View>());
   // The file whose row takes focus, or null for Search; undefined when nothing is pending.
@@ -723,6 +721,18 @@ function useRowFocus(dialogOpen: boolean, searchRef: RefObject<NativeTextInput |
   const focusAfterDialog = useCallback((fileName: string | null) => {
     if (Platform.OS === "web") pending.current = fileName;
   }, []);
+  // Paseo itself returns focus to a problem row's Delete, but only to the button that opened the
+  // dialog. That one is gone for good once the row leaves the list or can't be deleted, even if a
+  // later snapshot brings the row back, so remember it until the dialog closes.
+  const problemFile = dialog?.open && !dialog.target.fromMenu ? dialog.target.fileName : null;
+  const openerLost =
+    problemFile !== null &&
+    !snapshot.problems.some(
+      (problem) => problem.fileName === problemFile && problem.deletable === true,
+    );
+  useLayoutEffect(() => {
+    if (openerLost) focusAfterDialog(problemFile);
+  }, [openerLost, problemFile, focusAfterDialog]);
   return { buttons, focusAfterDialog };
 }
 

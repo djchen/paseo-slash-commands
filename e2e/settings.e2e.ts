@@ -672,6 +672,73 @@ test("the Delete dialog returns focus as it closes, not after", async ({
   await expect(search).toBeFocused();
 });
 
+test("cancelling Delete never loses focus when the file changes behind the dialog", async ({
+  settingsPage: page,
+  commands,
+}) => {
+  const remove = button(page, "Delete broken.md");
+  const more = button(page, "More actions for /broken");
+  const search = page.getByLabel("Search commands");
+  const dialog = page.getByRole("dialog");
+  const valid = commandMd("Valid", "Valid");
+  // The dialog hides the page from the accessibility tree, so look rows up by their label.
+  const removeBehind = page.locator('[aria-label="Delete broken.md"]');
+  const moreBehind = page.locator('[aria-label="More actions for /broken"]');
+  const cancel = async (key: "Cancel" | "Escape") => {
+    if (key === "Cancel") await button(page, "Cancel").click();
+    else await page.keyboard.press("Escape");
+    // Focus lost to a removed opener only reaches <body> once the dialog unmounts.
+    await expect(dialog).toHaveCount(0);
+  };
+
+  for (const key of ["Cancel", "Escape"] as const) {
+    await test.step(`${key}: unchanged`, async () => {
+      await commands.write("broken.md", "");
+      await remove.click();
+      await cancel(key);
+      await expect(remove).toBeFocused();
+    });
+
+    await test.step(`${key}: removed, then recreated`, async () => {
+      await remove.click();
+      await commands.remove("broken.md");
+      await expect(removeBehind).toHaveCount(0);
+      await commands.write("broken.md", "");
+      await expect(removeBehind).toHaveCount(1);
+      await cancel(key);
+      await expect(search).toBeFocused();
+    });
+
+    await test.step(`${key}: valid, then broken again`, async () => {
+      await remove.click();
+      await commands.write("broken.md", valid);
+      await expect(moreBehind).toHaveCount(1);
+      await commands.write("broken.md", "");
+      await expect(removeBehind).toHaveCount(1);
+      await cancel(key);
+      await expect(search).toBeFocused();
+    });
+
+    await test.step(`${key}: valid`, async () => {
+      await remove.click();
+      await commands.write("broken.md", valid);
+      await expect(moreBehind).toHaveCount(1);
+      await cancel(key);
+      await expect(more).toBeFocused();
+    });
+
+    // Not to the problem row's Delete, which the user never pressed.
+    await test.step(`${key}: a command that breaks`, async () => {
+      await more.click();
+      await button(page, "Delete /broken").click();
+      await commands.write("broken.md", "");
+      await expect(removeBehind).toHaveCount(1);
+      await cancel(key);
+      await expect(search).toBeFocused();
+    });
+  }
+});
+
 /** A preset pill, named `Preset field: value`. */
 const pill = (page: import("@playwright/test").Page, field: string) =>
   page.getByRole("button", { name: new RegExp(`^Preset ${field}: `) });

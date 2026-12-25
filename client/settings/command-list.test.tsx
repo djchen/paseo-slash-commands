@@ -2039,35 +2039,67 @@ describe("row actions", () => {
       expect(search).toHaveBeenCalledOnce();
     });
 
-    it.each(["disappears", "becomes a directory"])(
-      "moves to Search on Cancel if a problem file %s",
-      (change) => {
-        const problem = {
-          name: "broken",
-          fileName: "broken.md",
-          revision: "r",
-          error: "Empty",
-          deletable: true,
-        };
-        let current = { commands: [review], problems: [problem] };
-        const render = () => renderSettings({ status: "ready", snapshot: current });
-        controlIn(render(), "Delete broken.md").onPress!();
-        const { search } = focusSpies(render());
-        // Its Delete is still there, so Paseo returns focus to it.
-        controlIn(render(), "Cancel").onPress!();
-        render();
-        expect(search).not.toHaveBeenCalled();
+    describe("opened from a problem row", () => {
+      const problem = {
+        name: "broken",
+        fileName: "broken.md",
+        revision: "r",
+        error: "Empty",
+        deletable: true,
+      };
+      const listed = { commands: [review], problems: [problem] };
+      const gone = { commands: [review], problems: [] };
+      const directory = { commands: [review], problems: [{ ...problem, deletable: false }] };
+      const valid = { commands: [review, cmd("broken", "Run it")], problems: [] };
+      const show = (current: typeof listed) =>
+        renderSettings({ status: "ready", snapshot: current });
 
-        controlIn(render(), "Delete broken.md").onPress!();
-        current = {
-          commands: [review],
-          problems: change === "disappears" ? [] : [{ ...problem, deletable: false }],
-        };
-        controlIn(render(), "Cancel").onPress!();
-        render();
+      it("leaves focus to Paseo while the row stays, even with a new revision", () => {
+        controlIn(show(listed), "Delete broken.md").onPress!();
+        const { search } = focusSpies(show(listed));
+        const edited = { ...listed, problems: [{ ...problem, revision: "r2" }] };
+        controlIn(show(edited), "Cancel").onPress!();
+        show(edited);
+        expect(search).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        ["disappears", [gone]],
+        ["becomes a directory", [directory]],
+        ["is recreated", [gone, listed]],
+        ["is briefly a directory", [directory, listed]],
+        ["is briefly a valid command", [valid, listed]],
+      ])("moves to Search on Cancel if the file %s, but only that time", (_change, snapshots) => {
+        controlIn(show(listed), "Delete broken.md").onPress!();
+        const { search } = focusSpies(show(listed));
+        snapshots.forEach((current) => show(current));
+        const last = snapshots.at(-1)!;
+        const cancel = controlIn(show(last), "Cancel");
+        // Not while the dialog is open: that would escape its focus trap.
+        expect(search).not.toHaveBeenCalled();
+        cancel.onPress!();
+        show(last);
         expect(search).toHaveBeenCalledOnce();
-      },
-    );
+
+        // The next dialog has a new opener, which Paseo can restore.
+        controlIn(show(listed), "Delete broken.md").onPress!();
+        controlIn(show(listed), "Cancel").onPress!();
+        show(listed);
+        expect(search).toHaveBeenCalledOnce();
+      });
+
+      it("moves to More actions on Cancel if the file becomes a valid command", () => {
+        controlIn(show(listed), "Delete broken.md").onPress!();
+        const { search } = focusSpies(show(listed));
+        const more = vi.fn();
+        const nodes = show(valid);
+        controlIn(nodes, "More actions for /broken").ref!({ focus: more });
+        controlIn(nodes, "Cancel").onPress!();
+        show(valid);
+        expect(more).toHaveBeenCalledOnce();
+        expect(search).not.toHaveBeenCalled();
+      });
+    });
   });
 
   it("toasts a copy failure", async () => {
