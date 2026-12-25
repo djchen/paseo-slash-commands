@@ -69,7 +69,11 @@ const isDaemonSocket = (port: number) => (url: URL) =>
   LOOPBACK.has(url.hostname) &&
   url.port === String(port);
 
-/** Install before navigation: Playwright can't route sockets that are already open. */
+/**
+ * Install before navigation: Playwright can't route sockets that are already open. Use `hold` and
+ * `release` for a slow connection, or `block`, `mute` and `unblock` for an outage. Don't mix the two:
+ * `unblock` strands held replies, and `release` cancels `mute`.
+ */
 export async function proxyDaemonSockets(page: Page, port: number) {
   let blocked: false | "refuse" | "hang" = false;
   let replies: "send" | "hold" | "mute" = "send";

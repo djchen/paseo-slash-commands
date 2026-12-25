@@ -707,6 +707,8 @@ describe("preset", () => {
   const flush = () => new Promise((resolve) => setImmediate(resolve));
 
   beforeEach(() => {
+    // Pending focus and announcement timers would otherwise write into later tests' `hookStates`.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     vi.stubGlobal("requestAnimationFrame", () => 0);
     vi.stubGlobal("cancelAnimationFrame", () => {});
   });
@@ -1317,7 +1319,6 @@ describe("preset", () => {
   });
 
   it("doesn't mark saved IDs unavailable while the provider can't be checked", async () => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     useHost(vi.fn(async () => ({ entries: [{ ...MOCK, status: "loading" }, OFF] })));
     const command: Command = {
       ...original,
@@ -1344,7 +1345,6 @@ describe("preset", () => {
   });
 
   it("stops polling a loading provider when the editor unmounts", async () => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const { readSnapshot } = useHost(
       vi.fn(async () => ({ entries: [{ ...MOCK, status: "loading" }] })),
     );
@@ -1365,7 +1365,6 @@ describe("preset", () => {
   });
 
   it("stops polling a loading provider when another provider is picked", async () => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const { readSnapshot } = useHost(
       vi.fn(async () => ({
         entries: [
@@ -1491,7 +1490,6 @@ describe("preset", () => {
     readSnapshot.mockResolvedValue({ entries: [{ ...MOCK, provider: "slow" }] });
     setHostStatus("online");
     render();
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     await loaded(render);
     await vi.advanceTimersByTimeAsync(500);
     expect(textIn(await loaded(render))).not.toContain("couldn't be reached");
@@ -1741,7 +1739,6 @@ describe("preset", () => {
   });
 
   it("ignores a provider read that fails after reload disables it", async () => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const pending = deferred<never>();
     const { readSnapshot } = useHost();
     readSnapshot.mockReturnValueOnce(pending.promise);
@@ -1753,12 +1750,9 @@ describe("preset", () => {
     expect(readSnapshot).toHaveBeenCalledOnce();
     controlIn(nodes, "Discard changes and reload").onPress!();
     await loaded(render);
-    // Let reload's announcement settle before comparing the editor text.
-    vi.advanceTimersByTime(ANNOUNCE_DELAY_MS);
     const before = deepTextIn(render());
     pending.reject(new Error("offline"));
     await flush();
-    vi.advanceTimersByTime(ANNOUNCE_DELAY_MS);
     expect(deepTextIn(await loaded(render))).toEqual(before);
     expect(readSnapshot).toHaveBeenCalledOnce();
   });
