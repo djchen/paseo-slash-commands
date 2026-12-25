@@ -45,7 +45,8 @@ jobs:
         # CONTRIBUTING.md documents the supported minimums; keep this in sync.
         node: ["22.16", "24.3", 26]
         include:
-          - os: macos-latest
+          # Not macos-latest: arm64 runners often never start (actions/runner-images#15291).
+          - os: macos-26-intel
             node: 24
           - os: windows-latest
             node: 24
