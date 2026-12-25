@@ -623,15 +623,14 @@ describe("parse cache", () => {
   });
 
   it("loads healthy commands beside a pathological header", async () => {
-    const deep = "[".repeat(MAX_FILE_BYTES / 2 - 64);
+    // Exceed the parser's recursion limit without making the scan a file-size stress test.
+    const deep = "[".repeat(4_096);
     await write("deep.md", `---\ndescription: ${deep}\nx: "unclosed\n---\nDeep\n`);
-    await write(
-      "aliases.md",
-      `---\na: &a [x]\n${"b: [*a, *a, *a]\n".repeat(10_000)}---\nAliases\n`,
-    );
+    await write("aliases.md", `---\na: &a [x]\n${"b: [*a, *a, *a]\n".repeat(1_000)}---\nAliases\n`);
     await write("ok.md", "---\ndescription: Fine\n---\nOK\n");
     const snapshot = await store.scan();
     expect(names(snapshot)).toEqual(["aliases", "deep", "ok"]);
+    expect(snapshot.commands.find(({ name }) => name === "aliases")?.warnings).toEqual([]);
     expect(snapshot.commands.find(({ name }) => name === "ok")).toMatchObject({
       description: "Fine",
       descriptionEditable: true,
