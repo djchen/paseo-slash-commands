@@ -1,127 +1,114 @@
 # Paseo slash commands
 
-`index.server.ts` serves the **daemon user's** `~/.config/paseo-commands/`. `index.client.tsx`
-shares one `CommandStore` across the registrar, picker, preset pill, and Settings. `commands.watch`
-sends full snapshots. Define RPC schemas in `shared/commands.ts`.
+`index.server.ts` serves the **daemon user's** `~/.config/paseo-commands/`. Define RPC schemas in
+`shared/commands.ts`. `index.client.tsx` shares one `CommandStore` across the registrar, picker,
+preset pill and Settings. `commands.watch` sends full snapshots.
 
-Rules that live in one file are in that file's header comment: read it before editing
-`server/store.ts`, `server/watch.ts`, `server/frontmatter.ts`, `shared/template.ts`,
+Keep cross-file rules here and file-specific rules in source headers. Read those headers before
+editing `server/store.ts`, `server/watch.ts`, `server/frontmatter.ts`, `shared/template.ts`,
 `client/command-store.ts`, `client/composer-item.tsx`, `client/preset.ts` or
-`client/preset-notice-pill.tsx`. This file keeps the rules that span files.
+`client/preset-notice-pill.tsx`.
 
-## Local checks and packaging
+## Local checks
 
 - After `npm ci`: `npm test`, `npm run typecheck`, `npm run format:check`, `npm run lint`,
-  `npm run knip`. Format with `npm run format` (`oxfmt`). One suite:
-  `npm test -- server/store.test.ts`. `npm test` doesn't type-check, so run `npm run typecheck`
-  after editing tests too.
-- Plugin and unit tests run on Linux, macOS, and Windows in CI, on the Node minimums listed in
-  [CONTRIBUTING.md](CONTRIBUTING.md); the lowest is Paseo's own minimum. `paseo-sdk.test.ts` keeps
-  them in sync with CI. `scripts/` harness tests are skipped on `win32` (matching the
-  Linux/macOS-only E2E and screenshot harnesses). UI tests mock hooks and inspect element trees
-  without a DOM. `scripts/` runs directly under Node's type stripping and `e2e/` imports from it,
-  so both (and any `shared/` module they import) need explicit `.ts` relative imports;
-  `tsconfig.json` already enforces erasable syntax and `import type` repo-wide. Only
-  `scripts/screenshots.ts` gets a separate DOM typecheck.
-- `npm ci`, `paseo plugin install .` once, then `paseo plugin reload slash-commands` after code
-  or dependency changes. Directory installs (and screenshots) skip the manifest `build` and use the
-  checkout's `node_modules/`. The daemon bundles source and watches command Markdown. E2E commits
-  the packed plugin plus `package-lock.json` to a throwaway Git repo and installs its `file://` URL,
-  so Paseo runs `npm ci --omit=dev` from an isolated home (needs registry access).
-  `packaging.test.ts` checks `npm pack --dry-run --json` against runtime files, manifest assets,
-  test exclusions and `OVERVIEW.md` listing rules.
-- Even for type imports: no Node/server in `client/`, no React/client in `server/`, only
-  runtime-neutral code in `shared/`. No ES `class` or DOM/Node globals in `client/`, `shared/` or
-  `index.client.tsx`, except `AbortController`/`AbortSignal` in client code, which React Native
-  provides. Don't use `AbortSignal.any`, `AbortSignal.timeout` or `signal.reason` there: React
-  Native's types lack them. Lint, `tsconfig.{client,shared}.json`, and `packaging.test.ts` enforce
-  these rules. Paseo builds client code with esbuild (`es2020`) and the app runs it on Hermes V1, so
-  ES2018 regex is fine; revisit if `requirements.paseo` drops below 0.21.3 or `requirements.app`
-  is added. Hermes V1 runs classes too, but esbuild lowers class fields, private members and static
-  blocks with helper variables that two evaluations of the same class share. The plugin needs no
-  classes, so the ban stays until one does. Use Paseo's
-  [host modules](https://github.com/getpaseo/paseo/blob/v0.21.3/public-docs/plugins/reference.md#runtime-modules)
-  (the docs for the `requirements.paseo` minimum) or declare exact runtime `dependencies` installed
-  by the `paseo-plugin.json` build step. The only one is `yaml`, imported by `server/` alone
-  (`!yaml` in the server lint group).
-- Paseo compiles client bundles at runtime on Hermes V1, which doesn't give loops per-iteration
-  bindings ([getpaseo/paseo#13536](https://github.com/getpaseo/paseo/issues/13536)). In `client/`,
-  `shared/` and `index.client.tsx`, don't create closures in a loop, whatever they read: one that
-  reads the loop's `let`/`const` sees the last iteration's value. Anonymous, non-async,
-  non-generator callbacks passed as the first argument of eager array methods (`map`, `some`, …,
-  matched by name) are fine; otherwise loop with `forEach`/`map` or create the closure before the
-  loop. No async generators or `for await` either. `packaging.test.ts` enforces this.
-  Drop the rule once `requirements.paseo` requires a release with
-  [getpaseo/paseo#13553](https://github.com/getpaseo/paseo/pull/13553).
-- SDK bumps: `paseo-sdk.test.ts` checks the manifest minimum, the Paseo version in `README.md`,
-  `OVERVIEW.md` and the host-modules link above, and SDK ranges for React, React Native, React
-  types and Zod. CI checks dependency compatibility with `npm ci --engine-strict`. Check
-  `@getpaseo/cli`'s `engines.node` when bumping Paseo. The `i18next` → `typescript: "$typescript"`
-  override keeps npm 10 (Node 22) and npm 11+ agreeing on the lockfile despite i18next's optional
-  `typescript ^5 || ^6` peer; drop it once Node 22 leaves CI, or i18next accepts TypeScript 7 or
-  leaves the dependency tree. Keep lint/Knip exceptions narrow and documented.
-- `OVERVIEW.md` is the registry listing, written to help someone decide whether to install the
-  plugin. Update it when `README.md` changes what the plugin does, its setup or requirements, its
-  data access or its limitations, not for finer UI details (individual buttons, menus, previews).
-  Follow Paseo's [listing rules](https://paseo.sh/docs/plugins/publishing#your-listing-page):
-  plain factual prose in sentence case covering, in order, what it does, how it works, setup,
-  then capabilities, data access and limitations; no marketing, changelogs or implementation
-  details; no install commands (`paseo plugin add`, `npm install`, `npm i`); absolute links only.
-- Use Conventional Commits and fill in [.github/PULL_REQUEST_TEMPLATE.md](.github/PULL_REQUEST_TEMPLATE.md)
-  even when supplying the PR body on the command line.
+  `npm run knip`. CI also runs `bash .github/release.test.sh`. Keep lint and Knip exceptions
+  narrow and documented.
+- One suite: `npm test -- server/store.test.ts`. Run `npm run typecheck` even for test edits:
+  Vitest skips types and plain `tsc` misses the separate client, shared and screenshot checks.
+- CI runs `npm test` on Linux, macOS and Windows. See
+  [CONTRIBUTING.md](CONTRIBUTING.md#run-local-checks) for Node minimums.
+  Guard POSIX-only tests with `skipIf(process.platform === "win32")`; `scripts/` suites skip Windows.
+- UI tests inspect element trees without a DOM. Keep helpers in `test/` to avoid shipping them.
+  Settings mocks in `test/hooks.ts` track hooks by call order.
+- Node strips types directly. Use explicit `.ts` relative imports in `scripts/`, `e2e/` and
+  shared modules they load.
+- `paseo plugin install .` once, then `paseo plugin reload slash-commands` after changes.
+  Directory installs and screenshots skip the manifest build; rerun `npm ci` after dependency edits.
+
+## Bundle boundaries
+
+- Even for types: no Node/server imports in the client, no React/client imports in the server.
+  In `shared/`, import only from `./`, `zod` or `@getpaseo/plugin`.
+- Client and shared code: no classes (see `.oxlintrc.json` for the esbuild issue), DOM/Node globals,
+  async generators or `for await`. Client code can use React Native's `AbortController`/`AbortSignal`
+  without `.any`, `.timeout` or `.reason`.
+- Client and shared code: [Hermes V1 reuses loop bindings](https://github.com/getpaseo/paseo/issues/13536).
+  Don't create closures in a loop, whatever they read: iterate with `forEach` or `map`, or create
+  the closure before the loop. The check only allows anonymous, synchronous, non-generator
+  callbacks as the first argument of eager array methods (`map`, `some`, etc.). It matches by
+  method name, so avoid lazy APIs with those names. Revisit when the Paseo minimum includes
+  [#13553](https://github.com/getpaseo/paseo/pull/13553).
+- Use Paseo's [host modules](https://github.com/getpaseo/paseo/blob/v0.21.3/public-docs/plugins/reference.md#runtime-modules).
+  Pin other runtime dependencies exactly and allow them in the relevant lint group (`yaml` is
+  server-only). Update the expected dependencies in `packaging.test.ts` even for version bumps.
+  `npm test -- packaging.test.ts` checks the pins, manifest build, packed files and Hermes rules.
+- SDK bumps: `paseo-sdk.test.ts` checks the manifest minimum, README, OVERVIEW, the link above
+  and host dependency versions. Check `@getpaseo/cli`'s Node minimum too. The `i18next` TypeScript
+  override keeps npm 10 and 11+ lockfiles consistent. Drop it when Node 22 leaves CI, `i18next`
+  accepts TypeScript 7, or `i18next` leaves the dependency tree.
 
 ## Browser tests and screenshots
 
-- Linux/macOS, the browser-test Node versions in [CONTRIBUTING.md](CONTRIBUTING.md),
-  `npx playwright install chromium`, `paseo` on PATH or `PASEO_BIN`. Match `requirements.paseo`
-  for PR CI; weekly E2E runs against latest.
+- Linux/macOS, [browser-test Node versions](CONTRIBUTING.md#run-browser-tests-and-capture-screenshots),
+  `npx playwright install chromium`, `paseo` on PATH or `PASEO_BIN`. PRs test the manifest's
+  minimum Paseo version; weekly runs test latest.
 - Use `npm run test:e2e` or `npm run test:e2e -- e2e/composer.e2e.ts`. The wrapper supplies
-  `PASEO_E2E_STATE`; `--list` skips daemon startup. Restart `npm run test:e2e:ui` after plugin
-  edits: it packs only at startup. Failure logs: `test-results/daemon/`.
-- Use `*.e2e.ts` and `e2e/fixtures.ts`'s mock `agent`. Keep one worker and the daemon's environment
-  allowlist. Only command files reset between tests; assert relative counts for agents and logs.
-- Check `e2e/` before changing labels, helper text or announcements. Paseo-owned selectors live in
-  `SEL` in `scripts/lib/paseo-ui.ts`. The `reserved names` test in `e2e/settings.e2e.ts` compares
-  `shared/reserved.ts` with Paseo's web bundle; built-in collisions silently drop commands.
-- For README and registry images follow [update-screenshots](.agents/skills/update-screenshots/SKILL.md).
+  `PASEO_E2E_STATE`; `--list` skips daemon startup. Failure logs: `test-results/daemon/`.
+- E2E installs the packed plugin plus lockfile with a fresh npm cache. Each run needs registry
+  access. Restart `npm run test:e2e:ui` after edits to repack.
+- Keep one worker and the daemon environment allowlist. Use `e2e/fixtures.ts`'s mock `agent` in
+  `*.e2e.ts`. Only command files reset between tests; assert relative counts for agents and logs.
+- Check `e2e/` before changing labels, helper text or announcements. Paseo selectors live in
+  `scripts/lib/paseo-ui.ts` (`SEL`). `npm run test:e2e -- -g "reserved names"` checks
+  `shared/reserved.ts` against Paseo's web bundle; collisions silently drop commands.
+- When README or registry images need updating (including visible changes to captured UI), follow
+  [update-screenshots](.agents/skills/update-screenshots/SKILL.md).
   `npm run screenshots -- --skip-agent` skips the real Claude turn, `autocomplete` and `listing-run`.
 
-## Sending vs. expanding
+## Sending and expanding
 
-- Only existing agents intercept typed `/cmd`. `client/register.ts` serializes per agent, reads
-  `commands.get` at submit and sends with current settings regardless of presets. Never time out
-  or retry a send: the daemon may already have accepted it.
-- Keep last-good names registered through outages so submissions fail visibly
-  (`client/command-store.ts` feeds `client/register.ts`). Settings also needs `useHosts()` for
-  silent reattachments.
-- Picker and Expand use the watched template synchronously to avoid overwriting newer typing.
-  Explicit picker arguments (even empty) bypass `expandPrompt` so a leading `/name` stays literal.
-- Mount live regions empty and wait `DIALOG_EXIT_MS` before returning focus from Settings modals.
+- Keep names registered through outages so submissions fail visibly. Gate sends and expansions
+  on `ready`. Settings also needs `useHosts()` for silent reattachments.
+- Only existing agents intercept typed `/cmd`. `client/register.ts` serializes per agent, calls
+  `commands.get` at submit and sends with current settings. Only the lookup can time out. Never
+  retry a send or let `onPresetSent` throw: the daemon may already have accepted the message.
+- Picker and Expand read the watched template synchronously to protect newer typing. Explicit
+  picker arguments (even empty) bypass `expandPrompt` so a leading `/name` stays literal.
 
-## Presets
+## Presets and Settings
 
-- Drafts apply presets before insertion (`client/composer-item.tsx`). Running agents apply only via
-  **Apply preset** (`client/preset-notice-pill.tsx`). Both go through `applyPreset` in
-  `client/preset.ts`. Post-send warnings use `onPresetSent`; `emit` must never throw after a
-  successful send.
-- `client/agent-catalog.ts` shares the agent `cwd` catalog cache between the pill and existing-agent
-  expansions by weakly mapping exact same-host handles to `{ hostId, agentId }`. Matched expansions
-  reuse pending or fresh `cwd` reads and warn if the directory or catalog cannot be read (never
-  retrying against host defaults); unmatched handles fall back to host defaults without populating
-  the agent cache. Failed directory reads stop explicit Apply. Drafts and Settings still use host
-  defaults.
-- **Fill from agent profiles** (`client/settings/profiles.ts`) calls `config.get()` only on the
-  first press, cached per `useCatalog` provider read. It returns the whole daemon config, provider
-  env and keys included: map `agentProfiles` in the same `.then`, and never keep, log or show the
-  rest or a raw error. Fills pass `replace: true` and an Undo note.
-- In Settings, a preset field's "Don't change" is `undefined`, never a sentinel string: `default`
-  can be a real ID (see `PresetDraft` in `client/settings/preset-model.ts`).
+- Use `applyPreset` in `client/preset.ts` before draft insertion and only on **Apply preset** for
+  running agents.
+- `client/agent-catalog.ts` weakly maps composer handles to `{ hostId, agentId }`. On an exact
+  same-host match, expansions reuse the pill's pending or fresh `cwd` catalog reads. Warn on
+  failure without retrying against host defaults; a failed `cwd` read blocks Apply. Unmatched
+  handles use host defaults without populating the agent cache. Drafts and Settings use host defaults.
+- Load profiles on the first **Fill from agent profiles** press and cache per `useCatalog`
+  provider-list read; the profile picker's **Retry** reads again. `config.get()` includes provider
+  keys and environment variables. Map `agentProfiles` in the same `.then` in
+  `client/settings/profiles.ts`; never retain, log or display the raw config or errors. Fills use
+  `replace: true` and an Undo note.
+- “Don't change” is `undefined` in `PresetDraft`; `default` can be a real ID.
+- Mount live regions empty. Wait `DIALOG_EXIT_MS` before returning focus from Settings modals.
 
 ## Command files
 
+- Every command change must affect `(fileName, revision)`: `server/watch.ts` compares that pair.
 - Create and rename must never overwrite. In-place saves replace the resolved symlink target;
   delete unlinks only the entry.
-- Every command change must change its `(fileName, revision)` pair: `server/watch.ts` detects
-  changes by it and `server/store.ts` computes it.
-- Never repair malformed YAML or let it authorize edits or presets: malformed headers yield no
-  fields. One unsafe preset field locks the whole preset. `paseo-pinned` is not a preset key.
+- Malformed YAML yields no fields and locks every header edit, pinning included; keep the header
+  verbatim, but allow template saves. One unsafe preset field locks the whole preset;
+  `paseo-pinned` is independent of that lock.
+
+## Docs and pull requests
+
+- Sync [the registry listing](https://paseo.sh/docs/plugins/publishing#your-listing-page)
+  `OVERVIEW.md` with README changes to capabilities, setup, requirements, data access or limitations.
+  Use factual prose in sentence case: what it does, how it works, setup, then capabilities, data
+  access and limitations. Use HTTPS links only. Omit install commands, marketing, changelogs,
+  implementation details and fine UI details.
+- Use Conventional Commits and fill in [.github/PULL_REQUEST_TEMPLATE.md](.github/PULL_REQUEST_TEMPLATE.md)
+  even from the CLI. PR title prefixes `feat`, `fix` and `docs` drive release-note labels.
+- The Release workflow takes `X.Y.Z` on `main`. Keep the generated PR's hidden
+  `slash-commands-release` marker or merging won't create a draft release.
