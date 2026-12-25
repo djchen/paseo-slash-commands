@@ -743,6 +743,7 @@ test("Settings edits presets through pills, rapid picker reopen, and agent profi
     await expect(fill).toBeFocused();
     await fill.click();
     await reviewer.click();
+    await expect(pill(page, "provider")).toBeFocused();
     await button(page, "Save").click();
     await expect
       .poll(() => commands.read("preset-fill.md"))
@@ -795,6 +796,7 @@ test("preset pickers work by keyboard and return focus", async ({
   ).toBeVisible();
   await expect(page.getByRole("status").filter({ hasText: "Preset removed." })).toHaveCount(1);
   await button(page, "Undo").click();
+  await expect(pill(page, "provider")).toBeFocused();
   await expect(pill(page, "provider")).toHaveAccessibleName("Preset provider: Mock Load Test");
   await expect(page.getByText("Preset removed.", { exact: true })).toHaveCount(0);
 });

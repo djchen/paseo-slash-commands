@@ -2039,29 +2039,35 @@ describe("row actions", () => {
       expect(search).toHaveBeenCalledOnce();
     });
 
-    it("moves to Search on Cancel only if a problem file disappears while Delete is open", () => {
-      const problem = {
-        name: "broken",
-        fileName: "broken.md",
-        revision: "r",
-        error: "Empty",
-        deletable: true,
-      };
-      let current = { commands: [review], problems: [problem] };
-      const render = () => renderSettings({ status: "ready", snapshot: current });
-      controlIn(render(), "Delete broken.md").onPress!();
-      const { search } = focusSpies(render());
-      // Its Delete is still there, so Paseo returns focus to it.
-      controlIn(render(), "Cancel").onPress!();
-      render();
-      expect(search).not.toHaveBeenCalled();
+    it.each(["disappears", "becomes a directory"])(
+      "moves to Search on Cancel if a problem file %s",
+      (change) => {
+        const problem = {
+          name: "broken",
+          fileName: "broken.md",
+          revision: "r",
+          error: "Empty",
+          deletable: true,
+        };
+        let current = { commands: [review], problems: [problem] };
+        const render = () => renderSettings({ status: "ready", snapshot: current });
+        controlIn(render(), "Delete broken.md").onPress!();
+        const { search } = focusSpies(render());
+        // Its Delete is still there, so Paseo returns focus to it.
+        controlIn(render(), "Cancel").onPress!();
+        render();
+        expect(search).not.toHaveBeenCalled();
 
-      controlIn(render(), "Delete broken.md").onPress!();
-      current = { commands: [review], problems: [] };
-      controlIn(render(), "Cancel").onPress!();
-      render();
-      expect(search).toHaveBeenCalledOnce();
-    });
+        controlIn(render(), "Delete broken.md").onPress!();
+        current = {
+          commands: [review],
+          problems: change === "disappears" ? [] : [{ ...problem, deletable: false }],
+        };
+        controlIn(render(), "Cancel").onPress!();
+        render();
+        expect(search).toHaveBeenCalledOnce();
+      },
+    );
   });
 
   it("toasts a copy failure", async () => {

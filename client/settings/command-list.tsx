@@ -450,13 +450,18 @@ function CommandList({
     },
     [],
   );
-  // Cancel and Escape. The action bar closed with its Delete. A problem row's Delete is still there
-  // for Paseo to return focus to, unless the file went away meanwhile.
+  // Paseo can restore focus to a problem row's Delete only while it is mounted and enabled.
   const closeDelete = () => {
     if (deletePending.current || !deleteOpen || !deleteTarget) return;
     setDeleteDialog(closeDialog);
     const { fileName, fromMenu } = deleteTarget;
-    if (fromMenu || !snapshot.problems.some((problem) => problem.fileName === fileName))
+    if (
+      fromMenu ||
+      !canWrite ||
+      !snapshot.problems.some(
+        (problem) => problem.fileName === fileName && problem.deletable === true,
+      )
+    )
       focusAfterDialog(fileName);
     if (fromMenu && Platform.OS !== "web")
       AccessibilityInfo.announceForAccessibility("Delete cancelled");
