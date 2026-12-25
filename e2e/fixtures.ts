@@ -4,18 +4,18 @@ import { randomUUID } from "node:crypto";
 import {
   test as base,
   expect,
+  type BrowserContext,
   type Locator,
   type Page,
   type WebSocketRoute,
 } from "@playwright/test";
+import { createE2EDaemon, type E2EDaemon, type TimelineItem } from "../scripts/lib/e2e-rpc.ts";
 import {
   REVIEW_CHANGE_MD,
-  attachDaemon,
   reviewChangeExpanded,
   type DaemonClient,
   type DaemonState,
   type RunAgentOptions,
-  type TimelineItem,
 } from "../scripts/lib/paseo-daemon.ts";
 import {
   SEL,
@@ -37,8 +37,14 @@ interface Agent {
   title: string;
 }
 
+type StorageState = Awaited<ReturnType<BrowserContext["storageState"]>>;
+
 export interface WorkerFixtures {
-  daemon: DaemonClient;
+  daemon: E2EDaemon;
+  /** Authenticated host + plugin trust approval, captured once per worker. */
+  authState: StorageState;
+  /** Shared idle mock agent (`mode: "load-test"`) for tests that don't mutate agent settings. */
+  sharedAgent: Agent;
 }
 
 export interface TestFixtures {
@@ -154,10 +160,66 @@ function daemonState(): DaemonState {
   return state;
 }
 
+async function createMockAgent(
+  daemon: DaemonClient,
+  prefix: string,
+  opts: Partial<Pick<RunAgentOptions, "prompt" | "wait" | "waitTimeoutSec">> = {},
+): Promise<Agent> {
+  const { workspaceId } = daemon.state;
+  if (!workspaceId) throw new Error("PASEO_E2E_STATE has no workspaceId");
+  const title = `${prefix} ${randomUUID().slice(0, 8)}`;
+  const { agentId } = await daemon.runAgent({
+    workspaceId,
+    provider: "mock",
+    mode: "load-test",
+    title,
+    prompt: "hello",
+    waitTimeoutSec: 30,
+    ...opts,
+  });
+  return { agentId, title };
+}
+
 export const test = base.extend<TestFixtures, WorkerFixtures>({
   daemon: [
     async ({}, provide) => {
-      await provide(attachDaemon(daemonState()));
+      const { daemon, close } = createE2EDaemon(daemonState());
+      try {
+        await provide(daemon);
+      } finally {
+        await close();
+      }
+    },
+    { scope: "worker" },
+  ],
+
+  authState: [
+    async ({ browser, daemon }, provide) => {
+      // Playwright fills in the configured context options (viewport, locale, …) here too.
+      const context = await browser.newContext({ serviceWorkers: "block" });
+      let state: StorageState;
+      try {
+        await installContextGuards(context, { port: daemon.state.port });
+        const page = await context.newPage();
+        const errors = createPageErrors();
+        await installPageGuards(page, errors);
+        await connectAuthenticatedHost(page, daemon.state);
+        // Visit plugin settings once so the Slash Commands trust approval is saved in storageState.
+        await openPluginSettings(page, daemon.state);
+        await expect(page.getByRole("button", { name: "New command", exact: true })).toBeVisible();
+        expect(errors.fatal, "auth setup page errors or unexpected trust prompts").toEqual([]);
+        state = await context.storageState();
+      } finally {
+        await context.close();
+      }
+      await provide(state);
+    },
+    { scope: "worker" },
+  ],
+
+  sharedAgent: [
+    async ({ daemon }, provide) => {
+      await provide(await createMockAgent(daemon, "Shared"));
     },
     { scope: "worker" },
   ],
@@ -174,17 +236,17 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
     { auto: true },
   ],
 
-  context: async ({ context, daemon }, provide) => {
-    // Before any page exists, so the guards cover every request and socket.
+  // Overriding `storageState` would launch Chromium for HTTP-only tests via `_setupArtifacts`.
+  context: async ({ authState, context, daemon }, provide) => {
     await installContextGuards(context, { port: daemon.state.port });
+    await context.setStorageState(authState);
     await provide(context);
   },
 
-  page: async ({ page, daemon, reset }, provide, testInfo) => {
+  page: async ({ page, reset }, provide, testInfo) => {
     void reset; // The commands folder must be reset before the page loads.
     const errors = createPageErrors();
     await installPageGuards(page, errors);
-    await connectAuthenticatedHost(page, daemon.state);
     await provide(page);
     if (errors.console.length) {
       await testInfo.attach("console-errors", {
@@ -202,21 +264,7 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
   },
 
   agent: async ({ daemon }, provide) => {
-    const { workspaceId } = daemon.state;
-    if (!workspaceId) throw new Error("PASEO_E2E_STATE has no workspaceId");
-    await provide(async (prefix, opts = {}) => {
-      const title = `${prefix} ${randomUUID().slice(0, 8)}`;
-      const { agentId } = await daemon.runAgent({
-        workspaceId,
-        provider: "mock",
-        mode: "load-test",
-        title,
-        prompt: "hello",
-        waitTimeoutSec: 30,
-        ...opts,
-      });
-      return { agentId, title };
-    });
+    await provide((prefix, opts) => createMockAgent(daemon, prefix, opts));
   },
 
   openAgent: async ({ page, daemon }, provide) => {
@@ -233,16 +281,15 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
 });
 
 /** Text of each `user_message` in an agent's timeline, oldest first. */
-export async function userMessages(daemon: DaemonClient, agentId: string): Promise<string[]> {
+export async function userMessages(daemon: E2EDaemon, agentId: string): Promise<string[]> {
   return (await daemon.agentTimeline(agentId))
     .filter((item: TimelineItem) => item.type === "user_message")
     .map((item) => item.text ?? "");
 }
 
-/** Count of agents the daemon knows about (`paseo ls --json`). */
-export async function agentCount(daemon: DaemonClient): Promise<number> {
-  const agents = await daemon.paseoJson<unknown[]>(["ls", "--all"]);
-  return agents.length;
+/** Count of agents the daemon knows about (including archived and background). */
+export async function agentCount(daemon: E2EDaemon): Promise<number> {
+  return (await daemon.listAgents()).length;
 }
 
 /** Markdown for a command file. */

@@ -15,7 +15,25 @@ const editButton = (page: import("@playwright/test").Page, name: string, descrip
 const button = (page: import("@playwright/test").Page, name: string) =>
   page.getByRole("button", { name, exact: true });
 
-test("disk changes reach Settings", async ({ settingsPage: page, commands }) => {
+test("Add example commands writes once, and disk changes reach Settings", async ({
+  settingsPage: page,
+  commands,
+}) => {
+  // Commands reset before each test, so the folder starts empty.
+  await expect(page.getByText("No commands yet.", { exact: true })).toBeVisible();
+  await expect(button(page, "Add example commands")).toBeVisible();
+  await button(page, "Add example commands").click();
+  await expect(page.getByText(/Added \/ponytail-review/)).toBeVisible();
+  await expect
+    .poll(() => commands.list())
+    .toEqual(expect.arrayContaining(["ponytail-audit.md", "ponytail-review.md"]));
+
+  await button(page, "Add example commands").click();
+  await expect(page.getByText("Example commands already added", { exact: true })).toBeVisible();
+
+  // Disk changes reach Settings live.
+  await commands.reset();
+  await expect(page.getByText("No commands yet.", { exact: true })).toBeVisible();
   await commands.write("e2e-hello.md", commandMd("First", "Hello $ARGUMENTS"));
   await expect(editButton(page, "e2e-hello", "First")).toBeVisible();
 
@@ -126,7 +144,7 @@ test("Settings pins a command, which the picker lists first until a search", asy
   await expect(button(page, "Pin /e2e-zulu")).toBeEnabled();
 });
 
-test("Settings edits the argument hint and quotes a bracket hint on save", async ({
+test("Settings preserves frontmatter when editing argument hints and malformed headers", async ({
   settingsPage: page,
   commands,
 }) => {
@@ -153,12 +171,8 @@ test("Settings edits the argument hint and quotes a bracket hint on save", async
   await button(page, "Save").click();
   await expect(page.getByText("Saved /e2e-hint", { exact: true })).toBeVisible();
   await expect.poll(() => commands.read("e2e-hint.md")).toBe("---\n# keep\n---\nFix $1 then $2\n");
-});
 
-test("Settings edits the template of a malformed header without touching it", async ({
-  settingsPage: page,
-  commands,
-}) => {
+  // Malformed YAML locks header edits and keeps the header verbatim while allowing template saves.
   const header = "---\nargument-hint: [a # b]\npaseo-provider: mock\n---\n";
   await commands.write("e2e-broken.md", header + "Fix $1\n");
   await expect(
@@ -201,14 +215,25 @@ test("Settings edits the template of a malformed header without touching it", as
   await expect.poll(() => commands.read("e2e-broken.md")).toBe(header + "Fix $1 now\n");
 });
 
-test("Cancel asks before discarding unsaved changes", async ({ settingsPage: page, commands }) => {
+test("Cancel and Back to commands ask before discarding unsaved changes", async ({
+  settingsPage: page,
+  commands,
+}) => {
   const keepMd = commandMd("Keep", "Keep $ARGUMENTS");
   await commands.write("e2e-keep.md", keepMd);
-  await editButton(page, "e2e-keep").click();
   const template = page.getByLabel("Command template");
+  const back = button(page, "Back to commands");
+
+  // Clean Back to commands returns to the list without prompting.
+  await editButton(page, "e2e-keep").click();
   await expect(template).toHaveValue("Keep $ARGUMENTS");
   await expect(page.getByText("No changes", { exact: true })).toBeVisible();
+  await back.click();
+  await expect(template).toHaveCount(0);
+  await expect(editButton(page, "e2e-keep", "Keep")).toBeVisible();
 
+  // Cancel prompts on unsaved changes; Keep editing preserves the draft, Discard drops it.
+  await editButton(page, "e2e-keep").click();
   await template.fill("Draft $ARGUMENTS");
   await expect(page.getByText("Unsaved changes", { exact: true })).toBeVisible();
   const dialogTitle = page.getByText("Discard changes?", { exact: true });
@@ -222,6 +247,15 @@ test("Cancel asks before discarding unsaved changes", async ({ settingsPage: pag
   await expect(template).toHaveValue("Draft $ARGUMENTS");
 
   await button(page, "Cancel").click();
+  await button(page, "Discard").click();
+  await expect(template).toHaveCount(0);
+  await expect(editButton(page, "e2e-keep", "Keep")).toBeVisible();
+
+  // Back to commands uses the same discard guard.
+  await editButton(page, "e2e-keep").click();
+  await template.fill("Draft $ARGUMENTS");
+  await back.click();
+  await expect(dialogTitle).toBeVisible();
   await button(page, "Discard").click();
   await expect(template).toHaveCount(0);
   await expect(editButton(page, "e2e-keep", "Keep")).toBeVisible();
@@ -369,7 +403,7 @@ const selection = (template: import("@playwright/test").Locator) =>
     };
   });
 
-test("Find in template steps through matches and selects one in the template", async ({
+test("Find in template steps through matches, selects them, and tracks edits across line endings", async ({
   settingsPage: page,
   commands,
 }) => {
@@ -468,57 +502,33 @@ test("Find in template steps through matches and selects one in the template", a
   await expect(template).toBeFocused();
   expect(await selection(template)).toEqual(afterEdit);
   await expect(page.getByText("Unsaved changes", { exact: true })).toBeVisible();
-});
 
-test("Find tracks the same repeated line through web line endings and edits", async ({
-  settingsPage: page,
-  commands,
-}) => {
-  // The parser removes one CR; the textarea folds the remaining CRLF into one character.
-  const file = "review A\r\r\nreview B\nreview C\n";
-  await commands.write("e2e-find-lines.md", file);
-  await editButton(page, "e2e-find-lines").click();
-  const template = page.getByLabel("Command template");
-  await button(page, "Find in template").click();
-  await page.getByLabel("Find text").fill("review");
-  await button(page, "Next match").click();
-  await button(page, "Go to match on line 2: review B").click();
-  expect(await selection(template)).toEqual({ start: 9, text: "review" });
-  await expect(page.getByText("No changes", { exact: true })).toBeVisible();
-  expect(await commands.read("e2e-find-lines.md")).toBe(file);
+  // Discard and check tracking the same repeated line through web line endings and edits.
+  await test.step("Track repeated line across CRLF line endings and edits", async () => {
+    await button(page, "Cancel").click();
+    await button(page, "Discard").click();
+    await expect(template).toHaveCount(0);
 
-  await template.press(process.platform === "darwin" ? "Meta+ArrowUp" : "Control+Home");
-  await template.press("Shift+ArrowDown");
-  await template.press("Backspace");
-  await expect(template).toHaveValue("review B\nreview C");
-  await expect(button(page, "Go to match on line 1: review B")).toBeVisible();
-  await page.keyboard.insertText("review new\n");
-  await expect(button(page, "Go to match on line 2: review B")).toBeVisible();
-});
+    // The parser removes one CR; the textarea folds the remaining CRLF into one character.
+    const file = "review A\r\r\nreview B\nreview C\n";
+    await commands.write("e2e-find-lines.md", file);
+    await editButton(page, "e2e-find-lines").click();
+    await button(page, "Find in template").click();
+    await find.fill("review");
+    await button(page, "Next match").click();
+    await button(page, "Go to match on line 2: review B").click();
+    expect(await selection(template)).toEqual({ start: 9, text: "review" });
+    await expect(page.getByText("No changes", { exact: true })).toBeVisible();
+    expect(await commands.read("e2e-find-lines.md")).toBe(file);
 
-test("Back to commands returns to the list and asks before discarding", async ({
-  settingsPage: page,
-  commands,
-}) => {
-  const backMd = commandMd("Back", "Back $ARGUMENTS");
-  await commands.write("e2e-back.md", backMd);
-  const template = page.getByLabel("Command template");
-  const back = button(page, "Back to commands");
-
-  await editButton(page, "e2e-back").click();
-  await expect(template).toHaveValue("Back $ARGUMENTS");
-  await back.click();
-  await expect(template).toHaveCount(0);
-  await expect(editButton(page, "e2e-back", "Back")).toBeVisible();
-
-  await editButton(page, "e2e-back").click();
-  await template.fill("Draft $ARGUMENTS");
-  await back.click();
-  await expect(page.getByText("Discard changes?", { exact: true })).toBeVisible();
-  await button(page, "Discard").click();
-  await expect(template).toHaveCount(0);
-  await expect(editButton(page, "e2e-back", "Back")).toBeVisible();
-  expect(await commands.read("e2e-back.md")).toBe(backMd);
+    await template.press(process.platform === "darwin" ? "Meta+ArrowUp" : "Control+Home");
+    await template.press("Shift+ArrowDown");
+    await template.press("Backspace");
+    await expect(template).toHaveValue("review B\nreview C");
+    await expect(button(page, "Go to match on line 1: review B")).toBeVisible();
+    await page.keyboard.insertText("review new\n");
+    await expect(button(page, "Go to match on line 2: review B")).toBeVisible();
+  });
 });
 
 test.describe("reserved names", () => {
@@ -569,28 +579,14 @@ test.describe("reserved names", () => {
   });
 });
 
-test("Add example commands writes the examples once", async ({ settingsPage: page, commands }) => {
-  // Commands reset before each test, so the folder starts empty.
-  await expect(page.getByText("No commands yet.", { exact: true })).toBeVisible();
-  await expect(button(page, "Add example commands")).toBeVisible();
-  await button(page, "Add example commands").click();
-  await expect(page.getByText(/Added \/ponytail-review/)).toBeVisible();
-  await expect
-    .poll(() => commands.list())
-    .toEqual(expect.arrayContaining(["ponytail-audit.md", "ponytail-review.md"]));
-
-  await button(page, "Add example commands").click();
-  await expect(page.getByText("Example commands already added", { exact: true })).toBeVisible();
-});
-
 test("Check conflicts reports the mock provider's /mock", async ({
   settingsPage: page,
   commands,
-  agent,
+  sharedAgent,
 }) => {
+  void sharedAgent; // Conflict check needs a running mock agent on the daemon.
   await commands.write("mock.md", commandMd("Shadows the mock provider", "Mock $ARGUMENTS"));
   await expect(editButton(page, "mock")).toBeVisible();
-  await agent("Conflicts");
 
   await button(page, "Check conflicts").click();
   const text = "1 of your commands hides a provider command or skill: /mock";
@@ -652,68 +648,73 @@ const option = (page: import("@playwright/test").Page, label: string) =>
     name: new RegExp(`^${label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(,|$)`),
   });
 
-test("a preset edited through the pills reaches the disk", async ({
+test("Settings edits presets through pills, rapid picker reopen, and agent profiles", async ({
   settingsPage: page,
   commands,
 }) => {
   await commands.write("preset-review.md", commandMd("Review", "Review $ARGUMENTS"));
-  await editButton(page, "preset-review").click();
-  const choose = async (field: string, label: string) => {
-    await pill(page, field).click();
-    await option(page, label).click();
-    await expect(picker(page)).toHaveCount(0);
-    await expect(pill(page, field)).toHaveAccessibleName(`Preset ${field}: ${label}`);
-  };
-  await expect(pill(page, "provider")).toHaveCount(0);
-  await button(page, "Add preset").click();
-  await option(page, "Mock Load Test").click();
-  await expect(pill(page, "provider")).toHaveAccessibleName("Preset provider: Mock Load Test");
-  // No model yet, so no Thinking pill.
-  await expect(pill(page, "thinking")).toHaveCount(0);
-  await pill(page, "model").click();
-  // Wait for the provider's models before filtering.
-  await expect(option(page, "Ten second stream")).toBeVisible();
-  await picker(page).getByLabel("Filter models").fill("ten second");
-  await page.keyboard.press("Enter");
-  await expect(picker(page)).toHaveCount(0);
-  await expect(pill(page, "model")).toHaveAccessibleName("Preset model: Ten second stream");
-  await choose("mode", "Approval Test");
-  await choose("thinking", "High");
-  await button(page, "Save").click();
-  await expect(page.getByText("Saved /preset-review", { exact: true })).toBeVisible();
-  await expect
-    .poll(() => commands.read("preset-review.md"))
-    .toBe(
-      "---\ndescription: Review\npaseo-provider: mock\npaseo-model: ten-second-stream\npaseo-mode: approval-test\npaseo-thinking: high\n---\nReview $ARGUMENTS\n",
-    );
-  await expect(
-    page.getByText("Preset: mock/ten-second-stream, mode approval-test, thinking high"),
-  ).toBeVisible();
-});
-
-test("Fill from agent profiles saves only the four preset fields", async ({
-  settingsPage: page,
-  commands,
-}) => {
   await commands.write("preset-fill.md", commandMd("Fill", "Fill $ARGUMENTS"));
-  await editButton(page, "preset-fill").click();
-  const fill = button(page, "Fill from agent profiles");
-  await expect(fill).toHaveAttribute("aria-expanded", "false");
-  await fill.click();
-  const dialog = page.getByRole("dialog").filter({ hasText: "Later changes to the profile" });
-  const reviewer = dialog.getByRole("button", { name: /^Mock reviewer,/ });
-  await expect(reviewer).toBeVisible();
-  await page.keyboard.press("Escape");
-  await expect(dialog).toHaveCount(0);
-  await expect(fill).toBeFocused();
-  await fill.click();
-  await reviewer.click();
-  await button(page, "Save").click();
-  await expect
-    .poll(() => commands.read("preset-fill.md"))
-    .toBe(
-      "---\ndescription: Fill\npaseo-provider: mock\npaseo-model: ten-second-stream\npaseo-mode: approval-test\npaseo-thinking: high\n---\nFill $ARGUMENTS\n",
-    );
+
+  await test.step("Edit preset pills and keep focus across rapid picker reopen", async () => {
+    await editButton(page, "preset-review").click();
+    const choose = async (field: string, label: string) => {
+      await pill(page, field).click();
+      await option(page, label).click();
+      await expect(picker(page)).toHaveCount(0);
+      await expect(pill(page, field)).toHaveAccessibleName(`Preset ${field}: ${label}`);
+    };
+    await expect(pill(page, "provider")).toHaveCount(0);
+    await button(page, "Add preset").click();
+    await option(page, "Mock Load Test").click();
+    // Open Model immediately — before the provider picker's focus return (DIALOG_EXIT_MS) fires —
+    // with no intervening assertions that could wait out the 250ms window.
+    await pill(page, "model").click();
+    const filter = picker(page).getByLabel("Filter models");
+    await filter.focus();
+    await page.waitForTimeout(500);
+    await expect(filter).toBeFocused();
+    await expect(picker(page)).toHaveCount(1);
+    // Wait for the provider's models before filtering.
+    await expect(option(page, "Ten second stream")).toBeVisible();
+    await filter.fill("ten second");
+    await page.keyboard.press("Enter");
+    await expect(picker(page)).toHaveCount(0);
+    await expect(pill(page, "provider")).toHaveAccessibleName("Preset provider: Mock Load Test");
+    await expect(pill(page, "model")).toHaveAccessibleName("Preset model: Ten second stream");
+    await choose("mode", "Approval Test");
+    await choose("thinking", "High");
+    await button(page, "Save").click();
+    await expect(page.getByText("Saved /preset-review", { exact: true })).toBeVisible();
+    await expect
+      .poll(() => commands.read("preset-review.md"))
+      .toBe(
+        "---\ndescription: Review\npaseo-provider: mock\npaseo-model: ten-second-stream\npaseo-mode: approval-test\npaseo-thinking: high\n---\nReview $ARGUMENTS\n",
+      );
+    await expect(
+      page.getByText("Preset: mock/ten-second-stream, mode approval-test, thinking high"),
+    ).toBeVisible();
+  });
+
+  await test.step("Fill from agent profiles saves only the four preset fields", async () => {
+    await editButton(page, "preset-fill").click();
+    const fill = button(page, "Fill from agent profiles");
+    await expect(fill).toHaveAttribute("aria-expanded", "false");
+    await fill.click();
+    const dialog = page.getByRole("dialog").filter({ hasText: "Later changes to the profile" });
+    const reviewer = dialog.getByRole("button", { name: /^Mock reviewer,/ });
+    await expect(reviewer).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await expect(fill).toBeFocused();
+    await fill.click();
+    await reviewer.click();
+    await button(page, "Save").click();
+    await expect
+      .poll(() => commands.read("preset-fill.md"))
+      .toBe(
+        "---\ndescription: Fill\npaseo-provider: mock\npaseo-model: ten-second-stream\npaseo-mode: approval-test\npaseo-thinking: high\n---\nFill $ARGUMENTS\n",
+      );
+  });
 });
 
 test("preset pickers work by keyboard and return focus", async ({
@@ -739,6 +740,8 @@ test("preset pickers work by keyboard and return focus", async ({
   await page.keyboard.press("Enter");
   await expect(picker(page)).toHaveCount(0);
   await expect(pill(page, "provider")).toBeFocused();
+  // No model selected yet, so no Thinking pill exists.
+  await expect(pill(page, "thinking")).toHaveCount(0);
 
   // Escape closes the picker and returns focus to its pill.
   await page.keyboard.press("Enter");
@@ -759,21 +762,4 @@ test("preset pickers work by keyboard and return focus", async ({
   await button(page, "Undo").click();
   await expect(pill(page, "provider")).toHaveAccessibleName("Preset provider: Mock Load Test");
   await expect(page.getByText("Preset removed.", { exact: true })).toHaveCount(0);
-});
-
-test("a picker opened right after another closes keeps focus", async ({
-  settingsPage: page,
-  commands,
-}) => {
-  await commands.write("preset-quick.md", commandMd("Quick", "Quick $ARGUMENTS"));
-  await editButton(page, "preset-quick").click();
-  await button(page, "Add preset").click();
-  await option(page, "Mock Load Test").click();
-  // Open Model before the provider picker's focus return (DIALOG_EXIT_MS) fires.
-  await pill(page, "model").click();
-  const filter = picker(page).getByLabel("Filter models");
-  await filter.focus();
-  await page.waitForTimeout(500);
-  await expect(filter).toBeFocused();
-  await expect(picker(page)).toHaveCount(1);
 });

@@ -1,4 +1,5 @@
-// Existing-agent flows against Paseo's dev-only `mock` provider. Each test creates its own agent.
+// Existing-agent flows against Paseo's dev-only `mock` provider. Read-only and append-only tests
+// share `sharedAgent`; tests that mutate agent mode or hold a running turn create their own.
 
 import type { Locator, Page } from "@playwright/test";
 import {
@@ -23,7 +24,7 @@ async function typeCommand(page: Page, composer: Locator, args: string): Promise
   await expect(popover).toBeHidden();
 }
 
-test("typed /cmd sends the expanded template", async ({
+test("typed /cmd shows argument hints in autocomplete and sends the expanded template", async ({
   page,
   daemon,
   commands,
@@ -31,8 +32,23 @@ test("typed /cmd sends the expanded template", async ({
   openAgent,
 }) => {
   await commands.write("review-change.md", REVIEW_CHANGE_MD);
+  await commands.write(
+    "e2e-hinted.md",
+    '---\ndescription: Fix a file\nargument-hint: "[file] [focus]"\n---\nFix $1 for $2\n',
+  );
+  await commands.write("e2e-derived.md", commandMd("Compare two", "Compare $1 with $2"));
   const demo = await agent("Typed");
   const composer = await openAgent(demo);
+
+  // Autocomplete shows explicit and derived argument hints beside the command names.
+  await composer.click();
+  await composer.pressSequentially("/e2e-");
+  const popover = SEL.autocomplete(page);
+  await expect(popover.getByText("/e2e-hinted", { exact: true })).toBeVisible();
+  await expect(popover.getByText("[file] [focus]", { exact: true })).toBeVisible();
+  await expect(popover.getByText("/e2e-derived", { exact: true })).toBeVisible();
+  await expect(popover.getByText("[arg1] [arg2…]", { exact: true })).toBeVisible();
+  await composer.fill("");
 
   await typeCommand(page, composer, "the last commit");
   await composer.press("Enter");
@@ -69,35 +85,12 @@ test("typed /cmd sends the expanded template", async ({
     .toBe("Check a b then c d");
 });
 
-test("autocomplete shows explicit and derived argument hints", async ({
-  page,
-  commands,
-  agent,
-  openAgent,
-}) => {
-  await commands.write(
-    "e2e-hinted.md",
-    '---\ndescription: Fix a file\nargument-hint: "[file] [focus]"\n---\nFix $1 for $2\n',
-  );
-  await commands.write("e2e-derived.md", commandMd("Compare two", "Compare $1 with $2"));
-  const composer = await openAgent(await agent("Hints"));
-  await composer.click();
-  await composer.pressSequentially("/e2e-");
-  const popover = SEL.autocomplete(page);
-  // Paseo renders the hint as its own text beside the name, so exact name matches still work.
-  await expect(popover.getByText("/e2e-hinted", { exact: true })).toBeVisible();
-  await expect(popover.getByText("[file] [focus]", { exact: true })).toBeVisible();
-  await expect(popover.getByText("/e2e-derived", { exact: true })).toBeVisible();
-  await expect(popover.getByText("[arg1] [arg2…]", { exact: true })).toBeVisible();
-});
-
 test.describe("unreadable commands folder", () => {
   test.skip(process.getuid?.() === 0, "root ignores folder permissions");
 
-  test("typed /cmd fails cleanly", async ({ page, daemon, commands, agent, openAgent }) => {
+  test("typed /cmd fails cleanly", async ({ page, daemon, commands, sharedAgent, openAgent }) => {
     await commands.write("review-change.md", REVIEW_CHANGE_MD);
-    const demo = await agent("Unreadable");
-    const composer = await openAgent(demo);
+    const composer = await openAgent(sharedAgent);
 
     // This page's store is ready with the command registered.
     await expect(SEL.commandsButton(page)).toBeVisible();
@@ -105,7 +98,7 @@ test.describe("unreadable commands folder", () => {
     await composer.pressSequentially("/review-change");
     await expect(SEL.autocomplete(page).getByText("/review-change", { exact: true })).toBeVisible();
     await composer.fill("");
-    const before = await userMessages(daemon, demo.agentId);
+    const before = await userMessages(daemon, sharedAgent.agentId);
 
     try {
       await commands.chmod(0o000);
@@ -130,7 +123,7 @@ test.describe("unreadable commands folder", () => {
         composer.press("Enter"),
       ]);
       await expect(composer).toHaveValue("");
-      expect(await userMessages(daemon, demo.agentId)).toEqual(before);
+      expect(await userMessages(daemon, sharedAgent.agentId)).toEqual(before);
     } finally {
       await commands.chmod(0o755);
     }
@@ -142,13 +135,12 @@ test("Manage commands opens Settings from an existing agent without returning to
   page,
   daemon,
   commands,
-  agent,
+  sharedAgent,
   openAgent,
 }) => {
   await commands.write("review-change.md", REVIEW_CHANGE_MD);
-  const demo = await agent("Manage");
-  const composer = await openAgent(demo);
-  const before = await userMessages(daemon, demo.agentId);
+  const composer = await openAgent(sharedAgent);
+  const before = await userMessages(daemon, sharedAgent.agentId);
 
   await composer.fill("keep this draft");
   await SEL.commandsButton(page).click();
@@ -159,10 +151,10 @@ test("Manage commands opens Settings from an existing agent without returning to
   await expect(SEL.pluginHeader(page)).toBeVisible();
   // Focus didn't bounce back to the agent's tab.
   await expect(SEL.composerInput(page)).toBeHidden();
-  expect(await userMessages(daemon, demo.agentId)).toEqual(before);
+  expect(await userMessages(daemon, sharedAgent.agentId)).toEqual(before);
 
   // Paseo keeps the agent's draft.
-  await expect(await openAgent(demo)).toHaveValue("keep this draft");
+  await expect(await openAgent(sharedAgent)).toHaveValue("keep this draft");
 });
 
 // A 1×1 transparent PNG.
@@ -175,13 +167,12 @@ test("Expand sends a typed command's template with an image attachment that bloc
   page,
   daemon,
   commands,
-  agent,
+  sharedAgent,
   openAgent,
 }) => {
   await commands.write("review-change.md", REVIEW_CHANGE_MD);
-  const demo = await agent("Attachments");
-  const composer = await openAgent(demo);
-  const before = await userMessages(daemon, demo.agentId);
+  const composer = await openAgent(sharedAgent);
+  const before = await userMessages(daemon, sharedAgent.agentId);
 
   const chooser = page.waitForEvent("filechooser");
   await SEL.attachButton(page).click();
@@ -196,7 +187,7 @@ test("Expand sends a typed command's template with an image attachment that bloc
     SEL.text(page, "Remove attachments to run /review-change.").filter({ visible: true }),
   ).toBeVisible();
   await expect(composer).toHaveValue("/review-change abc");
-  expect(await userMessages(daemon, demo.agentId)).toEqual(before);
+  expect(await userMessages(daemon, sharedAgent.agentId)).toEqual(before);
 
   // Expand fills in the template and leaves the attachment, so both send as a prompt.
   await page.getByRole("button", { name: "Expand /review-change", exact: true }).click();
@@ -205,7 +196,7 @@ test("Expand sends a typed command's template with an image attachment that bloc
   await composer.press("Enter");
   await expect
     .poll(async () => {
-      const sent = (await daemon.agentTimeline(demo.agentId)).filter(
+      const sent = (await daemon.agentTimeline(sharedAgent.agentId)).filter(
         (item) => item.type === "user_message",
       );
       const last = sent.at(-1);
@@ -220,113 +211,146 @@ test("Expand sends a typed command's template with an image attachment that bloc
 });
 
 test.describe("keyboard picker in existing agents", () => {
-  test("the shortcut, Command Center, and Commands button insert without sending; a typed command expands", async ({
+  test("the shortcut, Command Center, Commands button, and preset warnings insert without sending; a typed command expands", async ({
     page,
     daemon,
     commands,
-    agent,
+    sharedAgent,
     openAgent,
   }) => {
     await commands.write("review-change.md", REVIEW_CHANGE_MD);
     await commands.write("summarize.md", commandMd("Summarize a change", "Summarize $ARGUMENTS"));
-    const demo = await agent("Keyboard picker");
-    const composer = await openAgent(demo);
-    const before = await userMessages(daemon, demo.agentId);
+    const composer = await openAgent(sharedAgent);
+    const before = await userMessages(daemon, sharedAgent.agentId);
     const search = SEL.slashCommandSearch(page);
     const review = SEL.slashCommandRow(page, "review-change");
     const summarize = SEL.slashCommandRow(page, "summarize");
     await expect(SEL.commandsButton(page)).toBeVisible();
 
-    // A typed command in an agent offers Expand too, so it can be sent with attachments (see
-    // "Expand sends a typed command's template with an image attachment that blocks the command").
-    await composer.fill("/review-change abc");
-    await composer.press("ControlOrMeta+Alt+Slash");
-    await expect(search).toHaveAccessibleDescription(
-      "Picking a command uses your message as its arguments.",
-    );
-    await page.keyboard.press("Escape");
-    await expect(search).toBeHidden();
-    await expect(composer).toHaveValue("/review-change abc");
-    await expect(SEL.commandsButton(page)).toBeVisible();
-    await page.getByRole("button", { name: "Expand /review-change", exact: true }).click();
-    await expect(composer).toHaveValue(reviewChangeExpanded("abc"));
+    await test.step("Expand typed command", async () => {
+      // A typed command in an agent offers Expand too, so it can be sent with attachments (see
+      // "Expand sends a typed command's template with an image attachment that blocks the command").
+      await composer.fill("/review-change abc");
+      await composer.press("ControlOrMeta+Alt+Slash");
+      await expect(search).toHaveAccessibleDescription(
+        "Picking a command uses your message as its arguments.",
+      );
+      await page.keyboard.press("Escape");
+      await expect(search).toBeHidden();
+      await expect(composer).toHaveValue("/review-change abc");
+      await expect(SEL.commandsButton(page)).toBeVisible();
+      await page.getByRole("button", { name: "Expand /review-change", exact: true }).click();
+      await expect(composer).toHaveValue(reviewChangeExpanded("abc"));
+    });
 
-    // Escape dismisses without touching the prompt; observe where focus lands.
-    await composer.fill("kept as typed");
-    await composer.press("ControlOrMeta+Alt+Slash");
-    await expect(search).toBeFocused();
-    await page.keyboard.press("Escape");
-    await expect(search).toBeHidden();
-    await expect(composer).toHaveValue("kept as typed");
-    await expect(composer).toBeFocused();
+    await test.step("Escape and shortcut insertion", async () => {
+      // Escape dismisses without touching the prompt; observe where focus lands.
+      await composer.fill("kept as typed");
+      await composer.press("ControlOrMeta+Alt+Slash");
+      await expect(search).toBeFocused();
+      await page.keyboard.press("Escape");
+      await expect(search).toBeHidden();
+      await expect(composer).toHaveValue("kept as typed");
+      await expect(composer).toBeFocused();
 
-    await composer.fill("from the shortcut");
-    await composer.press("ControlOrMeta+Alt+Slash");
-    await expect(search).toBeFocused();
-    await review.click();
-    await expect(search).toBeHidden();
-    await expect(composer).toHaveValue(reviewChangeExpanded("from the shortcut"));
-    await expect(composer).toBeFocused();
+      await composer.fill("from the shortcut");
+      await composer.press("ControlOrMeta+Alt+Slash");
+      await expect(search).toBeFocused();
+      await review.click();
+      await expect(search).toBeHidden();
+      await expect(composer).toHaveValue(reviewChangeExpanded("from the shortcut"));
+      await expect(composer).toBeFocused();
+    });
 
-    // The Command Center restores focus to the composer as it closes; keystrokes must still reach the search.
-    await composer.fill("from Command Center");
-    await composer.press("ControlOrMeta+K");
-    await SEL.commandCenterInput(page).fill("Insert slash");
-    await SEL.commandCenterSlashCommand(page).click();
-    await expect(search).toBeFocused();
-    await page.keyboard.type("review");
-    await expect(search).toHaveValue("review");
-    await expect(summarize).toBeHidden();
-    await expect(composer).toHaveValue("from Command Center");
-    await expect(search).toBeFocused();
-    await expect(SEL.slashCommandStatus(page)).toHaveText(
-      "/review-change, Review a change for bugs, 1 of 1",
-    );
-    await page.keyboard.press("Enter");
-    await expect(search).toBeHidden();
-    await expect(composer).toHaveValue(reviewChangeExpanded("from Command Center"));
-    await expect(composer).toBeFocused();
+    await test.step("Command Center insertion and dismissal", async () => {
+      // The Command Center restores focus to the composer as it closes; keystrokes must still reach the search.
+      await composer.fill("from Command Center");
+      await composer.press("ControlOrMeta+K");
+      await SEL.commandCenterInput(page).fill("Insert slash");
+      await SEL.commandCenterSlashCommand(page).click();
+      await expect(search).toBeFocused();
+      await page.keyboard.type("review");
+      await expect(search).toHaveValue("review");
+      await expect(summarize).toBeHidden();
+      await expect(composer).toHaveValue("from Command Center");
+      await expect(search).toBeFocused();
+      await expect(SEL.slashCommandStatus(page)).toHaveText(
+        "/review-change, Review a change for bugs, 1 of 1",
+      );
+      await page.keyboard.press("Enter");
+      await expect(search).toBeHidden();
+      await expect(composer).toHaveValue(reviewChangeExpanded("from Command Center"));
+      await expect(composer).toBeFocused();
 
-    // The Commands button opens the same picker; a clicked row expands the message.
-    await composer.fill("abc");
-    await SEL.commandsButton(page).click();
-    await review.click();
-    await expect(search).toBeHidden();
-    await expect(composer).toHaveValue(reviewChangeExpanded("abc"));
+      // Dismissing a picker opened from the Command Center returns focus to the composer too.
+      await composer.fill("dismissed");
+      await composer.press("ControlOrMeta+K");
+      await SEL.commandCenterInput(page).fill("Insert slash");
+      await SEL.commandCenterSlashCommand(page).click();
+      await expect(search).toBeFocused();
+      await page.keyboard.press("Escape");
+      await expect(search).toBeHidden();
+      await expect(composer).toHaveValue("dismissed");
+      await expect(composer).toBeFocused();
+    });
 
-    // Arguments replace the message.
-    await composer.fill("replaced");
-    await SEL.commandsButton(page).click();
-    await expect(search).toBeFocused();
-    await search.fill("/review-change from the button");
-    await page.keyboard.press("Enter");
-    await expect(search).toBeHidden();
-    await expect(composer).toHaveValue(reviewChangeExpanded("from the button"));
+    await test.step("Commands button and explicit arguments", async () => {
+      // The Commands button opens the same picker; a clicked row expands the message.
+      await composer.fill("abc");
+      await SEL.commandsButton(page).click();
+      await review.click();
+      await expect(search).toBeHidden();
+      await expect(composer).toHaveValue(reviewChangeExpanded("abc"));
 
-    // Dismissing a picker opened from the Command Center returns focus to the composer too.
-    await composer.fill("dismissed");
-    await composer.press("ControlOrMeta+K");
-    await SEL.commandCenterInput(page).fill("Insert slash");
-    await SEL.commandCenterSlashCommand(page).click();
-    await expect(search).toBeFocused();
-    await page.keyboard.press("Escape");
-    await expect(search).toBeHidden();
-    await expect(composer).toHaveValue("dismissed");
-    await expect(composer).toBeFocused();
+      // Arguments replace the message.
+      await composer.fill("replaced");
+      await SEL.commandsButton(page).click();
+      await expect(search).toBeFocused();
+      await search.fill("/review-change from the button");
+      await page.keyboard.press("Enter");
+      await expect(search).toBeHidden();
+      await expect(composer).toHaveValue(reviewChangeExpanded("from the button"));
+    });
 
-    // So does a pick that fails.
-    await commands.write("shell-block.md", "Run !`ls`\n");
-    await composer.fill("refused");
-    await composer.press("ControlOrMeta+K");
-    await SEL.commandCenterInput(page).fill("Insert slash");
-    await SEL.commandCenterSlashCommand(page).click();
-    await expect(search).toBeFocused();
-    await SEL.slashCommandRow(page, "shell-block").click();
-    await expect(search).toBeHidden();
-    await expect(page.getByText("/shell-block has a shell block")).toBeVisible();
-    await expect(composer).toHaveValue("refused");
-    await expect(composer).toBeFocused();
-    expect(await userMessages(daemon, demo.agentId)).toEqual(before);
+    await test.step("Failed pick restores focus", async () => {
+      await commands.write("shell-block.md", "Run !`ls`\n");
+      await composer.fill("refused");
+      await composer.press("ControlOrMeta+K");
+      await SEL.commandCenterInput(page).fill("Insert slash");
+      await SEL.commandCenterSlashCommand(page).click();
+      await expect(search).toBeFocused();
+      await SEL.slashCommandRow(page, "shell-block").click();
+      await expect(search).toBeHidden();
+      await expect(page.getByText("/shell-block has a shell block")).toBeVisible();
+      await expect(composer).toHaveValue("refused");
+      await expect(composer).toBeFocused();
+    });
+
+    await test.step("Presets hidden and warned in existing agents", async () => {
+      await commands.write("preset-cmd.md", presetMd("approval-test"));
+      await composer.fill("");
+      await SEL.commandsButton(page).click();
+      await expect(search).toHaveAccessibleDescription(
+        "Press Tab to add arguments. Presets skipped in existing agents.",
+      );
+      await search.fill("preset-cmd");
+      await expect(SEL.slashCommandStatus(page)).toHaveText(
+        "/preset-cmd, Review a change for bugs, 1 of 1",
+      );
+      const presetRow = SEL.slashCommandRow(page, "preset-cmd");
+      await expect(presetRow).toHaveAccessibleName("/preset-cmd, Review a change for bugs");
+      await expect(presetRow.getByText("approval-test")).toHaveCount(0);
+      await presetRow.click();
+      await expect(composer).toHaveValue("Review");
+      await expect(
+        SEL.text(
+          page,
+          "Inserted /preset-cmd without its preset. This agent keeps its own settings; start a new agent to use the preset.",
+        ),
+      ).toBeVisible();
+    });
+
+    expect(await userMessages(daemon, sharedAgent.agentId)).toEqual(before);
   });
 });
 
@@ -368,12 +392,32 @@ test("typed /cmd steers a running turn", async ({ page, daemon, commands, agent,
       })
       .toBe(true);
     // Steered, not replaced: the original turn is still running.
-    const agents = await daemon.paseoJson<Array<{ id: string; status: string }>>(["ls"]);
-    expect(agents.find((a) => a.id === busy.agentId)?.status).toBe("running");
+    expect(await daemon.inspectAgent(busy.agentId)).toMatchObject({ status: "running" });
   } finally {
     await daemon.paseo(["stop", busy.agentId]).catch(() => {});
   }
 });
+
+interface ScrollNode {
+  scrollHeight: number;
+  clientHeight: number;
+  querySelectorAll(selector: string): Iterable<ScrollNode>;
+}
+
+/** Runs in the page: whether `root` or any descendant has vertical overflow scrolling. */
+function hasVerticalScroll(root: unknown): boolean {
+  const node = root as ScrollNode;
+  const styleOf = (
+    globalThis as unknown as { getComputedStyle(el: ScrollNode): { overflowY: string } }
+  ).getComputedStyle;
+  for (const el of [node, ...node.querySelectorAll("*")]) {
+    const overflowY = styleOf(el).overflowY;
+    if ((overflowY === "auto" || overflowY === "scroll") && el.scrollHeight > el.clientHeight) {
+      return true;
+    }
+  }
+  return false;
+}
 
 /** `/review-change` with a mock preset that sets `mode`. */
 const presetMd = (mode: string) => `---
@@ -384,7 +428,7 @@ paseo-mode: ${mode}
 Review $ARGUMENTS
 `;
 
-test("typed /cmd with a preset warns before and after sending and can apply the preset first", async ({
+test("typed /cmd with a preset warns before and after sending, applies the preset, and scrolls in a compact sheet", async ({
   page,
   daemon,
   commands,
@@ -399,57 +443,57 @@ test("typed /cmd with a preset warns before and after sending and can apply the 
     exact: true,
   });
 
-  // Sending anyway runs it with the agent's settings.
-  await typeCommand(page, composer, "x");
-  await expect(pill).toBeVisible();
-  await composer.press("Enter");
-  await expect.poll(async () => (await userMessages(daemon, demo.agentId)).at(-1)).toBe("Review x");
-  await expect(pill).toBeHidden();
-  await expect(
-    SEL.text(
-      page,
-      "/review-change ran with this agent's settings. Its preset differs: mode approval-test (agent: load-test).",
-    ),
-  ).toBeVisible();
-  expect(await daemon.paseoJson(["inspect", demo.agentId])).toMatchObject({ Mode: "load-test" });
+  await test.step("Warn before/after send, inspect popover, and apply preset", async () => {
+    // Sending anyway runs it with the agent's settings.
+    await typeCommand(page, composer, "x");
+    await expect(pill).toBeVisible();
+    await composer.press("Enter");
+    await expect
+      .poll(async () => (await userMessages(daemon, demo.agentId)).at(-1))
+      .toBe("Review x");
+    await expect(pill).toBeHidden();
+    await expect(
+      SEL.text(
+        page,
+        "/review-change ran with this agent's settings. Its preset differs: mode approval-test (agent: load-test).",
+      ),
+    ).toBeVisible();
+    expect(await daemon.inspectAgent(demo.agentId)).toMatchObject({ mode: "load-test" });
 
-  await typeCommand(page, composer, "y");
-  await pill.click();
-  const heading = page.getByText("/review-change · Preset differs", { exact: true });
-  await expect(heading).toBeVisible();
-  // The 420px popover leaves about 396px after horizontal padding.
-  const width = await heading.evaluate(
-    (el: unknown) => (el as { clientWidth: number }).clientWidth,
-  );
-  expect(width).toBeGreaterThanOrEqual(390);
-  await expect(
-    page.getByText("Sending uses current settings. Apply the preset to update this agent.", {
-      exact: true,
-    }),
-  ).toBeVisible();
-  await page.getByRole("button", { name: "Apply preset", exact: true }).click();
-  await expect(pill).toBeHidden();
-  await expect
-    .poll(async () => (await daemon.paseoJson(["inspect", demo.agentId])) as { Mode?: string })
-    .toMatchObject({ Mode: "approval-test" });
-  // The prompt is untouched and focused, ready to send.
-  await expect(composer).toHaveValue("/review-change y");
-  await expect(composer).toBeFocused();
-  await composer.press("Enter");
-  await expect.poll(async () => (await userMessages(daemon, demo.agentId)).at(-1)).toBe("Review y");
-});
+    await typeCommand(page, composer, "y");
+    await pill.click();
+    const heading = page.getByText("/review-change · Preset differs", { exact: true });
+    await expect(heading).toBeVisible();
+    // The 420px popover leaves about 396px after horizontal padding.
+    const width = await heading.evaluate(
+      (el: unknown) => (el as { clientWidth: number }).clientWidth,
+    );
+    expect(width).toBeGreaterThanOrEqual(390);
+    await expect(
+      page.getByText("Sending uses current settings. Apply the preset to update this agent.", {
+        exact: true,
+      }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Apply preset", exact: true }).click();
+    await expect(pill).toBeHidden();
+    await expect
+      .poll(() => daemon.inspectAgent(demo.agentId))
+      .toMatchObject({ mode: "approval-test" });
+    // The prompt is untouched and focused, ready to send.
+    await expect(composer).toHaveValue("/review-change y");
+    await expect(composer).toBeFocused();
+    await composer.press("Enter");
+    await expect
+      .poll(async () => (await userMessages(daemon, demo.agentId)).at(-1))
+      .toBe("Review y");
+  });
 
-test("preset details scroll in a short compact sheet so actions stay reachable", async ({
-  page,
-  commands,
-  agent,
-  openAgent,
-}) => {
-  const longId = (prefix: string) =>
-    `${prefix}-${Array.from({ length: 12 }, (_, i) => `segment-${i}`).join("-")}`;
-  await commands.write(
-    "long-preset.md",
-    `---
+  await test.step("Long preset details scroll in a short compact sheet", async () => {
+    const longId = (prefix: string) =>
+      `${prefix}-${Array.from({ length: 12 }, (_, i) => `segment-${i}`).join("-")}`;
+    await commands.write(
+      "long-preset.md",
+      `---
 description: Long preset ids
 paseo-provider: mock
 paseo-model: ${longId("model")}
@@ -458,63 +502,42 @@ paseo-thinking: ${longId("thinking")}
 ---
 Review $ARGUMENTS
 `,
-  );
-  const demo = await agent("Compact preset");
-  const composer = await openAgent(demo);
-  await page.setViewportSize({ width: 390, height: 340 });
-  await expect(SEL.compactShell(page)).toBeAttached();
+    );
+    await page.setViewportSize({ width: 390, height: 340 });
+    await expect(SEL.compactShell(page)).toBeAttached();
 
-  const prompt = "/long-preset keep this prompt";
-  await composer.fill(prompt);
-  const pill = page.getByRole("button", {
-    name: /^\/long-preset will use this agent's settings\./,
+    const prompt = "/long-preset keep this prompt";
+    await composer.fill(prompt);
+    const longPill = page.getByRole("button", {
+      name: /^\/long-preset will use this agent's settings\./,
+    });
+    await expect(longPill).toBeVisible();
+    await longPill.click();
+
+    const sheet = SEL.bottomSheet(page).filter({
+      has: page.getByText("/long-preset · Preset differs", { exact: true }),
+    });
+    await expect(sheet).toBeVisible();
+    await expect.poll(() => sheet.evaluate(hasVerticalScroll)).toBe(true);
+
+    const applyButton = sheet.getByRole("button", { name: "Apply preset", exact: true });
+    const dismissButton = sheet.getByRole("button", { name: "Keep current", exact: true });
+    await dismissButton.scrollIntoViewIfNeeded();
+    await expect(applyButton).toBeInViewport();
+    await expect(dismissButton).toBeInViewport();
+    await dismissButton.click();
+
+    await expect(sheet).toBeHidden();
+    await expect(longPill).toBeHidden();
+    await expect(composer).toHaveValue(prompt);
+    await expect(composer).toBeFocused();
   });
-  await expect(pill).toBeVisible();
-  await pill.click();
-
-  const sheet = SEL.bottomSheet(page).filter({
-    has: page.getByText("/long-preset · Preset differs", { exact: true }),
-  });
-  await expect(sheet).toBeVisible();
-  interface ScrollNode {
-    scrollHeight: number;
-    clientHeight: number;
-    querySelectorAll(selector: string): Iterable<ScrollNode>;
-  }
-  await expect
-    .poll(() =>
-      sheet.evaluate((root: unknown) => {
-        const node = root as ScrollNode;
-        const styleOf = (
-          globalThis as unknown as { getComputedStyle(el: ScrollNode): { overflowY: string } }
-        ).getComputedStyle;
-        for (const el of [node, ...node.querySelectorAll("*")]) {
-          const overflowY = styleOf(el).overflowY;
-          if ((overflowY === "auto" || overflowY === "scroll") && el.scrollHeight > el.clientHeight)
-            return true;
-        }
-        return false;
-      }),
-    )
-    .toBe(true);
-
-  const applyButton = sheet.getByRole("button", { name: "Apply preset", exact: true });
-  const dismissButton = sheet.getByRole("button", { name: "Keep current", exact: true });
-  await dismissButton.scrollIntoViewIfNeeded();
-  await expect(applyButton).toBeInViewport();
-  await expect(dismissButton).toBeInViewport();
-  await dismissButton.click();
-
-  await expect(sheet).toBeHidden();
-  await expect(pill).toBeHidden();
-  await expect(composer).toHaveValue(prompt);
-  await expect(composer).toBeFocused();
 });
 
 test("preset details keep labels whole and values readable at a large Interface size", async ({
   page,
   commands,
-  agent,
+  sharedAgent,
   openAgent,
 }) => {
   // Paseo's Interface size, as its Settings saves it. Applied on the next navigation.
@@ -543,8 +566,7 @@ paseo-thinking: high
 Review $ARGUMENTS
 `,
   );
-  const demo = await agent("Large text preset");
-  const composer = await openAgent(demo);
+  const composer = await openAgent(sharedAgent);
   await typeCommand(page, composer, "x");
   await page
     .getByRole("button", { name: /^\/review-change will use this agent's settings\./ })
@@ -594,36 +616,4 @@ Review $ARGUMENTS
   }
   // The value column keeps most of the 420px popover.
   expect(await width(page.getByText("approval-test", { exact: true }))).toBeGreaterThan(150);
-});
-
-test("picker in a running agent hides presets and warns when picking a differing preset", async ({
-  page,
-  commands,
-  agent,
-  openAgent,
-}) => {
-  await commands.write("review-change.md", presetMd("approval-test"));
-  const demo = await agent("Picker preset");
-  const composer = await openAgent(demo);
-
-  await SEL.commandsButton(page).click();
-  const search = SEL.slashCommandSearch(page);
-  await expect(search).toHaveAccessibleDescription(
-    "Press Tab to add arguments. Presets skipped in existing agents.",
-  );
-  await expect(SEL.slashCommandStatus(page)).toHaveText(
-    "/review-change, Review a change for bugs, 1 of 1",
-  );
-  const row = SEL.slashCommandRow(page, "review-change");
-  await expect(row).toHaveAccessibleName("/review-change, Review a change for bugs");
-  await expect(row.getByText("approval-test")).toHaveCount(0);
-
-  await row.click();
-  await expect(composer).toHaveValue("Review");
-  await expect(
-    SEL.text(
-      page,
-      "Inserted /review-change without its preset. This agent keeps its own settings; start a new agent to use the preset.",
-    ),
-  ).toBeVisible();
 });
