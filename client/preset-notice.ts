@@ -1,9 +1,8 @@
 // The warning shown above a running agent's composer while its prompt invokes a command whose
 // preset the agent doesn't match. Sending is never blocked: a typed `/cmd` runs with the agent's
 // own settings unless the user applies the preset first.
-import type { PluginComposer } from "@getpaseo/plugin/client";
 import { validPreset, type Command, type PresetValues } from "../shared/commands";
-import { presetDifferences, type PresetDifference } from "./preset";
+import { presetDifferences, type AgentControls, type PresetDifference } from "./preset";
 
 export type PresetWarning =
   | { kind: "errors"; command: Command }
@@ -13,12 +12,6 @@ export type PresetWarning =
       preset: PresetValues;
       differences: readonly PresetDifference[];
     };
-
-/** An agent's settings as a composer reports them; a null provider means Paseo hasn't loaded it. */
-export type AgentControls = Pick<
-  PluginComposer["agent"],
-  "provider" | "model" | "mode" | "thinking"
->;
 
 /**
  * What to warn about `command` in a composer whose agent runs with `agent`, or null when the agent
@@ -33,7 +26,7 @@ export function presetWarning(
   const preset = validPreset(command);
   if (!preset) return { kind: "errors", command };
   if (!agent?.provider) return null;
-  const differences = presetDifferences(preset, { ...agent, provider: agent.provider });
+  const differences = presetDifferences(preset, agent);
   return differences.length ? { kind: "mismatch", command, preset, differences } : null;
 }
 

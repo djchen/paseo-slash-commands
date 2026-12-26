@@ -480,16 +480,11 @@ function setField(composer: PluginComposer, field: PresetField, value: string): 
 }
 
 /**
- * A running agent's settings as its composer reports them. Paseo fills in the default model and
+ * A null provider means Paseo hasn't loaded the agent yet. Paseo fills in the default model and
  * thinking from its own catalog for the agent's working directory, so null means it couldn't: that
  * catalog hasn't loaded or failed, or the provider reports no default. It never fills in the mode.
  */
-export interface AgentSettings {
-  provider: string;
-  model: string | null;
-  mode: string | null;
-  thinking: string | null;
-}
+export type AgentControls = Pick<PluginComposer["agent"], PresetField>;
 
 /** A preset field the agent doesn't match, or that can't be confirmed. */
 export interface PresetDifference {
@@ -499,7 +494,7 @@ export interface PresetDifference {
 }
 
 /** The fields where `agent` differs from `preset`; only the provider when that differs. */
-export function presetDifferences(preset: PresetValues, agent: AgentSettings): PresetDifference[] {
+export function presetDifferences(preset: PresetValues, agent: AgentControls): PresetDifference[] {
   if (agent.provider !== preset.provider) return [{ field: "provider", actual: agent.provider }];
   return PRESET_FIELDS.filter(
     (field) => preset[field] !== undefined && agent[field] !== preset[field],

@@ -192,8 +192,7 @@ the prompt and warns if the settings differ.
 - **Switch settings:** While typing the command, click the preset pill (**Preset differs** or
   **Preset unverified**) → **Apply preset** to update this agent's model, mode, and thinking level
   before sending.
-- **Keep current settings:** Send as usual. **Keep current** hides both the warning and the
-  notification after sending unless another difference appears.
+- **Keep current:** Hide the warning. It can return if the command or the agent's settings change.
 - **Switch providers:** Pick the command in a new agent. A typed command uses the current
   provider even if you've selected another for your next message.
 

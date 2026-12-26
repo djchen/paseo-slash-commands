@@ -204,10 +204,7 @@ export function createComposerItem(
         );
         return;
       }
-      // A null provider means Paseo hasn't loaded the agent yet (every field is null then). Nothing
-      // can be confirmed, so it warns, as an unknown default does; the text holds either way.
-      const agent = { ...target.agent, provider: target.agent.provider ?? "" };
-      if (!presetDifferences(preset, agent).length) return;
+      if (!presetDifferences(preset, target.agent).length) return;
       toast.show(
         `Inserted /${command.name} without its preset. This agent keeps its own settings; start a new agent to use the preset.`,
         { variant: "warning", durationMs: PRESET_SKIPPED_MS },
