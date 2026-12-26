@@ -707,7 +707,7 @@ describe("preset", () => {
   const flush = () => new Promise((resolve) => setImmediate(resolve));
 
   beforeEach(() => {
-    // Pending focus and announcement timers would otherwise write into later tests' `hookStates`.
+    // Pending announcement timers would otherwise write into later tests' `hookStates`.
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     vi.stubGlobal("requestAnimationFrame", () => 0);
     vi.stubGlobal("cancelAnimationFrame", () => {});

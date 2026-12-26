@@ -35,10 +35,9 @@ export function interfaceScale(theme: Theme): number {
 
 /** Lets a live region register before its first message. */
 export const ANNOUNCE_DELAY_MS = 100;
-// Paseo's desktop web dialog stays mounted (aria-modal) through its exit animation
-// (`WEB_EXIT_DURATION_MS` in app/src/components/adaptive-modal-sheet.tsx), and the plugin SDK's
-// Modal reports no "closed" event, so wait past it before announcing behind it. Focus doesn't wait:
-// the dialog releases its focus trap as it closes, and a late move would interrupt the user.
+// Paseo's desktop web dialog stays mounted (aria-modal) through its exit animation, and the plugin
+// SDK's Modal reports no "closed" event, so wait past it before announcing behind it. Focus doesn't
+// wait: the dialog releases its focus trap as it closes, and a late move would interrupt the user.
 export const DIALOG_EXIT_MS = 250;
 
 /** A web keyboard event as react-native-web passes it to key handlers. */

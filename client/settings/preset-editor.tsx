@@ -264,9 +264,10 @@ export const PresetEditor = memo(function PresetEditor({
   const timers = useRef(new Set<ReturnType<typeof setTimeout>>());
   // A pick closes the picker; a second activation from the same render (Enter, then Space) is ignored.
   const picked = useRef(false);
-  // Where web focus goes in the commit that closes a picker or changes the pills: the first target
-  // mounted. A new array each time, so the same targets take focus again. Never on a timer: the
-  // pickers unmount without an exit animation, and by then the user may be typing somewhere else.
+  // Where web focus goes right after a picker closes or the pills change: the first target
+  // mounted. Runs in `useEffect` so Paseo's unmount microtask finishes first; a new array each
+  // time lets the same targets take focus again. Never on a timer: the pickers unmount without an
+  // exit animation, and by then the user may be typing somewhere else.
   const [focusTargets, setFocusTargets] = useState<readonly Opener[]>([]);
   useEffect(() => {
     if (Platform.OS !== "web") return;

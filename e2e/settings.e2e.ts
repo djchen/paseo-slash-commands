@@ -691,52 +691,43 @@ test("cancelling Delete never loses focus when the file changes behind the dialo
     await expect(dialog).toHaveCount(0);
   };
 
-  for (const key of ["Cancel", "Escape"] as const) {
-    await test.step(`${key}: unchanged`, async () => {
-      await commands.write("broken.md", "");
-      await remove.click();
-      await cancel(key);
-      await expect(remove).toBeFocused();
-    });
+  await test.step("Cancel: unchanged", async () => {
+    await commands.write("broken.md", "");
+    await remove.click();
+    await cancel("Cancel");
+    await expect(remove).toBeFocused();
+  });
 
-    await test.step(`${key}: removed, then recreated`, async () => {
-      await remove.click();
-      await commands.remove("broken.md");
-      await expect(removeBehind).toHaveCount(0);
-      await commands.write("broken.md", "");
-      await expect(removeBehind).toHaveCount(1);
-      await cancel(key);
-      await expect(search).toBeFocused();
-    });
+  await test.step("Escape: removed, then recreated", async () => {
+    await remove.click();
+    await expect(dialog).toBeVisible();
+    await commands.remove("broken.md");
+    await expect(removeBehind).toHaveCount(0);
+    await commands.write("broken.md", "");
+    await expect(removeBehind).toHaveCount(1);
+    await cancel("Escape");
+    await expect(remove).toBeFocused();
+  });
 
-    await test.step(`${key}: valid, then broken again`, async () => {
-      await remove.click();
-      await commands.write("broken.md", valid);
-      await expect(moreBehind).toHaveCount(1);
-      await commands.write("broken.md", "");
-      await expect(removeBehind).toHaveCount(1);
-      await cancel(key);
-      await expect(search).toBeFocused();
-    });
+  await test.step("Cancel: valid", async () => {
+    await remove.click();
+    await expect(dialog).toBeVisible();
+    await commands.write("broken.md", valid);
+    await expect(moreBehind).toHaveCount(1);
+    await cancel("Cancel");
+    await expect(more).toBeFocused();
+  });
 
-    await test.step(`${key}: valid`, async () => {
-      await remove.click();
-      await commands.write("broken.md", valid);
-      await expect(moreBehind).toHaveCount(1);
-      await cancel(key);
-      await expect(more).toBeFocused();
-    });
-
-    // Not to the problem row's Delete, which the user never pressed.
-    await test.step(`${key}: a command that breaks`, async () => {
-      await more.click();
-      await button(page, "Delete /broken").click();
-      await commands.write("broken.md", "");
-      await expect(removeBehind).toHaveCount(1);
-      await cancel(key);
-      await expect(search).toBeFocused();
-    });
-  }
+  // Not to the problem row's Delete, which the user never pressed.
+  await test.step("Escape: a command that breaks", async () => {
+    await more.click();
+    await button(page, "Delete /broken").click();
+    await expect(dialog).toBeVisible();
+    await commands.write("broken.md", "");
+    await expect(removeBehind).toHaveCount(1);
+    await cancel("Escape");
+    await expect(search).toBeFocused();
+  });
 });
 
 /** A preset pill, named `Preset field: value`. */

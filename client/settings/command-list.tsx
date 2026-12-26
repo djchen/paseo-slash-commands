@@ -419,7 +419,7 @@ function CommandList({
   const addExamplesPending = useRef(false);
   // The row whose action bar is open, so only one is open at a time.
   const [menuFile, setExpandedMenuFile] = useMenuFile(snapshot);
-  const { buttons, focusAfterDialog } = useRowFocus(deleteDialog, snapshot, searchRef);
+  const { buttons, deleteButton, focusAfterDialog } = useRowFocus(deleteOpen, canWrite, searchRef);
   const pins = usePinToggle(canWrite, toast);
 
   // The query has whitespace collapsed, so collapse it in what we match against too. Problem
@@ -452,11 +452,9 @@ function CommandList({
   );
   const closeDelete = () => {
     if (deletePending.current || !deleteOpen || !deleteTarget) return;
+    focusAfterDialog(deleteTarget);
     setDeleteDialog(closeDialog);
-    const { fileName, fromMenu } = deleteTarget;
-    // Paseo returns focus to a problem row's Delete itself, but can't while it is disabled.
-    if (fromMenu || !canWrite) focusAfterDialog(fileName);
-    if (fromMenu && Platform.OS !== "web")
+    if (deleteTarget.fromMenu && Platform.OS !== "web")
       AccessibilityInfo.announceForAccessibility("Delete cancelled");
   };
 
@@ -467,9 +465,9 @@ function CommandList({
     try {
       await remove({ fileName: deleteTarget.fileName, revision: deleteTarget.revision });
       toast.show(`Deleted ${deleteTarget.label}`, { variant: "success" });
-      setDeleteDialog(closeDialog);
       // The row and its controls are gone.
       focusAfterDialog(null);
+      setDeleteDialog(closeDialog);
     } catch (error) {
       toast.error(errorText(error));
     } finally {
@@ -642,6 +640,13 @@ function CommandList({
                   theme={theme}
                   problem={problem}
                   disabled={!canWrite}
+                  deleteRef={
+                    deleteTarget &&
+                    !deleteTarget.fromMenu &&
+                    deleteTarget.fileName === problem.fileName
+                      ? deleteButton
+                      : undefined
+                  }
                   onDelete={() => askDelete(problem.fileName, problem)}
                 />
               </Fragment>
@@ -695,45 +700,38 @@ function useMenuFile(snapshot: Snapshot) {
 }
 
 /**
- * Returns focus as the Delete dialog closes: to a row's More actions, or to Search when that row is
- * gone. In the commit that closes it, not after its exit animation, when the user may already be
- * typing somewhere else. Web only; native has no reliable focus target.
+ * Returns focus as the Delete dialog closes: to a problem row's Delete when opened from one and
+ * still enabled, to a command row's More actions, or to Search when gone. In the commit that closes
+ * it, not after its exit animation, when the user may already be typing somewhere else. Web only;
+ * native has no reliable focus target.
  */
 function useRowFocus(
-  dialog: DeleteDialog | null,
-  snapshot: Snapshot,
+  dialogOpen: boolean,
+  canWrite: boolean,
   searchRef: RefObject<NativeTextInput | null>,
 ) {
-  const dialogOpen = dialog?.open ?? false;
-  // Each row's More actions button by file name; rows add and remove their own.
+  // Each command row's More actions button by file name; rows add and remove their own.
   const [buttons] = useState(() => new Map<string, View>());
-  // The file whose row takes focus, or null for Search; undefined when nothing is pending.
-  const pending = useRef<string | null | undefined>(undefined);
+  // The active problem row's Delete button; kept across the closing commit because `closeDialog`
+  // retains `deleteTarget`.
+  const deleteButton = useRef<View>(null);
+  // The dialog target to refocus, null for Search after a confirmed delete, or undefined when idle.
+  const pending = useRef<PendingDelete | null | undefined>(undefined);
   // The dialog's own layout effect runs first and releases its focus trap.
   useLayoutEffect(() => {
-    const fileName = pending.current;
-    if (dialogOpen || fileName === undefined) return;
+    const target = pending.current;
+    if (dialogOpen || target === undefined) return;
     pending.current = undefined;
-    const more = fileName === null ? undefined : buttons.get(fileName);
-    if (more) more.focus?.();
+    const problemDelete =
+      target !== null && !target.fromMenu && canWrite ? deleteButton.current : null;
+    const node = problemDelete ?? (target ? buttons.get(target.fileName) : undefined);
+    if (node) node.focus?.();
     else searchRef.current?.focus?.();
-  }, [dialogOpen, buttons, searchRef]);
-  const focusAfterDialog = useCallback((fileName: string | null) => {
-    if (Platform.OS === "web") pending.current = fileName;
+  }, [dialogOpen, canWrite, buttons, searchRef]);
+  const focusAfterDialog = useCallback((target: PendingDelete | null) => {
+    if (Platform.OS === "web") pending.current = target;
   }, []);
-  // Paseo itself returns focus to a problem row's Delete, but only to the button that opened the
-  // dialog. That one is gone for good once the row leaves the list or can't be deleted, even if a
-  // later snapshot brings the row back, so remember it until the dialog closes.
-  const problemFile = dialog?.open && !dialog.target.fromMenu ? dialog.target.fileName : null;
-  const openerLost =
-    problemFile !== null &&
-    !snapshot.problems.some(
-      (problem) => problem.fileName === problemFile && problem.deletable === true,
-    );
-  useLayoutEffect(() => {
-    if (openerLost) focusAfterDialog(problemFile);
-  }, [openerLost, problemFile, focusAfterDialog]);
-  return { buttons, focusAfterDialog };
+  return { buttons, deleteButton, focusAfterDialog };
 }
 
 function usePinToggle(canWrite: boolean, toast: ToastApi) {
