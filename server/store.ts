@@ -4,6 +4,7 @@
 //   before its unlink fails.
 // - In-place saves atomically replace the resolved symlink target; delete unlinks only the entry.
 //   Create and rename never overwrite: publish staged files with `fs.link`, links with `fs.symlink`.
+//   Flush staged files before publishing them.
 // - Revisions hash raw bytes and resolved link targets (see `server/watch.ts`).
 // - `ParsedFile`s (warnings included) are cached by revision per store. Only a scan accepted by
 //   `readAfterMutations` publishes its map; standalone reads use the cache without growing it. Copy
@@ -495,6 +496,28 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
     }
   }
 
+  /**
+   * Flushes a staged file, so a crash soon after publishing it can't leave an empty or partial
+   * command where the old one was. Only known unsupported/refused sync errors are tolerated;
+   * storage and network failures (such as EIO, ENOSPC, EDQUOT, ETIMEDOUT, ESTALE) fail the save.
+   */
+  async function syncStage(handle: FileHandle, file: string): Promise<void> {
+    try {
+      await handle.sync();
+    } catch (error) {
+      const code = errorCode(error);
+      if (
+        code !== "EINVAL" &&
+        code !== "ENOTSUP" &&
+        code !== "EOPNOTSUPP" &&
+        code !== "ENOSYS" &&
+        code !== "EPERM"
+      )
+        throw error;
+      options.log?.(`couldn't flush ${file}, saving anyway: ${errorMessage(error)}`);
+    }
+  }
+
   async function stageFile(target: string, content: string, mode?: number) {
     const file = path.join(path.dirname(target), `.paseo-${randomBytes(12).toString("hex")}.tmp`);
     const handle = await fs.open(file, "wx", mode).catch((error) => {
@@ -510,6 +533,7 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
         created = await handle.stat();
         await handle.writeFile(content, "utf8");
         if (mode !== undefined) await handle.chmod(mode);
+        await syncStage(handle, file);
       } finally {
         await handle.close();
       }

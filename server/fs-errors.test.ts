@@ -13,6 +13,7 @@ describe("describeFsError", () => {
     ["EISDIR", "is a folder"],
     ["ELOOP", "too many symlinks"],
     ["ENOSPC", "disk full"],
+    ["EDQUOT", "disk quota exceeded"],
     ["EROFS", "read-only file system"],
     ["EIO", "I/O error"],
     ["EMFILE", "too many open files"],

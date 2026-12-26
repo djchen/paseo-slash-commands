@@ -908,6 +908,86 @@ describe("save", () => {
     );
   });
 
+  it.each(["create", "edit", "rename"] as const)(
+    "flushes the whole staged file before publishing it on %s",
+    async (operation) => {
+      const calls: string[] = [];
+      let revision = "";
+      if (operation !== "create") {
+        await write("old.md", "Old");
+        ({ revision } = await command("old"));
+      }
+      onNextStageOpen(async (file, openStage) => {
+        const handle = await openStage();
+        const sync = handle.sync.bind(handle);
+        vi.spyOn(handle, "sync").mockImplementationOnce(async () => {
+          calls.push(`sync ${await fs.readFile(file, "utf8")}`);
+          await sync();
+        });
+        return handle;
+      });
+      for (const publish of ["link", "rename", "unlink"] as const) {
+        const run = fs[publish].bind(fs) as (...args: unknown[]) => Promise<void>;
+        vi.spyOn(fs, publish).mockImplementation(async (...args: unknown[]) => {
+          calls.push(publish);
+          await run(...args);
+        });
+      }
+
+      if (operation === "create") {
+        await store.save({ name: "created", description: "", template: "New" });
+      } else {
+        await edit("old", revision, "New", operation === "edit" ? "old" : "renamed");
+      }
+      expect(calls.slice(0, 2)).toEqual(["sync New\n", operation === "edit" ? "rename" : "link"]);
+    },
+  );
+
+  it.each(["EINVAL", "ENOTSUP", "EOPNOTSUPP", "ENOSYS", "EPERM"])(
+    "still saves when the file system can't flush files (%s)",
+    async (code) => {
+      const logs: string[] = [];
+      store = createCommandStore(dir, { log: (message) => void logs.push(message) });
+      await write("fix.md", "Old");
+      const { revision } = await command("fix");
+      onNextStageOpen(async (_file, openStage) => {
+        const handle = await openStage();
+        vi.spyOn(handle, "sync").mockRejectedValueOnce(errno(code));
+        return handle;
+      });
+
+      await edit("fix", revision, "New");
+      expect(await read("fix.md")).toBe("New\n");
+      expect(await fs.readdir(dir)).toEqual(["fix.md"]);
+      expect(logs).toEqual([expect.stringMatching(`^couldn't flush .*, saving anyway: ${code}$`)]);
+    },
+  );
+
+  it.each([
+    { code: "EIO", reason: "I/O error" },
+    { code: "ENOSPC", reason: "disk full" },
+    { code: "EDQUOT", reason: "disk quota exceeded" },
+    { code: "ETIMEDOUT", reason: "error ETIMEDOUT" },
+    { code: "ESTALE", reason: "error ESTALE" },
+  ])(
+    "keeps the old command when flushing the new one fails with $code",
+    async ({ code, reason }) => {
+      await write("old.md", "Old");
+      const { revision } = await command("old");
+      onNextStageOpen(async (_file, openStage) => {
+        const handle = await openStage();
+        vi.spyOn(handle, "sync").mockRejectedValueOnce(errno(code));
+        return handle;
+      });
+
+      await expect(edit("old", revision, "New", "renamed")).rejects.toThrow(
+        `Couldn't save /old: ${reason}`,
+      );
+      expect(await fs.readdir(dir)).toEqual(["old.md"]);
+      expect(await read("old.md")).toBe("Old");
+    },
+  );
+
   it("rejects an empty template", async () => {
     await expect(store.save({ name: "fix", description: "", template: "  " })).rejects.toThrow(
       "Template required",
