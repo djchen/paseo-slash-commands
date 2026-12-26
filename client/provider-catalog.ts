@@ -21,10 +21,10 @@ const RECHECK_MS = 2_000;
 export async function loadHostCatalog(
   hostId: string,
   provider: string,
-  options: { snapshot?: ProvidersSnapshot; signal?: AbortSignal } = {},
+  options: { snapshot: ProvidersSnapshot; signal?: AbortSignal },
 ): Promise<ProviderCatalog> {
   const { snapshot } = options;
-  if (snapshot && !isLoading(snapshot, provider)) return snapshotCatalog(snapshot, provider);
+  if (!isLoading(snapshot, provider)) return snapshotCatalog(snapshot, provider);
   let providers: Providers;
   try {
     providers = getPaseoClient(hostId).providers;
@@ -195,7 +195,7 @@ async function readProviderCatalog(
     // Count time already spent waiting. Don't let backoff skip the nine-second check.
     const next = askedAt < lastAskAt ? Math.min(askedAt + backoff, lastAskAt) : askedAt + backoff;
     delay = Math.max(0, next - Date.now());
-    backoff = delay ? Math.min(backoff * 2, RECHECK_MS) : 500;
+    backoff = Math.min(backoff * 2, RECHECK_MS);
   }
   return snapshotCatalog(snapshot, provider);
 }

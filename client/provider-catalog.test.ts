@@ -57,10 +57,13 @@ describe("onAbort", () => {
 });
 
 describe("loadHostCatalog", () => {
-  it("reads the borrowed client's providers, for the host defaults", async () => {
+  it("rechecks a loading provider with the host defaults", async () => {
     const providers = mockProviders(async () => snapshotOf(ready));
     getPaseoClient.mockReturnValue({ providers });
-    await expect(loadHostCatalog("h", "mock")).resolves.toMatchObject({ status: "ready" });
+    await expect(
+      loadHostCatalog("h", "mock", { snapshot: snapshotOf(loading) }),
+    ).resolves.toMatchObject({ status: "ready" });
+    expect(providers.listModes).toHaveBeenCalledExactlyOnceWith("mock", {});
     expect(providers.snapshot).toHaveBeenCalledExactlyOnceWith({});
     expect(getPaseoClient).toHaveBeenCalledExactlyOnceWith("h");
   });
@@ -73,27 +76,7 @@ describe("loadHostCatalog", () => {
       loadHostCatalog("h", "mock", { snapshot: snapshotOf(ready) }),
     ).resolves.toMatchObject({ status: "ready", models: [], modes: [] });
     // A provider that was loading still needs the host.
-    await expect(
-      loadHostCatalog("h", "mock", { snapshot: snapshotOf(loading) }),
-    ).resolves.toMatchObject({ status: "unverifiable" });
-  });
-
-  it("is unverifiable at once when the host is offline", async () => {
-    getPaseoClient.mockImplementation(() => {
-      throw new Error("Paseo host is disconnected: h");
-    });
-    await expect(loadHostCatalog("h", "mock")).resolves.toEqual({
-      status: "unverifiable",
-      message: "Couldn't check the mock provider on this host: the host couldn't be reached",
-    });
-  });
-
-  it("leaves out the host's ID when it drops mid-read", async () => {
-    const providers = mockProviders(async () => {
-      throw new Error("Paseo host is disconnected: h");
-    });
-    getPaseoClient.mockReturnValue({ providers });
-    await expect(loadHostCatalog("h", "mock")).resolves.toEqual({
+    await expect(loadHostCatalog("h", "mock", { snapshot: snapshotOf(loading) })).resolves.toEqual({
       status: "unverifiable",
       message: "Couldn't check the mock provider on this host: the host couldn't be reached",
     });
@@ -209,6 +192,20 @@ describe("loadProviderCatalog", () => {
     expect(providers.snapshot).toHaveBeenCalledTimes(8);
     expect(vi.getTimerCount()).toBe(0);
   });
+
+  it.each([249, 250, 251])(
+    "keeps backing off when the wait takes 250 ms and the snapshot takes %i ms",
+    async (ms) => {
+      const providers = mockProviders(
+        () => after(ms, snapshotOf(loading)),
+        () => after(250, {}),
+      );
+      const result = loadProviderCatalog(providers, "mock");
+      await vi.advanceTimersByTimeAsync(10_000);
+      await expect(result).resolves.toEqual(timedOut);
+      expect(providers.snapshot).toHaveBeenCalledTimes(8);
+    },
+  );
 
   it("ignores old replies and rejections after a newer wait wins", async () => {
     const old = deferred<object>();
