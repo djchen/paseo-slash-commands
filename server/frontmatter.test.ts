@@ -745,6 +745,79 @@ describe("writeCommandFile: presets", () => {
   );
 });
 
+describe("writeCommandFile: headers the parser would reject", () => {
+  it("adds new keys at the top when it rejects them after the last row", () => {
+    const original = "---\nagent:\n#note\n  build\n---\nB\n";
+    const saved = writeCommandFile(original, {
+      description: "",
+      template: "B",
+      argumentHint: "[file]",
+      preset: { provider: "mock" },
+    });
+    expect(saved).toBe(
+      '---\nargument-hint: "[file]"\npaseo-provider: mock\nagent:\n#note\n  build\n---\nB\n',
+    );
+    expect(parse(saved)).toMatchObject({
+      argumentHint: "[file]",
+      preset: { values: { provider: "mock" }, errors: [] },
+      warnings: [],
+    });
+  });
+
+  it("keeps an uneditable key when editing and pinning at the top", () => {
+    const original = "---\nargument-hint:\n#c\n  cont\n---\nBody\n";
+    const saved = writeCommandFile(original, {
+      description: "",
+      template: "Body",
+      preset: { provider: "mock" },
+    });
+    expect(saved).toBe("---\npaseo-provider: mock\nargument-hint:\n#c\n  cont\n---\nBody\n");
+    expect(parse(saved)).toMatchObject({
+      argumentHint: "cont",
+      preset: { values: { provider: "mock" }, errors: [] },
+      warnings: [],
+    });
+    const pinned = setPinnedInFile(saved, true);
+    expect(pinned).toBe(
+      "---\npaseo-pinned: true\npaseo-provider: mock\nargument-hint:\n#c\n  cont\n---\nBody\n",
+    );
+    expect(parse(pinned)).toMatchObject({
+      argumentHint: "cont",
+      pinned: true,
+      preset: { values: { provider: "mock" }, errors: [] },
+      warnings: [],
+    });
+  });
+
+  it("adds new keys at the top when the parser would absorb them into an explicit ? key", () => {
+    const original = "---\n? k\n#note\n t\n---\nB\n";
+    const saved = writeCommandFile(original, {
+      description: "",
+      template: "B",
+      argumentHint: "[file]",
+      preset: { provider: "zz" },
+    });
+    expect(saved).toBe(
+      '---\nargument-hint: "[file]"\npaseo-provider: zz\n? k\n#note\n t\n---\nB\n',
+    );
+    expect(parse(saved)).toMatchObject({
+      argumentHint: "[file]",
+      preset: { values: { provider: "zz" }, errors: [] },
+      warnings: [],
+    });
+  });
+
+  it("refuses a preset edit that would leave a header the parser rejects", () => {
+    const original = "---\n? k\npaseo-model: q\n \t:\n---\nB\n";
+    expect(parse(original).presetEditable).toBe(true);
+    expect(() =>
+      writeCommandFile(original, { description: "", template: "B", preset: null }),
+    ).toThrow(
+      "This header can't be safely changed in Paseo. Edit the header in the Markdown file.",
+    );
+  });
+});
+
 describe("PRESET_ID", () => {
   it("accepts nonempty IDs without whitespace or control characters", () => {
     expect("claude").toMatch(PRESET_ID);
@@ -1478,6 +1551,31 @@ describe("paseo-pinned: setPinnedInFile", () => {
     const pinned = setPinnedInFile("---\nx: |\n  line\n---\nB\n", true);
     expect(pinned).toBe("---\nx: |\n  line\npaseo-pinned: true\n---\nB\n");
     expect(parse(pinned).pinned).toBe(true);
+  });
+
+  // The parser rejects a key added below these rows, or absorbs it into the scalar above.
+  it.each([
+    ["a value below an unindented #comment", "agent:\n#note\n  build\n"],
+    ["a tab-only row above a comment", "agent:\n\t\n#note\n"],
+    ["an explicit ? key with a value below an unindented #comment", "? k\n#note\n t\n"],
+  ])("pins at the top when the parser wouldn't keep a key after %s", (_, header) => {
+    const original = `---\npaseo-provider: mock\n${header}---\nB\n`;
+    const pinned = setPinnedInFile(original, true);
+    expect(pinned).toBe(`---\npaseo-pinned: true\npaseo-provider: mock\n${header}---\nB\n`);
+    expect(parse(pinned)).toMatchObject({
+      pinned: true,
+      preset: { values: { provider: "mock" }, errors: [] },
+      warnings: [],
+    });
+    expect(setPinnedInFile(pinned, false)).toBe(original);
+  });
+
+  it("refuses an unpin that would leave a header the parser rejects", () => {
+    const original = "---\npaseo-pinned: true\n  \t: \n---\nB\n";
+    expect(parse(original).pinnedEditable).toBe(true);
+    expect(() => setPinnedInFile(original, false)).toThrow(
+      "This header can't be safely changed in Paseo. Edit the header in the Markdown file.",
+    );
   });
 
   it("keeps each row's line ending in a mixed-ending header", () => {

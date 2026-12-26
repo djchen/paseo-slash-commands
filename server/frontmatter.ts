@@ -17,9 +17,13 @@
 //
 // `paseo-pinned` is a known key but not a preset key: keep it out of `PRESET_*` and the preset
 // lock. Only one untagged, unanchored boolean `true` pins. `setPinnedInFile` writes the literal row
-// `paseo-pinned: true` (never `keyEdit`, which JSON-quotes), removes the row to unpin, keeps every
-// byte after the closing fence verbatim (no `normalizeTemplate`), and shares `headerRows`/`editRows`
-// with `writeCommandFile`.
+// `paseo-pinned: true` (never `keyEdit`, which JSON-quotes), removes the row to unpin, and keeps
+// every byte after the closing fence verbatim (no `normalizeTemplate`). Both `writeCommandFile` and
+// `setPinnedInFile` go through `headerRows`/`editHeader` (never `editRows` directly): `editHeader`
+// re-reads the edited header to verify it stays editable with every edit applied and untouched
+// known keys intact, retries insertions at the top, and otherwise throws `HEADER_LOCKED`. Because
+// `parseCommandFile` computes `*Editable` flags per row without trial edits, rare valid headers
+// whose edit still can't be parsed back cleanly are refused at write time.
 
 import {
   LineCounter,
@@ -113,6 +117,8 @@ const PINNED_INVALID = "paseo-pinned must be true or false";
 const PINNED_DUPLICATE = "More than one paseo-pinned in the header; the command isn't pinned";
 const PINNED_LOCKED =
   "This pin can't be safely changed in Paseo. Edit paseo-pinned in the Markdown file.";
+const HEADER_LOCKED =
+  "This header can't be safely changed in Paseo. Edit the header in the Markdown file.";
 const PRESET_LOCKED =
   "This preset can't be safely changed in Paseo. Edit the preset in the Markdown file.";
 const MALFORMED_WARNING =
@@ -479,9 +485,11 @@ function keyEdit(
   if (value === read.value && !(rewrite && read.comment !== null)) return null;
   if (read.comment === null) throw new Error(locked);
   return {
+    key,
     entry: read.entries[0],
     text: value ? `${key}: ${JSON.stringify(value)}` : null,
     comment: read.comment,
+    expected: value || null,
   };
 }
 
@@ -504,12 +512,15 @@ export function presetUnchanged(
 }
 
 interface KeyEdit {
+  key: string;
   /** The key's current entry, if any. */
   entry: Entry | undefined;
   /** The new `key: value` text, or null to remove the key. */
   text: string | null;
   /** A trailing comment to keep. */
   comment: string;
+  /** Expected value after re-reading: collapsed text, preset ID, `true` for pin, or null if removed. */
+  expected: string | true | null;
 }
 
 export interface CommandFields {
@@ -591,6 +602,66 @@ function editRows(rows: string[], header: string[], edits: KeyEdit[], anchor: nu
   return output.filter((line): line is string => Boolean(line));
 }
 
+function samePresetRead(a: PresetRead | undefined, b: PresetRead | undefined): boolean {
+  if (!a || !b) return a === b;
+  if ("value" in a && "value" in b) return a.value === b.value;
+  if ("error" in a && "error" in b) return a.error === b.error;
+  return false;
+}
+
+function sameEntry(a: Entry, b: Entry): boolean {
+  return (
+    a.key === b.key &&
+    collapseWhitespace(a.display) === collapseWhitespace(b.display) &&
+    a.brackets === b.brackets &&
+    a.flag === b.flag &&
+    a.comment === b.comment &&
+    samePresetRead(a.preset, b.preset)
+  );
+}
+
+function editMatches(after: Header, edit: KeyEdit): boolean {
+  const entries = after.entries.filter((entry) => entry.key === edit.key);
+  if (edit.expected === null) return entries.length === 0;
+  if (entries.length !== 1) return false;
+  const entry = entries[0]!;
+  if (entry.comment === null) return false;
+  if (edit.key === PINNED) return entry.flag === true;
+  if (PRESET_FIELD_BY_KEY.has(edit.key))
+    return (
+      entry.preset !== undefined && "value" in entry.preset && entry.preset.value === edit.expected
+    );
+  return !entry.brackets && collapseWhitespace(entry.display) === edit.expected;
+}
+
+function editApplied(before: Header, after: Header, edits: KeyEdit[]): boolean {
+  if (after.state !== "editable") return false;
+  if (!edits.every((edit) => editMatches(after, edit))) return false;
+  const editedKeys = new Set(edits.map((edit) => edit.key));
+  const unchangedBefore = before.entries.filter((entry) => !editedKeys.has(entry.key));
+  const unchangedAfter = after.entries.filter((entry) => !editedKeys.has(entry.key));
+  return (
+    unchangedBefore.length === unchangedAfter.length &&
+    unchangedBefore.every((entry, index) => sameEntry(entry, unchangedAfter[index]!))
+  );
+}
+
+/**
+ * `editRows`, but never turns a readable header into a malformed one or drops an edit. After some
+ * rows (such as a value below an unindented `#comment`, or an explicit `? key`), the parser
+ * rejects an added key or absorbs it into the scalar above, so it goes at the top instead.
+ */
+function editHeader({ split, read, rows }: HeaderRows, edits: KeyEdit[], anchor: number): string[] {
+  const header = split?.header ?? [];
+  if (edits.length === 0) return rows;
+  for (const at of anchor === 1 ? [1] : [anchor, 1]) {
+    const lines = editRows(rows, header, edits, at);
+    const edited = lines.slice(1, -1).map((line) => line.replace(/\r?\n$/, ""));
+    if (editApplied(read, readHeader(edited), edits)) return lines;
+  }
+  throw new Error(HEADER_LOCKED);
+}
+
 /**
  * Whether `body` needs an empty header before it so dropping the header won't turn a leading `---`
  * into a header or promote a body-leading BOM into the file's BOM.
@@ -607,7 +678,8 @@ export function writeCommandFile(
   original: string | null,
   { description, template, argumentHint, preset }: CommandFields,
 ): string {
-  const { split, read, bom, eol, rows } = headerRows(original);
+  const source = headerRows(original);
+  const { split, read, bom, eol, rows } = source;
   const descriptionRead = readKey(read, DESCRIPTION);
   const edits: KeyEdit[] = [];
   const descriptionEdit = keyEdit(DESCRIPTION, DESCRIPTION_LOCKED, descriptionRead, description);
@@ -626,7 +698,7 @@ export function writeCommandFile(
   edits.push(...presetEdits(read, preset));
 
   const anchor = insertAnchor(rows, descriptionRead, Boolean(descriptionEdit?.text));
-  const lines = editRows(rows, split?.header ?? [], edits, anchor);
+  const lines = editHeader(source, edits, anchor);
   const body = normalizeTemplate(template);
   const writeHeader =
     (edits.length === 0 && split?.header != null) || lines.length > 2 || needsHeader(body);
@@ -649,10 +721,13 @@ function presetEdits(read: Header, preset: PresetValues | null | undefined): Key
     const entry = entries[field][0];
     if (next === undefined && !entry) continue;
     if (next !== undefined && current?.values[field] === next) continue;
+    const key = PRESET_KEYS[field];
     edits.push({
+      key,
       entry,
-      text: next === undefined ? null : `${PRESET_KEYS[field]}: ${formatPresetValue(next)}`,
+      text: next === undefined ? null : `${key}: ${formatPresetValue(next)}`,
       comment: comments[field],
+      expected: next ?? null,
     });
   }
   return edits;
@@ -665,15 +740,22 @@ function presetEdits(read: Header, preset: PresetValues | null | undefined): Key
  * can't be safely changed.
  */
 export function setPinnedInFile(original: string, pinned: boolean): string {
-  const { split, read, bom, eol, rows, rest } = headerRows(original);
+  const source = headerRows(original);
+  const { read, bom, eol, rows, rest } = source;
   const pin = readKey(read, PINNED);
   const entry = pin.entries[0];
   if (pinned ? pin.entries.length === 1 && entry?.flag === true : pin.entries.length === 0)
     return original;
   if (pin.comment === null) throw new Error(PINNED_LOCKED);
-  const edit: KeyEdit = { entry, text: pinned ? `${PINNED}: true` : null, comment: pin.comment };
+  const edit: KeyEdit = {
+    key: PINNED,
+    entry,
+    text: pinned ? `${PINNED}: true` : null,
+    comment: pin.comment,
+    expected: pinned ? true : null,
+  };
   const anchor = insertAnchor(rows, readKey(read, DESCRIPTION), false);
-  const lines = editRows(rows, split?.header ?? [], [edit], anchor);
+  const lines = editHeader(source, [edit], anchor);
   const keepHeader = lines.length > 2 || needsHeader(rest);
   // A closing fence at the very end has no line ending; it only needs one before more text.
   const prefix = keepHeader ? lines.join("") : "";
