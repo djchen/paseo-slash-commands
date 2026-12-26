@@ -3,7 +3,13 @@
 // checks live in ../preset.ts; pillState and presetProblem share its missingFields verdict and
 // differ only in wording.
 import { PRESET_FIELDS, type PresetField } from "../../shared/commands";
-import { findModel, missingFields, type CheckedField, type ProviderCatalog } from "../preset";
+import {
+  findModel,
+  missingFields,
+  type CheckedField,
+  type ProviderCatalog,
+  type ProvidersSnapshot,
+} from "../preset";
 import { joinList } from "./names";
 
 /**
@@ -13,7 +19,7 @@ import { joinList } from "./names";
 export type PresetDraft = Partial<Record<PresetField, string>>;
 
 type ReadyProvider = Extract<ProviderCatalog, { status: "ready" }>;
-type ProviderEntry = ReadyProvider["entry"];
+type ProviderEntry = ProvidersSnapshot["entries"][number];
 
 /** The settings host's providers, and the selected provider's catalog. */
 export type CatalogState =

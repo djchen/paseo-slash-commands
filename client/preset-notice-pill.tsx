@@ -8,6 +8,8 @@
 //   and read live settings from `client.composers({ agentId })[0]` (falling back to the submitted
 //   settings), not the pill's last render: Enter can beat it.
 import {
+  useAgent,
+  useAgents,
   useComposers,
   type PluginClientContext,
   type PluginComposer,
@@ -30,7 +32,6 @@ import {
   useSyncExternalStore,
 } from "react";
 import { Text, View } from "react-native";
-import { agentCwd, CATALOG_RETRY_MS, type AgentCatalogs } from "./agent-catalog";
 import { routedCommands, type CommandStore } from "./command-store";
 import { parseInvocation, PRESET_SKIPPED_MS, typingPublished } from "./composer";
 import {
@@ -39,18 +40,15 @@ import {
   ownedCommand,
   ownershipLost,
   presetProviders,
-  type ProviderCatalog,
 } from "./preset";
 import {
   agentValue,
-  catalogNeeded,
   hasConfirmedDifference,
   presetWarning,
   sentSummary,
   warningKey,
   warningLabel,
   warningSummary,
-  type CatalogState,
   type PresetSend,
   type PresetSends,
   type PresetWarning,
@@ -59,8 +57,6 @@ import { errorText } from "./settings/names";
 import { PRESET_FIELD_TITLES } from "./settings/preset-model";
 import { Button, interfaceScale, Row, useStyles } from "./settings/ui";
 
-/** The longest wait between the pill's reads of a catalog that couldn't be loaded. */
-const MAX_RETRY_MS = 5 * 60_000;
 const APPLY_BUSY = "This agent's preset settings are still being applied. Wait for it to finish.";
 
 // Ignores the host's icon color on purpose: the pill stays warning-colored in every state.
@@ -104,7 +100,6 @@ function valueRow(
 export function createPresetNoticePill(
   store: CommandStore,
   sends: PresetSends,
-  agentCatalogs: AgentCatalogs,
   client: Pick<PluginClientContext, "composers">,
   openSettings: () => void,
 ): ComponentType<PluginComposerPillItemProps> {
@@ -136,19 +131,13 @@ export function createPresetNoticePill(
 
   /**
    * Toasts that a typed command ran with the agent's settings, judged by the file that was sent and
-   * the agent's current live settings (or at submit, if unavailable). Waits for the catalog when a
-   * default needs resolving; the send has already gone out.
+   * the agent's current live settings (or at submit, if unavailable).
    */
-  async function announceSent(send: PresetSend, toast: ToastApi): Promise<void> {
+  function announceSent(send: PresetSend, toast: ToastApi): void {
     const agentKey = `${send.hostId}\n${send.agentId}`;
     const current = client.composers({ agentId: send.agentId })[0]?.agent;
     const agent = current?.provider ? current : send.agent;
-    const provider = catalogNeeded(send.command, agent);
-    let catalog: ProviderCatalog | null = null;
-    if (provider) {
-      catalog = (await agentCatalogs.load(send.hostId, send.agentId, provider, send.cwd)).catalog;
-    }
-    const warning = presetWarning(send.command, agent, catalog);
+    const warning = presetWarning(send.command, agent);
     if (!warning || dismissed.get(agentKey) === warningKey(warning, agent)) return;
     toast.show(sentSummary(warning), { variant: "warning", durationMs: PRESET_SKIPPED_MS });
   }
@@ -163,6 +152,7 @@ export function createPresetNoticePill(
     agentId: string,
     warning: Extract<PresetWarning, { kind: "mismatch" }>,
     start: PluginComposer,
+    cwd: string | null,
   ): Promise<void> {
     const agentKey = `${hostId}\n${agentId}`;
     const { name, revision } = warning.command;
@@ -178,12 +168,12 @@ export function createPresetNoticePill(
     applying.add(agentKey);
     notify();
     try {
-      const providers = presetProviders(name, hostId);
-      const cwd = await agentCwd(hostId, agentId);
+      // Without a directory, validation would silently use the host's defaults.
       if (!cwd)
         throw new Error(
           `/${name} wasn't applied because the agent's working directory couldn't be read. Try again.`,
         );
+      const providers = presetProviders(name, hostId);
       // Lets each setter's update reach the published composer before its value is read back.
       await applyPreset(name, warning.preset, providers, owned, start.agent, typingPublished, cwd);
     } catch (error) {
@@ -199,15 +189,13 @@ export function createPresetNoticePill(
     }
   }
 
-  /** `retry` is false for the details: they read once and leave retries to the pill. */
-  function useWarning(hostId: string, agentId: string, retry: boolean) {
+  function useWarning(hostId: string, agentId: string) {
     const state = useSyncExternalStore(store.listen, store.getState, store.getState);
     const commands = useMemo(() => routedCommands(state), [state]);
     const composer: PluginComposer | null = useComposers({ agentId })[0] ?? null;
     const agentKey = `${hostId}\n${agentId}`;
     useLayoutEffect(() => {
       if (!composer) return;
-      agentCatalogs.trackComposer(hostId, agentId, composer);
       owners.set(agentKey, (owners.get(agentKey) ?? 0) + 1);
       return () => {
         const remaining = (owners.get(agentKey) ?? 0) - 1;
@@ -217,41 +205,7 @@ export function createPresetNoticePill(
     }, [hostId, agentId, agentKey, composer]);
     const agent = composer?.agent ?? null;
     const command = composer ? (parseInvocation(composer.prompt, commands)?.command ?? null) : null;
-    const provider = catalogNeeded(command, agent);
-    const commandName = command?.name;
-    useEffect(() => {
-      if (!provider) return;
-      let active = true;
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      let attempt = 0;
-      const ready = () => agentCatalogs.latest(hostId, agentId, provider)?.status === "ready";
-      // A ready catalog is read once per effect run and not polled: defaults that change on the
-      // host show after a send, an expansion, a command or provider change, or when the details
-      // open. Anything else, `unavailable` included (a provider can be installed or enabled while
-      // the prompt stays typed), is read again with exponential backoff.
-      const refresh = async () => {
-        // Another reader may have settled a ready catalog during the backoff.
-        if (attempt > 0 && ready()) return;
-        const { expires } = await agentCatalogs.load(hostId, agentId, provider);
-        if (!active || !retry || ready()) return;
-        const backoff = Math.min(CATALOG_RETRY_MS * 2 ** attempt++, MAX_RETRY_MS);
-        timer = setTimeout(() => void refresh(), Math.max(expires - Date.now(), backoff));
-      };
-      void refresh();
-      return () => {
-        active = false;
-        clearTimeout(timer);
-      };
-      // The command is a dependency so that switching commands reads again, as retyping does.
-    }, [hostId, agentId, provider, commandName, retry]);
-    // The latest settled catalog shows at once, whatever its age, in the pill and its details
-    // alike, so a retyped command doesn't flash its loading state and both build the same
-    // dismissal key.
-    const readLatest = () =>
-      provider ? agentCatalogs.latest(hostId, agentId, provider) : undefined;
-    const latest = useSyncExternalStore(agentCatalogs.subscribe, readLatest, readLatest);
-    const catalog: CatalogState = provider ? (latest ?? "loading") : null;
-    const warning = presetWarning(command, agent, catalog);
+    const warning = presetWarning(command, agent);
     const readDismissed = () => dismissed.get(agentKey);
     const dismissedKey = useSyncExternalStore(subscribe, readDismissed, readDismissed);
     const readApplying = () => applying.has(agentKey);
@@ -268,12 +222,11 @@ export function createPresetNoticePill(
   }
 
   function Details({ host, theme, layout, agentId, close }: PluginComposerPillPopoverProps) {
-    const {
-      warning,
-      composer,
-      busy,
-      dismiss: dismissWarning,
-    } = useWarning(host.id, agentId, false);
+    const { warning, composer, busy, dismiss: dismissWarning } = useWarning(host.id, agentId);
+    // The directory Paseo reads this agent's own catalog for.
+    // Look up the ref: Paseo plans to drop string IDs in `useAgent`.
+    const [ref] = useAgents({ hosts: [host.id], where: (item) => item.id === agentId });
+    const cwd = useAgent(ref ?? agentId, (agent) => agent.cwd);
     const styles = useStyles(theme);
     const scale = interfaceScale(theme);
     const toast = useToast();
@@ -319,7 +272,7 @@ export function createPresetNoticePill(
         return;
       }
       try {
-        await applyToAgent(host.id, agentId, warning, composer);
+        await applyToAgent(host.id, agentId, warning, composer, cwd);
       } catch (caught) {
         toast.error(errorText(caught));
         return;
@@ -392,15 +345,13 @@ export function createPresetNoticePill(
     agentId,
     openPopover,
   }: PluginComposerPillItemProps) {
-    const { warning } = useWarning(host.id, agentId, true);
+    const { warning } = useWarning(host.id, agentId);
     const toast = useToast();
     useEffect(
       () =>
         sends.subscribe((send) => {
           if (send.hostId !== host.id || send.agentId !== agentId) return false;
-          void announceSent(send, toast).catch((error: unknown) =>
-            console.warn(`[slash-commands] couldn't report /${send.command.name}'s preset:`, error),
-          );
+          announceSent(send, toast);
           return true;
         }),
       [host.id, agentId, toast],

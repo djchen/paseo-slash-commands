@@ -1,8 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Command } from "../shared/commands";
-import type { PresetDifference, ProviderCatalog } from "./preset";
+import type { PresetDifference } from "./preset";
 import {
-  catalogNeeded,
   createPresetSends,
   describeDifferences,
   presetWarning,
@@ -30,29 +29,19 @@ const agent = (
   metadata: {},
   ...settings,
 });
-const CATALOG = {
-  status: "ready",
-  entry: { provider: "mock", defaultModeId: "load-test" },
-  modes: [],
-  models: [
-    { provider: "mock", id: "ten-second-stream", label: "10s", isDefault: true },
-    { provider: "mock", id: "five-minute-stream", label: "5m" },
-  ],
-} as unknown as ProviderCatalog;
-
 describe("presetWarning", () => {
   it("says nothing without a preset, for a matching agent, or before Paseo loads the agent", () => {
-    expect(presetWarning(null, agent(), null)).toBeNull();
-    expect(presetWarning(cmd("review"), agent(), null)).toBeNull();
-    expect(presetWarning(withPreset(), agent(), null)).toBeNull();
-    expect(presetWarning(withPreset(), agent({ provider: null }), null)).toBeNull();
-    expect(presetWarning(withPreset(), null, null)).toBeNull();
+    expect(presetWarning(null, agent())).toBeNull();
+    expect(presetWarning(cmd("review"), agent())).toBeNull();
+    expect(presetWarning(withPreset(), agent())).toBeNull();
+    expect(presetWarning(withPreset(), agent({ provider: null }))).toBeNull();
+    expect(presetWarning(withPreset(), null)).toBeNull();
   });
 
   it("lists the settings that differ", () => {
     const command = withPreset();
     expect(
-      presetWarning(command, agent({ model: "five-minute-stream", thinking: "high" }), null),
+      presetWarning(command, agent({ model: "five-minute-stream", thinking: "high" })),
     ).toEqual({
       kind: "mismatch",
       command,
@@ -62,35 +51,29 @@ describe("presetWarning", () => {
         { field: "thinking", actual: "high" },
       ],
     });
-    expect(presetWarning(command, agent({ provider: "claude" }), null)).toMatchObject({
+    expect(presetWarning(command, agent({ provider: "claude" }))).toMatchObject({
       differences: [{ field: "provider", actual: "claude" }],
     });
   });
 
   it("warns about a preset with errors whatever the agent", () => {
     const command = withPreset({ model: "x" }, [{ field: "provider", message: "required" }]);
-    expect(presetWarning(command, null, null)).toEqual({ kind: "errors", command });
+    expect(presetWarning(command, null)).toEqual({ kind: "errors", command });
   });
 
-  it("resolves defaults from the catalog, holding back unconfirmed ones while it loads", () => {
-    const command = withPreset({ provider: "mock", model: "ten-second-stream" });
-    const usesDefault = agent({ model: null });
-    expect(catalogNeeded(command, usesDefault)).toBe("mock");
-    expect(catalogNeeded(command, agent())).toBeNull();
-    expect(presetWarning(command, usesDefault, "loading")).toBeNull();
-    // The default model is the preset's.
-    expect(presetWarning(command, usesDefault, CATALOG)).toBeNull();
+  it("reports settings Paseo couldn't resolve, in the presets' order, alongside those that differ", () => {
+    const command = withPreset({ ...PRESET, mode: "plan" });
     expect(
-      presetWarning(
-        withPreset({ provider: "mock", model: "five-minute-stream" }),
-        usesDefault,
-        CATALOG,
-      ),
-    ).toMatchObject({ differences: [{ field: "model", actual: "ten-second-stream" }] });
-    const unverifiable = { status: "unverifiable", message: "offline" } as const;
-    expect(presetWarning(command, usesDefault, unverifiable)).toMatchObject({
-      differences: [{ field: "model", actual: null }],
+      presetWarning(command, agent({ model: null, mode: "ask", thinking: null })),
+    ).toMatchObject({
+      differences: [
+        { field: "model", actual: null },
+        { field: "mode", actual: "ask" },
+        { field: "thinking", actual: null },
+      ],
     });
+    // A field the preset doesn't set isn't reported.
+    expect(presetWarning(withPreset(), agent({ mode: null }))).toBeNull();
   });
 });
 
@@ -106,7 +89,7 @@ it("describes each difference, and an unconfirmed default", () => {
 });
 
 it("summarizes a warning", () => {
-  const warning = presetWarning(withPreset(), agent({ thinking: "high" }), null)!;
+  const warning = presetWarning(withPreset(), agent({ thinking: "high" }))!;
   expect(warningSummary(warning)).toBe(
     "/review will use this agent's settings. Its preset differs: thinking low (agent: high).",
   );
@@ -139,7 +122,7 @@ it("calls a warning unverified only when no difference is confirmed", () => {
 
 it("keys a warning by the command's revision and the agent's settings", () => {
   const command = withPreset();
-  const warning = presetWarning(command, agent({ thinking: "high" }), null)!;
+  const warning = presetWarning(command, agent({ thinking: "high" }))!;
   const key = warningKey(warning, agent({ thinking: "high" }));
   expect(warningKey(warning, agent({ thinking: "high" }))).toBe(key);
   expect(warningKey(warning, agent({ thinking: "medium" }))).not.toBe(key);
@@ -154,7 +137,6 @@ describe("createPresetSends", () => {
     agentId: "a1",
     command: withPreset(),
     agent: agent(),
-    cwd: "/repo",
   };
 
   it("stops at the first listener that handles a send", () => {

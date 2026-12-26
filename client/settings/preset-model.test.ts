@@ -38,8 +38,8 @@ const MOCK = {
       ],
     },
   ],
-} as unknown as Ready["entry"];
-const ready: Ready = { status: "ready", entry: MOCK, models: MOCK.models!, modes: MOCK.modes! };
+} as unknown as ReadyCatalog["providers"][number];
+const ready: Ready = { status: "ready", models: MOCK.models!, modes: MOCK.modes! };
 const noModes: Ready = { ...ready, modes: [] };
 
 const catalogs = {

@@ -1,9 +1,8 @@
 // The warning shown above a running agent's composer while its prompt invokes a command whose
 // preset the agent doesn't match. Sending is never blocked: a typed `/cmd` runs with the agent's
 // own settings unless the user applies the preset first.
-import type { PluginComposer } from "@getpaseo/plugin/client";
 import { validPreset, type Command, type PresetValues } from "../shared/commands";
-import { presetMismatch, type PresetDifference, type ProviderCatalog } from "./preset";
+import { presetDifferences, type AgentControls, type PresetDifference } from "./preset";
 
 export type PresetWarning =
   | { kind: "errors"; command: Command }
@@ -14,55 +13,20 @@ export type PresetWarning =
       differences: readonly PresetDifference[];
     };
 
-/** The catalog a warning still needs: none, one that is loading, or the loaded one. */
-export type CatalogState = ProviderCatalog | "loading" | null;
-
-/** An agent's settings as a composer reports them; a null provider means Paseo hasn't loaded it. */
-export type AgentControls = Pick<
-  PluginComposer["agent"],
-  "provider" | "model" | "mode" | "thinking"
->;
-
-/** `command`'s valid preset compared with a loaded `agent`, resolving `catalog`'s defaults. */
-function compare(
-  command: Command | null,
-  agent: AgentControls | null,
-  catalog: ProviderCatalog | null,
-) {
-  const preset = command ? validPreset(command) : null;
-  if (!preset || !agent?.provider) return null;
-  return { preset, ...presetMismatch(preset, { ...agent, provider: agent.provider }, catalog) };
-}
-
-/**
- * Whether `command` needs the host catalog to compare with `agent`: only a default (null) setting
- * does. Null when there's nothing to check.
- */
-export function catalogNeeded(command: Command | null, agent: AgentControls | null): string | null {
-  const known = compare(command, agent, null);
-  return known?.unresolved.length ? known.preset.provider : null;
-}
-
 /**
  * What to warn about `command` in a composer whose agent runs with `agent`, or null when the agent
- * matches its preset (or it has none). Settings Paseo hasn't loaded yet aren't warned about. While
- * the catalog loads, only settings that already differ are reported; a default it can't confirm
- * is reported once it has loaded.
+ * matches its preset (or it has none). An agent Paseo hasn't loaded isn't warned about. A default
+ * it can't confirm is, even while Paseo is still loading it: the command would run with it.
  */
 export function presetWarning(
   command: Command | null,
   agent: AgentControls | null,
-  catalog: CatalogState,
 ): PresetWarning | null {
   if (!command?.preset) return null;
-  if (!validPreset(command)) return { kind: "errors", command };
-  const compared = compare(command, agent, catalog === "loading" ? null : catalog);
-  if (!compared) return null;
-  const { preset, mismatches, unresolved } = compared;
-  const differences = [
-    ...mismatches,
-    ...(catalog === "loading" ? [] : unresolved.map((field) => ({ field, actual: null }))),
-  ];
+  const preset = validPreset(command);
+  if (!preset) return { kind: "errors", command };
+  if (!agent?.provider) return null;
+  const differences = presetDifferences(preset, agent);
   return differences.length ? { kind: "mismatch", command, preset, differences } : null;
 }
 
@@ -127,8 +91,6 @@ export interface PresetSend {
   command: Command;
   /** The agent's settings when it was submitted. */
   agent: AgentControls;
-  /** The agent's working directory, for resolving its default settings. */
-  cwd: string;
 }
 
 /** Listeners return true when they handled a send; later ones don't see it. */

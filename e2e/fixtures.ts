@@ -77,12 +77,14 @@ const isDaemonSocket = (port: number) => (url: URL) =>
 
 /**
  * Install before navigation: Playwright can't route sockets that are already open. Use `hold` and
- * `release` for a slow connection, or `block`, `mute` and `unblock` for an outage. Don't mix the two:
- * `unblock` strands held replies, and `release` cancels `mute`.
+ * `release` for a slow connection (`hold(filter)` for only some replies), or `block`, `mute` and
+ * `unblock` for an outage. Don't mix the two: `unblock` strands held replies, and `release` cancels
+ * `mute`.
  */
 export async function proxyDaemonSockets(page: Page, port: number) {
   let blocked: false | "refuse" | "hang" = false;
   let replies: "send" | "hold" | "mute" = "send";
+  let holds: (reply: string | Buffer) => boolean = () => true;
   let muted = 0;
   const live = new Set<{
     client: WebSocketRoute;
@@ -108,7 +110,7 @@ export async function proxyDaemonSockets(page: Page, port: number) {
     client.onMessage((message) => server.send(message));
     server.onMessage((message) => {
       if (replies === "mute") muted++;
-      else if (replies === "hold") pair.held.push(message);
+      else if (replies === "hold" && holds(message)) pair.held.push(message);
       else client.send(message);
     });
     client.onClose((code, reason) => {
@@ -140,8 +142,9 @@ export async function proxyDaemonSockets(page: Page, port: number) {
       hanging.clear();
     },
     hanging: () => hanging.size,
-    hold() {
+    hold(filter: typeof holds = () => true) {
       replies = "hold";
+      holds = filter;
     },
     hasReplies: () => [...live].some(({ held }) => held.length > 0),
     release() {

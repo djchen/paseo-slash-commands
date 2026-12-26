@@ -78,10 +78,8 @@ describe("index.client", () => {
 
     const { id } = client.addSettingsScreen.mock.calls[0]![0];
     expect(id).toBe("commands");
-    const [, composerCatalogs, composerOpenSettings] = vi.mocked(createComposerItem).mock.calls[0]!;
-    const [, , pillCatalogs, pillClient, pillOpenSettings] =
-      vi.mocked(createPresetNoticePill).mock.calls[0]!;
-    expect(pillCatalogs).toBe(composerCatalogs);
+    const [, composerOpenSettings] = vi.mocked(createComposerItem).mock.calls[0]!;
+    const [, , pillClient, pillOpenSettings] = vi.mocked(createPresetNoticePill).mock.calls[0]!;
     expect(pillClient).toBe(client);
     for (const openSettings of [composerOpenSettings, pillOpenSettings]) {
       client.openSettings.mockClear();

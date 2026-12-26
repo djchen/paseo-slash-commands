@@ -66,14 +66,12 @@ describe("onAbort", () => {
 });
 
 describe("loadHostCatalog", () => {
-  it("reads the borrowed client's providers, for the host defaults or a directory", async () => {
+  it("reads the borrowed client's providers, for the host defaults", async () => {
     const { providers } = mockProviders(async () => snapshotOf(ready));
     getPaseoClient.mockReturnValue({ providers });
     await expect(loadHostCatalog("h", "mock")).resolves.toMatchObject({ status: "ready" });
-    expect(providers.snapshot).toHaveBeenLastCalledWith({});
-    await loadHostCatalog("h", "mock", { cwd: Promise.resolve("/repo") });
-    expect(providers.snapshot).toHaveBeenLastCalledWith({ cwd: "/repo" });
-    expect(getPaseoClient.mock.calls).toEqual([["h"], ["h"]]);
+    expect(providers.snapshot).toHaveBeenCalledExactlyOnceWith({});
+    expect(getPaseoClient).toHaveBeenCalledExactlyOnceWith("h");
   });
 
   it("answers from a loaded snapshot while the host is offline", async () => {
@@ -95,7 +93,7 @@ describe("loadHostCatalog", () => {
     getPaseoClient.mockImplementation(() => {
       throw new Error("Paseo host is disconnected: h");
     });
-    await expect(loadHostCatalog("h", "mock", { cwd: never() })).resolves.toEqual({
+    await expect(loadHostCatalog("h", "mock")).resolves.toEqual({
       status: "unverifiable",
       message: "Couldn't check the mock provider on this host: the host couldn't be reached",
     });
@@ -110,15 +108,6 @@ describe("loadHostCatalog", () => {
       status: "unverifiable",
       message: "Couldn't check the mock provider on this host: the host couldn't be reached",
     });
-  });
-
-  it("doesn't fall back to the host defaults when the directory is unknown", async () => {
-    const { providers } = mockProviders(async () => snapshotOf(ready));
-    getPaseoClient.mockReturnValue({ providers });
-    await expect(
-      loadHostCatalog("h", "mock", { cwd: Promise.resolve(undefined) }),
-    ).resolves.toMatchObject({ status: "unverifiable" });
-    expect(providers.snapshot).not.toHaveBeenCalled();
   });
 });
 
