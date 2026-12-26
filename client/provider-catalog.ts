@@ -13,6 +13,11 @@ type Mode = NonNullable<ProviderEntry["modes"]>[number];
 const CATALOG_TIMEOUT_MS = 10_000;
 const RECHECK_MS = 2_000;
 
+// React Native provides this clock but omits it from its global types.
+declare const performance: { now(): number };
+// Keep retry delays in whole milliseconds so timers don't truncate a fractional final delay.
+const now = () => Math.floor(performance.now());
+
 /**
  * `provider`'s catalog on `hostId`, with host defaults; a host that can't be reached is reported as
  * unverifiable. A `snapshot` that already answers needs no connection, so the editor can still switch
@@ -159,7 +164,7 @@ async function firstAnswer(
     await new Promise<void>((resolve, reject) => {
       const send = () => {
         if (signal.aborted) return;
-        const remaining = lastAskAt - Date.now();
+        const remaining = lastAskAt - now();
         if (remaining > 0) timer = setTimeout(send, Math.min(RECHECK_MS, remaining));
         void ask().then(() => resolve(), reject);
       };
@@ -182,11 +187,11 @@ async function readProviderCatalog(
   signal: AbortSignal,
 ): Promise<ProviderCatalog> {
   // Leave a second for the final answer and snapshot, including on a slow first read.
-  const lastAskAt = Date.now() + CATALOG_TIMEOUT_MS - 1_000;
+  const lastAskAt = now() + CATALOG_TIMEOUT_MS - 1_000;
   let askedAt = 0;
   // A disconnected borrowed client can throw synchronously, even on a timer.
   const ask = async () => {
-    askedAt = Date.now();
+    askedAt = now();
     return providers.listModes(provider, options);
   };
   let snapshot = known ?? (await providers.snapshot(options));
@@ -199,9 +204,7 @@ async function readProviderCatalog(
     snapshot = await providers.snapshot(options);
     // Pace from the latest retry.
     delay =
-      askedAt >= lastAskAt
-        ? null
-        : Math.max(0, Math.min(askedAt + backoff, lastAskAt) - Date.now());
+      askedAt >= lastAskAt ? null : Math.max(0, Math.min(askedAt + backoff, lastAskAt) - now());
     backoff = Math.min(backoff * 2, RECHECK_MS);
   }
   return snapshotCatalog(snapshot, provider);

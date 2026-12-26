@@ -31,7 +31,7 @@ function mockProviders(snapshot: () => Promise<ProvidersSnapshot>, listModes = a
 
 beforeEach(() => {
   getPaseoClient.mockReset();
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date", "performance"] });
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -207,13 +207,14 @@ describe("loadProviderCatalog", () => {
     },
   );
 
-  it.each([0, 1_000])(
-    "stops after the nine-second retry still shows loading (clock jumps forward %i ms)",
+  it.each([-1_000, 0, 1_000])(
+    "stops after the nine-second retry still shows loading (clock adjustment: %i ms)",
     async (jump) => {
       const providers = mockProviders(async () => snapshotOf(loading), never);
       const result = loadProviderCatalog(providers, "mock");
-      await vi.advanceTimersByTimeAsync(8_999);
+      await vi.advanceTimersByTimeAsync(7_000);
       vi.setSystemTime(Date.now() + jump);
+      await vi.advanceTimersByTimeAsync(1_999);
       providers.listModes.mockResolvedValueOnce({});
       await vi.advanceTimersByTimeAsync(1_001);
       await expect(result).resolves.toEqual(timedOut);
