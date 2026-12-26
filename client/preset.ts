@@ -197,9 +197,10 @@ async function readProviderCatalog(
   signal: AbortSignal,
 ): Promise<ProviderCatalog> {
   let snapshot = known ?? (await providers.snapshot(options));
-  if (isLoading(snapshot, provider) && !signal.aborted) {
-    // The daemon answers this once this provider has loaded, whatever the others are doing. The
-    // answer itself isn't used: a snapshot tells a missing, disabled or failed provider apart.
+  // A new refresh can overtake the one listModes waited for. Cap repeated immediate replies.
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (signal.aborted || !isLoading(snapshot, provider)) break;
+    // Only the snapshot distinguishes missing, disabled and failed providers.
     await providers.listModes(provider, options);
     if (!signal.aborted) snapshot = await providers.snapshot(options);
   }

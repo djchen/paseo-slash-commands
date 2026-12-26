@@ -16,7 +16,7 @@ type Entry = ProvidersSnapshot["entries"][number];
 
 const ready = { provider: "mock", status: "ready", enabled: true } as Entry;
 const loading = { ...ready, status: "loading" } as Entry;
-const snapshotOf = (entry: Entry) => ({ entries: [entry] }) as ProvidersSnapshot;
+const snapshotOf = (...entries: Entry[]) => ({ entries }) as ProvidersSnapshot;
 const never = () => new Promise<never>(() => {});
 const after = <T>(ms: number, value: T) =>
   new Promise<T>((resolve) => setTimeout(() => resolve(value), ms));
@@ -114,10 +114,9 @@ describe("loadProviderCatalog", () => {
 
   it("reads a loaded provider's catalog from one snapshot, whatever the others are doing", async () => {
     const models = [{ provider: "mock", id: "m1", label: "M1" }];
-    const providers = mockProviders(async () => ({
-      ...snapshotOf({ ...ready, models } as Entry),
-      entries: [{ ...loading, provider: "slow" }, { ...ready, models } as Entry],
-    }));
+    const providers = mockProviders(async () =>
+      snapshotOf({ ...loading, provider: "slow" }, { ...ready, models }),
+    );
     await expect(loadProviderCatalog(providers, "mock", { cwd: "/repo" })).resolves.toEqual({
       status: "ready",
       models,
@@ -150,14 +149,6 @@ describe("loadProviderCatalog", () => {
       entry: { ...ready, status: "unavailable", enabled: false } as Entry,
       expected: { status: "unavailable", message: "The mock provider is turned off on this host" },
     },
-    {
-      result: "is loading again",
-      entry: loading,
-      expected: {
-        status: "unverifiable",
-        message: "Couldn't check the mock provider on this host: it is loading",
-      },
-    },
   ])("waits for a loading provider, then reads it again when it $result", async (row) => {
     let loaded = false;
     const providers = mockProviders(
@@ -178,6 +169,26 @@ describe("loadProviderCatalog", () => {
     expect(providers.snapshot).toHaveBeenLastCalledWith({ cwd: "/repo" });
     expect(providers.listModes).toHaveBeenCalledOnce();
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it.each([2, 3])("waits through %i overlapping provider refreshes", async (refreshes) => {
+    let reads = 0;
+    const providers = mockProviders(async () => snapshotOf(reads++ < refreshes ? loading : ready));
+    await expect(loadProviderCatalog(providers, "mock")).resolves.toMatchObject({
+      status: "ready",
+    });
+    expect(providers.listModes).toHaveBeenCalledTimes(refreshes);
+  });
+
+  it("stops after three waits even if a fourth would succeed", async () => {
+    let reads = 0;
+    const providers = mockProviders(async () => snapshotOf(reads++ < 4 ? loading : ready));
+    await expect(loadProviderCatalog(providers, "mock")).resolves.toEqual({
+      status: "unverifiable",
+      message: "Couldn't check the mock provider on this host: it is loading",
+    });
+    expect(providers.listModes).toHaveBeenCalledTimes(3);
+    expect(providers.snapshot).toHaveBeenCalledTimes(4);
   });
 
   it("waits at once for a provider that was loading in a snapshot passed in", async () => {
@@ -206,17 +217,17 @@ describe("loadProviderCatalog", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it("gives up at the timeout and sends nothing once the provider answers late", async () => {
+  it("shares the timeout across waits and sends nothing once the provider answers late", async () => {
     const providers = mockProviders(
       async () => snapshotOf(loading),
-      () => after(12_000, {}),
+      () => after(6_000, {}),
     );
     const result = loadProviderCatalog(providers, "mock");
     await vi.advanceTimersByTimeAsync(10_000);
     await expect(result).resolves.toEqual(timedOut);
     await vi.advanceTimersByTimeAsync(5_000);
-    expect(providers.snapshot).toHaveBeenCalledOnce();
-    expect(providers.listModes).toHaveBeenCalledOnce();
+    expect(providers.snapshot).toHaveBeenCalledTimes(2);
+    expect(providers.listModes).toHaveBeenCalledTimes(2);
     expect(vi.getTimerCount()).toBe(0);
   });
 
