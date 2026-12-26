@@ -140,7 +140,7 @@ describe("composer picker", () => {
       return frames.length;
     });
     // `flush` relies on a real setImmediate.
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
   });
   afterEach(() => {
     vi.useRealTimers();
@@ -176,14 +176,11 @@ describe("composer picker", () => {
     };
     let lastRender: Parameters<typeof renderCurrent> = [];
     const beforeSet = vi.fn<(field: string, value: string) => void | Promise<void>>();
-    const unsubscribe = vi.fn();
     const providers = {
       snapshot: vi.fn(async (_options?: { cwd?: string }): Promise<{ entries: unknown[] }> => ({
         entries: [MOCK_ENTRY],
       })),
-      subscribe: vi.fn((_handler: () => void) => unsubscribe),
-      listModels: vi.fn(),
-      listModes: vi.fn(),
+      listModes: vi.fn(async (_provider: string, _options?: object): Promise<object> => ({})),
     };
     // Paseo borrows the app's connection, so this returns at once, or throws while it's offline.
     const getClient = vi.fn((_hostId: string) => ({ providers }));
@@ -370,7 +367,6 @@ describe("composer picker", () => {
       setters,
       beforeSet,
       providers,
-      unsubscribe,
       getClient,
       agent: () => agent,
       setAgent: (next: Partial<PluginComposer["agent"]>) => {
@@ -945,7 +941,10 @@ describe("composer picker", () => {
     // so paint on the next timer turn and let the fake clock follow real time; tests that need a
     // publication between the press and the paint still call `paint()` themselves first.
     beforeEach(() => {
-      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+      vi.useFakeTimers({
+        toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"],
+        shouldAdvanceTime: true,
+      });
       vi.stubGlobal("requestAnimationFrame", (callback: (time: number) => void) => {
         frames.push(callback);
         setTimeout(paint, 0);
@@ -953,6 +952,8 @@ describe("composer picker", () => {
       });
     });
     /** Lets an application run through its paints and host reads, including one after each setter. */
+    /** How often a preset checks that it still owns its draft while the catalog loads. */
+    const OWNED_POLL_MS = 100;
     const drain = async () => {
       for (let i = 0; i < 15; i++) await vi.advanceTimersByTimeAsync(1);
     };
@@ -1202,34 +1203,18 @@ describe("composer picker", () => {
       expect(p.setPrompt).not.toHaveBeenCalled();
     });
 
-    it("refuses when the provider is still loading at the deadline", async () => {
+    it("asks for another try when the provider is still loading after a short wait", async () => {
       const p = picker();
       p.providers.snapshot.mockResolvedValue({ entries: [LOADING] } as never);
+      p.providers.listModes.mockReturnValue(new Promise(() => {}));
       const { expandButton } = p.render([withPreset()], "/review x");
       const run = expect(press(expandButton!)).rejects.toThrow(
-        "Couldn't check the mock provider on this host: it is loading",
+        /^\/review wasn't applied\. Paseo is still loading .+ on this host\. Try again in a moment\.$/,
       );
-      await vi.advanceTimersByTimeAsync(10_000);
+      await vi.advanceTimersByTimeAsync(3_000);
       await run;
-      expect(p.unsubscribe).toHaveBeenCalledOnce();
       expect(calls(p.setters)).toEqual([]);
       expect(p.setPrompt).not.toHaveBeenCalled();
-    });
-
-    it("applies once the provider finishes loading, re-reading on its update", async () => {
-      const p = picker();
-      p.providers.snapshot.mockResolvedValueOnce({ entries: [LOADING] } as never);
-      const { expandButton } = p.render([withPreset()], "/review x");
-      const { run } = await pressed(expandButton!);
-      await drain();
-      expect(p.setPrompt).not.toHaveBeenCalled();
-      // The update wakes the read before the next poll.
-      p.providers.subscribe.mock.lastCall![0]();
-      await drain();
-      await run;
-      expect(p.providers.snapshot).toHaveBeenCalledTimes(2);
-      expect(p.unsubscribe).toHaveBeenCalledOnce();
-      expect(p.setPrompt).toHaveBeenCalledExactlyOnceWith("Review x");
     });
 
     it("doesn't wait for another provider that is still loading", async () => {
@@ -1240,21 +1225,8 @@ describe("composer picker", () => {
       const { expandButton } = p.render([withPreset()], "/review x");
       await press(expandButton!);
       expect(p.providers.snapshot).toHaveBeenCalledOnce();
-      expect(p.providers.subscribe).not.toHaveBeenCalled();
+      expect(p.providers.listModes).toHaveBeenCalledExactlyOnceWith("mock", {});
       expect(p.setPrompt).toHaveBeenCalledExactlyOnceWith("Review x");
-    });
-
-    it("lists models and modes when the snapshot lacks them", async () => {
-      const p = picker();
-      p.providers.snapshot.mockResolvedValueOnce({
-        entries: [{ ...MOCK_ENTRY, models: undefined, modes: undefined }],
-      } as never);
-      p.providers.listModels.mockResolvedValueOnce({ models: MOCK_ENTRY.models });
-      p.providers.listModes.mockResolvedValueOnce({ modes: MOCK_ENTRY.modes });
-      const { expandButton } = p.render([withPreset()], "/review x");
-      await press(expandButton!);
-      expect(p.providers.listModels).toHaveBeenCalledWith("mock", {});
-      expect(p.setPrompt).toHaveBeenCalledOnce();
     });
 
     it("stops at a rejected setter and says which controls may have changed", async () => {
@@ -1421,7 +1393,7 @@ describe("composer picker", () => {
       p.providers.snapshot.mockImplementationOnce(() => new Promise(() => {}));
       const { expandButton } = p.render([withPreset()], "/review x");
       const run = expect(press(expandButton!)).rejects.toThrow(
-        "/review wasn't applied. Couldn't check the mock provider on this host: it didn't respond in time.",
+        "/review wasn't applied. Couldn't check the mock provider on this host: the host's providers didn't respond in time.",
       );
       await vi.advanceTimersByTimeAsync(10_000);
       await run;
@@ -1649,7 +1621,7 @@ describe("composer picker", () => {
         const busy = p.renderCurrent("newer").modal!;
         expect(busy.props.applyingName).toBe("review");
         dismiss(busy);
-        await drain();
+        await vi.advanceTimersByTimeAsync(OWNED_POLL_MS);
         expect(p.toast.error).toHaveBeenCalledExactlyOnceWith(PICKER_CLOSED);
         expect(p.renderCurrent("newer").modal).toBeUndefined();
         expectNothingChanged(p);
@@ -1712,7 +1684,7 @@ describe("composer picker", () => {
         const { p, request } = pendingCatalog();
         const picked = await pick(p);
         if (!row.early) await drain();
-        expect(p.providers.snapshot).toHaveBeenCalledOnce();
+        expect(p.providers.listModes).toHaveBeenCalledOnce();
         const modal = row.early ? picked : modalOf(p)!;
         dismiss(modal, row.restoreFocus);
         dismiss(modal, row.restoreFocus);
@@ -1720,8 +1692,8 @@ describe("composer picker", () => {
         modal.props.onPick("review");
         expect(modalOf(p)).toBeUndefined();
         if (!row.early) p.openFromButton(PROMPT);
-        // The old run must release the lock without waiting for the 500 ms ownership poll.
-        await vi.advanceTimersByTimeAsync(0);
+        // The old run releases the lock at its next ownership check, not when the host answers.
+        await vi.advanceTimersByTimeAsync(OWNED_POLL_MS);
         expect(p.toast.error).toHaveBeenCalledExactlyOnceWith(PICKER_CLOSED);
         expect(p.focus).toHaveBeenCalledTimes(row.restoreFocus ? 1 : 0);
         expectNothingChanged(p);
@@ -1931,7 +1903,7 @@ describe("composer picker", () => {
         expect(back.modal).toBeUndefined();
         expect(back.expandButton!.props).toMatchObject({ title: idleTitle, disabled: true });
         expect(p.openFromButton(prompt).props.applyingName).toBeUndefined();
-        if (edited) await vi.advanceTimersByTimeAsync(500);
+        if (edited) await vi.advanceTimersByTimeAsync(OWNED_POLL_MS);
         else catalog.resolve({ entries: [MOCK_ENTRY] });
         await drain();
         await drain();
@@ -1958,7 +1930,7 @@ describe("composer picker", () => {
         expectUnavailable(p.renderCurrent(PROMPT));
         p.render([command], PROMPT);
         // One ownership check, rather than the catalog timeout.
-        await vi.advanceTimersByTimeAsync(500);
+        await vi.advanceTimersByTimeAsync(OWNED_POLL_MS);
         expect(p.toast.error).toHaveBeenCalledExactlyOnceWith(
           "/review wasn't applied because the command list was briefly unavailable.",
         );
@@ -1989,7 +1961,7 @@ describe("composer picker", () => {
         modal.props.onManageCommands();
         expect(p.openSettings).toHaveBeenCalledOnce();
         expect(modalOf(p)).toBeUndefined();
-        await drain();
+        await vi.advanceTimersByTimeAsync(OWNED_POLL_MS);
         expect(p.toast.error).toHaveBeenCalledExactlyOnceWith(PICKER_CLOSED);
         expect(p.focus).not.toHaveBeenCalled();
         // Nor does the closed picker's button navigate away from the next one.
@@ -2008,8 +1980,10 @@ describe("composer picker", () => {
       ])("sets nothing when $change as the catalog arrives", async ({ reason }) => {
         const { p, request } = pendingCatalog();
         const modal = await pick(p);
+        await drain();
+        expect(p.providers.snapshot).toHaveBeenCalledOnce();
         request.resolve({ entries: [MOCK_ENTRY] });
-        // The read has settled, but the run hasn't resumed with it.
+        // The reply is in, but the run hasn't resumed with it.
         await Promise.resolve();
         if (reason === "the picker was closed") dismiss(modal);
         else p.renderCurrent("newer");

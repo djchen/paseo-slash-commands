@@ -3,13 +3,8 @@
 // checks live in ../preset.ts; pillState and presetProblem share its missingFields verdict and
 // differ only in wording.
 import { PRESET_FIELDS, type PresetField } from "../../shared/commands";
-import {
-  findModel,
-  missingFields,
-  type CheckedField,
-  type ProviderCatalog,
-  type ProvidersSnapshot,
-} from "../preset";
+import { findModel, missingFields, type CheckedField } from "../preset";
+import type { ProviderCatalog, ProvidersSnapshot } from "../provider-catalog";
 import { joinList } from "./names";
 
 /**
@@ -30,10 +25,13 @@ export type CatalogState =
 export type ReadyCatalog = {
   status: "ready";
   providers: readonly ProviderEntry[];
-  /** The selected provider's models and modes, when one is selected and could be read. */
+  /** What the list says about the selected provider; null without one, or while reading it again. */
   selected: ProviderCatalog | null;
-  /** The selected provider's catalog is still loading. */
-  pending?: boolean;
+  /**
+   * Why the list couldn't be read again, when it couldn't. `providers` and `selected` are then from
+   * the last good read, which can offer choices but can't say an ID is missing.
+   */
+  reloadError?: string;
 };
 
 /** Each field's visible name on its pill and as its picker's title. */
@@ -57,8 +55,11 @@ export function hasValues(draft: PresetDraft | null): boolean {
 
 /** The selected provider's catalog when it's loaded and current; only then is an ID known missing. */
 function known(catalog: ReadyCatalog): ReadyProvider | null {
-  return !catalog.pending && catalog.selected?.status === "ready" ? catalog.selected : null;
+  return catalog.selected?.status === "ready" ? catalog.selected : null;
 }
+
+const isLoading = (catalog: ProviderCatalog) =>
+  catalog.status === "unverifiable" && catalog.loading === true;
 
 function providerLabel(catalog: ReadyCatalog, id: string): string {
   return catalog.providers.find((entry) => entry.provider === id)?.label || id;
@@ -141,7 +142,7 @@ function providerPill(value: string | undefined, catalog: ReadyCatalog): PillSta
       error: PROVIDER_REQUIRED,
       problemLabel: "required",
     };
-  const selected = catalog.pending ? null : catalog.selected;
+  const selected = catalog.reloadError ? null : catalog.selected;
   const state: PillState = {
     valueLabel: providerLabel(catalog, value),
     unset: false,
@@ -162,8 +163,8 @@ export function pillState(
 ): PillState {
   if (field === "provider") return providerPill(draft.provider, catalog);
   const value = draft[field];
-  // Waiting for the provider's catalog: its options would change under the picker.
-  const disabled = draft.provider === undefined || catalog.pending === true;
+  // Enabled while the provider loads, so a saved ID can still be cleared.
+  const disabled = draft.provider === undefined;
   if (field === "thinking" && value !== undefined && !disabled && draft.model === undefined)
     return {
       valueLabel: value,
@@ -183,7 +184,7 @@ export function pillState(
     warning: `${owner} on this host has no ${value} ${what}, ${CHANGES_NOTHING}. Pick another ${another} or remove the preset.`,
     problemLabel: "not on this host",
   });
-  if (missingFields(ready, draft).includes(field)) {
+  if (!catalog.reloadError && missingFields(ready, draft).includes(field)) {
     if (field !== "thinking") return missing(field);
     // Thinking is reported missing only against a model the host has, as the runtime does.
     const model = findModel(ready.models, draft.model!)!;
@@ -260,7 +261,11 @@ export function pickerOptions(
   const options = [first, ...available];
   const current = draft[field];
   if (current !== undefined && !available.some((option) => option.value === current))
-    options.push({ value: current, label: current, ...(checkable ? { missing: true } : {}) });
+    options.push({
+      value: current,
+      label: current,
+      ...(checkable && !catalog.reloadError ? { missing: true } : {}),
+    });
   return options;
 }
 
@@ -271,7 +276,7 @@ export function pickerNote(
   catalog: ReadyCatalog,
 ): string | null {
   if (field === "provider") return null;
-  if (catalog.pending) return "Loading this provider's settings…";
+  if (!catalog.selected || isLoading(catalog.selected)) return "Loading this provider's settings…";
   if (field === "thinking" && draft.model !== undefined && !selectedModel(draft, catalog))
     return "Can't list this model's thinking levels on this host";
   return null;
@@ -380,23 +385,42 @@ export function resetNote(
   return "Changing the model reset thinking.";
 }
 
+type HostNote = {
+  field: PresetField | null;
+  text: string;
+  tone: "error" | "warning" | "muted";
+  /** Reading the host again may resolve it. */
+  retry?: boolean;
+};
+
+/** Says the shown provider list is old because it couldn't be read again, or null. */
+export function reloadNote(catalog: ReadyCatalog): HostNote | null {
+  if (!catalog.reloadError) return null;
+  const text = `Couldn't reload this host's providers, so these choices may be out of date: ${catalog.reloadError}.`;
+  return { field: null, text, tone: "warning", retry: true };
+}
+
 /**
  * Notes for the visible pills' problems (`field` names the pill each describes), plus the selected
- * provider's catalog error as a muted note when it couldn't be checked.
+ * provider's catalog error as a muted note when it couldn't be checked. `reloadNote` replaces that
+ * one, so there's a single Retry.
  */
-export function hostNotes(
-  draft: PresetDraft,
-  catalog: ReadyCatalog,
-): { field: PresetField | null; text: string; tone: "error" | "warning" | "muted" }[] {
-  const notes: { field: PresetField | null; text: string; tone: "error" | "warning" | "muted" }[] =
-    [];
+export function hostNotes(draft: PresetDraft, catalog: ReadyCatalog): HostNote[] {
+  const notes: HostNote[] = [];
   for (const field of visibleFields(draft, catalog)) {
     const state = pillState(field, draft, catalog);
     if (state.error) notes.push({ field, text: state.error, tone: "error" });
     if (state.warning) notes.push({ field, text: state.warning, tone: "warning" });
   }
-  if (!catalog.pending && catalog.selected?.status === "unverifiable")
-    notes.push({ field: null, text: `${catalog.selected.message}.`, tone: "muted" });
+  const { selected, reloadError } = catalog;
+  if (!reloadError && selected?.status === "unverifiable")
+    // The editor keeps checking a loading provider by itself.
+    notes.push({
+      field: null,
+      text: `${selected.message}${isLoading(selected) ? "…" : "."}`,
+      tone: "muted",
+      retry: !isLoading(selected),
+    });
   return notes;
 }
 

@@ -6,8 +6,8 @@ preset pill and Settings. `commands.watch` sends full snapshots.
 
 Keep cross-file rules here and file-specific rules in source headers. Read those headers before
 editing `server/store.ts`, `server/watch.ts`, `server/frontmatter.ts`, `shared/template.ts`,
-`client/command-store.ts`, `client/composer-item.tsx`, `client/preset.ts` or
-`client/preset-notice-pill.tsx`.
+`client/command-store.ts`, `client/composer-item.tsx`, `client/provider-catalog.ts`,
+`client/preset.ts` or `client/preset-notice-pill.tsx`.
 
 ## Local checks
 
@@ -78,17 +78,19 @@ editing `server/store.ts`, `server/watch.ts`, `server/frontmatter.ts`, `shared/t
 
 ## Presets and Settings
 
+- Treat Paseo's provider catalog as read-only. Retry reads a snapshot;
+  leave forced refreshes to Paseo.
 - Use `applyPreset` in `client/preset.ts` before draft insertion and only on **Apply preset** for
   running agents.
 - Compare a preset with a running agent through `PluginComposer.agent`, not a catalog read: Paseo
   fills in the default model and thinking from its own catalog for the agent's `cwd`. Null means it
   couldn't (yet); warn that it's unverified. Apply checks IDs in `useAgent()`'s `cwd` and refuses
   without one. Drafts and Settings use host defaults.
-- Load profiles on the first **Fill from agent profiles** press and cache per `useCatalog`
-  provider-list read; the profile picker's **Retry** reads again. `config.get()` includes provider
-  keys and environment variables. Map `agentProfiles` in the same `.then` in
-  `client/settings/profiles.ts`; never retain, log or display the raw config or errors. Fills use
-  `replace: true` and an Undo note.
+- Load profiles on the first **Fill from agent profiles** press and cache per `useCatalog` load (host
+  and Retry, not rechecks while a provider loads); the profile picker's **Retry** reads again.
+  `config.get()` includes provider keys and environment variables. Map `agentProfiles` in the same
+  `.then` in `client/settings/profiles.ts`; never retain, log or display the raw config or errors.
+  Fills use `replace: true` and an Undo note.
 - “Don't change” is `undefined` in `PresetDraft`; `default` can be a real ID.
 - Mount live regions empty. When a Settings modal closes, return focus in that commit, never on a
   timer: the user may already be typing elsewhere. `DIALOG_EXIT_MS` delays announcements only.

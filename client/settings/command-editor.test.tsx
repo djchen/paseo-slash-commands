@@ -720,9 +720,6 @@ describe("preset", () => {
     const client = vi.fn((_hostId: string) => ({
       providers: {
         snapshot: readSnapshot,
-        subscribe: vi.fn(() => () => {}),
-        listModels: vi.fn(),
-        listModes: vi.fn(),
       },
       ...(config ? { config } : {}),
     }));
@@ -904,6 +901,35 @@ describe("preset", () => {
       expect(textIn(nodes)).toContain("No agent profiles with a provider on Host.");
       // Still a usable editor.
       expect(controlIn(nodes, "Command template")).toBeDefined();
+    });
+
+    it("keeps the profiles while a loading provider is checked again, even if a check fails", async () => {
+      const get = configGet();
+      const { readSnapshot } = useHost(
+        vi.fn(async () => ({ entries: [{ ...MOCK, status: "loading" }, OFF] })),
+        { get },
+      );
+      const command: Command = {
+        ...original,
+        preset: { values: { provider: "mock" }, errors: [] },
+        presetEditable: true,
+      };
+      const render = () => renderCommand(command);
+      await loaded(render);
+      controlIn(render(), FILL).onPress!();
+      await flush();
+      const title = modal(render())!.title;
+      readSnapshot.mockRejectedValueOnce(new Error("offline"));
+      await vi.advanceTimersByTimeAsync(3_000);
+      const failed = await loaded(render);
+      expect(modal(failed)?.title).toBe(title);
+      expect(textIn(failed)).not.toContain("offline");
+      readSnapshot.mockResolvedValueOnce({ entries: [MOCK, OFF] } as never);
+      await vi.advanceTimersByTimeAsync(3_000);
+      const nodes = await loaded(render);
+      expect(textIn(nodes)).not.toContain("still loading");
+      expect(modal(nodes)?.title).toBe(title);
+      expect(get).toHaveBeenCalledOnce();
     });
 
     it("treats a host without config reads as a failed read", async () => {
@@ -1318,7 +1344,7 @@ describe("preset", () => {
     });
   });
 
-  it("doesn't mark saved IDs unavailable while the provider can't be checked", async () => {
+  it("doesn't mark saved IDs unavailable while the provider is loading", async () => {
     useHost(vi.fn(async () => ({ entries: [{ ...MOCK, status: "loading" }, OFF] })));
     const command: Command = {
       ...original,
@@ -1326,73 +1352,127 @@ describe("preset", () => {
       presetEditable: true,
     };
     const render = () => renderCommand(command);
-    await loaded(render);
-    // The provider list shows at once; its catalog waits for the provider to finish loading.
-    await vi.advanceTimersByTimeAsync(10_000);
     const nodes = await loaded(render);
     expect(pills(nodes).model!.value).toBe("gone");
     expect(pills(nodes).mode!.value).toBe("plan");
     expect(pills(nodes).thinking!.value).toBe("Don't change");
     expect(textIn(nodes)).not.toContain("changes nothing");
-    expect(textIn(nodes)).toContain("Couldn't check the mock provider on this host: it is loading");
+    expect(textIn(nodes)).toContain("Paseo is still loading Mock on this host…");
     const models = optionLabels(openPill(render, "model"));
     expect(models).toContain("gone");
     expect(models).not.toContain("gone, not on this host");
     modal(render())!.onOpenChange(false);
     const open = openPill(render, "thinking");
     expect(optionLabels(open)).toEqual(["Don't change, Keep the new agent's thinking"]);
-    expect(textIn(open)).toContain("Can't list this model's thinking levels on this host");
+    expect(textIn(open)).toContain("Loading this provider's settings…");
   });
 
-  it("stops polling a loading provider when the editor unmounts", async () => {
+  it("offers Retry for a provider with an error", async () => {
     const { readSnapshot } = useHost(
-      vi.fn(async () => ({ entries: [{ ...MOCK, status: "loading" }] })),
+      vi.fn(async () => ({ entries: [{ ...MOCK, status: "error", error: "no key" }, OFF] })),
     );
-    const command: Command = {
-      ...original,
-      preset: { values: { provider: "mock" }, errors: [] },
-      presetEditable: true,
-    };
+    const values = { provider: "mock", model: "ten-second-stream", mode: "load-test" };
+    const command: Command = { ...original, preset: { values, errors: [] }, presetEditable: true };
     const render = () => renderCommand(command);
-    await loaded(render);
-    const polled = readSnapshot.mock.calls.length;
-    await vi.advanceTimersByTimeAsync(500);
-    expect(readSnapshot).toHaveBeenCalledTimes(polled + 1);
-    for (const cleanup of cleanups.splice(0)) cleanup?.();
-    await vi.advanceTimersByTimeAsync(10_000);
-    expect(readSnapshot).toHaveBeenCalledTimes(polled + 1);
+    const failed = await loaded(render);
+    expect(textIn(failed)).toContain("Couldn't check the mock provider on this host: no key.");
     expect(vi.getTimerCount()).toBe(0);
-  });
-
-  it("stops polling a loading provider when another provider is picked", async () => {
-    const { readSnapshot } = useHost(
-      vi.fn(async () => ({
-        entries: [
-          { ...MOCK, status: "loading" },
-          { ...MOCK, provider: "other", label: "Other" },
-        ],
-      })),
-    );
-    const command: Command = {
-      ...original,
-      preset: { values: { provider: "mock" }, errors: [] },
-      presetEditable: true,
-    };
-    const render = () => renderCommand(command);
-    await loaded(render);
-    const polled = readSnapshot.mock.calls.length;
-    await vi.advanceTimersByTimeAsync(500);
-    expect(readSnapshot).toHaveBeenCalledTimes(polled + 1);
-    choose(render, "provider", "Other");
-    // Other's catalog comes from the provider list already read, so it needs no snapshot.
+    readSnapshot.mockResolvedValue({ entries: [MOCK, OFF] } as never);
+    controlIn(failed, "Retry").onPress!();
     const nodes = await loaded(render);
-    expect(pills(nodes).model!.accessibilityState).not.toMatchObject({ disabled: true });
-    expect(optionLabels(openPill(render, "model"))).toContain("10s");
-    modal(render())!.onOpenChange(false);
-    await vi.advanceTimersByTimeAsync(10_000);
-    expect(readSnapshot).toHaveBeenCalledTimes(polled + 1);
+    expect(readSnapshot).toHaveBeenCalledTimes(2);
+    expect(textIn(nodes)).not.toContain("Couldn't check");
+    expect(all(nodes).some((n) => n.props.accessibilityLabel === "Retry")).toBe(false);
+    expect(pills(nodes).model!.value).toBe("10s");
+    expect(pills(nodes).mode!.value).toBe("Load Test");
+  });
+
+  it("shows a slow provider's options once it loads, without Retry or reopening", async () => {
+    const { readSnapshot } = useHost(
+      vi.fn(async () => ({ entries: [{ ...MOCK, status: "loading" }, OFF] })),
+    );
+    const command: Command = {
+      ...original,
+      preset: { values: { provider: "mock", model: "ten-second-stream" }, errors: [] },
+      presetEditable: true,
+    };
+    const render = () => renderCommand(command);
+    const loading = await loaded(render);
+    expect(all(loading).some((n) => n.props.accessibilityLabel === "Retry")).toBe(false);
+    expect(textIn(loading)).toContain("Paseo is still loading Mock on this host…");
+    // However long it takes.
+    for (let checks = 0; checks < 5; checks++) {
+      await vi.advanceTimersByTimeAsync(3_000);
+      await loaded(render);
+    }
+    expect(readSnapshot).toHaveBeenCalledTimes(6);
+    readSnapshot.mockResolvedValue({ entries: [MOCK, OFF] } as never);
+    await vi.advanceTimersByTimeAsync(3_000);
+    const nodes = await loaded(render);
+    expect(textIn(nodes)).not.toContain("still loading");
+    expect(pills(nodes).model!.value).toBe("10s");
     expect(vi.getTimerCount()).toBe(0);
   });
+
+  it("remembers that a provider turned out not to be installed after another is picked", async () => {
+    const other = { ...MOCK, provider: "other", label: "Other" };
+    const { readSnapshot } = useHost(
+      vi.fn(async () => ({ entries: [{ ...MOCK, status: "loading" }, other] })),
+    );
+    const command: Command = {
+      ...original,
+      preset: { values: { provider: "mock" }, errors: [] },
+      presetEditable: true,
+    };
+    const render = () => renderCommand(command);
+    await loaded(render);
+    readSnapshot.mockResolvedValue({ entries: [{ ...MOCK, status: "unavailable" }, other] });
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(textIn(await loaded(render))).toContain("isn't installed on this host");
+    expect(optionLabels(openPill(render, "provider"))).toEqual([
+      "No preset",
+      "Other",
+      "mock, not on this host",
+    ]);
+    radio(render(), "Other").onPress!();
+    await loaded(render);
+    expect(optionLabels(openPill(render, "provider"))).toEqual(["No preset", "Other"]);
+  });
+
+  it.each(["the editor unmounts", "another provider is picked"])(
+    "stops checking a loading provider when %s",
+    async (how) => {
+      const other = { ...MOCK, provider: "other", label: "Other" };
+      const { readSnapshot } = useHost(
+        vi.fn(async () => ({ entries: [{ ...MOCK, status: "loading" }, other] })),
+      );
+      const command: Command = {
+        ...original,
+        preset: { values: { provider: "mock" }, errors: [] },
+        presetEditable: true,
+      };
+      const render = () => renderCommand(command);
+      await loaded(render);
+      const late = deferred<{ entries: unknown[] }>();
+      readSnapshot.mockReturnValueOnce(late.promise as never);
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(readSnapshot).toHaveBeenCalledTimes(2);
+      if (how === "the editor unmounts") for (const cleanup of cleanups.splice(0)) cleanup?.();
+      else {
+        choose(render, "provider", "Other");
+        // Other's catalog comes from the list already read.
+        await loaded(render);
+        expect(optionLabels(openPill(render, "model"))).toContain("10s");
+      }
+      const states = [...hookStates];
+      late.resolve({ entries: [] });
+      await flush();
+      // The late list is dropped, and nothing asks for another.
+      expect(hookStates).toEqual(states);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(readSnapshot).toHaveBeenCalledTimes(2);
+    },
+  );
 
   it("shows the preset as a summary with Retry when the catalog fails, and saves without it", async () => {
     const readSnapshot = vi.fn(async () => {
@@ -1430,6 +1510,67 @@ describe("preset", () => {
     throw new Error("Paseo host is disconnected: host-id");
   };
 
+  it("keeps the pills and an open picker when Retry fails, until the host is back", async () => {
+    const { readSnapshot } = useHost(
+      vi.fn(async () => ({ entries: [{ ...MOCK, status: "error", error: "no key" }, OFF] })),
+    );
+    setHostStatus("online");
+    const command: Command = {
+      ...original,
+      preset: { values: { provider: "mock" }, errors: [] },
+      presetEditable: true,
+    };
+    const render = () => renderCommand(command);
+    const nodes = await loaded(render);
+    const pending = deferred<never>();
+    readSnapshot.mockReturnValueOnce(pending.promise);
+    controlIn(nodes, "Retry").onPress!();
+    await loaded(render);
+    expect(modal(openPill(render, "provider"))?.title).toBe("Provider");
+
+    setHostStatus("offline");
+    pending.reject(new Error("offline"));
+    await flush();
+    const failed = await loaded(render);
+    expect(textIn(failed)).toContain(
+      "Couldn't reload this host's providers, so these choices may be out of date: offline.",
+    );
+    expect(textIn(failed)).not.toContain("no key");
+    expect(all(failed).filter((n) => n.props.accessibilityLabel === "Retry")).toHaveLength(1);
+    expect(controlIn(failed, "Fill from agent profiles").disabled).toBe(true);
+    expect(modal(failed)?.title).toBe("Provider");
+
+    setHostStatus("online");
+    render();
+    const recovered = await loaded(render);
+    expect(textIn(recovered)).not.toContain("out of date");
+    expect(textIn(recovered)).toContain("no key");
+    expect(modal(recovered)?.title).toBe("Provider");
+  });
+
+  it("still offers Retry after a failed reload once the preset is removed", async () => {
+    const { readSnapshot } = useHost(
+      vi.fn(async () => ({ entries: [{ ...MOCK, status: "error", error: "no key" }, OFF] })),
+    );
+    const command: Command = {
+      ...original,
+      preset: { values: { provider: "mock" }, errors: [] },
+      presetEditable: true,
+    };
+    const render = () => renderCommand(command);
+    readSnapshot.mockResolvedValueOnce({
+      entries: [{ ...MOCK, status: "error", error: "no key" }, OFF],
+    } as never);
+    readSnapshot.mockRejectedValueOnce(new Error("offline"));
+    controlIn(await loaded(render), "Retry").onPress!();
+    controlIn(await loaded(render), "Remove preset").onPress!();
+    const removed = await loaded(render);
+    expect(controlIn(removed, "Add preset")).toBeDefined();
+    expect(textIn(removed)).toContain("may be out of date: offline.");
+    controlIn(removed, "Retry").onPress!();
+    expect(textIn(await loaded(render))).not.toContain("out of date");
+  });
+
   it("reads the providers again once an offline host reconnects, but not after a good read", async () => {
     const { client, readSnapshot } = useHost();
     paseo.client = offlineClient;
@@ -1458,7 +1599,7 @@ describe("preset", () => {
     expect(readSnapshot).toHaveBeenCalledTimes(1);
   });
 
-  it("lists a loaded provider's models offline, and reads one that was loading once reconnected", async () => {
+  it("lists a loaded provider's models offline, and keeps checking one that was loading", async () => {
     const other = { ...MOCK, provider: "other", label: "Other" };
     const { client, readSnapshot } = useHost(
       vi.fn(async () => ({
@@ -1480,19 +1621,18 @@ describe("preset", () => {
     modal(render())!.onOpenChange(false);
 
     choose(render, "provider", "Slow");
-    const failed = textIn(await loaded(render));
-    expect(failed).toContain(
-      "Couldn't check the slow provider on this host: the host couldn't be reached.",
-    );
-    expect(failed).not.toContain("host-id");
+    await loaded(render);
+    await vi.advanceTimersByTimeAsync(3_000);
+    const offline = textIn(await loaded(render));
+    expect(offline).toContain("Paseo is still loading Slow on this host…");
+    expect(offline).not.toContain("host-id");
 
     paseo.client = client;
     readSnapshot.mockResolvedValue({ entries: [{ ...MOCK, provider: "slow" }] });
     setHostStatus("online");
     render();
-    await loaded(render);
-    await vi.advanceTimersByTimeAsync(500);
-    expect(textIn(await loaded(render))).not.toContain("couldn't be reached");
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(textIn(await loaded(render))).not.toContain("still loading");
     expect(optionLabels(openPill(render, "model"))).toContain("10s");
   });
 
@@ -1598,40 +1738,20 @@ describe("preset", () => {
     expect(save.mock.lastCall![0]).toMatchObject({ preset: { provider: "mock" } });
   });
 
-  it("disables Model, Mode, and Thinking until the provider's settings load", async () => {
-    useHost();
+  it("lets a saved model be cleared while its provider is loading", async () => {
+    useHost(vi.fn(async () => ({ entries: [{ ...MOCK, status: "loading" }, OFF] })));
     const command: Command = {
       ...original,
-      preset: {
-        values: { provider: "mock", model: "ten-second-stream", thinking: "low" },
-        errors: [],
-      },
+      preset: { values: { provider: "mock", model: "gone", mode: "plan" }, errors: [] },
       presetEditable: true,
     };
     const render = () => renderCommand(command);
-    render();
-    // The host's providers load; the provider's catalog effect hasn't run yet.
-    for (const effect of effects.splice(0)) effect();
-    await flush();
-    const disabled = (nodes: ReactElement<UiProps>[]) =>
-      Object.fromEntries(
-        Object.entries(pills(nodes)).map(([field, pill]) => [
-          field,
-          pill.accessibilityState?.disabled,
-        ]),
-      );
-    expect(disabled(render())).toEqual({
-      provider: false,
-      model: true,
-      mode: true,
-      thinking: true,
-    });
-    expect(disabled(await loaded(render))).toEqual({
-      provider: false,
-      model: false,
-      mode: false,
-      thinking: false,
-    });
+    await loaded(render);
+    choose(render, "model", "Don't change");
+    save.mockResolvedValueOnce({ revision: "r2" });
+    await controlIn(render(), "Save").onPress!();
+    expect(save.mock.lastCall![0]).toMatchObject({ preset: { provider: "mock", mode: "plan" } });
+    expect(save.mock.lastCall![0].preset).not.toHaveProperty("model", "gone");
   });
 
   it("picks the focused option with Space even after the options change", () => {
@@ -1779,23 +1899,22 @@ describe("preset", () => {
     await flush();
     modal(render())!.onOpenChange(false);
     expect(get).toHaveBeenCalledTimes(1);
-    const firstRead = expect.objectContaining({
-      snapshot: await readSnapshot.mock.results[0]!.value,
-    });
     const cachedProfiles = expect.objectContaining({
       state: expect.objectContaining({ status: "ready" }),
-      loaded: firstRead,
+      loaded: expect.any(String),
     });
-    const cachedSelected = expect.objectContaining({ provider: "mock", loaded: firstRead });
+    const cachedList = expect.objectContaining({
+      snapshot: await readSnapshot.mock.results[0]!.value,
+    });
     expect(hookStates).toContainEqual(cachedProfiles);
-    expect(hookStates).toContainEqual(cachedSelected);
+    expect(hookStates).toContainEqual(cachedList);
 
     // Reloading to a locked preset-less command disables catalog reads.
     onDisk = locked;
     controlIn(render(), "Discard changes and reload").onPress!();
     nodes = await loaded(render);
     expect(hookStates).not.toContainEqual(cachedProfiles);
-    expect(hookStates).not.toContainEqual(cachedSelected);
+    expect(hookStates).not.toContainEqual(cachedList);
     expect(readSnapshot).toHaveBeenCalledTimes(1);
     expect(deepTextIn(nodes)).toContain("None");
 

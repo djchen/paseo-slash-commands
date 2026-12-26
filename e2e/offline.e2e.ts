@@ -89,6 +89,69 @@ test("a host outage blocks Settings changes, keeps the editor's draft, and reloa
   ).toBeVisible({ timeout: RECONNECT_MS });
 });
 
+test("a failed Retry keeps the preset pills, an open picker, and keyboard focus", async ({
+  page,
+  daemon,
+  commands,
+}) => {
+  await commands.write(
+    "e2e-broken.md",
+    "---\ndescription: Broken\npaseo-provider: broken\n---\nReview $ARGUMENTS\n",
+  );
+  await daemon.configureProvider("broken", {
+    extends: "acp",
+    label: "Broken",
+    command: ["false"],
+    enabled: true,
+  });
+  const sockets = await proxyDaemonSockets(page, daemon.state.port);
+  const provider = page.getByRole("button", { name: /^Preset provider: / });
+  const problem = page.getByText(/^Couldn't check the broken provider on this host: /);
+  const outdated = page.getByText(/^Couldn't reload this host's providers, so these choices may/);
+  const dialog = page.getByRole("dialog").filter({ has: page.getByRole("radiogroup") });
+  const focusedOption = dialog.locator('[role="radio"]:focus');
+  /** Presses Retry by keyboard, with the reload left waiting for a reply. */
+  const retry = async () => {
+    await expect(problem).toBeVisible({ timeout: RECONNECT_MS });
+    sockets.mute();
+    await button(page, "Retry").focus();
+    await page.keyboard.press("Enter");
+    await expect(provider).toBeFocused();
+  };
+  try {
+    await openPluginSettings(page, daemon.state);
+    await page.getByRole("button", { name: /^Edit \/e2e-broken(,|$)/ }).click();
+
+    await test.step("on the Provider pill", async () => {
+      await retry();
+      sockets.block();
+      await expect(outdated).toBeVisible({ timeout: RECONNECT_MS });
+      await expect(provider).toBeFocused();
+      sockets.unblock();
+      await expect(outdated).toBeHidden({ timeout: RECONNECT_MS });
+      await expect(provider).toBeFocused();
+    });
+
+    await test.step("in the open Provider picker", async () => {
+      await retry();
+      await page.keyboard.press("Enter");
+      await expect(focusedOption).toHaveCount(1);
+      sockets.block();
+      await expect(outdated).toBeAttached({ timeout: RECONNECT_MS });
+      await expect(focusedOption).toHaveCount(1);
+      sockets.unblock();
+      await expect(outdated).toHaveCount(0, { timeout: RECONNECT_MS });
+      await expect(focusedOption).toHaveCount(1);
+      await page.keyboard.press("Escape");
+      await expect(dialog).toHaveCount(0);
+      await expect(provider).toBeFocused();
+    });
+  } finally {
+    sockets.unblock();
+    await daemon.configureProvider("broken", { enabled: false });
+  }
+});
+
 test("cancelling Delete returns focus to Search when an outage disables the problem row's button", async ({
   page,
   daemon,

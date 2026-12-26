@@ -20,12 +20,7 @@ import {
   type PresetField,
 } from "../../shared/commands";
 import { readErrorText } from "../connection";
-import {
-  loadHostCatalog,
-  readProviders,
-  type ProviderCatalog,
-  type ProvidersSnapshot,
-} from "../preset";
+import { readProviders, snapshotCatalog, type ProvidersSnapshot } from "../provider-catalog";
 import { FILL_FROM_PROFILES, ProfilePicker, type ProfilesState } from "./profile-picker";
 import { readAgentProfiles, type ProfilePreset } from "./profiles";
 import { PresetPicker } from "./preset-picker";
@@ -39,6 +34,7 @@ import {
   pickerNote,
   pickerOptions,
   pillState,
+  reloadNote,
   resetNote,
   summaryParts,
   visibleFields,
@@ -92,99 +88,87 @@ function repaired(error: PresetError, draft: PresetDraft, saved: Preset): boolea
   );
 }
 
-type HostProviders = { status: "loading" } | { status: "error"; message: string } | LoadedProviders;
-/** One successful read of a host's providers; a new object per read, so it also identifies it. */
-type LoadedProviders = { status: "ready"; snapshot: ProvidersSnapshot };
-
-const IDLE_HOST: { key: string; result: HostProviders } = {
-  key: "",
-  result: { status: "loading" },
+/** The newest list of a host's providers. */
+type HostProviders = {
+  hostId: string;
+  /** The load (host and attempt) that finished last. */
+  load: string;
+  /** From the last good read; kept when a reload fails. */
+  snapshot: ProvidersSnapshot | null;
+  /** Why `load` failed. */
+  error: string | null;
 };
 
+const IDLE_HOST: HostProviders = { hostId: "", load: "", snapshot: null, error: null };
+/** How often the list is read again while the selected provider is loading. */
+const RECHECK_MS = 3_000;
+
 /**
- * The host's providers, and the selected provider's catalog, for the settings host. The provider
- * list loads once per host and Retry. Changing the provider only reads that provider's catalog, which
- * reports its own failures, so the pills stay. When the host comes back online, only a read that
- * failed runs again: what already loaded stays.
+ * The host's providers, and the selected provider's catalog, for the settings host. Everything comes
+ * from one list, so the pills and pickers can't disagree. It loads once per host and Retry, then
+ * again every `RECHECK_MS` while the selected provider is loading. A failed Retry keeps the last
+ * list, and so the pills and any open picker, and sets `reloadError`; a failed recheck just waits for
+ * the next. When the host comes back online, only a load that failed runs again.
+ *
+ * `loaded` identifies the load that succeeded, or is null. Rechecks keep it.
  */
 function useCatalog(hostId: string, provider: string | undefined, enabled: boolean) {
   const [attempt, setAttempt] = useState(0);
-  const hostKey = `${hostId}\n${attempt}`;
-  const [host, setHost] = useState(IDLE_HOST);
-  const [selected, setSelected] = useState<{
-    loaded: LoadedProviders;
-    provider: string;
-    attempt: number;
-    catalog: ProviderCatalog;
-  } | null>(null);
+  const load = `${hostId}\n${attempt}`;
+  const [latest, setLatest] = useState(IDLE_HOST);
+  const host = enabled && latest.hostId === hostId ? latest : IDLE_HOST;
   // A missing entry means the host's status is unavailable, not that it's offline.
   const status = useHosts().find((entry) => entry.serverId === hostId)?.status ?? "online";
   const online = status === "online";
   const [wasOnline, setWasOnline] = useState(online);
-  const [selectedAttempt, setSelectedAttempt] = useState(0);
   if (online !== wasOnline) {
     setWasOnline(online);
-    if (online && host.result.status === "error") setAttempt((value) => value + 1);
-    else if (online && selected?.catalog.status === "unverifiable")
-      setSelectedAttempt((value) => value + 1);
+    if (online && host.error !== null) setAttempt((value) => value + 1);
   }
-  // Clear cached results so a later re-enable reads again rather than showing an old snapshot.
-  if (!enabled && (host !== IDLE_HOST || selected !== null)) {
-    setHost(IDLE_HOST);
-    setSelected(null);
-  }
-  useEffect(() => {
-    if (!enabled) return;
-    let cancelled = false;
-    void (async () => {
-      let result: HostProviders;
-      try {
-        const { providers } = getPaseoClient(hostId);
-        result = { status: "ready", snapshot: await readProviders(providers) };
-      } catch (error) {
-        result = { status: "error", message: readErrorText(error) };
-      }
-      if (!cancelled) setHost({ key: hostKey, result });
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [hostId, hostKey, enabled]);
-  const loaded =
-    enabled && host.key === hostKey && host.result.status === "ready" ? host.result : null;
-  useEffect(() => {
-    if (!loaded || !provider) return;
-    // Stops polling a provider that is still loading once the editor or provider changes.
-    const controller = new AbortController();
-    void (async () => {
-      const catalog = await loadHostCatalog(hostId, provider, {
-        snapshot: loaded.snapshot,
-        signal: controller.signal,
-      });
-      if (!controller.signal.aborted)
-        setSelected({ loaded, provider, attempt: selectedAttempt, catalog });
-    })();
-    return () => controller.abort();
-  }, [loaded, hostId, provider, selectedAttempt]);
-  const retry = useCallback(() => setAttempt((value) => value + 1), []);
+  // Clear the list so a later re-enable reads again rather than showing an old one.
+  if (!enabled && latest !== IDLE_HOST) setLatest(IDLE_HOST);
+  const reading = host.load !== load;
+  const loaded = !reading && host.error === null ? load : null;
   // The same object until an input changes, so the open picker's memoized options stay valid.
   const catalog = useMemo((): CatalogState => {
-    if (!enabled || host.key !== hostKey) return { status: "loading" };
-    if (host.result.status !== "ready") return host.result;
-    if (!provider)
-      return { status: "ready", providers: host.result.snapshot.entries, selected: null };
-    // Results for another provider or provider list are discarded; the list stays meanwhile.
-    const current =
-      selected?.loaded === loaded &&
-      selected?.provider === provider &&
-      selected?.attempt === selectedAttempt;
+    const { snapshot } = host;
+    const error = reading ? null : host.error;
+    if (!snapshot)
+      return error === null ? { status: "loading" } : { status: "error", message: error };
     return {
       status: "ready",
-      providers: host.result.snapshot.entries,
-      selected: current ? selected.catalog : null,
-      pending: !current,
+      providers: snapshot.entries,
+      selected: provider && !reading ? snapshotCatalog(snapshot, provider) : null,
+      reloadError: error ?? undefined,
     };
-  }, [enabled, host, hostKey, loaded, provider, selected, selectedAttempt]);
+  }, [host, reading, provider]);
+  const recheck =
+    loaded !== null &&
+    catalog.status === "ready" &&
+    catalog.selected?.status === "unverifiable" &&
+    catalog.selected.loading === true;
+  // Every reply replaces `host`, which schedules the next recheck.
+  useEffect(() => {
+    if (!enabled || (!reading && !recheck)) return;
+    let cancelled = false;
+    const read = async () => {
+      let result: Partial<HostProviders>;
+      try {
+        const snapshot = await readProviders(getPaseoClient(hostId).providers);
+        result = { snapshot, error: null };
+      } catch (error) {
+        result = recheck ? {} : { error: readErrorText(error) };
+      }
+      if (!cancelled) setLatest({ ...host, hostId, load, ...result });
+    };
+    const timer = recheck ? setTimeout(() => void read(), RECHECK_MS) : undefined;
+    if (!recheck) void read();
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [enabled, hostId, load, host, reading, recheck]);
+  const retry = useCallback(() => setAttempt((value) => value + 1), []);
   return { catalog, retry, loaded };
 }
 
@@ -194,7 +178,12 @@ const ADD = "add";
 const FILL = "fill";
 
 type Opener = PresetField | "add" | "fill";
-type Note = { text: string; tone: "error" | "warning" | "muted"; fields: PresetField[] };
+type Note = {
+  text: string;
+  tone: "error" | "warning" | "muted";
+  fields: PresetField[];
+  retry?: boolean;
+};
 
 /**
  * The command editor's Preset group: a wrapping row of pills (Provider, Model, Mode, Thinking)
@@ -281,10 +270,10 @@ export const PresetEditor = memo(function PresetEditor({
       pending.clear();
     };
   }, []);
-  // Agent profiles, read on the first Fill from agent profiles and kept with this read of the
+  // Agent profiles, read on the first Fill from agent profiles and kept with this load of the
   // host's providers, so changing the host or retrying the catalog reads them again.
   const [profiles, setProfiles] = useState<{
-    loaded: LoadedProviders;
+    loaded: string;
     state: ProfilesState;
   } | null>(null);
   if (profiles && profiles.loaded !== loaded) setProfiles(null);
@@ -419,11 +408,19 @@ export const PresetEditor = memo(function PresetEditor({
       for (const note of hostNotes(draft, ready)) {
         // The file's own provider error already explains a missing provider.
         if (note.field === "provider" && note.tone === "error" && savedProviderError) continue;
-        addNote({ text: note.text, tone: note.tone, fields: note.field ? [note.field] : [] });
+        addNote({
+          text: note.text,
+          tone: note.tone,
+          fields: note.field ? [note.field] : [],
+          retry: note.retry,
+        });
       }
     for (const warning of droppedKeyWarnings(value, saved, replaced))
       addNote({ text: warning, tone: "warning", fields: [] });
   }
+  // Shown without a provider or preset too: Retry has no other place there.
+  const reload = editable && ready ? reloadNote(ready) : null;
+  if (reload) addNote({ ...reload, fields: [] });
   const noteId = (index: number) => `${baseId}-note-${index}`;
   const describedBy = (field: PresetField) =>
     notes
@@ -517,6 +514,16 @@ export const PresetEditor = memo(function PresetEditor({
       </View>
     );
 
+  // The note's Retry goes away when pressed, or when the host comes back. If it had focus,
+  // hand that to the Provider pill in the same commit.
+  const retryShown = notes.some((note) => note.retry);
+  const retryFocused = useRef(false);
+  useEffect(() => {
+    if (retryShown || !retryFocused.current) return;
+    retryFocused.current = false;
+    setFocusTargets(["provider", ADD]);
+  }, [retryShown]);
+
   const canRemove = editable && !removing && (hasSaved || !empty);
 
   return (
@@ -538,6 +545,7 @@ export const PresetEditor = memo(function PresetEditor({
               ref={nodeRef(FILL)}
               label={FILL_FROM_PROFILES}
               expanded={profilesShown}
+              disabled={!loaded}
               onPress={openProfiles}
             />
           ) : null}
@@ -559,13 +567,27 @@ export const PresetEditor = memo(function PresetEditor({
       {notes.length ? (
         <View style={styles.stack}>
           {notes.map((note, index) => (
-            <Text
+            <View
               key={`${note.tone}:${note.text}`}
-              nativeID={noteId(index)}
-              style={styles[note.tone === "error" ? "danger" : note.tone]}
+              style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 }}
             >
-              {note.text}
-            </Text>
+              <Text
+                nativeID={noteId(index)}
+                style={[styles[note.tone === "error" ? "danger" : note.tone], { flexShrink: 1 }]}
+              >
+                {note.text}
+              </Text>
+              {/* Reads the whole list again: a provider's failure can come from the list itself. */}
+              {note.retry ? (
+                <LinkButton
+                  theme={theme}
+                  label="Retry"
+                  disabled={disabled}
+                  onPress={retry}
+                  onFocusChange={(focused) => (retryFocused.current = focused)}
+                />
+              ) : null}
+            </View>
           ))}
         </View>
       ) : null}
@@ -615,6 +637,7 @@ function LinkButton({
   disabled = false,
   expanded,
   onPress,
+  onFocusChange,
 }: {
   theme: Theme;
   ref?: Ref<View>;
@@ -624,6 +647,7 @@ function LinkButton({
   /** Whether the dialog it opens is open; sets `aria-expanded`. */
   expanded?: boolean;
   onPress(): void;
+  onFocusChange?(focused: boolean): void;
 }) {
   const styles = useStyles(theme);
   const { colors } = theme;
@@ -638,6 +662,8 @@ function LinkButton({
       disabled={disabled}
       hitSlop={8}
       onPress={onPress}
+      onFocus={() => onFocusChange?.(true)}
+      onBlur={() => onFocusChange?.(false)}
       style={{ opacity: disabled ? 0.5 : 1 }}
     >
       <Text

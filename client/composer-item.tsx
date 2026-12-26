@@ -264,16 +264,7 @@ export function createComposerItem(
           owned();
         }
         const providers = presetProviders(name, host.id);
-        await applyPreset(
-          name,
-          preset,
-          providers,
-          owned,
-          start,
-          typingPublished,
-          undefined,
-          signal,
-        );
+        await applyPreset(name, preset, providers, owned, start, typingPublished);
         await typingPublished();
         let latest: PluginComposer;
         try {

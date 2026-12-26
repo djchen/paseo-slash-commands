@@ -1,13 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { presetProblem, type ProviderCatalog } from "../preset";
+import { presetProblem } from "../preset";
+import type { ProviderCatalog } from "../provider-catalog";
 import {
   applyPick,
   filterOptions,
   highlightedIndex,
   hostNotes,
+  pickerNote,
   pickerOptions,
   pillState,
   presetDraftProblem,
+  reloadNote,
   resetNote,
   stepHighlight,
   visibleFields,
@@ -44,7 +47,7 @@ const noModes: Ready = { ...ready, modes: [] };
 
 const catalogs = {
   ready: { status: "ready", providers: [MOCK], selected: ready },
-  pending: { status: "ready", providers: [MOCK], selected: null, pending: true },
+  pending: { status: "ready", providers: [MOCK], selected: null },
   unverifiable: {
     status: "ready",
     providers: [MOCK],
@@ -103,8 +106,60 @@ describe("pillState", () => {
     expect(pillState("model", draft, catalogs.unavailable).warning).toBeUndefined();
     expect(pillState("mode", draft, catalogs.unavailable).warning).toBeUndefined();
     expect(hostNotes(draft, catalogs.unverifiable)).toEqual([
-      { field: null, text: "Couldn't check the mock provider on this host: x.", tone: "muted" },
+      {
+        field: null,
+        text: "Couldn't check the mock provider on this host: x.",
+        tone: "muted",
+        retry: true,
+      },
     ]);
+  });
+});
+
+it("notes a provider that is still loading without Retry, and lets its saved model be cleared", () => {
+  const message = "Paseo is still loading Mock on this host";
+  const catalog: ReadyCatalog = {
+    ...catalogs.ready,
+    selected: { status: "unverifiable", message, loading: true },
+  };
+  const draft = { provider: "mock", model: "gone" };
+  expect(hostNotes(draft, catalog)).toEqual([
+    { field: null, text: `${message}…`, tone: "muted", retry: false },
+  ]);
+  expect(pillState("model", draft, catalog)).toEqual({
+    valueLabel: "gone",
+    unset: false,
+    disabled: false,
+  });
+  expect(pickerNote("model", draft, catalog)).toBe("Loading this provider's settings…");
+});
+
+describe("a list that couldn't be read again", () => {
+  const old = (catalog: ReadyCatalog) => ({ ...catalog, reloadError: "offline" });
+  const draft = { provider: "mock", model: "gone", mode: "gone" };
+
+  it("still offers its choices, but doesn't call anything missing", () => {
+    const catalog = old(catalogs.ready);
+    expect(pillState("model", draft, catalog)).toEqual({
+      valueLabel: "gone",
+      unset: false,
+      disabled: false,
+    });
+    expect(pillState("provider", draft, old(catalogs.unavailable)).warning).toBeUndefined();
+    const options = pickerOptions("model", draft, catalog);
+    expect(options.map(({ label }) => label)).toEqual(["Don't change", "5m", "10s", "gone"]);
+    expect(options.some(({ missing }) => missing)).toBe(false);
+    expect(pickerOptions("provider", { provider: "off" }, catalog).at(-1)).toEqual({
+      value: "off",
+      label: "off",
+    });
+  });
+
+  it("has one note with Retry, even when the provider couldn't be checked either", () => {
+    const catalog = old(catalogs.unverifiable);
+    expect(hostNotes(draft, catalog)).toEqual([]);
+    expect(reloadNote(catalog)).toMatchObject({ retry: true });
+    expect(reloadNote(catalogs.unverifiable)).toBeNull();
   });
 });
 

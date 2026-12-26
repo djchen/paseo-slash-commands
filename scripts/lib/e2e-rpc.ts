@@ -26,6 +26,8 @@ export interface E2EDaemon extends DaemonClient {
   agentTimeline(agentId: string): Promise<TimelineItem[]>;
   listAgents(): Promise<AgentSnapshot[]>;
   inspectAgent(agentId: string): Promise<AgentSnapshot>;
+  /** Merges into a provider's daemon config. Providers can't be removed, so disable added ones. */
+  configureProvider(id: string, config: Record<string, unknown>): Promise<void>;
 }
 
 interface RawAgent {
@@ -41,6 +43,7 @@ interface RawAgent {
 export interface PaseoRpcClient {
   connect(): Promise<void>;
   close(): Promise<void>;
+  config: { patch(config: { providers: Record<string, unknown> }): Promise<unknown> };
   agents: {
     list(options?: {
       filter?: { includeArchived?: boolean; includeBackground?: boolean };
@@ -169,6 +172,11 @@ export function createE2EDaemon(
     return page.entries.map((entry) => entry.item);
   };
 
+  const configureProvider = async (id: string, config: Record<string, unknown>) => {
+    const rpc = await getRpc();
+    await rpc.config.patch({ providers: { [id]: config } });
+  };
+
   const close = async () => {
     closed = true;
     // Waits for a pending connect, so a late socket is closed too.
@@ -177,7 +185,7 @@ export function createE2EDaemon(
   };
 
   return {
-    daemon: { ...cli, agentTimeline, listAgents, inspectAgent },
+    daemon: { ...cli, agentTimeline, listAgents, inspectAgent, configureProvider },
     close,
   };
 }

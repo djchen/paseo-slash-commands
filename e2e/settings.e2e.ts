@@ -811,6 +811,79 @@ test("Settings edits presets through pills, rapid picker reopen, and agent profi
   });
 });
 
+test("Retry on a provider's error moves focus to the Provider pill", async ({
+  settingsPage: page,
+  daemon,
+  commands,
+}) => {
+  await commands.write(
+    "preset-broken.md",
+    "---\ndescription: Broken\npaseo-provider: broken\n---\nReview $ARGUMENTS\n",
+  );
+  await daemon.configureProvider("broken", {
+    extends: "acp",
+    label: "Broken",
+    command: ["false"],
+    enabled: true,
+  });
+  try {
+    await editButton(page, "preset-broken").click();
+    const problem = page.getByText(/^Couldn't check the broken provider on this host: ACP agent/);
+    await expect(problem).toBeVisible({ timeout: 20_000 });
+    await button(page, "Retry").focus();
+    await page.keyboard.press("Enter");
+    await expect(pill(page, "provider")).toBeFocused();
+    // Still broken, so the note and Retry return without taking focus back.
+    await expect(problem).toBeVisible();
+    await expect(button(page, "Retry")).toBeVisible();
+    await expect(pill(page, "provider")).toBeFocused();
+  } finally {
+    await daemon.configureProvider("broken", { enabled: false });
+  }
+});
+
+test("a provider that is still loading can be edited, and is refused when picked", async ({
+  settingsPage: page,
+  daemon,
+  commands,
+  openNewWorkspace,
+}) => {
+  await commands.write(
+    "preset-slow.md",
+    "---\ndescription: Slow\npaseo-provider: slow\npaseo-model: old\n---\nReview $ARGUMENTS\n",
+  );
+  // Never answers, so Paseo keeps loading it.
+  await daemon.configureProvider("slow", {
+    extends: "acp",
+    label: "Slow",
+    command: ["sleep", "60"],
+    enabled: true,
+  });
+  try {
+    await editButton(page, "preset-slow").click();
+    await expect(page.getByText("Paseo is still loading Slow on this host…")).toBeVisible();
+    await expect(button(page, "Retry")).toHaveCount(0);
+    await pill(page, "model").click();
+    await option(page, "Don't change").click();
+    await expect(pill(page, "model")).toHaveAccessibleName("Preset model: Don't change");
+    await button(page, "Save").click();
+    await expect.poll(() => commands.read("preset-slow.md")).not.toContain("paseo-model");
+
+    const composer = await openNewWorkspace();
+    await composer.fill("the last commit");
+    await SEL.commandsButton(page).click();
+    await SEL.slashCommandRow(page, "preset-slow").click();
+    await expect(
+      page.getByText(
+        "/preset-slow wasn't applied. Paseo is still loading Slow on this host. Try again in a moment.",
+      ),
+    ).toBeVisible();
+    await expect(composer).toHaveValue("the last commit");
+  } finally {
+    await daemon.configureProvider("slow", { enabled: false });
+  }
+});
+
 test("preset pickers work by keyboard and return focus", async ({
   settingsPage: page,
   commands,

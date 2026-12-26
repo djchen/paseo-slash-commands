@@ -25,6 +25,7 @@ function makeFakeRpc() {
   const client: PaseoRpcClient = {
     connect: async () => {},
     close,
+    config: { patch: async () => ({}) },
     agents: { list, ref: () => ({ refresh, timeline: { refetch } }) },
   };
   return { client, close, list, refresh, refetch };
