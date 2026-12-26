@@ -1385,7 +1385,8 @@ describe("preset", () => {
     };
     const render = () => renderCommand(command);
     await loaded(render);
-    expect(listModes).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(listModes).toHaveBeenCalledTimes(2);
     choose(render, "provider", "Other");
     // Other's catalog comes from the provider list already read, so it needs no snapshot.
     const nodes = await loaded(render);
@@ -1396,6 +1397,7 @@ describe("preset", () => {
     await flush();
     // Only the pickers' focus and announcement timers are left.
     await vi.advanceTimersByTimeAsync(5_000);
+    expect(listModes).toHaveBeenCalledTimes(2);
     expect(readSnapshot).toHaveBeenCalledOnce();
     expect(vi.getTimerCount()).toBe(0);
   });

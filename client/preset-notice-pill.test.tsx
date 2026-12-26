@@ -18,8 +18,8 @@ const mocks = vi.hoisted(() => ({
   composers: [] as unknown[],
   /** Paseo's snapshot of the agent, or null when it has none. */
   agent: null as { cwd: string } | null,
-  applyPreset: vi.fn(async (..._args: unknown[]) => {}),
-  providers: { snapshot: vi.fn() },
+  applyPreset: vi.fn<typeof import("./preset").applyPreset>(async () => {}),
+  providers: { snapshot: vi.fn(), listModes: vi.fn() },
   /** Throws while the host is offline. */
   requireOnline: vi.fn(),
   toast: { show: vi.fn(), error: vi.fn() },
@@ -228,7 +228,7 @@ function setup(...initial: Command[]) {
 }
 
 /** The ownership check `applyPreset` was given for its latest call. */
-const ownedArg = () => mocks.applyPreset.mock.calls.at(-1)![3] as () => unknown;
+const ownedArg = () => mocks.applyPreset.mock.calls.at(-1)![3];
 
 function expectOwnershipLost(fn: () => unknown) {
   let caught: unknown;
@@ -365,6 +365,30 @@ describe("preset notice pill", () => {
     await vi.waitFor(() =>
       expect((mocks.composers[0] as ReturnType<typeof composer>).focus).toHaveBeenCalled(),
     );
+  });
+
+  it("checks a replacement catalog in the agent's directory before changing its mode", async () => {
+    const { applyPreset } = await vi.importActual<typeof import("./preset")>("./preset");
+    mocks.applyPreset.mockImplementationOnce(applyPreset);
+    const { snapshot, listModes } = mocks.providers;
+    snapshot
+      .mockResolvedValueOnce({ entries: [{ provider: "mock", status: "loading" }] })
+      .mockResolvedValueOnce({ entries: [{ provider: "mock", status: "ready", modes: [] }] });
+    listModes.mockReturnValueOnce(new Promise(() => {})).mockResolvedValueOnce({});
+    const { renderDetails, close } = setup(withPreset());
+    vi.useFakeTimers();
+    try {
+      button(renderDetails(), "Apply preset")!.props.onPress();
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(listModes).toHaveBeenNthCalledWith(2, "mock", { cwd: "/repo" });
+      expect(snapshot).toHaveBeenNthCalledWith(2, { cwd: "/repo" });
+      expect(mocks.toast.error).toHaveBeenCalledExactlyOnceWith(
+        "/review wasn't applied: mock on this host has no mode plan.",
+      );
+      expect(close).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("toasts why applying failed and stays open", async () => {

@@ -1201,7 +1201,7 @@ describe("composer picker", () => {
     it("refuses when the provider is still loading at the deadline", async () => {
       const p = picker();
       p.providers.snapshot.mockResolvedValue({ entries: [LOADING] } as never);
-      p.providers.listModes.mockReturnValueOnce(new Promise(() => {}));
+      p.providers.listModes.mockReturnValue(new Promise(() => {}));
       const { expandButton } = p.render([withPreset()], "/review x");
       const run = expect(press(expandButton!)).rejects.toThrow(
         "Couldn't check the mock provider on this host: it didn't respond in time",
@@ -1212,7 +1212,7 @@ describe("composer picker", () => {
       expect(p.setPrompt).not.toHaveBeenCalled();
     });
 
-    it("applies once the provider finishes loading", async () => {
+    it("applies only once when a refresh finishes before the original load", async () => {
       const p = picker();
       p.providers.snapshot.mockResolvedValueOnce({ entries: [LOADING] } as never);
       const loaded = deferred<object>();
@@ -1221,9 +1221,11 @@ describe("composer picker", () => {
       const { run } = await pressed(expandButton!);
       await drain();
       expect(p.setPrompt).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(2_000);
+      await run;
+      expect(p.providers.listModes).toHaveBeenCalledTimes(2);
       loaded.resolve({});
       await drain();
-      await run;
       expect(p.providers.snapshot).toHaveBeenCalledTimes(2);
       expect(p.setPrompt).toHaveBeenCalledExactlyOnceWith("Review x");
     });

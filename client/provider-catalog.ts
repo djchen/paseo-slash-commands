@@ -11,6 +11,7 @@ export type Model = NonNullable<ProviderEntry["models"]>[number];
 type Mode = NonNullable<ProviderEntry["modes"]>[number];
 
 const CATALOG_TIMEOUT_MS = 10_000;
+const RECHECK_MS = 2_000;
 
 /**
  * `provider`'s catalog on `hostId`, with host defaults; a host that can't be reached is reported as
@@ -141,19 +142,60 @@ function snapshotCatalog(snapshot: ProvidersSnapshot, provider: string): Provide
   return { status: "ready", models: entry.models ?? [], modes: entry.modes ?? [] };
 }
 
+/**
+ * A refresh can replace a stalled load without waking its listModes callers. Ask again
+ * periodically and let the first reply win. Paseo can't cancel the others; their late
+ * replies and rejections settle the same already-settled promise.
+ */
+async function firstAnswer(
+  ask: () => Promise<unknown>,
+  signal: AbortSignal,
+  delay: number,
+  lastAskAt: number,
+): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let detach: (() => void) | undefined;
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const send = () => {
+        if (signal.aborted) return;
+        const remaining = lastAskAt - Date.now();
+        if (remaining > 0) timer = setTimeout(send, Math.min(RECHECK_MS, remaining));
+        void ask().then(() => resolve(), reject);
+      };
+      detach = onAbort(signal, resolve);
+      if (delay > 0) timer = setTimeout(send, delay);
+      else send();
+    });
+  } finally {
+    clearTimeout(timer);
+    detach?.();
+  }
+}
+
 async function readProviderCatalog(
   providers: Providers,
   provider: string,
   { snapshot: known, ...options }: { cwd?: string; snapshot?: ProvidersSnapshot },
   signal: AbortSignal,
 ): Promise<ProviderCatalog> {
+  // Leave a second for the final answer and snapshot, including on a slow first read.
+  const lastAskAt = Date.now() + CATALOG_TIMEOUT_MS - 1_000;
+  // A disconnected borrowed client can throw synchronously, even on a timer.
+  const ask = async () => providers.listModes(provider, options);
   let snapshot = known ?? (await providers.snapshot(options));
-  // A new refresh can overtake the one listModes waited for. Cap repeated immediate replies.
-  for (let attempt = 0; attempt < 3; attempt++) {
-    if (signal.aborted || !isLoading(snapshot, provider)) break;
+  let delay = 0;
+  let backoff = 500;
+  while (!signal.aborted && isLoading(snapshot, provider)) {
+    const askedAt = Date.now() + delay;
+    await firstAnswer(ask, signal, delay, lastAskAt);
+    if (signal.aborted) break;
     // Only the snapshot distinguishes missing, disabled and failed providers.
-    await providers.listModes(provider, options);
-    if (!signal.aborted) snapshot = await providers.snapshot(options);
+    snapshot = await providers.snapshot(options);
+    // Count time already spent waiting. Don't let backoff skip the nine-second check.
+    const next = askedAt < lastAskAt ? Math.min(askedAt + backoff, lastAskAt) : askedAt + backoff;
+    delay = Math.max(0, next - Date.now());
+    backoff = delay ? Math.min(backoff * 2, RECHECK_MS) : 500;
   }
   return snapshotCatalog(snapshot, provider);
 }
