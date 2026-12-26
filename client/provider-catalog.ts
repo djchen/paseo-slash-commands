@@ -180,20 +180,24 @@ async function readProviderCatalog(
   signal: AbortSignal,
 ): Promise<ProviderCatalog> {
   // Leave a second for the final answer and snapshot, including on a slow first read.
-  const lastAskAt = Date.now() + CATALOG_TIMEOUT_MS - 1_000;
+  const deadline = Date.now() + CATALOG_TIMEOUT_MS;
+  const lastAskAt = deadline - 1_000;
+  let askedAt = 0;
   // A disconnected borrowed client can throw synchronously, even on a timer.
-  const ask = async () => providers.listModes(provider, options);
+  const ask = async () => {
+    askedAt = Date.now();
+    return providers.listModes(provider, options);
+  };
   let snapshot = known ?? (await providers.snapshot(options));
   let delay = 0;
   let backoff = 500;
   while (!signal.aborted && isLoading(snapshot, provider)) {
-    const askedAt = Date.now() + delay;
     await firstAnswer(ask, signal, delay, lastAskAt);
     if (signal.aborted) break;
     // Only the snapshot distinguishes missing, disabled and failed providers.
     snapshot = await providers.snapshot(options);
-    // Count time already spent waiting. Don't let backoff skip the nine-second check.
-    const next = askedAt < lastAskAt ? Math.min(askedAt + backoff, lastAskAt) : askedAt + backoff;
+    // Pace from the latest retry. After the final check, let the deadline end the read.
+    const next = askedAt < lastAskAt ? Math.min(askedAt + backoff, lastAskAt) : deadline;
     delay = Math.max(0, next - Date.now());
     backoff = Math.min(backoff * 2, RECHECK_MS);
   }

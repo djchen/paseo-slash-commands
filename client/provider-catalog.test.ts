@@ -207,6 +207,17 @@ describe("loadProviderCatalog", () => {
     },
   );
 
+  it("stops asking when only the nine-second retry answers and still shows loading", async () => {
+    const providers = mockProviders(async () => snapshotOf(loading), never);
+    const result = loadProviderCatalog(providers, "mock");
+    await vi.advanceTimersByTimeAsync(8_999);
+    providers.listModes.mockResolvedValue({});
+    await vi.advanceTimersByTimeAsync(1_001);
+    await expect(result).resolves.toEqual(timedOut);
+    expect(providers.listModes).toHaveBeenCalledTimes(6);
+    expect(providers.snapshot).toHaveBeenCalledTimes(2);
+  });
+
   it("ignores old replies and rejections after a newer wait wins", async () => {
     const old = deferred<object>();
     const late = deferred<object>();
@@ -216,13 +227,14 @@ describe("loadProviderCatalog", () => {
       .mockReturnValueOnce(late.promise)
       .mockResolvedValueOnce({});
     const result = loadProviderCatalog(providers, "mock");
-    await vi.advanceTimersByTimeAsync(4_000);
-    expect(providers.listModes).toHaveBeenCalledTimes(4);
+    await vi.advanceTimersByTimeAsync(4_499);
+    expect(providers.listModes).toHaveBeenCalledTimes(3);
     old.resolve({});
     late.reject(new Error("abandoned"));
-    await vi.advanceTimersByTimeAsync(1_000);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(providers.listModes).toHaveBeenCalledTimes(4);
     expect(providers.snapshot).toHaveBeenCalledTimes(2);
-    await vi.advanceTimersByTimeAsync(5_000);
+    await vi.advanceTimersByTimeAsync(5_500);
     await expect(result).resolves.toEqual(timedOut);
     expect(vi.getTimerCount()).toBe(0);
   });
