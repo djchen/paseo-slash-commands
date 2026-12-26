@@ -207,16 +207,20 @@ describe("loadProviderCatalog", () => {
     },
   );
 
-  it("stops asking when only the nine-second retry answers and still shows loading", async () => {
-    const providers = mockProviders(async () => snapshotOf(loading), never);
-    const result = loadProviderCatalog(providers, "mock");
-    await vi.advanceTimersByTimeAsync(8_999);
-    providers.listModes.mockResolvedValue({});
-    await vi.advanceTimersByTimeAsync(1_001);
-    await expect(result).resolves.toEqual(timedOut);
-    expect(providers.listModes).toHaveBeenCalledTimes(6);
-    expect(providers.snapshot).toHaveBeenCalledTimes(2);
-  });
+  it.each([0, 1_000])(
+    "stops after the nine-second retry still shows loading (clock jumps forward %i ms)",
+    async (jump) => {
+      const providers = mockProviders(async () => snapshotOf(loading), never);
+      const result = loadProviderCatalog(providers, "mock");
+      await vi.advanceTimersByTimeAsync(8_999);
+      vi.setSystemTime(Date.now() + jump);
+      providers.listModes.mockResolvedValueOnce({});
+      await vi.advanceTimersByTimeAsync(1_001);
+      await expect(result).resolves.toEqual(timedOut);
+      expect(providers.listModes).toHaveBeenCalledTimes(6);
+      expect(providers.snapshot).toHaveBeenCalledTimes(2);
+    },
+  );
 
   it("ignores old replies and rejections after a newer wait wins", async () => {
     const old = deferred<object>();
