@@ -717,17 +717,17 @@ describe("preset", () => {
     readSnapshot = vi.fn(async () => ({ entries: [MOCK, OFF] })),
     config?: { get?: () => Promise<unknown> },
   ) {
+    /** Answers once the provider has loaded: never, for a loading one, unless a test says so. */
+    const listModes = vi.fn((): Promise<object> => new Promise(() => {}));
     const client = vi.fn((_hostId: string) => ({
       providers: {
         snapshot: readSnapshot,
-        subscribe: vi.fn(() => () => {}),
-        listModels: vi.fn(),
-        listModes: vi.fn(),
+        listModes,
       },
       ...(config ? { config } : {}),
     }));
     paseo.client = client;
-    return { client, readSnapshot };
+    return { client, readSnapshot, listModes };
   }
 
   /** Renders, then runs the catalog effects and renders again until they settle. */
@@ -1334,7 +1334,9 @@ describe("preset", () => {
     expect(pills(nodes).mode!.value).toBe("plan");
     expect(pills(nodes).thinking!.value).toBe("Don't change");
     expect(textIn(nodes)).not.toContain("changes nothing");
-    expect(textIn(nodes)).toContain("Couldn't check the mock provider on this host: it is loading");
+    expect(textIn(nodes)).toContain(
+      "Couldn't check the mock provider on this host: the check timed out",
+    );
     const models = optionLabels(openPill(render, "model"));
     expect(models).toContain("gone");
     expect(models).not.toContain("gone, not on this host");
@@ -1344,10 +1346,12 @@ describe("preset", () => {
     expect(textIn(open)).toContain("Can't list this model's thinking levels on this host");
   });
 
-  it("stops polling a loading provider when the editor unmounts", async () => {
-    const { readSnapshot } = useHost(
+  it("stops waiting for a loading provider when the editor unmounts", async () => {
+    const { readSnapshot, listModes } = useHost(
       vi.fn(async () => ({ entries: [{ ...MOCK, status: "loading" }] })),
     );
+    const modes = deferred<object>();
+    listModes.mockReturnValueOnce(modes.promise);
     const command: Command = {
       ...original,
       preset: { values: { provider: "mock" }, errors: [] },
@@ -1355,17 +1359,16 @@ describe("preset", () => {
     };
     const render = () => renderCommand(command);
     await loaded(render);
-    const polled = readSnapshot.mock.calls.length;
-    await vi.advanceTimersByTimeAsync(500);
-    expect(readSnapshot).toHaveBeenCalledTimes(polled + 1);
+    expect(listModes).toHaveBeenCalledOnce();
     for (const cleanup of cleanups.splice(0)) cleanup?.();
-    await vi.advanceTimersByTimeAsync(10_000);
-    expect(readSnapshot).toHaveBeenCalledTimes(polled + 1);
+    modes.resolve({});
+    await flush();
+    expect(readSnapshot).toHaveBeenCalledOnce();
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it("stops polling a loading provider when another provider is picked", async () => {
-    const { readSnapshot } = useHost(
+  it("stops waiting for a loading provider when another provider is picked", async () => {
+    const { readSnapshot, listModes } = useHost(
       vi.fn(async () => ({
         entries: [
           { ...MOCK, status: "loading" },
@@ -1373,6 +1376,8 @@ describe("preset", () => {
         ],
       })),
     );
+    const modes = deferred<object>();
+    listModes.mockReturnValueOnce(modes.promise);
     const command: Command = {
       ...original,
       preset: { values: { provider: "mock" }, errors: [] },
@@ -1380,17 +1385,20 @@ describe("preset", () => {
     };
     const render = () => renderCommand(command);
     await loaded(render);
-    const polled = readSnapshot.mock.calls.length;
-    await vi.advanceTimersByTimeAsync(500);
-    expect(readSnapshot).toHaveBeenCalledTimes(polled + 1);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(listModes).toHaveBeenCalledTimes(2);
     choose(render, "provider", "Other");
     // Other's catalog comes from the provider list already read, so it needs no snapshot.
     const nodes = await loaded(render);
     expect(pills(nodes).model!.accessibilityState).not.toMatchObject({ disabled: true });
     expect(optionLabels(openPill(render, "model"))).toContain("10s");
     modal(render())!.onOpenChange(false);
-    await vi.advanceTimersByTimeAsync(10_000);
-    expect(readSnapshot).toHaveBeenCalledTimes(polled + 1);
+    modes.resolve({});
+    await flush();
+    // Only the pickers' focus and announcement timers are left.
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(listModes).toHaveBeenCalledTimes(2);
+    expect(readSnapshot).toHaveBeenCalledOnce();
     expect(vi.getTimerCount()).toBe(0);
   });
 
@@ -1460,7 +1468,7 @@ describe("preset", () => {
 
   it("lists a loaded provider's models offline, and reads one that was loading once reconnected", async () => {
     const other = { ...MOCK, provider: "other", label: "Other" };
-    const { client, readSnapshot } = useHost(
+    const { client, readSnapshot, listModes } = useHost(
       vi.fn(async () => ({
         entries: [MOCK, other, { ...MOCK, provider: "slow", label: "Slow", status: "loading" }],
       })),
@@ -1487,11 +1495,10 @@ describe("preset", () => {
     expect(failed).not.toContain("host-id");
 
     paseo.client = client;
+    listModes.mockResolvedValueOnce({});
     readSnapshot.mockResolvedValue({ entries: [{ ...MOCK, provider: "slow" }] });
     setHostStatus("online");
     render();
-    await loaded(render);
-    await vi.advanceTimersByTimeAsync(500);
     expect(textIn(await loaded(render))).not.toContain("couldn't be reached");
     expect(optionLabels(openPill(render, "model"))).toContain("10s");
   });

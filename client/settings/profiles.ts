@@ -3,7 +3,7 @@
 // is dropped as soon as the read settles, and neither the result nor its errors are ever logged.
 import { getPaseoClient } from "@getpaseo/plugin/client";
 import { PRESET_ID, collapseWhitespace, presetSummary } from "../../shared/commands";
-import { withTimeout } from "../preset";
+import { withTimeout } from "../connection";
 import { joinList } from "./names";
 import type { PresetDraft } from "./preset-model";
 

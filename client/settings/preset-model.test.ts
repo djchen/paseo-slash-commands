@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { presetProblem, type ProviderCatalog } from "../preset";
+import { presetProblem } from "../preset";
+import type { ProviderCatalog } from "../provider-catalog";
 import {
   applyPick,
   filterOptions,
