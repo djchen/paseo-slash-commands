@@ -102,13 +102,18 @@ type HostProviders = {
 const IDLE_HOST: HostProviders = { hostId: "", load: "", snapshot: null, error: null };
 /** How often the list is read again while the selected provider is loading. */
 const RECHECK_MS = 3_000;
+/** The first recheck after a load: Paseo's first list says "loading" even for quick providers. */
+const FIRST_RECHECK_MS = 1_000;
 
 /**
  * The host's providers, and the selected provider's catalog, for the settings host. Everything comes
  * from one list, so the pills and pickers can't disagree. It loads once per host and Retry, then
- * again every `RECHECK_MS` while the selected provider is loading. A failed Retry keeps the last
- * list, and so the pills and any open picker, and sets `reloadError`; a failed recheck just waits for
- * the next. When the host comes back online, only a load that failed runs again.
+ * again while the selected provider is loading: at once if it was picked since the last reply (the
+ * list may be old by then), or `FIRST_RECHECK_MS` after a load, and every `RECHECK_MS` after that.
+ *
+ * A reload keeps the last list, and so the pills and any open picker with its focused option. If it
+ * fails, `reloadError` is set until a later read succeeds; a failed recheck just waits for the next.
+ * When the host comes back online, only a load that failed runs again.
  *
  * `loaded` identifies the load that succeeded, or is null. Rechecks keep it.
  */
@@ -125,6 +130,13 @@ function useCatalog(hostId: string, provider: string | undefined, enabled: boole
     setWasOnline(online);
     if (online && host.error !== null) setAttempt((value) => value + 1);
   }
+  // How long the next recheck waits.
+  const [wait, setWait] = useState(FIRST_RECHECK_MS);
+  const [picked, setPicked] = useState(provider);
+  if (provider !== picked) {
+    setPicked(provider);
+    setWait(0);
+  }
   // Clear the list so a later re-enable reads again rather than showing an old one.
   if (!enabled && latest !== IDLE_HOST) setLatest(IDLE_HOST);
   const reading = host.load !== load;
@@ -135,18 +147,21 @@ function useCatalog(hostId: string, provider: string | undefined, enabled: boole
     const error = reading ? null : host.error;
     if (!snapshot)
       return error === null ? { status: "loading" } : { status: "error", message: error };
+    const selected = provider ? snapshotCatalog(snapshot, provider) : null;
     return {
       status: "ready",
       providers: snapshot.entries,
-      selected: provider && !reading ? snapshotCatalog(snapshot, provider) : null,
+      // A reload may resolve an old problem, so only a ready provider is kept meanwhile.
+      selected: reading && selected?.status !== "ready" ? null : selected,
+      reading,
       reloadError: error ?? undefined,
     };
   }, [host, reading, provider]);
   const recheck =
-    loaded !== null &&
     catalog.status === "ready" &&
     catalog.selected?.status === "unverifiable" &&
     catalog.selected.loading === true;
+  const delay = recheck ? wait : 0;
   // Every reply replaces `host`, which schedules the next recheck.
   useEffect(() => {
     if (!enabled || (!reading && !recheck)) return;
@@ -159,15 +174,17 @@ function useCatalog(hostId: string, provider: string | undefined, enabled: boole
       } catch (error) {
         result = recheck ? {} : { error: readErrorText(error) };
       }
-      if (!cancelled) setLatest({ ...host, hostId, load, ...result });
+      if (cancelled) return;
+      setLatest({ ...host, hostId, load, ...result });
+      setWait(recheck ? RECHECK_MS : FIRST_RECHECK_MS);
     };
-    const timer = recheck ? setTimeout(() => void read(), RECHECK_MS) : undefined;
-    if (!recheck) void read();
+    const timer = delay > 0 ? setTimeout(() => void read(), delay) : undefined;
+    if (delay === 0) void read();
     return () => {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [enabled, hostId, load, host, reading, recheck]);
+  }, [enabled, hostId, load, host, reading, recheck, delay]);
   const retry = useCallback(() => setAttempt((value) => value + 1), []);
   return { catalog, retry, loaded };
 }

@@ -25,8 +25,13 @@ export type CatalogState =
 export type ReadyCatalog = {
   status: "ready";
   providers: readonly ProviderEntry[];
-  /** What the list says about the selected provider; null without one, or while reading it again. */
+  /**
+   * What the list says about the selected provider; null without one. While `reading`, only a ready
+   * provider is kept.
+   */
   selected: ProviderCatalog | null;
+  /** The whole list is being read again; until then, `providers` and `selected` are the last ones. */
+  reading?: boolean;
   /**
    * Why the list couldn't be read again, when it couldn't. `providers` and `selected` are then from
    * the last good read, which can offer choices but can't say an ID is missing.
@@ -53,10 +58,14 @@ export function hasValues(draft: PresetDraft | null): boolean {
   return draft !== null && PRESET_FIELDS.some((field) => draft[field] !== undefined);
 }
 
-/** The selected provider's catalog when it's loaded and current; only then is an ID known missing. */
+/** The selected provider's catalog when it's loaded. An ID is known missing only if it isn't stale. */
 function known(catalog: ReadyCatalog): ReadyProvider | null {
   return catalog.selected?.status === "ready" ? catalog.selected : null;
 }
+
+/** Whether the list may be out of date, so nothing in it is reported missing. */
+const isStale = (catalog: ReadyCatalog) =>
+  catalog.reading === true || catalog.reloadError !== undefined;
 
 const isLoading = (catalog: ProviderCatalog) =>
   catalog.status === "unverifiable" && catalog.loading === true;
@@ -142,7 +151,7 @@ function providerPill(value: string | undefined, catalog: ReadyCatalog): PillSta
       error: PROVIDER_REQUIRED,
       problemLabel: "required",
     };
-  const selected = catalog.reloadError ? null : catalog.selected;
+  const selected = isStale(catalog) ? null : catalog.selected;
   const state: PillState = {
     valueLabel: providerLabel(catalog, value),
     unset: false,
@@ -184,7 +193,7 @@ export function pillState(
     warning: `${owner} on this host has no ${value} ${what}, ${CHANGES_NOTHING}. Pick another ${another} or remove the preset.`,
     problemLabel: "not on this host",
   });
-  if (!catalog.reloadError && missingFields(ready, draft).includes(field)) {
+  if (!isStale(catalog) && missingFields(ready, draft).includes(field)) {
     if (field !== "thinking") return missing(field);
     // Thinking is reported missing only against a model the host has, as the runtime does.
     const model = findModel(ready.models, draft.model!)!;
@@ -264,7 +273,7 @@ export function pickerOptions(
     options.push({
       value: current,
       label: current,
-      ...(checkable && !catalog.reloadError ? { missing: true } : {}),
+      ...(checkable && !isStale(catalog) ? { missing: true } : {}),
     });
   return options;
 }
@@ -300,7 +309,8 @@ export const optionKey = (value: string | undefined): string => value ?? "";
 /**
  * The highlighted option's index in the `query`-filtered `options`. A null `key` (no arrow key
  * pressed since the query changed) highlights the first match after Don't change, worked out from
- * the current options, so options that load later still get it; an unlisted key highlights the first.
+ * the current options, so options that load later still get it. An unlisted key highlights nothing
+ * (-1), so Enter can't pick Don't change when a reload drops the highlighted option.
  */
 export function highlightedIndex(
   options: readonly PresetOption[],
@@ -309,10 +319,7 @@ export function highlightedIndex(
 ): number {
   if (options.length === 0) return -1;
   if (key === null) return query.trim() && options.length > 1 ? 1 : 0;
-  return Math.max(
-    options.findIndex((option) => optionKey(option.value) === key),
-    0,
-  );
+  return options.findIndex((option) => optionKey(option.value) === key);
 }
 
 /** The key after moving the highlight by `delta`, clamped to the list. */

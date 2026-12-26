@@ -951,9 +951,9 @@ describe("composer picker", () => {
         return frames.length;
       });
     });
-    /** Lets an application run through its paints and host reads, including one after each setter. */
     /** How often a preset checks that it still owns its draft while the catalog loads. */
     const OWNED_POLL_MS = 100;
+    /** Lets an application run through its paints and host reads, including one after each setter. */
     const drain = async () => {
       for (let i = 0; i < 15; i++) await vi.advanceTimersByTimeAsync(1);
     };

@@ -248,6 +248,17 @@ describe("models that share a label", () => {
   });
 });
 
+it("reports nothing missing while the list is read again, but keeps its labels", () => {
+  const reading: ReadyCatalog = { ...catalogs.ready, reading: true };
+  const draft = { provider: "mock", model: "ten", mode: "gone" };
+  expect(pillState("mode", draft, catalogs.ready).warning).toBeDefined();
+  expect(pillState("mode", draft, reading).warning).toBeUndefined();
+  expect(pillState("model", draft, reading).valueLabel).toBe("10s");
+  expect(pickerOptions("mode", draft, catalogs.ready).at(-1)).toHaveProperty("missing", true);
+  expect(pickerOptions("mode", draft, reading).at(-1)).not.toHaveProperty("missing");
+  expect(hostNotes(draft, reading)).toEqual([]);
+});
+
 describe("filterOptions", () => {
   const options = pickerOptions("model", { provider: "mock" }, catalogs.ready);
 
@@ -266,6 +277,12 @@ describe("filterOptions", () => {
     const loaded = filterOptions(pickerOptions("model", draft, catalogs.ready), "fiv");
     expect(loaded[highlightedIndex(loaded, null, "fiv")]!.value).toBe("five");
     expect(highlightedIndex(loaded, null, "")).toBe(0);
+  });
+
+  it("highlights nothing when the arrowed-to option is no longer listed", () => {
+    const reloading = pickerOptions("model", { provider: "mock" }, catalogs.pending);
+    expect(highlightedIndex(reloading, "five")).toBe(-1);
+    expect(stepHighlight(reloading, "five", 1)).toBe("");
   });
 });
 

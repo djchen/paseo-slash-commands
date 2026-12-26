@@ -146,6 +146,24 @@ test("a failed Retry keeps the preset pills, an open picker, and keyboard focus"
       await expect(dialog).toHaveCount(0);
       await expect(provider).toBeFocused();
     });
+
+    await test.step("on another provider's unsaved mode", async () => {
+      await retry();
+      sockets.block();
+      await expect(outdated).toBeVisible({ timeout: RECONNECT_MS });
+      await provider.click();
+      await dialog.getByRole("radio", { name: "Mock Load Test", exact: true }).click();
+      await page.getByRole("button", { name: /^Preset mode: / }).click();
+      await expect(focusedOption).toHaveCount(1);
+      await page.keyboard.press("ArrowDown");
+      const mode = await focusedOption.getAttribute("aria-label");
+      expect(mode).not.toContain("Don't change");
+      sockets.unblock();
+      await expect(outdated).toHaveCount(0, { timeout: RECONNECT_MS });
+      await expect(focusedOption).toHaveAccessibleName(mode!);
+      await page.keyboard.press("Space");
+      await expect(page.getByRole("button", { name: `Preset mode: ${mode}` })).toBeFocused();
+    });
   } finally {
     sockets.unblock();
     await daemon.configureProvider("broken", { enabled: false });
