@@ -394,6 +394,7 @@ describe("preset notice pill", () => {
     mocks.agent = null;
     const { renderDetails, close } = setup(withPreset());
     button(renderDetails(), "Apply preset")!.props.onPress();
+    expect(mocks.requireOnline).not.toHaveBeenCalled();
     await vi.waitFor(() =>
       expect(mocks.toast.error).toHaveBeenCalledExactlyOnceWith(
         "/review wasn't applied because the agent's working directory couldn't be read. Try again.",

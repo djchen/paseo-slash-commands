@@ -168,12 +168,12 @@ export function createPresetNoticePill(
     applying.add(agentKey);
     notify();
     try {
-      const providers = presetProviders(name, hostId);
-      // Without it, the check would silently use the host's defaults instead.
+      // Without a directory, validation would silently use the host's defaults.
       if (!cwd)
         throw new Error(
           `/${name} wasn't applied because the agent's working directory couldn't be read. Try again.`,
         );
+      const providers = presetProviders(name, hostId);
       // Lets each setter's update reach the published composer before its value is read back.
       await applyPreset(name, warning.preset, providers, owned, start.agent, typingPublished, cwd);
     } catch (error) {
