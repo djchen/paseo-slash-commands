@@ -1,5 +1,5 @@
 import { Icon } from "@getpaseo/plugin/client/ui";
-import { Fragment, memo, useCallback } from "react";
+import { Fragment, memo, useCallback, type Ref } from "react";
 import { Text, View } from "react-native";
 import {
   displayDescription,
@@ -192,11 +192,14 @@ export function ProblemRow({
   theme,
   problem,
   disabled,
+  deleteRef,
   onDelete,
 }: {
   theme: Theme;
   problem: Problem;
   disabled: boolean;
+  /** Where cancelling this problem's Delete dialog returns focus. */
+  deleteRef?: Ref<View>;
   onDelete(): void;
 }) {
   const styles = useStyles(theme);
@@ -212,6 +215,7 @@ export function ProblemRow({
             danger
             disabled={disabled}
             onPress={onDelete}
+            ref={deleteRef}
           />
         ) : null}
       </View>

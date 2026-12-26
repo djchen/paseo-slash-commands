@@ -5,7 +5,7 @@ import type { CommandStoreState } from "../command-store";
 import type { EditorTarget } from "./command-editor";
 import { SlashCommandsSettings } from "./command-list";
 import { CommandRow } from "./command-row";
-import { DIALOG_EXIT_MS, type Theme } from "./ui";
+import type { Theme } from "./ui";
 import {
   cmd,
   controlIn,
@@ -1988,55 +1988,40 @@ describe("row actions", () => {
       return { more, search };
     };
 
-    it.each(["Cancel", "Escape"])(
-      "returns to More actions after the exit animation on %s",
-      (how) => {
-        vi.useFakeTimers();
-        const render = () => renderSettings({ status: "ready", snapshot });
-        openMenu(render(), "/review");
-        controlIn(render(), "Delete /review").onPress!();
-        const nodes = render();
-        const { more, search } = focusSpies(nodes);
-        if (how === "Cancel") controlIn(nodes, "Cancel").onPress!();
-        else modal.lastProps!.onOpenChange!(false);
-        render();
-        vi.advanceTimersByTime(DIALOG_EXIT_MS - 1);
-        expect(more).not.toHaveBeenCalled();
-        vi.advanceTimersByTime(1);
-        expect(more).toHaveBeenCalledOnce();
-        expect(search).not.toHaveBeenCalled();
-        expect(announce).not.toHaveBeenCalled();
-      },
-    );
+    it.each(["Cancel", "Escape"])("returns to More actions as the dialog closes on %s", (how) => {
+      vi.useFakeTimers();
+      const render = () => renderSettings({ status: "ready", snapshot });
+      openMenu(render(), "/review");
+      controlIn(render(), "Delete /review").onPress!();
+      const nodes = render();
+      const { more, search } = focusSpies(nodes);
+      if (how === "Cancel") controlIn(nodes, "Cancel").onPress!();
+      else modal.lastProps!.onOpenChange!(false);
+      expect(more).not.toHaveBeenCalled();
+      render();
+      expect(more).toHaveBeenCalledOnce();
+      // Never again on a timer, which would take focus from wherever the user went next.
+      vi.runAllTimers();
+      render();
+      expect(more).toHaveBeenCalledOnce();
+      expect(search).not.toHaveBeenCalled();
+      expect(announce).not.toHaveBeenCalled();
+    });
 
     it("moves to Search once the command is deleted", async () => {
-      vi.useFakeTimers();
       remove.mockResolvedValue({});
       const render = () => renderSettings({ status: "ready", snapshot });
       openMenu(render(), "/review");
       controlIn(render(), "Delete /review").onPress!();
       const nodes = render();
-      const { search } = focusSpies(nodes);
+      const { more, search } = focusSpies(nodes);
       await controlIn(nodes, "Delete").onPress!();
-      vi.advanceTimersByTime(DIALOG_EXIT_MS);
+      render();
       expect(search).toHaveBeenCalledOnce();
-    });
-
-    it("doesn't refocus behind a dialog opened during the exit animation", () => {
-      vi.useFakeTimers();
-      const render = () => renderSettings({ status: "ready", snapshot });
-      openMenu(render(), "/review");
-      controlIn(render(), "Delete /review").onPress!();
-      const { more } = focusSpies(render());
-      controlIn(render(), "Cancel").onPress!();
-      openMenu(render(), "/audit");
-      controlIn(render(), "Delete /audit").onPress!();
-      vi.advanceTimersByTime(DIALOG_EXIT_MS);
       expect(more).not.toHaveBeenCalled();
     });
 
     it("moves to Search on Cancel if the command disappears while Delete is open", () => {
-      vi.useFakeTimers();
       let current = snapshot;
       const render = () => renderSettings({ status: "ready", snapshot: current });
       openMenu(render(), "/review");
@@ -2049,9 +2034,176 @@ describe("row actions", () => {
       const afterRemoval = render();
       moreRef(null);
       controlIn(afterRemoval, "Cancel").onPress!();
-      vi.advanceTimersByTime(DIALOG_EXIT_MS);
+      render();
       expect(more).not.toHaveBeenCalled();
       expect(search).toHaveBeenCalledOnce();
+    });
+
+    it("moves to Search on Cancel when a command breaks into a problem row", () => {
+      const valid = { commands: [review, cmd("broken", "Run it")], problems: [] };
+      const brokenSnapshot = {
+        commands: [review],
+        problems: [
+          { name: "broken", fileName: "broken.md", revision: "r", error: "Empty", deletable: true },
+        ],
+      };
+      const show = (current: typeof brokenSnapshot) =>
+        renderSettings({ status: "ready", snapshot: current });
+      openMenu(show(valid), "/broken");
+      controlIn(show(valid), "Delete /broken").onPress!();
+      const open = show(valid);
+      const { search } = focusSpies(open);
+      const more = vi.fn();
+      const moreRef = controlIn(open, "More actions for /broken").ref!;
+      moreRef({ focus: more });
+      const broken = show(brokenSnapshot);
+      moreRef(null);
+      const problemDelete = vi.fn();
+      controlIn(broken, "Delete broken.md").ref!({ focus: problemDelete });
+      controlIn(broken, "Cancel").onPress!();
+      show(brokenSnapshot);
+      expect(search).toHaveBeenCalledOnce();
+      expect(more).not.toHaveBeenCalled();
+      expect(problemDelete).not.toHaveBeenCalled();
+    });
+
+    describe("opened from a problem row", () => {
+      const problem = {
+        name: "broken",
+        fileName: "broken.md",
+        revision: "r",
+        error: "Empty",
+        deletable: true,
+      };
+      const listed = { commands: [review], problems: [problem] };
+      const gone = { commands: [review], problems: [] };
+      const directory = { commands: [review], problems: [{ ...problem, deletable: false }] };
+      const valid = { commands: [review, cmd("broken", "Run it")], problems: [] };
+      const show = (current: typeof listed) =>
+        renderSettings({ status: "ready", snapshot: current });
+      // Attach after opening so `ProblemRow` has received the targeted `deleteRef`.
+      const openProblemDelete = (current = listed) => {
+        controlIn(show(current), "Delete broken.md").onPress!();
+        const nodes = show(current);
+        const { search } = focusSpies(nodes);
+        const removeBtn = vi.fn();
+        const removeRef = controlIn(nodes, "Delete broken.md").ref!;
+        removeRef({ focus: removeBtn });
+        return { nodes, removeRef, removeBtn, search };
+      };
+
+      it.each(["Cancel", "Escape"])(
+        "returns to Delete once on %s while the row stays, even with a new revision",
+        (how) => {
+          const { removeRef, removeBtn, search } = openProblemDelete();
+          const edited = { ...listed, problems: [{ ...problem, revision: "r2" }] };
+          const open = show(edited);
+          if (how === "Cancel") controlIn(open, "Cancel").onPress!();
+          else modal.lastProps!.onOpenChange!(false);
+          expect(removeBtn).not.toHaveBeenCalled();
+          const closed = show(edited);
+          // Keep the ref identity across the closing commit so React doesn't detach it before focus.
+          expect(controlIn(closed, "Delete broken.md").ref).toBe(removeRef);
+          expect(removeBtn).toHaveBeenCalledOnce();
+          // Consumed on close; later renders don't refocus it.
+          show(edited);
+          expect(removeBtn).toHaveBeenCalledOnce();
+          expect(search).not.toHaveBeenCalled();
+        },
+      );
+
+      it("targets only the active problem row's Delete button when multiple problems are listed", () => {
+        const second = { ...problem, name: "other", fileName: "other.md" };
+        const both = { commands: [review], problems: [problem, second] };
+        const { nodes, removeBtn, search } = openProblemDelete(both);
+        const secondBtn = vi.fn();
+        controlIn(nodes, "Delete other.md").ref!({ focus: secondBtn });
+        controlIn(nodes, "Cancel").onPress!();
+        show(both);
+        expect(removeBtn).toHaveBeenCalledOnce();
+        expect(secondBtn).not.toHaveBeenCalled();
+        expect(search).not.toHaveBeenCalled();
+      });
+
+      it("moves to Search once the problem is deleted, even before the row leaves the list", async () => {
+        remove.mockResolvedValue({});
+        const { nodes, removeBtn, search } = openProblemDelete();
+        await controlIn(nodes, "Delete").onPress!();
+        show(listed);
+        expect(search).toHaveBeenCalledOnce();
+        expect(removeBtn).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        ["disappears", gone],
+        ["becomes a directory", directory],
+      ])("moves to Search on Cancel if the file %s while Delete is open", (_change, next) => {
+        const { removeRef, removeBtn, search } = openProblemDelete();
+        const after = show(next);
+        expect(has(after, "Delete broken.md")).toBe(false);
+        removeRef(null);
+        // Not while the dialog is open: that would escape its focus trap.
+        expect(search).not.toHaveBeenCalled();
+        controlIn(after, "Cancel").onPress!();
+        show(next);
+        expect(removeBtn).not.toHaveBeenCalled();
+        expect(search).toHaveBeenCalledOnce();
+      });
+
+      it("moves to Search if writes become unavailable in the closing render", () => {
+        const { nodes, removeBtn, search } = openProblemDelete();
+        // Keep `removeRef` populated so this exercises the `canWrite` guard, not a detached ref.
+        controlIn(nodes, "Cancel").onPress!();
+        hosts.value = [{ serverId: "host", label: "Laptop", status: "offline" }];
+        show(listed);
+        expect(removeBtn).not.toHaveBeenCalled();
+        expect(search).toHaveBeenCalledOnce();
+      });
+
+      it("moves to Search if the problem disappears in the closing render", () => {
+        const { nodes, removeRef, removeBtn, search } = openProblemDelete();
+        controlIn(nodes, "Cancel").onPress!();
+        removeRef(null);
+        const closed = show(gone);
+        expect(has(closed, "Delete broken.md")).toBe(false);
+        expect(removeBtn).not.toHaveBeenCalled();
+        expect(search).toHaveBeenCalledOnce();
+      });
+
+      it.each([
+        ["removed, then recreated", gone],
+        ["briefly a valid command", valid],
+      ])("returns to the recreated Delete button on Cancel if the file is %s", (_change, mid) => {
+        const { removeRef, removeBtn, search } = openProblemDelete();
+        const midNodes = show(mid);
+        removeRef(null);
+        const midMoreRef =
+          mid === valid ? controlIn(midNodes, "More actions for /broken").ref! : null;
+        if (midMoreRef) midMoreRef({ focus: vi.fn() });
+        const recreated = show(listed);
+        midMoreRef?.(null);
+        const newRemoveBtn = vi.fn();
+        controlIn(recreated, "Delete broken.md").ref!({ focus: newRemoveBtn });
+        expect(newRemoveBtn).not.toHaveBeenCalled();
+        controlIn(recreated, "Cancel").onPress!();
+        show(listed);
+        expect(newRemoveBtn).toHaveBeenCalledOnce();
+        expect(removeBtn).not.toHaveBeenCalled();
+        expect(search).not.toHaveBeenCalled();
+      });
+
+      it("moves to More actions on Cancel if the file becomes a valid command", () => {
+        const { removeRef, removeBtn, search } = openProblemDelete();
+        const nodes = show(valid);
+        removeRef(null);
+        const more = vi.fn();
+        controlIn(nodes, "More actions for /broken").ref!({ focus: more });
+        controlIn(nodes, "Cancel").onPress!();
+        show(valid);
+        expect(more).toHaveBeenCalledOnce();
+        expect(removeBtn).not.toHaveBeenCalled();
+        expect(search).not.toHaveBeenCalled();
+      });
     });
   });
 

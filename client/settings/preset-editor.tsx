@@ -264,9 +264,16 @@ export const PresetEditor = memo(function PresetEditor({
   const timers = useRef(new Set<ReturnType<typeof setTimeout>>());
   // A pick closes the picker; a second activation from the same render (Enter, then Space) is ignored.
   const picked = useRef(false);
-  // Bumped when a picker opens, so a focus return scheduled by an earlier close doesn't pull focus
-  // out of the new dialog.
-  const focusTurn = useRef(0);
+  // Where web focus goes right after a picker closes or the pills change: the first target
+  // mounted. Runs in `useEffect` so Paseo's unmount microtask finishes first; a new array each
+  // time lets the same targets take focus again. Never on a timer: the pickers unmount without an
+  // exit animation, and by then the user may be typing somewhere else.
+  const [focusTargets, setFocusTargets] = useState<readonly Opener[]>([]);
+  useEffect(() => {
+    if (Platform.OS !== "web") return;
+    const target = focusTargets.find((key) => nodes.current[key]);
+    if (target) nodes.current[target]?.focus();
+  }, [focusTargets]);
   useEffect(() => {
     const pending = timers.current;
     return () => {
@@ -298,18 +305,6 @@ export const PresetEditor = memo(function PresetEditor({
     }
     setAnnouncement("");
     later(ANNOUNCE_DELAY_MS, () => setAnnouncement(message));
-  };
-  // Focus targets are read when the timer fires, from the pills mounted then. Call while scheduling:
-  // the result does nothing once another picker has opened.
-  const focusLater = () => {
-    const turn = focusTurn.current;
-    return (...targets: Opener[]) => {
-      if (Platform.OS !== "web" || focusTurn.current !== turn) return;
-      for (const target of targets) {
-        const node = nodes.current[target];
-        if (node) return node.focus();
-      }
-    };
   };
   const nodeRef = (key: Opener) => (node: View | null) => {
     nodes.current[key] = node;
@@ -348,15 +343,13 @@ export const PresetEditor = memo(function PresetEditor({
   const openProfiles = () => {
     if (!canFill || !loaded) return;
     picked.current = false;
-    focusTurn.current += 1;
     setProfilesOpenedIn(generation);
     loadProfiles(false);
   };
   const closeProfiles = () => {
     if (!profilesShown) return;
     setProfilesOpenedIn(null);
-    const focus = focusLater();
-    later(DIALOG_EXIT_MS, () => focus(FILL, "provider", ADD));
+    setFocusTargets([FILL, "provider", ADD]);
   };
   const fill = (profile: ProfilePreset) => {
     if (!profilesShown || picked.current) return;
@@ -365,24 +358,19 @@ export const PresetEditor = memo(function PresetEditor({
     // Always undoable: filling overwrites whatever the preset had.
     const note = `Filled from ${profile.name}.`;
     onChange({ ...profile.values }, note, { replace: true });
-    const focus = focusLater();
-    later(DIALOG_EXIT_MS, () => {
-      focus("provider", FILL);
-      announce(note);
-    });
+    setFocusTargets(["provider", FILL]);
+    later(DIALOG_EXIT_MS, () => announce(note));
   };
 
   const openPicker = (field: PresetField, opener: Opener) => {
     picked.current = false;
-    focusTurn.current += 1;
     setPicker({ field, opener, generation });
   };
   const closePicker = () => {
     if (!open) return;
     const { opener } = open;
     setPicker(null);
-    const focus = focusLater();
-    later(DIALOG_EXIT_MS, () => focus(opener, "provider", ADD));
+    setFocusTargets([opener, "provider", ADD]);
   };
   const pick = (next: string | undefined) => {
     if (!open || picked.current) return;
@@ -395,32 +383,24 @@ export const PresetEditor = memo(function PresetEditor({
       note = resetNote(value, result.next, result.dropped, ready);
       onChange(result.next, note);
     }
-    const removed = !hasValues(result.next);
-    const focus = focusLater();
-    later(DIALOG_EXIT_MS, () => {
-      if (removed) focus(ADD);
-      else if (opener === ADD) focus("provider");
-      else focus(opener, opener === "thinking" ? "model" : "provider");
-      if (note) announce(note);
-    });
+    // An edit can add or remove the pill that opened the picker.
+    setFocusTargets([opener, opener === "thinking" ? "model" : "provider", ADD]);
+    if (note) {
+      const text = note;
+      later(DIALOG_EXIT_MS, () => announce(text));
+    }
   };
   const remove = () => {
     const result = applyPick(value, "provider", undefined, hasSaved);
     if (result.next === value) return;
     onChange(result.next, PRESET_REMOVED);
-    const focus = focusLater();
-    later(ANNOUNCE_DELAY_MS, () => {
-      focus(ADD);
-      announce(PRESET_REMOVED);
-    });
+    setFocusTargets([ADD]);
+    later(ANNOUNCE_DELAY_MS, () => announce(PRESET_REMOVED));
   };
   const undo = () => {
     onUndo();
-    const focus = focusLater();
-    later(ANNOUNCE_DELAY_MS, () => {
-      focus("provider", ADD);
-      announce(UNDONE);
-    });
+    setFocusTargets(["provider", ADD]);
+    later(ANNOUNCE_DELAY_MS, () => announce(UNDONE));
   };
 
   // Notes: the file's unrepaired errors, then host problems and dropped keys. A pill points at its own.

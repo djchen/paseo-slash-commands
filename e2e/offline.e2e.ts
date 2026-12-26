@@ -89,6 +89,27 @@ test("a host outage blocks Settings changes, keeps the editor's draft, and reloa
   ).toBeVisible({ timeout: RECONNECT_MS });
 });
 
+test("cancelling Delete returns focus to Search when an outage disables the problem row's button", async ({
+  page,
+  daemon,
+  commands,
+}) => {
+  await commands.write("broken.md", "");
+  const sockets = await proxyDaemonSockets(page, daemon.state.port);
+  await openPluginSettings(page, daemon.state);
+  await button(page, "Delete broken.md").click();
+  const confirm = button(page, "Delete");
+  await expect(confirm).toBeEnabled();
+  try {
+    sockets.block();
+    await expect(confirm).toBeDisabled({ timeout: RECONNECT_MS });
+    await button(page, "Cancel").click();
+    await expect(page.getByLabel("Search commands")).toBeFocused();
+  } finally {
+    sockets.unblock();
+  }
+});
+
 test("typed /cmd during a host outage explains it didn't run, and runs once reconnected", async ({
   page,
   daemon,
