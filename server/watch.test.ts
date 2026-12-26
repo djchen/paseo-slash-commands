@@ -379,7 +379,9 @@ describe("watcher with controlled polls", () => {
   describe("with fake debounce timers", () => {
     beforeEach(() => {
       vi.useRealTimers();
-      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+      vi.useFakeTimers({
+        toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance"],
+      });
     });
 
     /**
@@ -462,6 +464,63 @@ describe("watcher with controlled polls", () => {
       await updated.promise;
       expect(names()).toHaveLength(10);
       expect(scans - before).toBe(1);
+    });
+
+    it("scans a busy folder without waiting for the poll or a quiet moment", async () => {
+      const events = fakeFsWatcher();
+      const scan = vi.fn(() => store.scan());
+      watcher.close();
+      watcher = createCommandsWatcher({ dir, scan });
+      const recovered = recoveredOnCommand();
+      await subscribeAndWait(recovered.onSnapshot);
+      await fs.writeFile(path.join(dir, "a.md"), "A");
+      events.emit("change", "rename", "a.md");
+      // Another file's events keep restarting the 100 ms debounce, up to ten times its length (1 s).
+      for (let elapsed = 0; elapsed < 1050; elapsed += 75) {
+        expect(scan).toHaveBeenCalledTimes(1);
+        await vi.advanceTimersByTimeAsync(75);
+        events.emit("change", "change", "log.txt");
+      }
+      await vi.advanceTimersByTimeAsync(25);
+      await recovered.promise;
+      expect(names()).toEqual(["a:A"]);
+      expect(scan).toHaveBeenCalledTimes(2);
+
+      // Events that couldn't postpone that scan didn't lose their own: a new one starts a debounce.
+      events.emit("change", "change", "log.txt");
+      await vi.advanceTimersByTimeAsync(99);
+      expect(scan).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(scan).toHaveBeenCalledTimes(3);
+    });
+
+    it("closes the watch when Windows keeps reporting the removed folder", async () => {
+      const events = fakeFsWatcher();
+      const next = fakeFsWatcher();
+      const removed = deferred();
+      const recovered = recoveredOnCommand();
+      await fs.writeFile(path.join(dir, "a.md"), "A");
+      await subscribeAndWait((snapshot) => {
+        if (snapshot.commands.length === 0) removed.resolve();
+      });
+      await fs.rm(dir, { recursive: true });
+      const before = scans;
+      // Windows repeats this event, named by the folder's own absolute path, until the close.
+      for (let i = 0; i < 3; i++) events.emit("change", "rename", dir);
+      expect(events.close).toHaveBeenCalledOnce();
+      await vi.advanceTimersByTimeAsync(40);
+      await removed.promise;
+      expect(scans).toBe(before + 1);
+
+      // The poll watches the folder again once it's back.
+      watcher.subscribe(recovered.onSnapshot);
+      await fs.mkdir(dir);
+      await fs.writeFile(path.join(dir, "b.md"), "B");
+      await vi.advanceTimersByTimeAsync(pollMs);
+      await recovered.promise;
+      expect(names()).toEqual(["b:B"]);
+      expect(nodeFs.watch).toHaveBeenCalledTimes(2);
+      expect(next.close).not.toHaveBeenCalled();
     });
 
     it("keeps an event's scan when a refresh runs during its debounce", async () => {

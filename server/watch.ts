@@ -2,6 +2,7 @@
 // `(fileName, revision)`, so every command change must affect that pair. Keep polling alongside
 // `fs.watch`: it misses symlink-target edits and replaced directories.
 import { promises as fs, watch, type FSWatcher } from "node:fs";
+import path from "node:path";
 import type { Snapshot } from "../shared/commands";
 import { errorMessage } from "../shared/errors";
 import { describeFsError, errorCode } from "./fs-errors";
@@ -56,6 +57,8 @@ export function createCommandsWatcher(options: WatcherOptions): CommandsWatcher 
   let identity: string | null = null;
   let pollTimer: ReturnType<typeof setInterval> | null = null;
   let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+  /** When the event that started the pending debounce arrived. */
+  let debounceStart = 0;
   let latest: Snapshot | null = null;
   let latestKey = "";
   const loggedScanFailures = new Set<string>();
@@ -141,9 +144,14 @@ export function createCommandsWatcher(options: WatcherOptions): CommandsWatcher 
   /**
    * Debounces an event into its own scan. Other scans never cancel it: one that starts after the
    * event can still see a half-written file or a lock that clears without another event.
+   *
+   * After ten debounces, events stop postponing the scan, so a busy folder can't hold it back until
+   * the next poll. The pending timer still runs after them, so every event gets a later scan.
    */
   function scheduleScan(activation: Activation) {
-    if (debounceTimer) clearTimeout(debounceTimer);
+    if (!debounceTimer) debounceStart = performance.now();
+    else if (performance.now() - debounceStart >= debounceMs * 10) return;
+    else clearTimeout(debounceTimer);
     debounceTimer = setTimeout(() => {
       debounceTimer = null;
       void requestScan(activation);
@@ -171,8 +179,12 @@ export function createCommandsWatcher(options: WatcherOptions): CommandsWatcher 
     detach();
     if (current === null) return;
     try {
-      const next = watch(dir, { persistent: false }, () => {
-        if (watcher === next) scheduleScan(activation);
+      const next = watch(dir, { persistent: false }, (_event, name) => {
+        if (watcher !== next) return;
+        // Windows reports removal of the watched folder under its absolute path (its files are
+        // relative) and repeats that event, using a full CPU core, until the watch is closed.
+        if (name !== null && path.isAbsolute(name)) detach();
+        scheduleScan(activation);
       });
       next.on("error", () => {
         if (watcher !== next) return;
