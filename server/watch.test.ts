@@ -494,6 +494,44 @@ describe("watcher with controlled polls", () => {
       expect(scan).toHaveBeenCalledTimes(3);
     });
 
+    it("rescans for an event that arrives just before a busy folder's scan", async () => {
+      const events = fakeFsWatcher();
+      const scan = vi.fn(() => store.scan());
+      watcher.close();
+      watcher = createCommandsWatcher({ dir, scan });
+      const locked = deferred();
+      const recovered = recoveredOnCommand();
+      await subscribeAndWait((snapshot) => {
+        if (snapshot.problems.length > 0) locked.resolve();
+        recovered.onSnapshot(snapshot);
+      });
+      events.emit("change", "change", "log.txt");
+      for (let elapsed = 0; elapsed < 990; elapsed += 90) {
+        await vi.advanceTimersByTimeAsync(90);
+        events.emit("change", "change", "log.txt");
+      }
+      // The last event left the scan due at 1090 ms; this one can't postpone it.
+      await vi.advanceTimersByTimeAsync(98);
+      await fs.writeFile(path.join(dir, "a.md"), "A");
+      // A lock that clears without another event.
+      vi.spyOn(fs, "open").mockRejectedValueOnce(
+        Object.assign(new Error("EBUSY: resource busy or locked"), { code: "EBUSY" }),
+      );
+      events.emit("change", "rename", "a.md");
+      await vi.advanceTimersByTimeAsync(2);
+      await locked.promise;
+      expect(scan).toHaveBeenCalledTimes(2);
+
+      await vi.advanceTimersByTimeAsync(99);
+      expect(scan).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(1);
+      await recovered.promise;
+      expect(names()).toEqual(["a:A"]);
+      expect(scan).toHaveBeenCalledTimes(3);
+      // Only the poll interval remains, so the follow-up doesn't repeat.
+      expect(vi.getTimerCount()).toBe(1);
+    });
+
     it("closes the watch when Windows keeps reporting the removed folder", async () => {
       const events = fakeFsWatcher();
       const next = fakeFsWatcher();

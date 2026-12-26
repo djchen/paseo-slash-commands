@@ -59,6 +59,8 @@ export function createCommandsWatcher(options: WatcherOptions): CommandsWatcher 
   let debounceTimer: ReturnType<typeof setTimeout> | null = null;
   /** When the event that started the pending debounce arrived. */
   let debounceStart = 0;
+  /** Whether an event arrived too late to postpone the pending debounce. */
+  let debounceCapped = false;
   let latest: Snapshot | null = null;
   let latestKey = "";
   const loggedScanFailures = new Set<string>();
@@ -146,15 +148,20 @@ export function createCommandsWatcher(options: WatcherOptions): CommandsWatcher 
    * event can still see a half-written file or a lock that clears without another event.
    *
    * After ten debounces, events stop postponing the scan, so a busy folder can't hold it back until
-   * the next poll. The pending timer still runs after them, so every event gets a later scan.
+   * the next poll. That scan can run right after such an event, so it starts another debounce.
    */
   function scheduleScan(activation: Activation) {
-    if (!debounceTimer) debounceStart = performance.now();
-    else if (performance.now() - debounceStart >= debounceMs * 10) return;
-    else clearTimeout(debounceTimer);
+    if (!debounceTimer) {
+      debounceStart = performance.now();
+      debounceCapped = false;
+    } else if (performance.now() - debounceStart >= debounceMs * 10) {
+      debounceCapped = true;
+      return;
+    } else clearTimeout(debounceTimer);
     debounceTimer = setTimeout(() => {
       debounceTimer = null;
       void requestScan(activation);
+      if (debounceCapped) scheduleScan(activation);
     }, debounceMs);
   }
 
