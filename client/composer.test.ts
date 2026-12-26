@@ -1204,7 +1204,7 @@ describe("composer picker", () => {
       p.providers.listModes.mockReturnValue(new Promise(() => {}));
       const { expandButton } = p.render([withPreset()], "/review x");
       const run = expect(press(expandButton!)).rejects.toThrow(
-        "Couldn't check the mock provider on this host: it didn't respond in time",
+        "Couldn't check the mock provider on this host: the check timed out",
       );
       await vi.advanceTimersByTimeAsync(10_000);
       await run;
@@ -1406,7 +1406,7 @@ describe("composer picker", () => {
       p.providers.snapshot.mockImplementationOnce(() => new Promise(() => {}));
       const { expandButton } = p.render([withPreset()], "/review x");
       const run = expect(press(expandButton!)).rejects.toThrow(
-        "/review wasn't applied. Couldn't check the mock provider on this host: it didn't respond in time.",
+        "/review wasn't applied. Couldn't check the mock provider on this host: the check timed out.",
       );
       await vi.advanceTimersByTimeAsync(10_000);
       await run;

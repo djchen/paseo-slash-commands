@@ -88,7 +88,7 @@ export async function loadProviderCatalog(
       read.signal,
     );
     if (result !== ABORTED) return result;
-    return signal?.aborted ? stopped() : unverifiableCatalog(provider, "it didn't respond in time");
+    return signal?.aborted ? stopped() : unverifiableCatalog(provider, "the check timed out");
   } catch (error) {
     return unverifiableCatalog(provider, readErrorText(error));
   } finally {

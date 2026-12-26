@@ -103,7 +103,7 @@ describe("loadHostCatalog", () => {
 describe("loadProviderCatalog", () => {
   const timedOut = {
     status: "unverifiable",
-    message: "Couldn't check the mock provider on this host: it didn't respond in time",
+    message: "Couldn't check the mock provider on this host: the check timed out",
   };
   const stopped = {
     status: "unverifiable",

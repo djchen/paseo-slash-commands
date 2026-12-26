@@ -1335,7 +1335,7 @@ describe("preset", () => {
     expect(pills(nodes).thinking!.value).toBe("Don't change");
     expect(textIn(nodes)).not.toContain("changes nothing");
     expect(textIn(nodes)).toContain(
-      "Couldn't check the mock provider on this host: it didn't respond in time",
+      "Couldn't check the mock provider on this host: the check timed out",
     );
     const models = optionLabels(openPill(render, "model"));
     expect(models).toContain("gone");
