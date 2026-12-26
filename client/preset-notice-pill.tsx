@@ -9,6 +9,7 @@
 //   settings), not the pill's last render: Enter can beat it.
 import {
   useAgent,
+  useAgents,
   useComposers,
   type PluginClientContext,
   type PluginComposer,
@@ -223,7 +224,9 @@ export function createPresetNoticePill(
   function Details({ host, theme, layout, agentId, close }: PluginComposerPillPopoverProps) {
     const { warning, composer, busy, dismiss: dismissWarning } = useWarning(host.id, agentId);
     // The directory Paseo reads this agent's own catalog for.
-    const cwd = useAgent(agentId, (agent) => agent.cwd);
+    // Look up the ref: Paseo plans to drop string IDs in `useAgent`.
+    const [ref] = useAgents({ hosts: [host.id], where: (item) => item.id === agentId });
+    const cwd = useAgent(ref ?? agentId, (agent) => agent.cwd);
     const styles = useStyles(theme);
     const scale = interfaceScale(theme);
     const toast = useToast();

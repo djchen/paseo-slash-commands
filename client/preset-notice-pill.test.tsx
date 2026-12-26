@@ -75,8 +75,10 @@ vi.mock("@getpaseo/plugin/client", () => ({
     mocks.requireOnline();
     return { providers: mocks.providers };
   },
-  useAgent: (id: string, select: (agent: { cwd: string }) => unknown) =>
-    id === "a1" && mocks.agent ? select(mocks.agent) : null,
+  useAgents: ({ where }: { where: (agent: { id: string }) => boolean }) =>
+    mocks.agent && where({ id: "a1" }) ? [{ kind: "agent", id: "a1" }] : [],
+  useAgent: (ref: { id: string } | string, select: (agent: { cwd: string }) => unknown) =>
+    typeof ref !== "string" && ref.id === "a1" && mocks.agent ? select(mocks.agent) : null,
   useComposers: () => mocks.composers,
 }));
 vi.mock("@getpaseo/plugin/client/ui", () => ({
