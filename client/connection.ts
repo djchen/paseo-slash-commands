@@ -46,3 +46,16 @@ export function isUnsentError(error: unknown): boolean {
     (code === "DAEMON_CONNECTION_LOST" && message === "Transport not connected")
   );
 }
+
+/**
+ * Rejects with `message` unless `promise` settles within `ms`. The read itself isn't cancelled, so
+ * only wrap reads: a late result must not reach a setter or a send.
+ */
+export function withTimeout<T>(promise: PromiseLike<T>, ms: number, message: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(message)), ms);
+    Promise.resolve(promise)
+      .then(resolve, reject)
+      .finally(() => clearTimeout(timer));
+  });
+}

@@ -6,7 +6,7 @@ preset pill and Settings. `commands.watch` sends full snapshots.
 
 Keep cross-file rules here and file-specific rules in source headers. Read those headers before
 editing `server/store.ts`, `server/watch.ts`, `server/frontmatter.ts`, `shared/template.ts`,
-`client/command-store.ts`, `client/composer-item.tsx`, `client/preset.ts` or
+`client/command-store.ts`, `client/composer-item.tsx`, `client/provider-catalog.ts`, `client/preset.ts` or
 `client/preset-notice-pill.tsx`.
 
 ## Local checks

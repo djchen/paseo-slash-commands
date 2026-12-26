@@ -1,4 +1,4 @@
-import { getPaseoClient, useHosts } from "@getpaseo/plugin/client";
+import { useHosts } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import {
   memo,
@@ -25,7 +25,7 @@ import {
   readProviders,
   type ProviderCatalog,
   type ProvidersSnapshot,
-} from "../preset";
+} from "../provider-catalog";
 import { FILL_FROM_PROFILES, ProfilePicker, type ProfilesState } from "./profile-picker";
 import { readAgentProfiles, type ProfilePreset } from "./profiles";
 import { PresetPicker } from "./preset-picker";
@@ -139,8 +139,7 @@ function useCatalog(hostId: string, provider: string | undefined, enabled: boole
     void (async () => {
       let result: HostProviders;
       try {
-        const { providers } = getPaseoClient(hostId);
-        result = { status: "ready", snapshot: await readProviders(providers) };
+        result = { status: "ready", snapshot: await readProviders(hostId) };
       } catch (error) {
         result = { status: "error", message: readErrorText(error) };
       }
