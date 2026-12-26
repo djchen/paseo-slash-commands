@@ -500,6 +500,7 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
    * Flushes a staged file, so a crash soon after publishing it can't leave an empty or partial
    * command where the old one was. Only known unsupported/refused sync errors are tolerated;
    * storage and network failures (such as EIO, ENOSPC, EDQUOT, ETIMEDOUT, ESTALE) fail the save.
+   * libuv maps Windows ERROR_INVALID_FUNCTION from FlushFileBuffers to EISDIR.
    */
   async function syncStage(handle: FileHandle, file: string): Promise<void> {
     try {
@@ -511,7 +512,8 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
         code !== "ENOTSUP" &&
         code !== "EOPNOTSUPP" &&
         code !== "ENOSYS" &&
-        code !== "EPERM"
+        code !== "EPERM" &&
+        !(code === "EISDIR" && os.platform() === "win32")
       )
         throw error;
       options.log?.(`couldn't flush ${file}, saving anyway: ${errorMessage(error)}`);

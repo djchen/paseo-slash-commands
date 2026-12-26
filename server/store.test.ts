@@ -943,9 +943,17 @@ describe("save", () => {
     },
   );
 
-  it.each(["EINVAL", "ENOTSUP", "EOPNOTSUPP", "ENOSYS", "EPERM"])(
-    "still saves when the file system can't flush files (%s)",
-    async (code) => {
+  it.each([
+    ["EINVAL", "linux"],
+    ["ENOTSUP", "linux"],
+    ["EOPNOTSUPP", "linux"],
+    ["ENOSYS", "linux"],
+    ["EPERM", "linux"],
+    ["EISDIR", "win32"],
+  ] as const)(
+    "still saves when the file system can't flush files (%s on %s)",
+    async (code, platform) => {
+      vi.spyOn(os, "platform").mockReturnValue(platform);
       const logs: string[] = [];
       store = createCommandStore(dir, { log: (message) => void logs.push(message) });
       await write("fix.md", "Old");
@@ -969,9 +977,12 @@ describe("save", () => {
     { code: "EDQUOT", reason: "disk quota exceeded" },
     { code: "ETIMEDOUT", reason: "error ETIMEDOUT" },
     { code: "ESTALE", reason: "error ESTALE" },
+    // Only Windows reports an unsupported flush this way.
+    { code: "EISDIR", reason: "is a folder" },
   ])(
     "keeps the old command when flushing the new one fails with $code",
     async ({ code, reason }) => {
+      vi.spyOn(os, "platform").mockReturnValue("linux");
       await write("old.md", "Old");
       const { revision } = await command("old");
       onNextStageOpen(async (_file, openStage) => {
