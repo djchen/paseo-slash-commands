@@ -37,8 +37,11 @@ type Mode = NonNullable<ProviderEntry["modes"]>[number];
 const CATALOG_TIMEOUT_MS = 10_000;
 /** When a provider that is still loading is first re-read, in case its update was missed. */
 const LOADING_POLL_MS = 500;
-/** How often it's re-read after that. Each read downloads every provider. */
-const LOADING_BACKUP_POLL_MS = 2_000;
+/**
+ * How often it's re-read after that. Each read downloads every provider, but polling much less often
+ * leaves too few chances to see it finish when downloads are slow.
+ */
+const LOADING_BACKUP_POLL_MS = 1_000;
 
 /**
  * Rejects with `message` unless `promise` settles within `ms`. The read itself isn't cancelled, so
@@ -212,17 +215,20 @@ async function providerSnapshot(
     detach = onAbort(signal, wakeUp);
     let pollMs = LOADING_POLL_MS;
     while (!signal.aborted) {
-      if (expired) break;
-      const timer = setTimeout(wakeUp, pollMs);
-      pollMs = LOADING_BACKUP_POLL_MS;
-      await new Promise<void>(setWake);
-      clearTimeout(timer);
-      wake = undefined;
-      if (signal.aborted) return ABORTED;
+      if (!expired) {
+        const timer = setTimeout(wakeUp, pollMs);
+        pollMs = LOADING_BACKUP_POLL_MS;
+        await new Promise<void>(setWake);
+        clearTimeout(timer);
+        wake = undefined;
+        if (signal.aborted) return ABORTED;
+      }
+      // Only a read that starts after the deadline is the last: an earlier one can be out of date.
+      const last = expired;
       const next = await unlessAborted(providers.snapshot(options), signal);
       if (next === ABORTED) return ABORTED;
       snapshot = next;
-      if (!isLoading(snapshot, provider)) break;
+      if (last || !isLoading(snapshot, provider)) break;
     }
     return snapshot;
   } finally {

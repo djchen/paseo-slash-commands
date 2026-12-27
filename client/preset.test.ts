@@ -233,15 +233,32 @@ describe("loadProviderCatalog", () => {
   it("checks once more before the timeout even when the first read was slow", async () => {
     let calls = 0;
     let entry = loading;
-    // No update says it's ready.
-    setTimeout(() => (entry = ready), 8_200);
+    // Just after a poll, and no update says so: the next poll would be too late.
+    setTimeout(() => (entry = ready), 8_960);
     const { providers } = mockProviders(async () => {
-      await after(calls++ === 0 ? 1_200 : 100, undefined);
+      await after(calls++ === 0 ? 1_750 : 100, undefined);
       return snapshotOf(entry);
     });
     const result = loadProviderCatalog(providers, "mock");
     await vi.advanceTimersByTimeAsync(10_000);
     await expect(result).resolves.toMatchObject({ status: "ready" });
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("checks again when the deadline passes during a read", async () => {
+    let entry = loading;
+    // Each reply has the host's state from when it was asked.
+    const { providers, unsubscribe } = mockProviders(() => after(530, snapshotOf(entry)));
+    const subscribed = providers.subscribe as ReturnType<typeof vi.fn>;
+    // Ready during the read that starts before nine seconds and ends after them.
+    setTimeout(() => {
+      entry = ready;
+      (subscribed.mock.calls[0]![0] as () => void)();
+    }, 8_850);
+    const result = loadProviderCatalog(providers, "mock");
+    await vi.advanceTimersByTimeAsync(10_000);
+    await expect(result).resolves.toMatchObject({ status: "ready" });
+    expect(unsubscribe).toHaveBeenCalledTimes(1);
     expect(vi.getTimerCount()).toBe(0);
   });
 
@@ -253,7 +270,7 @@ describe("loadProviderCatalog", () => {
     const result = loadProviderCatalog(providers, "mock");
     await vi.advanceTimersByTimeAsync(500);
     expect(providers.snapshot).toHaveBeenCalledTimes(2);
-    await vi.advanceTimersByTimeAsync(1_999);
+    await vi.advanceTimersByTimeAsync(999);
     expect(providers.snapshot).toHaveBeenCalledTimes(2);
     await vi.advanceTimersByTimeAsync(1);
     await expect(result).resolves.toMatchObject({ status: "ready", models: [], modes: [] });
