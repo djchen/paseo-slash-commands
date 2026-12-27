@@ -230,6 +230,21 @@ describe("loadProviderCatalog", () => {
     vi.clearAllTimers();
   });
 
+  it("checks once more before the timeout even when the first read was slow", async () => {
+    let calls = 0;
+    let entry = loading;
+    // No update says it's ready.
+    setTimeout(() => (entry = ready), 8_200);
+    const { providers } = mockProviders(async () => {
+      await after(calls++ === 0 ? 1_200 : 100, undefined);
+      return snapshotOf(entry);
+    });
+    const result = loadProviderCatalog(providers, "mock");
+    await vi.advanceTimersByTimeAsync(10_000);
+    await expect(result).resolves.toMatchObject({ status: "ready" });
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it("re-reads a loading provider soon, then less often, until it finishes", async () => {
     let calls = 0;
     const { providers, unsubscribe } = mockProviders(async () =>

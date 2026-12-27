@@ -186,16 +186,13 @@ async function providerSnapshot(
   signal: AbortSignal,
 ): Promise<ProvidersSnapshot | typeof ABORTED> {
   if (signal.aborted) return ABORTED;
-  const first = known ?? (await unlessAborted(providers.snapshot(options), signal));
-  if (first === ABORTED || signal.aborted) return ABORTED;
-  let snapshot = first;
-  if (!isLoading(snapshot, provider)) return snapshot;
   let wake: (() => void) | undefined;
   // Outside the loop, where closures aren't allowed (see AGENTS.md).
   const wakeUp = () => wake?.();
   const setWake = (resolve: () => void) => void (wake = resolve);
   // Leaves time before CATALOG_TIMEOUT_MS to say the provider is still loading. Timed rather than
-  // counted in polls, so a provider sending frequent updates while it loads still reaches it.
+  // counted in polls, so a provider sending frequent updates while it loads still reaches it. Starts
+  // before the first read, so a slow one can't push the last check past the timeout.
   let expired = false;
   const deadline = setTimeout(
     () => {
@@ -204,10 +201,16 @@ async function providerSnapshot(
     },
     CATALOG_TIMEOUT_MS - 2 * LOADING_POLL_MS,
   );
-  const unsubscribe = providers.subscribe(wakeUp);
-  let pollMs = LOADING_POLL_MS;
-  const detach = onAbort(signal, wakeUp);
+  let unsubscribe: (() => void) | undefined;
+  let detach: (() => void) | undefined;
   try {
+    const first = known ?? (await unlessAborted(providers.snapshot(options), signal));
+    if (first === ABORTED || signal.aborted) return ABORTED;
+    let snapshot = first;
+    if (!isLoading(snapshot, provider)) return snapshot;
+    unsubscribe = providers.subscribe(wakeUp);
+    detach = onAbort(signal, wakeUp);
+    let pollMs = LOADING_POLL_MS;
     while (!signal.aborted) {
       if (expired) break;
       const timer = setTimeout(wakeUp, pollMs);
@@ -224,8 +227,8 @@ async function providerSnapshot(
     return snapshot;
   } finally {
     clearTimeout(deadline);
-    detach();
-    unsubscribe();
+    detach?.();
+    unsubscribe?.();
   }
 }
 
