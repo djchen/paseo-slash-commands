@@ -2564,11 +2564,11 @@ describe("presets", () => {
     let { revision } = await command("run");
     const base = { name: "run", previousName: "run", description: "", template: "Run" };
     await store.save({ ...base, revision, preset: { provider: "b", mode: "m" } });
-    expect(await read("run.md")).toBe("---\npaseo-provider: b\npaseo-mode: m\n---\nRun\n");
+    expect(await read("run.md")).toBe("---\npaseo-mode: m\npaseo-provider: b\n---\nRun\n");
 
     ({ revision } = await command("run"));
     await store.save({ ...base, revision, template: "Again" });
-    expect(await read("run.md")).toBe("---\npaseo-provider: b\npaseo-mode: m\n---\nAgain\n");
+    expect(await read("run.md")).toBe("---\npaseo-mode: m\npaseo-provider: b\n---\nAgain\n");
 
     ({ revision } = await command("run"));
     await store.save({ ...base, revision, template: "Again", preset: null });

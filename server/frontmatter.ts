@@ -553,14 +553,13 @@ function headerRows(original: string | null): HeaderRows {
 }
 
 /**
- * Where new keys go: after an editable description, or at the top of the header for a new
- * description, or else at the header's end, since the reader may not see where a complex
- * description ends.
+ * Where new keys go: after an editable description, or else at the top of the header. Both are safe
+ * in an editable header, a plain list of keys at column zero. The end isn't: after some valid
+ * headers, `yaml` misreads or ignores a key added there.
  */
-function insertAnchor(rows: string[], description: KeyRead, newDescription: boolean): number {
+function insertAnchor(description: KeyRead): number {
   const entry = description.entries.at(-1);
-  if (!entry) return newDescription ? 1 : rows.length - 1;
-  return description.comment !== null ? entry.row + 2 : rows.length - 1;
+  return entry && description.comment !== null ? entry.row + 2 : 1;
 }
 
 /** Applies `edits` to `rows`, inserting new keys at `anchor` and dropping removed rows. */
@@ -625,7 +624,7 @@ export function writeCommandFile(
   }
   edits.push(...presetEdits(read, preset));
 
-  const anchor = insertAnchor(rows, descriptionRead, Boolean(descriptionEdit?.text));
+  const anchor = insertAnchor(descriptionRead);
   const lines = editRows(rows, split?.header ?? [], edits, anchor);
   const body = normalizeTemplate(template);
   const writeHeader =
@@ -672,7 +671,7 @@ export function setPinnedInFile(original: string, pinned: boolean): string {
     return original;
   if (pin.comment === null) throw new Error(PINNED_LOCKED);
   const edit: KeyEdit = { entry, text: pinned ? `${PINNED}: true` : null, comment: pin.comment };
-  const anchor = insertAnchor(rows, readKey(read, DESCRIPTION), false);
+  const anchor = insertAnchor(readKey(read, DESCRIPTION));
   const lines = editRows(rows, split?.header ?? [], [edit], anchor);
   const keepHeader = lines.length > 2 || needsHeader(rest);
   // A closing fence at the very end has no line ending; it only needs one before more text.
