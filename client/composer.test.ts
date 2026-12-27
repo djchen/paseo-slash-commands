@@ -902,6 +902,16 @@ describe("composer picker", () => {
     expect(toast.error).not.toHaveBeenCalled();
   });
 
+  it("ignores an outdated Expand press after a host switch with the same prompt", async () => {
+    const { render, renderCurrent, setPrompt, focus } = picker();
+    const prompt = "/review the diff";
+    const { expandButton } = render([cmd("review", "Review $ARGUMENTS")], prompt);
+    renderCurrent(prompt, "draft", { hostId: "other-host" });
+    await expandButton!.props.onPress({});
+    expect(setPrompt).not.toHaveBeenCalled();
+    expect(focus).not.toHaveBeenCalled();
+  });
+
   const review = cmd("review", "Old: $ARGUMENTS");
   const lastGood = { commands: [review], problems: [] };
   it.each([
