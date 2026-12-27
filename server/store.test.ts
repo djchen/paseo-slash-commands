@@ -908,6 +908,25 @@ describe("save", () => {
     );
   });
 
+  it("keeps the old command when the new text can't be flushed to disk", async () => {
+    await write("fix.md", "Old");
+    const { revision } = await command("fix");
+    let staged = "";
+    onNextStageOpen(async (file, openStage) => {
+      const handle = await openStage();
+      vi.spyOn(handle, "sync").mockImplementationOnce(async () => {
+        staged = await fs.readFile(file, "utf8");
+        throw errno("EIO");
+      });
+      return handle;
+    });
+
+    await expect(edit("fix", revision, "New")).rejects.toThrow("Couldn't save /fix: I/O error");
+    expect(staged).toBe("New\n");
+    expect(await read("fix.md")).toBe("Old");
+    expect(await fs.readdir(dir)).toEqual(["fix.md"]);
+  });
+
   it("rejects an empty template", async () => {
     await expect(store.save({ name: "fix", description: "", template: "  " })).rejects.toThrow(
       "Template required",

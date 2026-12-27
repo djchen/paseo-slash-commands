@@ -4,6 +4,8 @@
 //   before its unlink fails.
 // - In-place saves atomically replace the resolved symlink target; delete unlinks only the entry.
 //   Create and rename never overwrite: publish staged files with `fs.link`, links with `fs.symlink`.
+// - Flush staged files before publishing, so a crash can't leave a partial command. Any flush error
+//   fails the save.
 // - Revisions hash raw bytes and resolved link targets (see `server/watch.ts`).
 // - `ParsedFile`s (warnings included) are cached by revision per store. Only a scan accepted by
 //   `readAfterMutations` publishes its map; standalone reads use the cache without growing it. Copy
@@ -510,6 +512,7 @@ export function createCommandStore(dir: string, options: StoreOptions = {}): Com
         created = await handle.stat();
         await handle.writeFile(content, "utf8");
         if (mode !== undefined) await handle.chmod(mode);
+        await handle.sync();
       } finally {
         await handle.close();
       }
