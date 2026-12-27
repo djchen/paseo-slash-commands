@@ -927,6 +927,21 @@ describe("save", () => {
     expect(await fs.readdir(dir)).toEqual(["fix.md"]);
   });
 
+  it.each(["EINVAL", "ENOTSUP", "EOPNOTSUPP", "ENOSYS"])(
+    "still saves when the file system reports %s on flush",
+    async (code) => {
+      onNextStageOpen(async (_file, openStage) => {
+        const handle = await openStage();
+        vi.spyOn(handle, "sync").mockRejectedValueOnce(errno(code));
+        return handle;
+      });
+
+      await store.save({ name: "fix", description: "", template: "New" });
+      expect(await read("fix.md")).toBe("New\n");
+      expect(await fs.readdir(dir)).toEqual(["fix.md"]);
+    },
+  );
+
   it("rejects an empty template", async () => {
     await expect(store.save({ name: "fix", description: "", template: "  " })).rejects.toThrow(
       "Template required",
