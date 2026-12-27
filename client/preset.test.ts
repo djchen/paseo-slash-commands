@@ -230,14 +230,19 @@ describe("loadProviderCatalog", () => {
     vi.clearAllTimers();
   });
 
-  it("still waits for a loading provider to finish", async () => {
+  it("re-reads a loading provider soon, then less often, until it finishes", async () => {
     let calls = 0;
     const { providers, unsubscribe } = mockProviders(async () =>
       snapshotOf(calls++ < 2 ? loading : ready),
     );
     const result = loadProviderCatalog(providers, "mock");
-    await vi.advanceTimersByTimeAsync(1_000);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(providers.snapshot).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1_999);
+    expect(providers.snapshot).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1);
     await expect(result).resolves.toMatchObject({ status: "ready", models: [], modes: [] });
+    expect(providers.snapshot).toHaveBeenCalledTimes(3);
     expect(unsubscribe).toHaveBeenCalledTimes(1);
     expect(vi.getTimerCount()).toBe(0);
   });

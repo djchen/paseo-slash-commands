@@ -35,8 +35,10 @@ type Model = NonNullable<ProviderEntry["models"]>[number];
 type Mode = NonNullable<ProviderEntry["modes"]>[number];
 
 const CATALOG_TIMEOUT_MS = 10_000;
-/** How often a provider that is still loading is re-read, in case its update was missed. */
+/** When a provider that is still loading is first re-read, in case its update was missed. */
 const LOADING_POLL_MS = 500;
+/** How often it's re-read after that. Each read downloads every provider. */
+const LOADING_BACKUP_POLL_MS = 2_000;
 
 /**
  * Rejects with `message` unless `promise` settles within `ms`. The read itself isn't cancelled, so
@@ -172,9 +174,9 @@ const isLoading = (snapshot: ProvidersSnapshot, provider: string) =>
 
 /**
  * A snapshot in which `provider` has finished loading, or the last one read when it doesn't
- * finish in time. Re-reads on each provider update, and every `LOADING_POLL_MS` in case an update
- * arrived before the subscription was live. Returns `ABORTED` as soon as `signal` aborts, even while
- * a snapshot is pending, so the subscription is always released.
+ * finish in time. Re-reads on each provider update, after `LOADING_POLL_MS` in case an update arrived
+ * before the subscription was live, then every `LOADING_BACKUP_POLL_MS`. Returns `ABORTED` as soon as
+ * `signal` aborts, even while a snapshot is pending, so the subscription is always released.
  */
 async function providerSnapshot(
   providers: Providers,
@@ -203,11 +205,13 @@ async function providerSnapshot(
     CATALOG_TIMEOUT_MS - 2 * LOADING_POLL_MS,
   );
   const unsubscribe = providers.subscribe(wakeUp);
+  let pollMs = LOADING_POLL_MS;
   const detach = onAbort(signal, wakeUp);
   try {
     while (!signal.aborted) {
       if (expired) break;
-      const timer = setTimeout(wakeUp, LOADING_POLL_MS);
+      const timer = setTimeout(wakeUp, pollMs);
+      pollMs = LOADING_BACKUP_POLL_MS;
       await new Promise<void>(setWake);
       clearTimeout(timer);
       wake = undefined;
