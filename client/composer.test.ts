@@ -878,8 +878,9 @@ describe("composer picker", () => {
     const review = cmd("review", "Review $ARGUMENTS");
     const { expandButton, commandsButton, binding } = render([review], "/review the diff");
     const modal = openFromButton("/review the diff");
+    // Keep the prompt: changing it would stop Expand even without the scope check.
     const renderNext = () =>
-      next ? renderCurrent("", next.context, { hostId: next.hostId }) : undefined;
+      next ? renderCurrent("/review the diff", next.context, { hostId: next.hostId }) : undefined;
 
     if (next) renderNext();
     else unmount();
