@@ -611,29 +611,29 @@ describe("writeCommandFile: presets", () => {
     ).toBe("---\npaseo-provider: mock\nagent: build\n---\nB\n");
   });
 
-  it("appends at the end of a header without a description", () => {
+  it("adds a preset at the top of a header without a description", () => {
     expect(
       writeCommandFile("---\nagent: build\n---\nB", {
         description: "",
         template: "B",
         preset: { provider: "mock" },
       }),
-    ).toBe("---\nagent: build\npaseo-provider: mock\n---\nB\n");
+    ).toBe("---\npaseo-provider: mock\nagent: build\n---\nB\n");
   });
 
   it.each([
     ["|+", "agent: build\n"],
     [">+", "# Next key\nagent: build\n"],
     ["|2+", ""],
-  ])("appends a preset at the header's end after a %s description", (style, remainingHeader) => {
-    const header = `---\ndescription: ${style}\n  hi\n\n${remainingHeader}`;
+  ])("adds a preset at the top, before a %s description", (style, remainingHeader) => {
+    const header = `description: ${style}\n  hi\n\n${remainingHeader}`;
     expect(
-      writeCommandFile(`${header}---\nB\n`, {
+      writeCommandFile(`---\n${header}---\nB\n`, {
         description: "hi",
         template: "B",
         preset: { provider: "mock" },
       }),
-    ).toBe(`${header}paseo-provider: mock\n---\nB\n`);
+    ).toBe(`---\npaseo-provider: mock\n${header}---\nB\n`);
   });
 
   it.each([
@@ -642,8 +642,8 @@ describe("writeCommandFile: presets", () => {
     ["an anchor and a tag", "!!str &summary |-"],
     ["an anchored folded", "&s >"],
   ])("keeps %s block description whole when adding a preset", (_, style) => {
-    const header = `---\ndescription: ${style}\n  Review\n  # Notes\n  Last\nagent: build\n`;
-    const original = `${header}---\nB\n`;
+    const header = `description: ${style}\n  Review\n  # Notes\n  Last\nagent: build\n`;
+    const original = `---\n${header}---\nB\n`;
     expect(parse(original).description).toBe("Review # Notes Last");
     expect(parse(original).descriptionEditable).toBe(false);
     expect(
@@ -652,7 +652,7 @@ describe("writeCommandFile: presets", () => {
         template: "B",
         preset: { provider: "mock" },
       }),
-    ).toBe(`${header}paseo-provider: mock\n---\nB\n`);
+    ).toBe(`---\npaseo-provider: mock\n${header}---\nB\n`);
   });
 
   it.each([
@@ -675,6 +675,23 @@ describe("writeCommandFile: presets", () => {
         { field: "provider", message: "paseo-provider can't contain spaces or control characters" },
       ]);
     }
+  });
+
+  // `yaml` misreads or ignores a key added after these valid headers.
+  it.each([
+    ["argument-hint:", { preset: { provider: "mock" } }],
+    ["? long key", { preset: { provider: "mock" } }],
+    ["? long key", { argumentHint: "[file]" }],
+  ])("adds a key to a header where a comment splits %j from its value: %j", (first, change) => {
+    const header = `${first}\n#c\n  cont\n`;
+    const original = `---\n${header}---\nB\n`;
+    const saved = writeCommandFile(original, { description: "", template: "B", ...change });
+    const added = "preset" in change ? "paseo-provider: mock" : 'argument-hint: "[file]"';
+    expect(saved).toBe(`---\n${added}\n${header}---\nB\n`);
+    expect(parse(saved)).toMatchObject({
+      ...("preset" in change ? { preset: { values: change.preset, errors: [] } } : change),
+      warnings: [],
+    });
   });
 
   it("adds a new description at the top with the preset after it", () => {
@@ -901,7 +918,7 @@ describe("argument-hint", () => {
     expect(write("argument-hint: [file]", "")).toBe("B\n");
   });
 
-  it("inserts a new hint after the description, or at the header's end", () => {
+  it("inserts a new hint after the description, or at the top", () => {
     expect(
       writeCommandFile("---\ndescription: d\nmodel: x\n---\nB\n", {
         description: "d",
@@ -909,7 +926,7 @@ describe("argument-hint", () => {
         argumentHint: "[file]",
       }),
     ).toBe('---\ndescription: d\nargument-hint: "[file]"\nmodel: x\n---\nB\n');
-    expect(write("model: x", "[file]")).toBe('---\nmodel: x\nargument-hint: "[file]"\n---\nB\n');
+    expect(write("model: x", "[file]")).toBe('---\nargument-hint: "[file]"\nmodel: x\n---\nB\n');
     expect(
       writeCommandFile(null, { description: "d", template: "B", argumentHint: "[file]" }),
     ).toBe('---\ndescription: "d"\nargument-hint: "[file]"\n---\nB\n');
@@ -1436,18 +1453,29 @@ describe("paseo-pinned: setPinnedInFile", () => {
     expect(setPinnedInFile(unpinnedPlain, true)).toBe(plain);
   });
 
-  it("inserts after an editable description, else at the header's end", () => {
+  it("inserts after an editable description, else at the top", () => {
     expect(setPinnedInFile("---\ndescription: d\nx: 1\n---\nB\n", true)).toBe(
       "---\ndescription: d\npaseo-pinned: true\nx: 1\n---\nB\n",
     );
     expect(setPinnedInFile("---\nx: 1 # note\n---\nB\n", true)).toBe(
-      "---\nx: 1 # note\npaseo-pinned: true\n---\nB\n",
+      "---\npaseo-pinned: true\nx: 1 # note\n---\nB\n",
     );
     expect(setPinnedInFile("---\ndescription: >\n  folded\nx: 1\n---\nB\n", true)).toBe(
-      "---\ndescription: >\n  folded\nx: 1\npaseo-pinned: true\n---\nB\n",
+      "---\npaseo-pinned: true\ndescription: >\n  folded\nx: 1\n---\nB\n",
     );
     expect(setPinnedInFile("---\n---\nB", true)).toBe("---\npaseo-pinned: true\n---\nB");
   });
+
+  it.each(["argument-hint:", "? long key"])(
+    "pins a header where a comment splits %j from its value",
+    (first) => {
+      // `yaml` misreads or ignores a key added after these valid headers.
+      const header = `${first}\n#c\n  cont\n`;
+      const pinned = setPinnedInFile(`---\n${header}---\nB\n`, true);
+      expect(pinned).toBe(`---\npaseo-pinned: true\n${header}---\nB\n`);
+      expect(parse(pinned)).toMatchObject({ pinned: true, warnings: [] });
+    },
+  );
 
   it("rewrites another value as true, keeping its comment", () => {
     expect(setPinnedInFile("---\npaseo-pinned: false # off for now\n---\nB\n", true)).toBe(
@@ -1474,9 +1502,9 @@ describe("paseo-pinned: setPinnedInFile", () => {
     expect(parse(unpinned).warnings).toEqual([]);
   });
 
-  it("pins after a trailing block scalar at the header's end", () => {
+  it("pins at the top of a header that ends in a block scalar", () => {
     const pinned = setPinnedInFile("---\nx: |\n  line\n---\nB\n", true);
-    expect(pinned).toBe("---\nx: |\n  line\npaseo-pinned: true\n---\nB\n");
+    expect(pinned).toBe("---\npaseo-pinned: true\nx: |\n  line\n---\nB\n");
     expect(parse(pinned).pinned).toBe(true);
   });
 

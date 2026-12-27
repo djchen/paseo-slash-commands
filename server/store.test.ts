@@ -908,6 +908,40 @@ describe("save", () => {
     );
   });
 
+  it("keeps the old command when the new text can't be flushed to disk", async () => {
+    await write("fix.md", "Old");
+    const { revision } = await command("fix");
+    let staged = "";
+    onNextStageOpen(async (file, openStage) => {
+      const handle = await openStage();
+      vi.spyOn(handle, "sync").mockImplementationOnce(async () => {
+        staged = await fs.readFile(file, "utf8");
+        throw errno("EIO");
+      });
+      return handle;
+    });
+
+    await expect(edit("fix", revision, "New")).rejects.toThrow("Couldn't save /fix: I/O error");
+    expect(staged).toBe("New\n");
+    expect(await read("fix.md")).toBe("Old");
+    expect(await fs.readdir(dir)).toEqual(["fix.md"]);
+  });
+
+  it.each(["EINVAL", "ENOTSUP", "EOPNOTSUPP", "ENOSYS"])(
+    "still saves when the file system reports %s on flush",
+    async (code) => {
+      onNextStageOpen(async (_file, openStage) => {
+        const handle = await openStage();
+        vi.spyOn(handle, "sync").mockRejectedValueOnce(errno(code));
+        return handle;
+      });
+
+      await store.save({ name: "fix", description: "", template: "New" });
+      expect(await read("fix.md")).toBe("New\n");
+      expect(await fs.readdir(dir)).toEqual(["fix.md"]);
+    },
+  );
+
   it("rejects an empty template", async () => {
     await expect(store.save({ name: "fix", description: "", template: "  " })).rejects.toThrow(
       "Template required",
@@ -2545,11 +2579,11 @@ describe("presets", () => {
     let { revision } = await command("run");
     const base = { name: "run", previousName: "run", description: "", template: "Run" };
     await store.save({ ...base, revision, preset: { provider: "b", mode: "m" } });
-    expect(await read("run.md")).toBe("---\npaseo-provider: b\npaseo-mode: m\n---\nRun\n");
+    expect(await read("run.md")).toBe("---\npaseo-mode: m\npaseo-provider: b\n---\nRun\n");
 
     ({ revision } = await command("run"));
     await store.save({ ...base, revision, template: "Again" });
-    expect(await read("run.md")).toBe("---\npaseo-provider: b\npaseo-mode: m\n---\nAgain\n");
+    expect(await read("run.md")).toBe("---\npaseo-mode: m\npaseo-provider: b\n---\nAgain\n");
 
     ({ revision } = await command("run"));
     await store.save({ ...base, revision, template: "Again", preset: null });
