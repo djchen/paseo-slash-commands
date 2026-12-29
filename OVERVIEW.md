@@ -6,7 +6,7 @@ Use the **Commands** picker in a new agent or workspace, or whenever you want to
 the expanded prompt before sending.
 
 **Setup:** Requires Paseo 0.23.0 or later on the daemon and every connected app, including
-mobile. Update both before updating the plugin. On Paseo 0.21.3–0.22.x, stay on v0.3.0.
+mobile. Update both before updating the plugin.
 Installing from the app enables plugins on the host. The daemon needs npm to
 install the plugin's dependencies.
 
