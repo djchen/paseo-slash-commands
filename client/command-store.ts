@@ -95,7 +95,7 @@ export function requireCommand(store: CommandStore, name: string): Command {
   return command;
 }
 
-const SETTINGS_PATH = "Settings → Plugins → Installed → Slash Commands";
+const SETTINGS_PATH = "Plugins → Installed → Slash Commands";
 
 /** A command that isn't in the runnable list or that the server couldn't read. */
 export function missingCommandError(name: string): Error {

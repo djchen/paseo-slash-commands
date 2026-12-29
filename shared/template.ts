@@ -72,7 +72,7 @@ export function effectiveArgumentHint(command: Pick<Command, "argumentHint" | "t
 export function expand(name: string, template: string, args: string): string {
   if (usesShellBlocks(template)) {
     throw new Error(
-      `/${name} has a shell block (!\`cmd\`), which Paseo doesn't run. Remove it in Settings → Plugins → Installed → Slash Commands.`,
+      `/${name} has a shell block (!\`cmd\`), which Paseo doesn't run. Remove it in Plugins → Installed → Slash Commands.`,
     );
   }
   const last = highestPlaceholder(template);
