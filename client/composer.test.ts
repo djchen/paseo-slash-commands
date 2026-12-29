@@ -1,12 +1,11 @@
 import {
   getPaseoClient,
-  useActionHandler,
-  useComposer,
+  type useActionHandler,
   type PluginComposer,
   type PluginComposerItemProps,
 } from "@getpaseo/plugin/client";
-import { useToast, type ActionProps } from "@getpaseo/plugin/client/ui";
-import { createElement, type ComponentProps } from "react";
+import type { ActionProps, ToastApi } from "@getpaseo/plugin/client/ui";
+import { createContext, createElement, useContext, type ComponentProps } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Command } from "../shared/commands";
 import type { CommandPickerModal } from "./command-picker-modal";
@@ -16,14 +15,22 @@ import { expandPrompt, parseInvocation } from "./composer";
 import { cmd, deferred } from "../test/fixtures";
 import { createView, type HostElement } from "../test/render";
 
+const PickerContext = createContext<{
+  composer: PluginComposer;
+  toast: ToastApi;
+  bind: typeof useActionHandler;
+} | null>(null);
+
 vi.mock("@getpaseo/plugin/client", () => ({
   getPaseoClient: vi.fn(),
-  useActionHandler: vi.fn(),
-  useComposer: vi.fn(),
+  useActionHandler(...args: Parameters<typeof useActionHandler>) {
+    useContext(PickerContext)!.bind(...args);
+  },
+  useComposer: () => useContext(PickerContext)!.composer,
 }));
 vi.mock("@getpaseo/plugin/client/ui", () => ({
   Action: "Action",
-  useToast: vi.fn(),
+  useToast: () => useContext(PickerContext)!.toast,
 }));
 vi.mock("./command-picker-modal", () => ({ CommandPickerModal: "CommandPickerModal" }));
 
@@ -139,6 +146,7 @@ describe("composer picker", () => {
     const setPrompt = vi.fn();
     const focus = vi.fn(async () => {});
     const toast = { show: vi.fn(), error: vi.fn() };
+    const bind = vi.fn<typeof useActionHandler>();
     let lastComposer: PluginComposer | undefined;
     let mounted = true;
     const view = createView();
@@ -222,7 +230,7 @@ describe("composer picker", () => {
         commandsButton: actions.find((action) => action.props.title === "Commands"),
         expandButton: actions.find((action) => action.props.title !== "Commands"),
         modal,
-        binding: vi.mocked(useActionHandler).mock.lastCall,
+        binding: bind.mock.lastCall,
       };
     };
 
@@ -263,16 +271,18 @@ describe("composer picker", () => {
         );
       const composer = unchanged ? lastComposer! : (fields as PluginComposer);
       lastComposer = composer;
-      vi.mocked(useComposer).mockReturnValue(composer);
-      vi.mocked(useToast).mockReturnValue(toast);
-      vi.mocked(useActionHandler).mockClear();
+      bind.mockClear();
       return controls(
         view.render(
-          createElement(Picker, {
-            theme: {} as PluginComposerItemProps["theme"],
-            host: { id: options.hostId ?? "host", label: "Host" },
-            layout: { compact: false, platform: "web" },
-          }),
+          createElement(
+            PickerContext,
+            { value: { composer, toast, bind } },
+            createElement(Picker, {
+              theme: {} as PluginComposerItemProps["theme"],
+              host: { id: options.hostId ?? "host", label: "Host" },
+              layout: { compact: false, platform: "web" },
+            }),
+          ),
         ),
       );
     }
@@ -1437,6 +1447,22 @@ describe("composer picker", () => {
         });
       },
     );
+
+    it("keeps store updates tied to the right composer when two pickers are mounted", async () => {
+      const first = picker();
+      const second = picker();
+      const commands = [withPreset()];
+      first.render([], "/review first", "agent");
+      const { binding } = second.render(commands, "/review second", "agent");
+
+      first.setState({ status: "ready", snapshot: { commands, problems: [] } });
+      await first.hosts().expandButton!.props.onPress({});
+      expect(first.setPrompt).toHaveBeenCalledExactlyOnceWith("Review first");
+      expect(first.toast.show).toHaveBeenCalledOnce();
+      expect(second.setPrompt).not.toHaveBeenCalled();
+      expect(second.toast.show).not.toHaveBeenCalled();
+      expect(second.hosts().binding).toBe(binding);
+    });
 
     it("in an agent that hasn't loaded yet, expands and warns without a catalog read", async () => {
       const p = picker();
