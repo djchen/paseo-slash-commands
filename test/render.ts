@@ -3,9 +3,12 @@ import { act, type ReactElement } from "react";
 import { createRoot, type TestInstance } from "test-renderer";
 import { onTestFinished } from "vitest";
 
+type HostNode<P = unknown> = HostElement<P> | string;
+
 export type HostElement<P = unknown> = {
   type: string;
   props: P;
+  children: HostNode<P>[];
 };
 
 const actEnv = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
@@ -21,7 +24,22 @@ function inAct(run: () => void): void {
 }
 
 function copyHost<P>(instance: TestInstance): HostElement<P> {
-  return { type: instance.type, props: { ...instance.props } as P };
+  return {
+    type: instance.type,
+    props: { ...instance.props } as P,
+    children: instance.children.map((child) =>
+      typeof child === "string" ? child : copyHost<P>(child),
+    ),
+  };
+}
+
+/** Returns `node` followed by its rendered host descendants in document order. */
+export function hostTree<P>(node: HostElement<P>): HostElement<P>[] {
+  const nodes: HostElement<P>[] = [node];
+  for (const child of node.children) {
+    if (typeof child !== "string") nodes.push(...hostTree(child));
+  }
+  return nodes;
 }
 
 /**
@@ -48,7 +66,11 @@ export function createView<P = unknown>() {
   };
 
   const snapshot = (): HostElement<P>[] =>
-    mounted ? root.container.queryAll(() => true).map((instance) => copyHost<P>(instance)) : [];
+    mounted
+      ? root.container.children.flatMap((child) =>
+          typeof child === "string" ? [] : hostTree(copyHost<P>(child)),
+        )
+      : [];
 
   const render = (element: ReactElement): HostElement<P>[] => {
     checkError();
