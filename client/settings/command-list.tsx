@@ -265,6 +265,7 @@ export function SlashCommandsSettings({
   const dismissCheck = useCallback(() => {
     // A stale handler can fire after a check starts but before the button re-renders disabled.
     if (checkPending.current) return;
+    // Only frees the dismissed results: the next check always brings a new array.
     announcedChecks.current = null;
     setResult(null);
     setExpandedProvider(null);

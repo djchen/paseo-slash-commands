@@ -205,6 +205,9 @@ const readySettings = (commands: Command[], colors?: Partial<Theme["colors"]>) =
 
 type Nodes = ReturnType<typeof renderSettings>;
 
+/** The open modal and its contents, from the mounted tree. */
+const modalTree = (nodes: Nodes) => hostTree(nodes.find(({ type }) => type === "Modal")!);
+
 /** Presses Check conflicts on a fresh render. */
 const checkConflicts = (render: () => Nodes) => controlIn(render(), "Check conflicts").onPress!();
 
@@ -1406,7 +1409,7 @@ describe("host connection", () => {
     );
     // The open dialog covers the notice, so it explains itself; its confirmation is blocked.
     expect(modal.lastProps?.open).toBe(true);
-    const dialog = renderNode(modal.lastProps?.children);
+    const dialog = modalTree(nodes);
     expect(textOf(dialog)).toContain("Not connected to Laptop. Try again once it reconnects.");
     expect(controlIn(dialog, "Delete").disabled).toBe(true);
     expect(controlIn(dialog, "Cancel").disabled).toBe(false);
@@ -1430,7 +1433,7 @@ describe("host connection", () => {
     hosts.value = [{ ...offline, status: "online" }];
     const recovered = render();
     expect(textOf(recovered)).not.toContain("Not connected");
-    expect(controlIn(renderNode(modal.lastProps?.children), "Delete").disabled).toBe(false);
+    expect(controlIn(modalTree(recovered), "Delete").disabled).toBe(false);
     controlIn(recovered, "Search commands").onChangeText!("");
     expect(disabledOf(render(), [...WRITE_CONTROLS, ...HOST_CONTROLS])).toEqual(
       Object.fromEntries([...WRITE_CONTROLS, ...HOST_CONTROLS].map((label) => [label, false])),
@@ -1501,8 +1504,7 @@ describe("host connection", () => {
   // The page's second status region; the first announces conflict checks.
   const connectionRegion = (nodes: Nodes) =>
     ownText(nodes.filter(({ props }) => props.role === "status")[1]!);
-  const dialogRegion = () =>
-    ownText(renderNode(modal.lastProps?.children).find(({ props }) => props.role === "status")!);
+  const dialogRegion = (nodes: Nodes) => statusRegion(modalTree(nodes))!;
   const online = { ...offline, status: "online" };
 
   it("announces connection changes on web, in the Delete dialog while it's open", () => {
@@ -1529,13 +1531,16 @@ describe("host connection", () => {
     // The dialog hides the page from web screen readers, so it announces instead, starting empty.
     openMenu(render(), "/review");
     controlIn(render(), "Delete /review").onPress!();
-    render();
-    expect(dialogRegion()).toBe("");
+    const emptyRegion = dialogRegion(render());
+    expect(ownText(emptyRegion)).toBe("");
     hosts.value = [offline];
     render();
     vi.advanceTimersByTime(100);
     expect(connectionRegion(render())).toBe("");
-    expect(dialogRegion()).toBe(NOTICE);
+    const filledRegion = dialogRegion(render());
+    expect(ownText(filledRegion)).toBe(NOTICE);
+    // Screen readers miss text in a region that remounts with it.
+    expect(filledRegion.instance === emptyRegion.instance).toBe(true);
     // Closing it doesn't repeat the message on the page.
     modal.lastProps!.onOpenChange!(false);
     render();
@@ -1575,9 +1580,9 @@ describe("host connection", () => {
     hosts.value = [online];
     openMenu(renderSettings({ status: "ready", snapshot: catalog }), "/review");
     controlIn(renderSettings({ status: "ready", snapshot: catalog }), "Delete /review").onPress!();
-    expect(textOf(renderNode(modal.lastProps?.children))).not.toContain("Reconnecting");
-    renderSettings({ status: "reconnecting", lastGood: catalog });
-    const dialog = renderNode(modal.lastProps?.children);
+    const ready = renderSettings({ status: "ready", snapshot: catalog });
+    expect(textOf(modalTree(ready))).not.toContain("Reconnecting");
+    const dialog = modalTree(renderSettings({ status: "reconnecting", lastGood: catalog }));
     expect(textOf(dialog)).toContain(
       "Reconnecting… Showing the last list; slash commands won't run until it's back.",
     );
@@ -2491,7 +2496,7 @@ describe("delete dialog", () => {
     // Deleting a symlink removes only the link.
     const explanation =
       "This deletes review.md from the commands folder. If it's a symlink, only the link is removed, not what it points to.";
-    expect(textOf(renderNode(modal.lastProps?.children))).toContain(explanation);
+    expect(textOf(modalTree(openNodes))).toContain(explanation);
 
     controlIn(openNodes, "Cancel").onPress!();
     expect(render().some(({ type }) => type === "Modal")).toBe(false);
