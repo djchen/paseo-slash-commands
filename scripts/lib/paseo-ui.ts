@@ -14,9 +14,24 @@ export const SEL = {
   directPasswordInput: (page: Page) => page.getByTestId("direct-password-input"),
   directConnectButton: (page: Page) => page.getByRole("button", { name: "Connect", exact: true }),
   skipSetupButton: (page: Page) => page.getByRole("button", { name: "Skip setup" }),
-  pluginTrustAllow: (page: Page) => page.getByTestId("plugin-execution-approval-allow"),
-  pluginTrustDetails: (page: Page, pluginName: string, pluginId: string) =>
-    page.getByText(`${pluginName} (${pluginId})`, { exact: true }),
+  pluginTrustAllow: (root: Page | Locator) => root.getByTestId("plugin-execution-approval-allow"),
+  pluginTrustSheet: (page: Page, serverId: string) => {
+    const id = escapeRegExp(serverId);
+    return page
+      .getByTestId("plugin-execution-approval")
+      .filter({
+        has: page.getByTestId("plugin-execution-approval-plugin").filter({
+          hasText: new RegExp(`^Slash Commands \\(${escapeRegExp(PLUGIN_ID)}\\)$`),
+          visible: true,
+        }),
+      })
+      .filter({
+        has: page.getByTestId("plugin-execution-approval-host").filter({
+          hasText: new RegExp(`^(?:${id}|.+ \\(${id}\\))$`),
+          visible: true,
+        }),
+      });
+  },
   pluginHeader: (page: Page) => page.getByText("Slash Commands", { exact: true }),
   settingsSearch: (page: Page) => page.getByPlaceholder("Search", { exact: true }),
   editorBody: (page: Page) => page.getByText("Template", { exact: true }),
@@ -39,7 +54,7 @@ export const SEL = {
   agentTab: (page: Page, title: string) => page.getByRole("button", { name: title, exact: true }),
   /** The visible composer input, on the new-workspace page or an agent (desktop or compact). */
   composerInput: (page: Page) =>
-    page.getByPlaceholder(/^Message(?: the agent|, )/).filter({ visible: true }),
+    page.getByRole("textbox", { name: "Message agent..." }).filter({ visible: true }),
   composerBox: (page: Page) =>
     page.getByTestId("message-input-root").filter({ visible: true }).first(),
   /** The composer's attachment menu button ("Add attachment"). */
@@ -179,21 +194,24 @@ export async function installContextGuards(
  * Dismisses "Skip setup", approves only this plugin's trust prompt, and records errors. Await it once
  * on each page right after creating it and before navigating.
  */
-export async function installPageGuards(page: Page, errors: PageErrors): Promise<void> {
+export async function installPageGuards(
+  page: Page,
+  errors: PageErrors,
+  serverId: string,
+): Promise<void> {
+  await page.addLocatorHandler(SEL.pluginTrustAllow(page), async () => {
+    // The display name loads late. Keep both identities in the click locator through retries.
+    try {
+      await SEL.pluginTrustAllow(SEL.pluginTrustSheet(page, serverId)).click({ timeout: 10_000 });
+    } catch {
+      // Throwing from a locator handler crashes the run.
+      errors.fatal.push(
+        `unexpected plugin trust prompt; expected Slash Commands on ${serverId}; not approving it`,
+      );
+    }
+  });
   await page.addLocatorHandler(SEL.skipSetupButton(page), async (button) => {
     await button.click();
-  });
-  await page.addLocatorHandler(SEL.pluginTrustAllow(page), async (button) => {
-    // Only approve our own plugin. The dialog's details can render after the button, so wait for them.
-    // Errors thrown from a locator handler crash the run, so record them instead.
-    const ours = await SEL.pluginTrustDetails(page, "Slash Commands", PLUGIN_ID)
-      .waitFor({ state: "visible", timeout: 10_000 })
-      .then(
-        () => true,
-        () => false,
-      );
-    if (ours) await button.click();
-    else errors.fatal.push("unexpected plugin trust prompt (not Slash Commands); not approving it");
   });
   page.on("pageerror", (error) => errors.fatal.push(`pageerror: ${error.message}`));
   page.on("console", (message) => {
@@ -220,22 +238,26 @@ export async function connectAuthenticatedHost(
 }
 
 function pluginSettingsPath(serverId: string): string {
-  return `/settings/hosts/${encodeURIComponent(serverId)}/plugins/${PLUGIN_ID}`;
+  return `/plugins/hosts/${encodeURIComponent(serverId)}/${PLUGIN_ID}/commands`;
 }
 
 export const isCommandsSettings = (serverId: string) => (url: URL) =>
-  url.pathname === `${pluginSettingsPath(serverId)}/commands`;
+  url.pathname === pluginSettingsPath(serverId);
 
-/** Opens this plugin's settings page on the throwaway daemon and waits for its header. */
+/** Wait for the plugin itself to render before checking the final route. */
 export async function openPluginSettings(
   page: Page,
   { baseUrl, serverId }: { baseUrl: string; serverId: string },
 ): Promise<void> {
   await page.goto(`${baseUrl}${pluginSettingsPath(serverId)}`);
-  if (!page.url().includes(encodeURIComponent(serverId))) {
-    throw new Error(`landed on ${page.url()}, not the throwaway daemon ${serverId}`);
+  await visible(
+    page.getByRole("button", { name: "New command", exact: true }),
+    "New command button",
+    30_000,
+  );
+  if (!isCommandsSettings(serverId)(new URL(page.url()))) {
+    throw new Error(`landed on ${page.url()}, expected ${pluginSettingsPath(serverId)}`);
   }
-  await visible(SEL.pluginHeader(page), "plugin settings header", 30_000);
 }
 
 /** Opens the new-workspace composer for `project` from the sidebar; resolves once the Commands button shows. */

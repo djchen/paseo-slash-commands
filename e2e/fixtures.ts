@@ -200,21 +200,23 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
     async ({ browser, daemon }, provide) => {
       // Playwright fills in the configured context options (viewport, locale, …) here too.
       const context = await browser.newContext({ serviceWorkers: "block" });
+      const errors = createPageErrors();
       let state: StorageState;
       try {
         await installContextGuards(context, { port: daemon.state.port });
         const page = await context.newPage();
-        const errors = createPageErrors();
-        await installPageGuards(page, errors);
+        await installPageGuards(page, errors, daemon.state.serverId);
         await connectAuthenticatedHost(page, daemon.state);
         // Visit plugin settings once so the Slash Commands trust approval is saved in storageState.
         await openPluginSettings(page, daemon.state);
-        await expect(page.getByRole("button", { name: "New command", exact: true })).toBeVisible();
-        expect(errors.fatal, "auth setup page errors or unexpected trust prompts").toEqual([]);
         state = await context.storageState();
+      } catch (cause) {
+        if (!errors.fatal.length) throw cause;
+        throw new Error(`Auth setup failed:\n${errors.fatal.join("\n")}`, { cause });
       } finally {
         await context.close();
       }
+      expect(errors.fatal, "auth setup page errors or unexpected trust prompts").toEqual([]);
       await provide(state);
     },
     { scope: "worker" },
@@ -246,10 +248,10 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
     await provide(context);
   },
 
-  page: async ({ page, reset }, provide, testInfo) => {
+  page: async ({ page, reset, daemon }, provide, testInfo) => {
     void reset; // The commands folder must be reset before the page loads.
     const errors = createPageErrors();
-    await installPageGuards(page, errors);
+    await installPageGuards(page, errors, daemon.state.serverId);
     await provide(page);
     if (errors.console.length) {
       await testInfo.attach("console-errors", {
@@ -262,7 +264,6 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
 
   settingsPage: async ({ page, daemon }, provide) => {
     await openPluginSettings(page, daemon.state);
-    await expect(page.getByRole("button", { name: "New command", exact: true })).toBeVisible();
     await provide(page);
   },
 
@@ -283,6 +284,78 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
   },
 });
 
+interface ComposerNode {
+  nodeType: number;
+  textContent: string | null;
+  childNodes: Iterable<ComposerNode>;
+  getAttribute?(name: string): string | null;
+  contains(node: ComposerNode): boolean;
+}
+
+interface PromptEditor extends ComposerNode {
+  matches(selector: string): boolean;
+  children: Iterable<ComposerNode>;
+  ownerDocument: {
+    getSelection(): {
+      isCollapsed: boolean;
+      anchorNode: ComposerNode | null;
+      anchorOffset: number;
+      focusNode: ComposerNode | null;
+      focusOffset: number;
+    } | null;
+    createRange(): {
+      setStart(node: ComposerNode, offset: number): void;
+      setEnd(node: ComposerNode, offset: number): void;
+      cloneContents(): ComposerNode;
+    };
+  };
+}
+
+// Runs in the page. Like Paseo's composer helpers, count pill source text and paragraph breaks.
+function readComposer(nodes: unknown[], checkCaret: boolean) {
+  if (nodes.length > 1) throw new Error("Multiple visible composers");
+  const editor = nodes[0] as PromptEditor | undefined;
+  if (!editor?.matches("[data-prompt-editor]")) return null;
+  const textOf = (node: ComposerNode): string => {
+    if (node.nodeType === 3) return node.textContent ?? "";
+    return node.getAttribute?.("data-token-source") ?? Array.from(node.childNodes, textOf).join("");
+  };
+  const lines = Array.from(editor.children);
+  const sources = lines.map(textOf);
+  const text = sources.join("\n");
+  if (!checkCaret) return text;
+
+  const selection = editor.ownerDocument.getSelection();
+  if (!selection?.isCollapsed || !selection.anchorNode || !selection.focusNode) return null;
+  const offsetOf = (node: ComposerNode, offset: number) => {
+    if (!editor.contains(node)) return null;
+    const index = node === editor ? offset : lines.findIndex((line) => line.contains(node));
+    const start = sources.slice(0, index).reduce((sum, source) => sum + source.length + 1, 0);
+    if (node === editor) return Math.min(start, text.length);
+    const line = lines[index];
+    if (!line) return null;
+    const before = editor.ownerDocument.createRange();
+    before.setStart(line, 0);
+    before.setEnd(node, offset);
+    return start + textOf(before.cloneContents()).length;
+  };
+  const anchor = offsetOf(selection.anchorNode, selection.anchorOffset);
+  const focus = offsetOf(selection.focusNode, selection.focusOffset);
+  return anchor === text.length && focus === text.length;
+}
+
+export async function expectComposerText(
+  composer: Locator,
+  expected: string,
+  options?: { timeout?: number },
+) {
+  await expect.poll(() => composer.evaluateAll(readComposer, false), options).toBe(expected);
+}
+
+export async function expectCaretAtEnd(composer: Locator) {
+  await expect.poll(() => composer.evaluateAll(readComposer, true)).toBe(true);
+}
+
 /** Text of each `user_message` in an agent's timeline, oldest first. */
 export async function userMessages(daemon: E2EDaemon, agentId: string): Promise<string[]> {
   return (await daemon.agentTimeline(agentId))
@@ -299,6 +372,8 @@ export async function agentCount(daemon: E2EDaemon): Promise<number> {
 export function commandMd(description: string, template: string): string {
   return `---\ndescription: ${description}\n---\n${template}\n`;
 }
+
+export const PROBE_MD = commandMd("Check a file", "Check  $ARGUMENTS\n\nThen report.");
 
 /** A command whose preset differs from the mock provider's defaults. */
 export const PRESET_MD = `---

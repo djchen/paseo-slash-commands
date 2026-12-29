@@ -3,10 +3,12 @@
 
 import type { Locator, Page } from "@playwright/test";
 import {
+  PROBE_MD,
   REVIEW_CHANGE_MD,
   SEL,
   commandMd,
   expect,
+  expectComposerText,
   isCommandsSettings,
   proxyDaemonSockets,
   reviewChangeExpanded,
@@ -86,6 +88,46 @@ test("typed /cmd shows argument hints in autocomplete and sends the expanded tem
     .toBe("Check a b then c d");
 });
 
+test("autocomplete sends command and file pills exactly once with whitespace preserved", async ({
+  page,
+  daemon,
+  commands,
+  agent,
+  openAgent,
+}) => {
+  await commands.write("probe.md", PROBE_MD);
+  const demo = await agent("Pills");
+  const composer = await openAgent(demo);
+  const before = await userMessages(daemon, demo.agentId);
+  const sent = async () => (await userMessages(daemon, demo.agentId)).slice(before.length);
+  const expected = 'Check  @"math.js" next\n\nThen report.';
+
+  await composer.click();
+  await composer.pressSequentially("/prob");
+  const popover = SEL.autocomplete(page);
+  await popover.getByText("/probe", { exact: true }).click();
+  await expectComposerText(composer, "/probe ");
+  await composer.pressSequentially('@"math.js" next');
+  await expect(composer.locator('[data-token-source="/probe"]')).toBeVisible();
+  await expect(composer.locator(`[data-token-source='@"math.js"']`)).toBeVisible();
+  await expect(popover).toBeHidden();
+  await composer.press("Enter");
+  await expect.poll(sent).toEqual([expected]);
+
+  // An idle snapshot can precede the turn. Wait for its reply before checking for late duplicates.
+  await expect
+    .poll(async () => {
+      const items = await daemon.agentTimeline(demo.agentId);
+      const user = items.findIndex(
+        (item) => item.type === "user_message" && item.text === expected,
+      );
+      return user >= 0 && items.slice(user + 1).some((item) => item.type === "assistant_message");
+    })
+    .toBe(true);
+  await expect.poll(() => daemon.inspectAgent(demo.agentId)).toMatchObject({ status: "idle" });
+  expect(await sent()).toEqual([expected]);
+});
+
 test.describe("unreadable commands folder", () => {
   test.skip(process.getuid?.() === 0, "root ignores folder permissions");
 
@@ -123,7 +165,7 @@ test.describe("unreadable commands folder", () => {
         ).toBeVisible(),
         composer.press("Enter"),
       ]);
-      await expect(composer).toHaveValue("");
+      await expectComposerText(composer, "");
       expect(await userMessages(daemon, sharedAgent.agentId)).toEqual(before);
     } finally {
       await commands.chmod(0o755);
@@ -149,13 +191,13 @@ test("Manage commands opens Settings from an existing agent without returning to
   await SEL.manageCommandsButton(page).click();
 
   await expect(page).toHaveURL(isCommandsSettings(daemon.state.serverId));
-  await expect(SEL.pluginHeader(page)).toBeVisible();
+  await expect(page.getByRole("button", { name: "New command", exact: true })).toBeVisible();
   // Focus didn't bounce back to the agent's tab.
   await expect(SEL.composerInput(page)).toBeHidden();
   expect(await userMessages(daemon, sharedAgent.agentId)).toEqual(before);
 
   // Paseo keeps the agent's draft.
-  await expect(await openAgent(sharedAgent)).toHaveValue("keep this draft");
+  await expectComposerText(await openAgent(sharedAgent), "keep this draft");
 });
 
 // A 1×1 transparent PNG.
@@ -187,12 +229,12 @@ test("Expand sends a typed command's template with an image attachment that bloc
   await expect(
     SEL.text(page, "Remove attachments to run /review-change.").filter({ visible: true }),
   ).toBeVisible();
-  await expect(composer).toHaveValue("/review-change abc");
+  await expectComposerText(composer, "/review-change abc");
   expect(await userMessages(daemon, sharedAgent.agentId)).toEqual(before);
 
   // Expand fills in the template and leaves the attachment, so both send as a prompt.
   await page.getByRole("button", { name: "Expand /review-change", exact: true }).click();
-  await expect(composer).toHaveValue(reviewChangeExpanded("abc"));
+  await expectComposerText(composer, reviewChangeExpanded("abc"));
   await expect(SEL.imageAttachments(page)).toHaveCount(1);
   await composer.press("Enter");
   await expect
@@ -238,10 +280,10 @@ test.describe("keyboard picker in existing agents", () => {
       );
       await page.keyboard.press("Escape");
       await expect(search).toBeHidden();
-      await expect(composer).toHaveValue("/review-change abc");
+      await expectComposerText(composer, "/review-change abc");
       await expect(SEL.commandsButton(page)).toBeVisible();
       await page.getByRole("button", { name: "Expand /review-change", exact: true }).click();
-      await expect(composer).toHaveValue(reviewChangeExpanded("abc"));
+      await expectComposerText(composer, reviewChangeExpanded("abc"));
     });
 
     await test.step("Escape and shortcut insertion", async () => {
@@ -251,7 +293,7 @@ test.describe("keyboard picker in existing agents", () => {
       await expect(search).toBeFocused();
       await page.keyboard.press("Escape");
       await expect(search).toBeHidden();
-      await expect(composer).toHaveValue("kept as typed");
+      await expectComposerText(composer, "kept as typed");
       await expect(composer).toBeFocused();
 
       await composer.fill("from the shortcut");
@@ -259,7 +301,7 @@ test.describe("keyboard picker in existing agents", () => {
       await expect(search).toBeFocused();
       await review.click();
       await expect(search).toBeHidden();
-      await expect(composer).toHaveValue(reviewChangeExpanded("from the shortcut"));
+      await expectComposerText(composer, reviewChangeExpanded("from the shortcut"));
       await expect(composer).toBeFocused();
     });
 
@@ -273,14 +315,14 @@ test.describe("keyboard picker in existing agents", () => {
       await page.keyboard.type("review");
       await expect(search).toHaveValue("review");
       await expect(summarize).toBeHidden();
-      await expect(composer).toHaveValue("from Command Center");
+      await expectComposerText(composer, "from Command Center");
       await expect(search).toBeFocused();
       await expect(SEL.slashCommandStatus(page)).toHaveText(
         "/review-change, Review a change for bugs, 1 of 1",
       );
       await page.keyboard.press("Enter");
       await expect(search).toBeHidden();
-      await expect(composer).toHaveValue(reviewChangeExpanded("from Command Center"));
+      await expectComposerText(composer, reviewChangeExpanded("from Command Center"));
       await expect(composer).toBeFocused();
 
       // Dismissing a picker opened from the Command Center returns focus to the composer too.
@@ -291,7 +333,7 @@ test.describe("keyboard picker in existing agents", () => {
       await expect(search).toBeFocused();
       await page.keyboard.press("Escape");
       await expect(search).toBeHidden();
-      await expect(composer).toHaveValue("dismissed");
+      await expectComposerText(composer, "dismissed");
       await expect(composer).toBeFocused();
     });
 
@@ -301,7 +343,7 @@ test.describe("keyboard picker in existing agents", () => {
       await SEL.commandsButton(page).click();
       await review.click();
       await expect(search).toBeHidden();
-      await expect(composer).toHaveValue(reviewChangeExpanded("abc"));
+      await expectComposerText(composer, reviewChangeExpanded("abc"));
 
       // Arguments replace the message.
       await composer.fill("replaced");
@@ -310,7 +352,7 @@ test.describe("keyboard picker in existing agents", () => {
       await search.fill("/review-change from the button");
       await page.keyboard.press("Enter");
       await expect(search).toBeHidden();
-      await expect(composer).toHaveValue(reviewChangeExpanded("from the button"));
+      await expectComposerText(composer, reviewChangeExpanded("from the button"));
     });
 
     await test.step("Failed pick restores focus", async () => {
@@ -323,7 +365,7 @@ test.describe("keyboard picker in existing agents", () => {
       await SEL.slashCommandRow(page, "shell-block").click();
       await expect(search).toBeHidden();
       await expect(page.getByText("/shell-block has a shell block")).toBeVisible();
-      await expect(composer).toHaveValue("refused");
+      await expectComposerText(composer, "refused");
       await expect(composer).toBeFocused();
     });
 
@@ -342,7 +384,7 @@ test.describe("keyboard picker in existing agents", () => {
       await expect(presetRow).toHaveAccessibleName("/preset-cmd, Review a change for bugs");
       await expect(presetRow.getByText("approval-test")).toHaveCount(0);
       await presetRow.click();
-      await expect(composer).toHaveValue("Review");
+      await expectComposerText(composer, "Review");
       await expect(
         SEL.text(
           page,
@@ -481,7 +523,7 @@ test("typed /cmd with a preset warns before and after sending, applies the prese
       .poll(() => daemon.inspectAgent(demo.agentId))
       .toMatchObject({ mode: "approval-test" });
     // The prompt is untouched and focused, ready to send.
-    await expect(composer).toHaveValue("/review-change y");
+    await expectComposerText(composer, "/review-change y");
     await expect(composer).toBeFocused();
     await composer.press("Enter");
     await expect
@@ -530,7 +572,7 @@ Review $ARGUMENTS
 
     await expect(sheet).toBeHidden();
     await expect(longPill).toBeHidden();
-    await expect(composer).toHaveValue(prompt);
+    await expectComposerText(composer, prompt);
     await expect(composer).toBeFocused();
   });
 });
@@ -652,7 +694,7 @@ test("a preset is unverified until Paseo resolves the agent's defaults, then mat
     await expect(unverified).toBeVisible();
     frames.release();
     await expect(unverified).toBeHidden();
-    await expect(composer).toHaveValue("/matches x");
+    await expectComposerText(composer, "/matches x");
     await composer.fill("/differs x");
     await expect(pill("differs", "Its preset differs: thinking high (agent: low)")).toBeVisible();
     // Only the current command can have a pill, so /matches still has none.

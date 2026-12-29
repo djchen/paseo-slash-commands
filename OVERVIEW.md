@@ -5,10 +5,16 @@ In an existing agent, type `/` to find and run your saved commands alongside the
 Use the **Commands** picker in a new agent or workspace, or whenever you want to review or edit
 the expanded prompt before sending.
 
-**Setup:** Requires Paseo 0.21.3 or later with plugins enabled. The daemon needs npm to
+**Setup:** Requires Paseo 0.23.0 or later on the daemon and every connected app, including
+mobile. Update both before updating the plugin. On Paseo 0.21.3–0.22.x, stay on v0.3.0.
+Installing from the app enables plugins on the host. The daemon needs npm to
 install the plugin's dependencies.
 
-Create and manage commands in **Settings → Plugins → Slash Commands**. Choose **Add example
+Each device asks for approval before running the plugin for the first time and again when
+its code changes. Check the plugin and host before approving.
+
+Create and manage commands in **Settings → Plugins → Installed → Slash Commands**. If you have
+several hosts, use the intended host's settings card. Choose **Add example
 commands** to try two ready-to-use prompts.
 
 You can also save Markdown files in `~/.config/paseo-commands/` on the daemon host. For example,
@@ -28,7 +34,8 @@ ignores OpenCode's agent and model settings and rejects templates containing she
 Use a preset to configure agent settings in Paseo.
 
 **Data access:** The plugin reads and writes Markdown files in `~/.config/paseo-commands/`
-on the daemon host and shares command templates with connected Paseo clients. **Fill from agent
+on the daemon host and shares command templates with authorized Paseo clients. On protected
+hosts, the plugin's own calls require Owner access (`daemon.manage`). **Fill from agent
 profiles** retrieves the host's full Paseo configuration, which may include credentials, and
 keeps only the profile information needed for presets.
 

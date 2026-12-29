@@ -162,31 +162,58 @@ describe.skipIf(process.platform === "win32")("paseo harness (Linux/macOS only)"
         listen: "127.0.0.1:0",
         relay: { enabled: false },
         auth: { password: "$2b$hash" },
+        usage: { enabled: false },
       },
       pluginsEnabled: true,
-      features: { webUi: { enabled: true } },
+      features: {
+        webUi: { enabled: true },
+        dictation: { enabled: false },
+        voiceMode: { enabled: false },
+      },
     };
     const skills = { selection: { mode: "custom", skills: [] } };
+    const disabled = {
+      antigravity: { enabled: false },
+      codex: { enabled: false },
+      copilot: { enabled: false },
+      "mistral-vibe": { enabled: false },
+      muse: { enabled: false },
+      opencode: { enabled: false },
+      pi: { enabled: false },
+    };
 
-    it("writes only the fixed invariants by default", () => {
-      expect(buildConfig("$2b$hash")).toEqual({ ...fixed, agents: { skills } });
-    });
-
-    it("turns off provider usage reporting with usage: false", () => {
-      const config = buildConfig("$2b$hash", { usage: false });
-      expect(config).toEqual({
+    it("leaves Claude available for screenshots", () => {
+      expect(buildConfig("$2b$hash")).toEqual({
         ...fixed,
-        daemon: { ...fixed.daemon, usage: { enabled: false } },
-        agents: { skills },
+        agents: { providers: disabled, skills },
       });
-      expect(buildConfig("$2b$hash", { usage: true })).toEqual(buildConfig("$2b$hash"));
     });
 
-    it("adds the mock provider and its profile alongside the fixed invariants", () => {
+    it("disables Claude and adds the mock provider and reviewer profile for E2E", () => {
       expect(buildConfig("$2b$hash", { mockProvider: true })).toEqual({
         ...fixed,
-        daemon: { ...fixed.daemon, agentProfiles: [expect.objectContaining({ provider: "mock" })] },
-        agents: { providers: { mock: { options: { mockAssistantResponse: "ok" } } }, skills },
+        daemon: {
+          ...fixed.daemon,
+          agentProfiles: [
+            {
+              id: "mock-reviewer",
+              name: "Mock reviewer",
+              provider: "mock",
+              model: "ten-second-stream",
+              modeId: "approval-test",
+              thinkingOptionId: "high",
+              systemPrompt: "This prompt must stay out of the command.",
+            },
+          ],
+        },
+        agents: {
+          providers: {
+            ...disabled,
+            claude: { enabled: false },
+            mock: { options: { mockAssistantResponse: "ok" } },
+          },
+          skills,
+        },
       });
     });
   });
@@ -377,32 +404,51 @@ describe.skipIf(process.platform === "win32")("paseo harness (Linux/macOS only)"
   });
 
   describe("installPageGuards", () => {
-    interface FakeLocator {
-      key: string;
-      waitFor?: (opts?: { state?: string; timeout?: number }) => Promise<void>;
-    }
+    const serverId = "sandbox.1";
+    const plugin = "Slash Commands (slash-commands)";
+    const sheet = "plugin-execution-approval";
 
-    function createFakePage(opts: { trustDetailsVisible?: boolean } = {}) {
+    function createFakePage(host = serverId, display = plugin) {
       const handlers = new Map<string, Array<(locator: Locator) => Promise<void>>>();
       const listeners = new Map<string, Array<(arg: unknown) => void>>();
+      const allow = vi.fn();
+      const fields: Record<string, string> = {
+        [`${sheet}-plugin`]: "slash-commands",
+        [`${sheet}-host`]: host,
+      };
 
       const page = {
-        getByRole(role: string, options?: { name?: string | RegExp }): FakeLocator {
+        getByRole(role: string, options?: { name?: string | RegExp }) {
           return { key: `role:${role}:${String(options?.name ?? "")}` };
         },
-        getByTestId(testId: string | RegExp): FakeLocator {
-          return { key: `testid:${String(testId)}` };
-        },
-        getByText(text: string | RegExp): FakeLocator {
+        getByTestId(testId: string) {
+          const checks: (() => boolean)[] = [];
           return {
-            key: `text:${String(text)}`,
-            async waitFor() {
-              if (text === "Slash Commands (slash-commands)" && opts.trustDetailsVisible) return;
-              throw new Error(`timeout waiting for ${String(text)}`);
+            key: `testid:${testId}`,
+            matches: () => checks.every((check) => check()),
+            filter({ hasText, has }: { hasText?: RegExp; has?: { matches: () => boolean } }) {
+              if (hasText) checks.push(() => hasText.test(fields[testId] ?? ""));
+              if (has) checks.push(has.matches);
+              return this;
+            },
+            getByTestId(child: string) {
+              return {
+                click: async ({ timeout }: { timeout: number }) => {
+                  if (testId !== sheet || child !== `${sheet}-allow`)
+                    throw new Error("wrong scope");
+                  // Simulate Playwright retrying after the display name loads.
+                  if (!this.matches() && timeout === 10_000) fields[`${sheet}-plugin`] = display;
+                  if (!this.matches()) throw new Error("timeout");
+                  allow(fields[`${sheet}-plugin`]);
+                },
+              };
             },
           };
         },
-        async addLocatorHandler(locator: FakeLocator, handler: (button: Locator) => Promise<void>) {
+        async addLocatorHandler(
+          locator: { key: string },
+          handler: (button: Locator) => Promise<void>,
+        ) {
           const list = handlers.get(locator.key) ?? [];
           list.push(handler);
           handlers.set(locator.key, list);
@@ -417,47 +463,49 @@ describe.skipIf(process.platform === "win32")("paseo harness (Linux/macOS only)"
 
       return {
         page,
+        allow,
         emit(event: string, arg: unknown) {
           for (const fn of listeners.get(event) ?? []) fn(arg);
         },
-        async triggerHandler(key: string, button: { click: () => Promise<void> }) {
-          const list = handlers.get(key) ?? [];
-          expect(list.length).toBeGreaterThan(0);
-          for (const handler of list) await handler(button as unknown as Locator);
+        async triggerApproval() {
+          const key = `testid:${sheet}-allow`;
+          expect([...handlers.keys()]).toEqual([key, "role:button:Skip setup"]);
+          for (const handler of handlers.get(key)!)
+            await handler({ click: allow } as unknown as Locator);
         },
       };
     }
 
-    it("approves the trust prompt when Slash Commands (slash-commands) is visible", async () => {
-      const fake = createFakePage({ trustDetailsVisible: true });
+    it.each([serverId, `Demo (${serverId})`])("waits for Slash Commands on %s", async (host) => {
+      const fake = createFakePage(host);
       const errors = createPageErrors();
-      await installPageGuards(fake.page, errors);
+      await installPageGuards(fake.page, errors, serverId);
+      await fake.triggerApproval();
 
-      const allowButton = { click: vi.fn(async () => {}) };
-      await fake.triggerHandler("testid:plugin-execution-approval-allow", allowButton);
-
-      expect(allowButton.click).toHaveBeenCalledOnce();
+      expect(fake.allow).toHaveBeenCalledExactlyOnceWith(plugin);
       expect(errors.fatal).toEqual([]);
     });
 
-    it("refuses an unexpected plugin trust prompt and records a fatal error", async () => {
-      const fake = createFakePage({ trustDetailsVisible: false });
+    it.each([
+      [`${serverId} (other)`, plugin],
+      ["Demo (sandboxX1)", plugin],
+      ["", plugin],
+      [serverId, `Other ${plugin}`],
+      [serverId, ""],
+    ])("refuses an unexpected trust prompt: host %s, plugin %s", async (host, display) => {
+      const fake = createFakePage(host, display);
       const errors = createPageErrors();
-      await installPageGuards(fake.page, errors);
+      await installPageGuards(fake.page, errors, serverId);
+      await fake.triggerApproval();
 
-      const allowButton = { click: vi.fn(async () => {}) };
-      await fake.triggerHandler("testid:plugin-execution-approval-allow", allowButton);
-
-      expect(allowButton.click).not.toHaveBeenCalled();
-      expect(errors.fatal).toEqual([
-        "unexpected plugin trust prompt (not Slash Commands); not approving it",
-      ]);
+      expect(fake.allow).not.toHaveBeenCalled();
+      expect(errors.fatal).toEqual([expect.stringContaining("unexpected plugin trust prompt")]);
     });
 
     it("records pageerror and real console errors while ignoring IGNORED_CONSOLE", async () => {
       const fake = createFakePage();
       const errors = createPageErrors();
-      await installPageGuards(fake.page, errors);
+      await installPageGuards(fake.page, errors, serverId);
 
       fake.emit("pageerror", new Error("boom"));
       fake.emit("console", { type: () => "warning", text: () => "ignored warning" });

@@ -34,8 +34,15 @@ See [Coming from OpenCode?](#coming-from-opencode) for details.
 
 ## Install
 
-Requires Paseo 0.21.3+ with **Settings → Plugins → Enable plugins** turned on for the target
-daemon:
+Requires Paseo 0.23.0+ on the daemon and every connected app, including mobile.
+Update both before updating the plugin. If you use Paseo 0.21.3–0.22.x, stay on
+[v0.3.0](https://github.com/djchen/paseo-slash-commands/releases/tag/v0.3.0).
+
+Open **Settings → Plugins** and install **Slash Commands** from the registry. Installing
+from the app enables plugins on the host. The daemon needs npm to install dependencies.
+
+For a command-line install, turn on **Enable plugins** in the **⋯** menu on the Plugins
+screen for the target host, then run:
 
 ```sh
 paseo plugin add djchen/slash-commands
@@ -43,9 +50,15 @@ paseo plugin add djchen/slash-commands
 
 Update with `paseo plugin update slash-commands`.
 
+Each device asks for approval before running the plugin for the first time and again when
+its code changes. Check the plugin and host before approving. On protected hosts, the plugin's
+own calls require Owner access (`daemon.manage`). The plugin shares command templates with
+authorized clients.
+
 ## Quick start
 
-1. Open **Settings → Plugins → Slash Commands** and click **Add example commands** to add
+1. Open **Settings → Plugins → Installed → Slash Commands**. If you have several hosts,
+   use the intended host's settings card. Click **Add example commands** to add
    `/ponytail-review` and `/ponytail-audit` (existing files aren't overwritten).
 2. Try a command:
    - **Autocomplete (existing agents):** Type `/ponytail` in the composer to see both commands,
@@ -204,7 +217,7 @@ one with the command.
 
 ## Manage in Settings
 
-Open **Settings → Plugins → Slash Commands** to create, edit, duplicate, rename, or delete
+Open **Settings → Plugins → Installed → Slash Commands** to create, edit, duplicate, rename, or delete
 commands on the connected host. The list flags invalid files. You can edit the prompt, a
 single-line `description`, an `argument-hint`, and the [agent preset](#agent-presets).
 

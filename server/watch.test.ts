@@ -75,9 +75,9 @@ function fakeFsWatcher() {
 
 /** Runs the plugin's server contribution against a fake server, capturing its handlers. */
 function contributeServer() {
-  const handlers = new Map<unknown, unknown>();
+  const handlers = new Map<{ name: string; permissions?: unknown }, unknown>();
   const server: Pick<PluginServerContext, "handle"> = {
-    handle(contract: unknown, handler: unknown) {
+    handle(contract: { name: string }, handler: unknown) {
       handlers.set(contract, handler);
     },
   };
@@ -122,6 +122,27 @@ afterEach(async () => {
   vi.restoreAllMocks();
   vi.useRealTimers();
   await fs.rm(root, { recursive: true, force: true });
+});
+
+it("keeps every registered command restricted to Owners by default", async () => {
+  vi.spyOn(os, "homedir").mockReturnValue(root);
+  const { handlers, dispose } = contributeServer();
+  try {
+    await waitFor(() => nodeFs.existsSync(defaultCommandsDir()));
+    const contracts = [...handlers.keys()];
+    expect(contracts.map(({ name }) => name).sort()).toEqual([
+      "commands.add-examples",
+      "commands.delete",
+      "commands.get",
+      "commands.save",
+      "commands.set-pinned",
+      "commands.watch",
+    ]);
+    // Paseo defaults omitted permissions to daemon.manage (Owner only).
+    for (const contract of contracts) expect(contract.permissions, contract.name).toBeUndefined();
+  } finally {
+    dispose();
+  }
 });
 
 describe("watcher", () => {

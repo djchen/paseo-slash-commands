@@ -1,11 +1,14 @@
 import type { Locator, Page } from "@playwright/test";
 import {
   PRESET_MD,
+  PROBE_MD,
   REVIEW_CHANGE_MD,
   SEL,
   agentCount,
   commandMd,
   expect,
+  expectCaretAtEnd,
+  expectComposerText,
   isCommandsSettings,
   proxyDaemonSockets,
   reviewChangeExpanded,
@@ -97,7 +100,7 @@ async function assertResizeKeepsPick(
   await expect(search).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(search).toBeHidden();
-  await expect(composer).toHaveValue(reviewChangeExpanded("the last commit"));
+  await expectComposerText(composer, reviewChangeExpanded("the last commit"));
   await expect(composer).toBeFocused();
   await expect(
     SEL.text(page, "Your message changed, so nothing was inserted. Pick again to insert."),
@@ -122,13 +125,13 @@ test("new workspace: Commands button, Expand, keyboard picker, and resize re-sna
     await composer.fill("the last commit");
     await SEL.commandsButton(page).click();
     await SEL.slashCommandRow(page, "review-change").click();
-    await expect(composer).toHaveValue(reviewChangeExpanded("the last commit"));
+    await expectComposerText(composer, reviewChangeExpanded("the last commit"));
     await expect(composer).toBeFocused();
 
     // $& and $$ in arguments stay literal when expanding a typed command.
     await composer.fill("/review-change HEAD~1 $& $$");
     await page.getByRole("button", { name: "Expand /review-change", exact: true }).click();
-    await expect(composer).toHaveValue(reviewChangeExpanded("HEAD~1 $& $$"));
+    await expectComposerText(composer, reviewChangeExpanded("HEAD~1 $& $$"));
   });
 
   await test.step("Keyboard picker search, empty states, and arrow wrapping", async () => {
@@ -152,7 +155,7 @@ test("new workspace: Commands button, Expand, keyboard picker, and resize re-sna
     await expect(search).toBeFocused();
     await page.keyboard.press("Escape");
     await expect(search).toBeHidden();
-    await expect(composer).toHaveValue("the last commit");
+    await expectComposerText(composer, "the last commit");
     await expect(composer).toBeFocused();
 
     await page.keyboard.press("ControlOrMeta+Alt+Slash");
@@ -177,7 +180,7 @@ test("new workspace: Commands button, Expand, keyboard picker, and resize re-sna
     await expect(search).toBeFocused();
     await page.keyboard.press("Enter");
     await expect(search).toBeHidden();
-    await expect(composer).toHaveValue("Scan the last commit");
+    await expectComposerText(composer, "Scan the last commit");
     await expect(composer).toBeFocused();
   });
 
@@ -188,6 +191,25 @@ test("new workspace: Commands button, Expand, keyboard picker, and resize re-sna
   // Nothing was sent by any path.
   expect(new URL(page.url()).pathname).toBe("/new");
   expect(await agentCount(daemon)).toBe(agentsBefore);
+});
+
+test("new workspace: picker keeps a leading slash argument, file source and whitespace", async ({
+  page,
+  daemon,
+  commands,
+  openNewWorkspace,
+}) => {
+  await commands.write("probe.md", PROBE_MD);
+  const before = await agentCount(daemon);
+  const composer = await openNewWorkspace();
+  await SEL.commandsButton(page).click();
+  const search = SEL.slashCommandSearch(page);
+  await search.fill('/probe /probe @"math.js" next');
+  await search.press("Enter");
+  await expect(search).toBeHidden();
+  await expectComposerText(composer, 'Check  /probe @"math.js" next\n\nThen report.');
+  await expect(composer).toBeFocused();
+  expect(await agentCount(daemon)).toBe(before);
 });
 
 test("workspace draft: keyboard picker and resize re-snapshot expand without sending", async ({
@@ -220,14 +242,14 @@ test("workspace draft: keyboard picker and resize re-snapshot expand without sen
     await expect(status).toHaveText(hint);
     await page.keyboard.press("Escape");
     await expect(search).toBeHidden();
-    await expect(composer).toHaveValue("the last commit");
+    await expectComposerText(composer, "the last commit");
     await expect(composer).toBeFocused();
 
     await page.keyboard.press("ControlOrMeta+Alt+Slash");
     await expect(search).toBeFocused();
     await page.keyboard.press("Enter");
     await expect(search).toBeHidden();
-    await expect(composer).toHaveValue(reviewChangeExpanded("the last commit"));
+    await expectComposerText(composer, reviewChangeExpanded("the last commit"));
     await expect(composer).toBeFocused();
   });
 
@@ -274,7 +296,7 @@ test("keyboard picker keeps its highlight across catalog updates and drops it wh
   await expect(status).toHaveText(
     "/scan-change is no longer available. 2 commands. Use the arrow keys to choose one.",
   );
-  await expect(composer).toHaveValue("the last commit");
+  await expectComposerText(composer, "the last commit");
 
   await page.keyboard.press("ArrowUp");
   await expect(status).toHaveText("/review-change, Review a change for bugs, 2 of 2");
@@ -282,7 +304,7 @@ test("keyboard picker keeps its highlight across catalog updates and drops it wh
   // The catalog change gave the composer a new snapshot, but the unchanged prompt keeps the pick.
   await page.keyboard.press("Enter");
   await expect(search).toBeHidden();
-  await expect(composer).toHaveValue(reviewChangeExpanded("the last commit"));
+  await expectComposerText(composer, reviewChangeExpanded("the last commit"));
   await expect(
     SEL.text(page, "Your message changed, so nothing was inserted. Pick again to insert."),
   ).toBeHidden();
@@ -329,7 +351,7 @@ test("picker arguments: /name, Tab, →, template search, empty replacement, and
     await expect(status).toHaveText("/review-change selected. Type arguments, then press Enter.");
     await page.keyboard.press("Enter");
     await expect(search).toBeHidden();
-    await expect(composer).toHaveValue(reviewChangeExpanded("some args"));
+    await expectComposerText(composer, reviewChangeExpanded("some args"));
 
     // Without a slash, `review bugs` is a search too, and it matches nothing.
     await composer.fill("");
@@ -350,7 +372,7 @@ test("picker arguments: /name, Tab, →, template search, empty replacement, and
     await page.keyboard.type("via Tab");
     await page.keyboard.press("Enter");
     await expect(search).toBeHidden();
-    await expect(composer).toHaveValue("Summarize via Tab");
+    await expectComposerText(composer, "Summarize via Tab");
 
     // → does the same from a row that isn't highlighted, focusing the search with the caret at the end.
     await composer.fill("");
@@ -366,7 +388,7 @@ test("picker arguments: /name, Tab, →, template search, empty replacement, and
     await expect(status).toHaveText("/summarize selected. Type arguments, then press Enter.");
     await page.keyboard.press("Enter");
     await expect(search).toBeHidden();
-    await expect(composer).toHaveValue("Summarize via arrow");
+    await expectComposerText(composer, "Summarize via arrow");
   });
 
   await test.step("`/name ` empty replacement and helper descriptions", async () => {
@@ -392,7 +414,7 @@ test("picker arguments: /name, Tab, →, template search, empty replacement, and
     await search.fill("/summarize ");
     await page.keyboard.press("Enter");
     await expect(search).toBeHidden();
-    await expect(composer).toHaveValue("Summarize");
+    await expectComposerText(composer, "Summarize");
   });
 
   await test.step("Bare-text template search and argument hints", async () => {
@@ -410,7 +432,7 @@ test("picker arguments: /name, Tab, →, template search, empty replacement, and
     await expect(status).toHaveText("/audit, Audit, matches template, 1 of 1");
     await page.keyboard.press("Enter");
     await expect(search).toBeHidden();
-    await expect(composer).toHaveValue("First summarize the change, then audit my message");
+    await expectComposerText(composer, "First summarize the change, then audit my message");
 
     // Explicit argument hints appear in helper text; template-only matches show an excerpt.
     await commands.write(
@@ -479,31 +501,30 @@ test("empty picker, disappearing last command, and Manage commands in desktop pi
   await page.keyboard.press("Escape");
   await expect(manage).toBeHidden();
   await expect(composer).toBeFocused();
-  await expect(composer).toHaveValue("the last commit");
+  await expectComposerText(composer, "the last commit");
 
   // Enter on the empty picker's Manage commands opens Settings too.
   await composer.press("ControlOrMeta+Alt+Slash");
   await expect(manage).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(isCommandsSettings(daemon.state.serverId));
-  await expect(SEL.pluginHeader(page)).toBeVisible();
+  await expect(page.getByRole("button", { name: "New command", exact: true })).toBeVisible();
 
   await page.goBack();
-  await expect(SEL.composerInput(page)).toBeVisible();
+  await expectComposerText(composer, "the last commit");
   expect(new URL(page.url()).pathname).toBe("/new");
 
   // Manage commands in a populated picker opens Settings without sending; Back finds it closed.
   await commands.write("review-change.md", REVIEW_CHANGE_MD);
-  await composer.fill("the last commit");
   await SEL.commandsButton(page).click();
   await expect(SEL.slashCommandRow(page, "review-change")).toBeVisible();
   await manage.click();
   await expect(page).toHaveURL(isCommandsSettings(daemon.state.serverId));
-  await expect(SEL.pluginHeader(page)).toBeVisible();
+  await expect(page.getByRole("button", { name: "New command", exact: true })).toBeVisible();
   expect(await agentCount(daemon)).toBe(agentsBefore);
 
   await page.goBack();
-  await expect(SEL.composerInput(page)).toBeVisible();
+  await expectComposerText(composer, "the last commit");
   expect(new URL(page.url()).pathname).toBe("/new");
   await expect(search).toBeHidden();
   await expect(manage).toBeHidden();
@@ -571,7 +592,7 @@ test("long picker scrolling, shrinking height, and short-window footer visibilit
   await expect(first).toBeInViewport({ ratio: 0.9 });
   await expect(SEL.manageCommandsButton(page)).toBeHidden();
   await first.click();
-  await expect(composer).toHaveValue("Run 10");
+  await expectComposerText(composer, "Run 10");
 
   // Filter to a single result so the short-window layout is also exercised without overflow.
   await SEL.commandsButton(page).click();
@@ -604,7 +625,7 @@ for (const surface of ["new workspace", "workspace draft"] as const) {
       "/preset-review, Review with a preset, preset: mock/ten-second-stream, mode approval-test, thinking high",
     );
     await row.click();
-    await expect(composer).toHaveValue("Review the last commit");
+    await expectComposerText(composer, "Review the last commit");
     // Paseo's own controls show the mock catalog's labels for the preset's IDs.
     const box = SEL.composerBox(page);
     for (const label of ["Ten second stream", "High", "Approval test"])
@@ -629,16 +650,6 @@ for (const surface of ["new workspace", "workspace draft"] as const) {
     expect(await agentCount(daemon)).toBe(beforeIds.size + 1);
   });
 }
-
-/** How far a text field's selection start and end are from the end of its text. Runs in the page. */
-const caretFromEnd = (node: unknown) => {
-  const { selectionStart, selectionEnd, value } = node as {
-    selectionStart: number;
-    selectionEnd: number;
-    value: string;
-  };
-  return [value.length - selectionStart, value.length - selectionEnd];
-};
 
 test.describe("a preset picked in the compact layout over a slow connection", () => {
   const CLOSED = "/preset-review wasn't applied because the picker was closed.";
@@ -695,15 +706,15 @@ test.describe("a preset picked in the compact layout over a slow connection", ()
       await expect(search).toBeFocused();
       await page.keyboard.press("Shift+Tab");
       await expect(SEL.sheetClose(sheet)).toBeFocused();
-      await expect(composer).toHaveValue("the last commit");
+      await expectComposerText(composer, "the last commit");
     } finally {
       frames.release();
     }
 
-    await expect(composer).toHaveValue("Review the last commit");
+    await expectComposerText(composer, "Review the last commit");
     await expect(SEL.bottomSheet(page)).toHaveCount(0);
     await expect(composer).toBeFocused();
-    expect(await composer.evaluate(caretFromEnd)).toEqual([0, 0]);
+    await expectCaretAtEnd(composer);
 
     await SEL.compactComposerSettings(page).click();
     await expectControls(page, "Ten second stream", "Approval test", "High");
@@ -729,7 +740,7 @@ test.describe("a preset picked in the compact layout over a slow connection", ()
     const composer = await openNewWorkspace();
     await SEL.commandsButton(page).click();
     await SEL.slashCommandRow(page, "baseline").click();
-    await expect(composer).toHaveValue("Baseline");
+    await expectComposerText(composer, "Baseline");
     await switchToCompactLayout(page);
     await composer.fill("the last commit");
     try {
@@ -742,7 +753,7 @@ test.describe("a preset picked in the compact layout over a slow connection", ()
       frames.release();
     }
     await expect(SEL.text(page, CLOSED)).toHaveCount(1);
-    await expect(composer).toHaveValue("the last commit");
+    await expectComposerText(composer, "the last commit");
 
     // Refocusing the composer closed the settings sheet too; its controls are as they were.
     await expect(SEL.bottomSheet(page)).toHaveCount(0);
@@ -752,7 +763,7 @@ test.describe("a preset picked in the compact layout over a slow connection", ()
     await SEL.slashCommandSheet(page)
       .getByRole("button", { name: /^\/preset-review(,|$)/ })
       .click();
-    await expect(composer).toHaveValue("Review the last commit");
+    await expectComposerText(composer, "Review the last commit");
     await expect(SEL.bottomSheet(page)).toHaveCount(0);
     await SEL.compactComposerSettings(page).click();
     await expectControls(page, "Ten second stream", "Approval test", "High");

@@ -213,6 +213,7 @@ function fatal(reason: unknown): void {
   console.error(
     `\nScreenshots crashed at step "${run.step}": ${reason instanceof Error ? reason.stack : reason}`,
   );
+  for (const message of pageErrors.fatal) console.error(message);
   void cleanup().finally(() => process.exit(1));
 }
 process.on("uncaughtException", fatal);
@@ -243,7 +244,6 @@ async function setup(opts: Options): Promise<void> {
     signal: controller.signal,
     passEnv,
     commands: { "review-panel.md": REVIEW_PANEL_MD },
-    usage: false,
     log: (msg) => console.log(msg),
     async prepare({ home }) {
       if (!wantAgent) return;
@@ -610,7 +610,7 @@ async function launchBrowser(): Promise<Page> {
   await installContextGuards(context, { port: daemonState().port });
   const page = await context.newPage();
   run.page = page;
-  await installPageGuards(page, pageErrors);
+  await installPageGuards(page, pageErrors, daemonState().serverId);
   return page;
 }
 
@@ -968,6 +968,7 @@ async function main(): Promise<void> {
     if (!interrupted) {
       process.exitCode = 1;
       console.error(`\nScreenshots failed at step "${run.step}": ${errorMessage(error)}`);
+      for (const message of pageErrors.fatal) console.error(message);
       await saveDebug();
     }
   } finally {
