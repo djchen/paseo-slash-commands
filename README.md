@@ -35,13 +35,14 @@ See [Coming from OpenCode?](#coming-from-opencode) for details.
 ## Install
 
 Requires Paseo 0.23.0+ on the daemon and every connected app, including mobile.
-Update both before updating the plugin.
+The daemon needs npm to install the plugin's dependencies.
 
-Open **Settings → Plugins** and install **Slash Commands** from the registry. Installing
-from the app enables plugins on the host. The daemon needs npm to install dependencies.
+Open **Plugins** directly or go to **Settings → Plugins**.
 
-For a command-line install, turn on **Enable plugins** in the **⋯** menu on the Plugins
-screen for the target host, then run:
+**In the app:** Install **Slash Commands** from the registry. This enables plugins on the host.
+
+**From the command line:** First turn on **Enable plugins** in the **⋯** menu for your host
+on the Plugins screen. Then run:
 
 ```sh
 paseo plugin add djchen/slash-commands
@@ -49,15 +50,15 @@ paseo plugin add djchen/slash-commands
 
 Update with `paseo plugin update slash-commands`.
 
-Each device asks for approval before running the plugin for the first time and again when
-its code changes. Check the plugin and host before approving. On protected hosts, the plugin's
-own calls require Owner access (`daemon.manage`). The plugin shares command templates with
-authorized clients.
+The plugin shares command templates with authorized Paseo clients. On protected hosts,
+collaborators can see the plugin, but loading or managing commands requires Owner access
+(`daemon.manage`).
 
 ## Quick start
 
-1. Open **Settings → Plugins → Installed → Slash Commands**. If you have several hosts,
-   use the intended host's settings card. Click **Add example commands** to add
+1. Open **Plugins** directly or through **Settings**, then select **Installed → Slash Commands**.
+   If you have multiple hosts in Paseo, find the settings card for the host you want to use.
+   Click **Add example commands** to add
    `/ponytail-review` and `/ponytail-audit` (existing files aren't overwritten).
 2. Try a command:
    - **Autocomplete (existing agents):** Type `/ponytail` in the composer to see both commands,
@@ -216,9 +217,12 @@ one with the command.
 
 ## Manage in Settings
 
-Open **Settings → Plugins → Installed → Slash Commands** to create, edit, duplicate, rename, or delete
-commands on the connected host. The list flags invalid files. You can edit the prompt, a
-single-line `description`, an `argument-hint`, and the [agent preset](#agent-presets).
+Open **Plugins** directly or through **Settings**, then select **Installed → Slash Commands**.
+If you have multiple hosts in Paseo, each has its own settings card and commands.
+
+You can create, edit, duplicate, rename, or delete commands. The list flags invalid files. You can
+edit the prompt, a single-line `description`, an `argument-hint`, and the
+[agent preset](#agent-presets).
 
 Click a command to edit it or the pin icon to [pin or unpin it](#pinned-commands).
 The **…** menu offers **Copy template**, **Duplicate**, and **Delete**. When the host is
