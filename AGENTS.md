@@ -20,7 +20,8 @@ editing `server/store.ts`, `server/watch.ts`, `server/frontmatter.ts`, `shared/t
   [CONTRIBUTING.md](CONTRIBUTING.md#run-local-checks) for Node minimums.
   Guard POSIX-only tests with `skipIf(process.platform === "win32")`; `scripts/` suites skip Windows.
 - UI tests inspect element trees without a DOM. Keep helpers in `test/` to avoid shipping them.
-  Settings mocks in `test/hooks.ts` track hooks by call order.
+  Use `test/render.ts` for new client component tests; legacy Settings mocks in `test/hooks.ts`
+  track hooks by call order.
 - Node strips types directly. Use explicit `.ts` relative imports in `scripts/`, `e2e/` and
   shared modules they load.
 - `paseo plugin install .` once, then `paseo plugin reload slash-commands` after changes.

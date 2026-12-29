@@ -5,46 +5,27 @@ import {
   type PluginComposer,
   type PluginComposerItemProps,
 } from "@getpaseo/plugin/client";
-import { Action, useToast, type ActionProps } from "@getpaseo/plugin/client/ui";
-import {
-  Children,
-  isValidElement,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ComponentProps,
-  type DependencyList,
-  type FunctionComponent,
-  type ReactElement,
-  type ReactNode,
-} from "react";
+import { useToast, type ActionProps } from "@getpaseo/plugin/client/ui";
+import { createElement, type ComponentProps } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Command } from "../shared/commands";
-import { CommandPickerModal } from "./command-picker-modal";
+import type { CommandPickerModal } from "./command-picker-modal";
 import type { CommandStoreState } from "./command-store";
 import { createComposerItem } from "./composer-item";
 import { expandPrompt, parseInvocation } from "./composer";
 import { cmd, deferred } from "../test/fixtures";
+import { createView, type HostElement } from "../test/render";
 
-vi.mock("react", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("react")>()),
-  useLayoutEffect: vi.fn(),
-  useMemo: vi.fn(),
-  useRef: vi.fn(),
-  useState: vi.fn(),
-  useSyncExternalStore: (_subscribe: unknown, getSnapshot: () => unknown) => getSnapshot(),
-}));
 vi.mock("@getpaseo/plugin/client", () => ({
   getPaseoClient: vi.fn(),
   useActionHandler: vi.fn(),
   useComposer: vi.fn(),
 }));
 vi.mock("@getpaseo/plugin/client/ui", () => ({
-  Action: () => null,
+  Action: "Action",
   useToast: vi.fn(),
 }));
-vi.mock("./command-picker-modal", () => ({ CommandPickerModal: () => null }));
+vi.mock("./command-picker-modal", () => ({ CommandPickerModal: "CommandPickerModal" }));
 
 /** The mock provider as Paseo 0.20.1's catalog lists it. */
 const MOCK_ENTRY = {
@@ -154,16 +135,13 @@ describe("composer picker", () => {
 
   function picker() {
     let state: CommandStoreState = { status: "loading" };
+    const listeners = new Set<() => void>();
     const setPrompt = vi.fn();
     const focus = vi.fn(async () => {});
     const toast = { show: vi.fn(), error: vi.fn() };
-    const states: unknown[] = [];
     let lastComposer: PluginComposer | undefined;
-    const refs: { current: unknown }[] = [];
     let mounted = true;
-    const memos: { deps: DependencyList; value: unknown }[] = [];
-    let effectDeps: DependencyList | undefined;
-    let cleanup: (() => void) | void;
+    const view = createView();
     const openSettings = vi.fn();
     // A draft agent whose setters reset later controls the way Paseo's do, then re-render the item.
     let agent: PluginComposer["agent"] = {
@@ -216,11 +194,37 @@ describe("composer picker", () => {
     const Picker = createComposerItem(
       {
         getState: () => state,
-        listen: () => () => {},
+        listen: (listener) => {
+          listeners.add(listener);
+          return () => {
+            listeners.delete(listener);
+          };
+        },
         dispose: () => {},
       },
       openSettings,
-    ) as FunctionComponent<PluginComposerItemProps>;
+    );
+
+    const setState = (next: CommandStoreState) => {
+      state = next;
+      for (const listener of listeners) listener();
+    };
+
+    const controls = (nodes: HostElement[]) => {
+      const actions = nodes.filter(
+        (node): node is HostElement<ActionProps> => node.type === "Action",
+      );
+      const modal = nodes.find(
+        (node): node is HostElement<ComponentProps<typeof CommandPickerModal>> =>
+          node.type === "CommandPickerModal",
+      );
+      return {
+        commandsButton: actions.find((action) => action.props.title === "Commands"),
+        expandButton: actions.find((action) => action.props.title !== "Commands"),
+        modal,
+        binding: vi.mocked(useActionHandler).mock.lastCall,
+      };
+    };
 
     function renderCurrent(
       prompt = "",
@@ -261,78 +265,16 @@ describe("composer picker", () => {
       lastComposer = composer;
       vi.mocked(useComposer).mockReturnValue(composer);
       vi.mocked(useToast).mockReturnValue(toast);
-      const actionHandler = vi.mocked(useActionHandler);
-      actionHandler.mockClear();
-      let refIndex = 0;
-      vi.mocked(useRef).mockImplementation(
-        (initial?: unknown) => (refs[refIndex++] ??= { current: initial }),
+      vi.mocked(useActionHandler).mockClear();
+      return controls(
+        view.render(
+          createElement(Picker, {
+            theme: {} as PluginComposerItemProps["theme"],
+            host: { id: options.hostId ?? "host", label: "Host" },
+            layout: { compact: false, platform: "web" },
+          }),
+        ),
       );
-      let stateIndex = 0;
-      vi.mocked(useState).mockImplementation(<S>(initial?: S | (() => S)) => {
-        const index = stateIndex++;
-        if (!(index in states))
-          states[index] = typeof initial === "function" ? (initial as () => S)() : initial;
-        return [
-          states[index] as S,
-          (next) => {
-            states[index] =
-              typeof next === "function" ? (next as (prev: S) => S)(states[index] as S) : next;
-          },
-        ];
-      });
-      let memoIndex = 0;
-      vi.mocked(useMemo).mockImplementation(<T>(factory: () => T, deps: DependencyList) => {
-        const index = memoIndex++;
-        const memo = memos[index];
-        if (
-          memo &&
-          deps.length === memo.deps.length &&
-          deps.every((dep, i) => Object.is(dep, memo.deps[i]))
-        ) {
-          return memo.value as T;
-        }
-        const value = factory();
-        memos[index] = { deps, value };
-        return value;
-      });
-      let commit: (() => void) | undefined;
-      vi.mocked(useLayoutEffect).mockImplementation((effect, deps) => {
-        const sameDeps =
-          deps !== undefined &&
-          effectDeps !== undefined &&
-          deps.length === effectDeps.length &&
-          deps.every((dep, i) => Object.is(dep, effectDeps![i]));
-        if (sameDeps) return;
-        commit = () => {
-          cleanup?.();
-          effectDeps = deps;
-          cleanup = effect();
-        };
-      });
-      const tree = Picker({
-        theme: {} as PluginComposerItemProps["theme"],
-        host: { id: options.hostId ?? "host", label: "Host" },
-        layout: { compact: false, platform: "web" },
-      });
-      commit?.();
-      const children = isValidElement<{ children: ReactNode }>(tree)
-        ? Children.toArray(tree.props.children)
-        : [];
-      const actions = children.filter(
-        (child): child is ReactElement<ActionProps> =>
-          isValidElement<ActionProps>(child) && child.type === Action,
-      );
-      const modal = children.find(
-        (child): child is ReactElement<ComponentProps<typeof CommandPickerModal>> =>
-          isValidElement<ComponentProps<typeof CommandPickerModal>>(child) &&
-          child.type === CommandPickerModal,
-      );
-      return {
-        commandsButton: actions.find((action) => action.props.title === "Commands"),
-        expandButton: actions.find((action) => action.props.title !== "Commands"),
-        modal,
-        binding: actionHandler.mock.lastCall,
-      };
     }
 
     function render(
@@ -341,7 +283,7 @@ describe("composer picker", () => {
       context?: PluginComposer["context"],
       options?: Parameters<typeof renderCurrent>[2],
     ) {
-      state = { status: "ready", snapshot: { commands: nextCommands, problems: [] } };
+      setState({ status: "ready", snapshot: { commands: nextCommands, problems: [] } });
       return renderCurrent(prompt, context, options);
     }
 
@@ -362,6 +304,7 @@ describe("composer picker", () => {
     return {
       render,
       renderCurrent,
+      hosts: () => controls(view.hosts()),
       openFromButton,
       setPrompt,
       focus,
@@ -376,12 +319,10 @@ describe("composer picker", () => {
       setAgent: (next: Partial<PluginComposer["agent"]>) => {
         agent = { ...agent, ...next };
       },
-      setState: (next: CommandStoreState) => {
-        state = next;
-      },
+      setState,
       unmount: () => {
         mounted = false;
-        cleanup?.();
+        view.unmount();
       },
     };
   }
@@ -430,6 +371,18 @@ describe("composer picker", () => {
       expect(invoked.commandsButton?.props.title).toBe("Commands");
     },
   );
+
+  it("updates when the command store changes without a new render from the host", () => {
+    const { render, setState, hosts } = picker();
+    const review = cmd("review", "Review $ARGUMENTS");
+    expect(render([], "/review the diff").expandButton).toBeUndefined();
+
+    setState({ status: "ready", snapshot: { commands: [review], problems: [] } });
+    expect(hosts().expandButton?.props.title).toBe("Expand /review");
+
+    setState({ status: "reconnecting", lastGood: { commands: [review], problems: [] } });
+    expectUnavailable(hosts());
+  });
 
   it("expands prompts in place from the Commands button in an existing agent", () => {
     const { render, openFromButton, setPrompt, focus } = picker();
@@ -962,7 +915,7 @@ describe("composer picker", () => {
      * Quick Expand waits for so typing just before the press publishes first. `run` settles when
      * the press does.
      */
-    async function pressed(button: ReactElement<ActionProps>) {
+    async function pressed(button: HostElement<ActionProps>) {
       const run = Promise.resolve(button.props.onPress({}));
       run.catch(() => {}); // The caller awaits it.
       paint();
@@ -970,7 +923,7 @@ describe("composer picker", () => {
       await vi.advanceTimersByTimeAsync(1);
       return { run };
     }
-    const press = async (button: ReactElement<ActionProps>) => (await pressed(button)).run;
+    const press = async (button: HostElement<ActionProps>) => (await pressed(button)).run;
     const FULL = {
       provider: "mock",
       model: "ten-second-stream",

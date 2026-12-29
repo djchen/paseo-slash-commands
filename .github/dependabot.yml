@@ -14,6 +14,8 @@ updates:
       # Bump these by hand together with paseo-plugin.json, README.md, OVERVIEW.md and AGENTS.md.
       - dependency-name: "@getpaseo/plugin"
       - dependency-name: react
+      # Minor version tracks React's (1.2 for React 19.2, 1.3 for React 19.3).
+      - dependency-name: test-renderer
       - dependency-name: react-native
       - dependency-name: "@types/react"
       - dependency-name: zod
