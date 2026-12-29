@@ -108,8 +108,8 @@ test("autocomplete sends command and file pills exactly once with whitespace pre
   await popover.getByText("/probe", { exact: true }).click();
   await expectComposerText(composer, "/probe ");
   await composer.pressSequentially('@"math.js" next');
-  await expect(composer.locator('[data-token-source="/probe"]')).toBeVisible();
-  await expect(composer.locator(`[data-token-source='@"math.js"']`)).toBeVisible();
+  await expect(SEL.composerPill(composer, "/probe")).toBeVisible();
+  await expect(SEL.composerPill(composer, '@"math.js"')).toBeVisible();
   await expect(popover).toBeHidden();
   await composer.press("Enter");
   await expect.poll(sent).toEqual([expected]);

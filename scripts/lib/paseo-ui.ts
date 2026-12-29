@@ -5,6 +5,13 @@ import type { BrowserContext, Locator, Page } from "@playwright/test";
 import { errorMessage } from "../../shared/errors.ts";
 import { PLUGIN_ID } from "./paseo-daemon.ts";
 
+/** Attributes in Paseo's composer DOM, for code that runs in the page and can't use locators. */
+export const COMPOSER_ATTRS = {
+  editor: "data-prompt-editor",
+  /** A pill's source text, which can differ from its label. */
+  tokenSource: "data-token-source",
+};
+
 /** Locators most likely to drift with Paseo UI changes. Each must match at most one element. */
 export const SEL = {
   // "Add host" also labels the client-hosts row button; the testID is unique.
@@ -56,6 +63,9 @@ export const SEL = {
   /** The visible composer input, on the new-workspace page or an agent (desktop or compact). */
   composerInput: (page: Page) =>
     page.getByRole("textbox", { name: "Message agent..." }).filter({ visible: true }),
+  /** The command or file pill standing for `source` in a composer. */
+  composerPill: (composer: Locator, source: string) =>
+    composer.locator(`[${COMPOSER_ATTRS.tokenSource}=${JSON.stringify(source)}]`),
   composerBox: (page: Page) =>
     page.getByTestId("message-input-root").filter({ visible: true }).first(),
   /** The composer's attachment menu button ("Add attachment"). */

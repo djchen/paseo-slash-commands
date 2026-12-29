@@ -18,6 +18,7 @@ import {
   type RunAgentOptions,
 } from "../scripts/lib/paseo-daemon.ts";
 import {
+  COMPOSER_ATTRS,
   SEL,
   connectAuthenticatedHost,
   createPageErrors,
@@ -311,14 +312,18 @@ interface PromptEditor extends ComposerNode {
   };
 }
 
-// Runs in the page. Like Paseo's composer helpers, count pill source text and paragraph breaks.
-function readComposer(nodes: unknown[], checkCaret: boolean) {
+// Runs in the page, so Paseo's attribute names come in as an argument. Like Paseo's composer
+// helpers, count pill source text and paragraph breaks.
+function readComposer(
+  nodes: unknown[],
+  { checkCaret, attrs }: { checkCaret: boolean; attrs: typeof COMPOSER_ATTRS },
+) {
   if (nodes.length > 1) throw new Error("Multiple visible composers");
   const editor = nodes[0] as PromptEditor | undefined;
-  if (!editor?.matches("[data-prompt-editor]")) return null;
+  if (!editor?.matches(`[${attrs.editor}]`)) return null;
   const textOf = (node: ComposerNode): string => {
     if (node.nodeType === 3) return node.textContent ?? "";
-    return node.getAttribute?.("data-token-source") ?? Array.from(node.childNodes, textOf).join("");
+    return node.getAttribute?.(attrs.tokenSource) ?? Array.from(node.childNodes, textOf).join("");
   };
   const lines = Array.from(editor.children);
   const sources = lines.map(textOf);
@@ -349,11 +354,13 @@ export async function expectComposerText(
   expected: string,
   options?: { timeout?: number },
 ) {
-  await expect.poll(() => composer.evaluateAll(readComposer, false), options).toBe(expected);
+  const args = { checkCaret: false, attrs: COMPOSER_ATTRS };
+  await expect.poll(() => composer.evaluateAll(readComposer, args), options).toBe(expected);
 }
 
 export async function expectCaretAtEnd(composer: Locator) {
-  await expect.poll(() => composer.evaluateAll(readComposer, true)).toBe(true);
+  const args = { checkCaret: true, attrs: COMPOSER_ATTRS };
+  await expect.poll(() => composer.evaluateAll(readComposer, args)).toBe(true);
 }
 
 /** Text of each `user_message` in an agent's timeline, oldest first. */
