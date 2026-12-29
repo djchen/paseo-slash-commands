@@ -9,6 +9,8 @@ export type HostElement<P = unknown> = {
   type: string;
   props: P;
   children: HostNode<P>[];
+  /** Stays the same across updates and changes on remount. Compare with `===`. */
+  instance: TestInstance;
 };
 
 const actEnv = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
@@ -30,6 +32,7 @@ function copyHost<P>(instance: TestInstance): HostElement<P> {
     children: instance.children.map((child) =>
       typeof child === "string" ? child : copyHost<P>(child),
     ),
+    instance,
   };
 }
 
@@ -62,6 +65,7 @@ export function createView<P = unknown>() {
     if (!uncaught) return;
     const { error } = uncaught;
     uncaught = undefined;
+    lastElement = null;
     throw error;
   };
 
@@ -72,17 +76,23 @@ export function createView<P = unknown>() {
         )
       : [];
 
+  // An uncaught error empties the root. Keep the element only if rendering succeeds, so `hosts()`
+  // shows the empty tree instead of mounting a fresh copy.
+  const renderRoot = (element: ReactElement): void => {
+    lastElement = null;
+    inAct(() => root.render(element));
+    lastElement = element;
+  };
+
   const render = (element: ReactElement): HostElement<P>[] => {
     checkError();
-    lastElement = element;
-    inAct(() => root.render(element));
+    renderRoot(element);
     return snapshot();
   };
 
   const hosts = (): HostElement<P>[] => {
     checkError();
-    const element = lastElement;
-    if (mounted && element) inAct(() => root.render(element));
+    if (mounted && lastElement) renderRoot(lastElement);
     return snapshot();
   };
 

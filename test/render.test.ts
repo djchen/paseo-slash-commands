@@ -103,4 +103,41 @@ describe("createView", () => {
       expect(() => view.unmount()).not.toThrow();
     },
   );
+
+  it.each(["in the background", "inside hosts()"])(
+    "keeps the tree empty after a crash %s until the next render()",
+    async (where) => {
+      let mounts = 0;
+      let trigger: (() => void) | undefined;
+      let onUnmount: (() => void) | undefined;
+      const unmounted = new Promise<void>((resolve) => {
+        onUnmount = resolve;
+      });
+
+      function Crashing() {
+        const [crash, setCrash] = useState(false);
+        trigger = () => setCrash(true);
+        useLayoutEffect(() => {
+          mounts++;
+          return () => onUnmount?.();
+        }, []);
+        if (crash) throw new Error("boom");
+        return createElement("Box");
+      }
+
+      const view = createView();
+      view.render(createElement(Crashing));
+      trigger!();
+      // Without this wait, hosts() flushes the crashing update itself.
+      if (where === "in the background") await unmounted;
+      expect(() => view.hosts()).toThrow("boom");
+
+      expect(view.hosts()).toEqual([]);
+      expect(mounts).toBe(1);
+
+      expect(view.render(createElement(Crashing))).toHaveLength(1);
+      expect(view.hosts()).toHaveLength(1);
+      expect(mounts).toBe(2);
+    },
+  );
 });
