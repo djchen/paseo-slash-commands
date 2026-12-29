@@ -5,6 +5,7 @@
 
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { once } from "node:events";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -55,7 +56,7 @@ export interface ThrowawayDaemonOptions {
   passEnv?: readonly string[];
   /** fileName → contents, written to the commands folder before start. */
   commands?: Record<string, string>;
-  /** Runs before `paseo daemon run`, e.g. to copy credentials into the sandboxed HOME. */
+  /** Runs before `paseo daemon start`, e.g. to copy credentials into the sandboxed HOME. */
   prepare?: (paths: { tmp: string; home: string }) => Promise<void>;
   log?: (msg: string) => void;
 }
@@ -123,11 +124,11 @@ export interface Daemon extends DaemonClient {
   createDemoRepo(): Promise<string>;
   /** Creates a local workspace titled `main` for repoPath and returns its id. */
   createWorkspace(repoPath: string): Promise<string>;
-  /** Copies `<paseoHome>/daemon.log`, `daemon-run.log` (CLI wrapper output), and plugin logs into destDir. Never throws. */
+  /** Copies `<paseoHome>/daemon.log` and plugin logs into destDir. Never throws. */
   collectLogs(destDir: string): Promise<void>;
   /** Cancels in-flight child processes; later CLI calls reject. Resolves false if a child didn't exit. */
   abort(): Promise<boolean>;
-  /** Idempotent. Stops the daemon, confirms its processes are gone, and removes tmp; `keep` leaves it running and prints how to stop it. */
+  /** Idempotent. Runs `paseo daemon stop --force` and removes tmp on CLI confirmation; `keep` preserves the sandbox and prints unverified connection and cleanup details. */
   stop(opts?: { keep?: boolean }): Promise<boolean>;
 }
 
@@ -290,68 +291,20 @@ export function isAlive(pid: number): boolean {
   }
 }
 
-/** A real process group id: never 0 (own group), 1, or negative, since `process.kill(-1, sig)` signals every process. */
-function isValidPgid(pgid: number | undefined): pgid is number {
-  return Number.isInteger(pgid) && (pgid as number) > 1;
+/** Single-quotes an argument for POSIX shells so paths with spaces or metacharacters are safe. */
+function shellQuote(arg: string): string {
+  return `'${arg.replaceAll("'", "'\\''")}'`;
 }
 
-/** Signals every process in the group `pgid`; ignores an already-empty group. */
-export function killGroup(pgid: number | undefined, signal: NodeJS.Signals): void {
-  if (!isValidPgid(pgid)) return;
+/** The last `lines` lines of a log file under a heading, or "" if missing or empty. */
+function logTail(file: string, lines = 40): string {
   try {
-    process.kill(-pgid, signal);
-  } catch (error) {
-    if (errnoCode(error) !== "ESRCH") throw error;
-  }
-}
-
-export function isGroupAlive(pgid: number | undefined): boolean {
-  if (!isValidPgid(pgid)) return false;
-  try {
-    process.kill(-pgid, 0);
-    return true;
-  } catch (error) {
-    return errnoCode(error) === "EPERM";
-  }
-}
-
-/**
- * The supervisor's `paseo.pid`. It is created empty and later rewritten in place (truncate + write), so
- * empty or partial reads mean "not yet". `listen` stays null until the worker is listening.
- */
-function readPidInfo(paseoHome: string): { pid: number | null; listen: string | null } {
-  try {
-    const data = JSON.parse(fs.readFileSync(path.join(paseoHome, "paseo.pid"), "utf8")) as {
-      pid?: unknown;
-      listen?: unknown;
-    };
-    const pid =
-      Number.isInteger(data.pid) && (data.pid as number) > 0 ? (data.pid as number) : null;
-    const listen = typeof data.listen === "string" && data.listen !== "" ? data.listen : null;
-    return { pid, listen };
+    const text = fs.readFileSync(file, "utf8").trimEnd();
+    if (!text) return "";
+    return `\n${path.basename(file)} (last ${lines} lines):\n${text.split("\n").slice(-lines).join("\n")}`;
   } catch {
-    return { pid: null, listen: null };
+    return "";
   }
-}
-
-/**
- * The last `lines` lines of daemon.log and of the CLI wrapper's daemon-run.log, skipping missing or empty
- * files. Both: some failures (stack traces, wrapper exceptions) only reach the wrapper's stderr.
- */
-function logTail(paseoHome: string, lines = 30): string {
-  let out = "";
-  for (const name of ["daemon.log", "daemon-run.log"]) {
-    try {
-      const text = fs.readFileSync(path.join(paseoHome, name), "utf8").trimEnd();
-      if (text)
-        out += `\n${name} (last ${lines} lines):\n${text.split("\n").slice(-lines).join("\n")}`;
-    } catch {}
-  }
-  return out;
-}
-
-function parseWorkerPid(value: unknown): number | undefined {
-  return Number.isInteger(value) && (value as number) > 0 ? (value as number) : undefined;
 }
 
 // ---------------------------------------------------------------------------
@@ -510,8 +463,8 @@ export function paseoEnv(
   }
   if (opts.mockProvider) env.PASEO_NODE_ENV = "development";
   env.PASEO_HOME = state.paseoHome;
-  // The CLI's client credential. The daemon reads the password hash from config.json; `paseo daemon run`
-  // is spawned without this variable (see daemonRunEnv) so agents and plugins never see it.
+  // The CLI's client credential. The daemon reads the password hash from config.json; `paseo daemon start`
+  // is spawned without this variable (see daemonStartEnv) so agents and plugins never see it.
   env.PASEO_PASSWORD = state.password;
   return env;
 }
@@ -586,9 +539,9 @@ export async function resolvePaseo(): Promise<PaseoInstall> {
     );
   // Pin the resolved CLI so a concurrent global npm relink (or version-manager shim churn) can't break a run midway.
   const bin = fs.realpathSync(found);
-  // The daemon would also accept PASEO_PASSWORD from its environment, but `paseo daemon run` doesn't strip
-  // it from the supervisor, worker, terminals, or agents. So the password goes in config.json, which only
-  // accepts the daemon's own bcrypt hash. Use the installed server's hasher rather than a second bcrypt copy.
+  // The daemon would also accept PASEO_PASSWORD from its environment, so `paseo daemon start` runs without
+  // it and the password goes in config.json as the daemon's own bcrypt hash. Use the installed server's
+  // hasher rather than a second bcrypt copy.
   let authModule: string;
   try {
     authModule = createRequire(bin).resolve("@getpaseo/server/auth");
@@ -699,139 +652,85 @@ export async function startThrowawayDaemon(options: ThrowawayDaemonOptions): Pro
   const env = paseoEnv(state, { passEnv: options.passEnv, mockProvider: options.mockProvider });
   const client = createClient(state, runner, env);
   // The daemon authenticates from config.json; keep the plaintext password away from it and everything it spawns.
-  const { PASEO_PASSWORD: _password, ...daemonRunEnv } = env;
-  // `paseo daemon run` wrapper: leader of its own process group, which also holds the supervisor.
-  let daemonChild: ChildProcess | undefined;
-  let daemonExit: { code: number | null; signal: NodeJS.Signals | null; error?: Error } | null =
-    null;
-  // Latched once the group is known empty after the wrapper exited, so a reused PGID is never signalled.
-  let groupEmpty = false;
-  let workerPid: number | undefined;
+  const { PASEO_PASSWORD: _password, ...daemonStartEnv } = env;
+  let daemonLaunched = false;
   let pluginInstalled = false;
   let stopPromise: Promise<boolean> | null = null;
 
-  function daemonGroupAlive(pgid: number): boolean {
-    if (groupEmpty) return false;
-    const alive = isGroupAlive(pgid);
-    if (!alive && daemonExit !== null) groupEmpty = true;
-    return alive;
-  }
-
-  function signalDaemonGroup(pgid: number, sig: NodeJS.Signals): void {
-    if (groupEmpty) return;
-    try {
-      killGroup(pgid, sig);
-    } catch (error) {
-      console.error(
-        `cleanup: could not send ${sig} to daemon process group ${pgid}: ${errorMessage(error)}`,
-      );
-    }
-  }
-
-  function describeExit(exit: NonNullable<typeof daemonExit>): string {
-    if (exit.error) return exit.error.message;
-    return exit.signal ? `signal ${exit.signal}` : `code ${exit.code}`;
-  }
-
   /**
-   * Processes started by a member of the daemon group but running outside it: the supervisor's detached
-   * worker. Snapshotted before signalling, because once the supervisor dies the worker is reparented and
-   * can no longer be traced to it. Covers stops where `daemon status` never reported `workerPid`.
+   * Runs `paseo daemon start|stop`, which supervise the daemon. Outside the runner and detached, so neither
+   * abort() nor a terminal Ctrl-C kills Paseo's own cleanup. Output goes to a file: no pipes to drain or for
+   * a surviving process to hold open. Rejects unless it exits 0 before the deadline and `signal`.
    */
-  async function detachedChildren(pgid: number): Promise<number[]> {
-    if (groupEmpty) return [];
+  async function daemonCommand(
+    args: ["start"] | ["stop", "--force"],
+    opts: { env: Record<string, string>; timeoutMs: number; signal?: AbortSignal },
+  ): Promise<void> {
+    if (opts.signal?.aborted) throw new AbortedError();
+    const isStart = args[0] === "start";
+    const label = `paseo daemon ${args.join(" ")}`;
+    const outFile = path.join(tmp, `daemon-${args[0]}.log`);
+    const out = fs.openSync(outFile, "w", 0o600);
+    let child: ChildProcess;
     try {
-      const stdout = await runner.run("ps", ["-A", "-o", "pid=,ppid=,pgid="], {
-        env: childEnv,
-        timeoutMs: 10_000,
-        duringShutdown: true,
+      child = spawn(state.paseoBin, ["daemon", ...args, "--home", paseoHome], {
+        env: opts.env,
+        detached: true,
+        stdio: ["ignore", out, out],
       });
-      const rows = stdout
-        .trim()
-        .split("\n")
-        .map((line) => line.trim().split(/\s+/).map(Number))
-        .filter(
-          (row): row is [number, number, number] =>
-            row.length === 3 && row.every((n) => Number.isInteger(n) && n > 0),
-        );
-      const members = new Set(rows.filter(([, , g]) => g === pgid).map(([pid]) => pid));
-      return rows.filter(([, ppid, g]) => g !== pgid && members.has(ppid)).map(([pid]) => pid);
-    } catch (error) {
-      console.error(`cleanup: could not list daemon child processes: ${errorMessage(error)}`);
-      return [];
+    } finally {
+      fs.closeSync(out);
     }
-  }
-
-  /**
-   * The worker pid as `paseo daemon status` reports it now. The supervisor restarts crashed workers, so the
-   * pid seen at startup can be stale (and reused by an unrelated process). Falls back to that pid on failure.
-   */
-  async function currentWorkerPid(): Promise<number | undefined> {
-    if (workerPid === undefined || groupEmpty) return workerPid; // never ready, or the daemon is already gone
+    if (isStart && child.pid !== undefined) daemonLaunched = true;
+    let cancelled: Error | undefined;
+    let killTimer: NodeJS.Timeout | undefined;
+    const cancel = (reason: Error) => {
+      if (cancelled) return;
+      cancelled = reason;
+      if (isStart) {
+        killIfRunning(child, "SIGTERM");
+        // Above the 15 s a cancelled `daemon start` gives its supervisor before tree-killing it.
+        killTimer = setTimeout(() => killIfRunning(child, "SIGKILL"), 20_000);
+      } else {
+        killIfRunning(child, "SIGKILL");
+      }
+    };
+    const onAbort = () => cancel(new AbortedError());
+    opts.signal?.addEventListener("abort", onAbort, { once: true });
+    const deadline = setTimeout(
+      () => cancel(new Error(`${label} timed out after ${opts.timeoutMs / 1000}s`)),
+      opts.timeoutMs,
+    );
     try {
-      const status = await client.paseoJson<{ workerPid?: unknown }>(["daemon", "status"], {
-        timeoutMs: 5_000,
-        duringShutdown: true,
-      });
-      return parseWorkerPid(status.workerPid);
-    } catch (error) {
-      console.error(`cleanup: could not refresh the daemon worker pid: ${errorMessage(error)}`);
-      return workerPid;
-    }
-  }
-
-  /** `paseo daemon stop --force`: graceful first, then a tree-kill that reaches the detached worker; reaps terminal workers. */
-  async function forceStop(): Promise<boolean> {
-    try {
-      await client.paseo(["daemon", "stop", "--timeout", "10", "--force"], {
-        timeoutMs: 30_000,
-        duringShutdown: true,
-      });
-      return true;
-    } catch (error) {
-      console.error(`cleanup: daemon stop failed: ${errorMessage(error)}`);
-      return false;
+      const [code, sig] = (await once(child, "exit")) as [number | null, NodeJS.Signals | null];
+      if (cancelled instanceof AbortedError) throw cancelled;
+      const daemonLog = path.join(paseoHome, "daemon.log");
+      if (cancelled) {
+        // A cancelled `daemon start` prints a generic abort message; prefer daemon.log when present.
+        const detail = isStart ? logTail(daemonLog) || logTail(outFile) : logTail(outFile);
+        throw new Error(cancelled.message + detail);
+      }
+      if (code !== 0) {
+        const detail = isStart ? logTail(outFile) || logTail(daemonLog) : logTail(outFile);
+        throw new Error(`${label} exited with ${sig ?? code}${detail}`);
+      }
+    } finally {
+      clearTimeout(deadline);
+      clearTimeout(killTimer);
+      opts.signal?.removeEventListener("abort", onAbort);
     }
   }
 
   async function stopDaemon(): Promise<boolean> {
-    const pgid = daemonChild?.pid;
-    if (pgid === undefined) return true; // never spawned, or spawn failed
-    const groupGone = (ms: number) =>
-      waitFor(async () => !daemonGroupAlive(pgid), { timeoutMs: ms, intervalMs: 100 });
-    const workers = new Set(await detachedChildren(pgid));
-    const reportedWorker = await currentWorkerPid();
-    if (reportedWorker !== undefined) workers.add(reportedWorker);
-    // Probes rather than trusting the latch: if the supervisor outlived the wrapper and has since exited, the
-    // PGID may belong to an unrelated group by now.
-    if (daemonGroupAlive(pgid)) {
-      // Wrapper + supervisor, before or after paseo.pid exists. Sent at most once: the wrapper's handlers are
-      // single-shot, so a second SIGTERM would kill it without waiting for the supervisor.
-      signalDaemonGroup(pgid, "SIGTERM");
-      // Above the wrapper's 15 s pre-ready wait before it tree-kills the supervisor; returns as soon as the group exits.
-      await groupGone(17_000);
+    if (!daemonLaunched) return true;
+    try {
+      // Above Paseo's own 15 s graceful and 3 s forced deadlines.
+      await daemonCommand(["stop", "--force"], { env, timeoutMs: 35_000 });
+      return true;
+    } catch (error) {
+      console.error(`cleanup: ${errorMessage(error)}`);
+      return false;
     }
-    // Always sweep once: releases a stale paseo.pid and reaps terminal workers, and if the supervisor ignored
-    // SIGTERM it tree-kills it while it is still alive, which reaches the detached worker. Fails closed
-    // (e.g. TERMINAL_CLEANUP_NOT_CONFIRMED leaves closing records under paseoHome).
-    let swept = await forceStop();
-    if (!(await groupGone(2_000))) {
-      // Last resort: wrapper/supervisor still alive after daemon stop (e.g. hung before writing paseo.pid).
-      signalDaemonGroup(pgid, "SIGKILL");
-      await groupGone(2_000);
-      swept = await forceStop();
-    }
-    // The detached worker exits on its own once its supervisor is gone (heartbeat fallback: up to ~4.5 s).
-    const gone = await waitFor(
-      async () => daemonExit !== null && !daemonGroupAlive(pgid) && ![...workers].some(isAlive),
-      { timeoutMs: 10_000, intervalMs: 100 },
-    );
-    if (!gone) {
-      const alive = [...workers].filter(isAlive);
-      if (alive.length > 0)
-        console.error(`cleanup: daemon worker process(es) still running: ${alive.join(", ")}`);
-    }
-    return swept && Boolean(gone);
   }
 
   async function doStop(keep: boolean): Promise<boolean> {
@@ -841,41 +740,31 @@ export async function startThrowawayDaemon(options: ThrowawayDaemonOptions): Pro
       console.error("cleanup: timed out waiting for child processes to exit");
       ok = false;
     }
-    const stopCommand = `paseo daemon stop --home ${paseoHome} --force && chmod -R u+rwx ${tmp} && rm -rf ${tmp}`;
+    const stopCommand = `${shellQuote(state.paseoBin)} daemon stop --home ${shellQuote(paseoHome)} --force && chmod -R u+rwx ${shellQuote(tmp)} && rm -rf ${shellQuote(tmp)}`;
     if (keep) {
-      daemonChild?.unref();
-      // The group, not the wrapper: if only the wrapper died, the supervisor in its group may still be serving.
-      const running = daemonChild?.pid !== undefined && daemonGroupAlive(daemonChild.pid);
-      if (!running) {
-        console.warn(
-          `\nkeep: the throwaway daemon is not running${daemonExit ? ` (exited with ${describeExit(daemonExit)})` : ""}; preserved its files`,
-        );
-        console.warn(`  temp dir:    ${tmp}`);
-        console.warn(`  paseo home:  ${paseoHome}`);
-        console.warn(`  clean up with: ${stopCommand}`);
-        if (credentialHomes.has(home))
-          console.warn("  (contains copied Claude credentials under home/)");
-        return false;
-      }
       const pwFile = path.join(tmp, "daemon-password");
-      await fsp.writeFile(pwFile, `${password}\n`, { mode: 0o600 }).catch(() => {});
-      console.log(`\nkeep: throwaway daemon left running at ${state.baseUrl || "(not started)"}`);
-      if (daemonExit)
-        console.log(
-          `  (its \`paseo daemon run\` wrapper exited with ${describeExit(daemonExit)}; the supervisor is still running)`,
-        );
-      console.log(`  temp dir:    ${tmp}`);
-      console.log(`  paseo home:  ${paseoHome}`);
-      console.log(`  password:    ${pwFile} (0600)`);
-      console.log(`  stop it with: ${stopCommand}`);
+      const passwordWritten = await fsp.writeFile(pwFile, `${password}\n`, { mode: 0o600 }).then(
+        () => true,
+        (error: unknown) => {
+          console.error(`keep: could not write ${pwFile}: ${errorMessage(error)}`);
+          ok = false;
+          return false;
+        },
+      );
+      console.log(
+        `\nkeep: preserved throwaway sandbox (last known URL, unverified: ${state.baseUrl || "(not started)"})`,
+      );
+      console.log(`  temp dir:      ${tmp}`);
+      console.log(`  paseo home:    ${paseoHome}`);
+      if (passwordWritten) console.log(`  password:      ${pwFile} (0600)`);
+      console.log(`  clean up with: ${stopCommand}`);
       if (credentialHomes.has(home))
         console.log("  (contains copied Claude credentials under home/)");
       return ok;
     }
-    // Stop the daemon even if a CLI helper is stuck: it isn't a runner child, so nothing else would.
     const daemonGone = await stopDaemon();
     if (!daemonGone) ok = false;
-    // Copied credentials go even when tmp has to be preserved for a still-running daemon.
+    // Copied credentials go even when tmp has to be preserved.
     for (const file of credentialHomes.has(home) ? credentialFiles(home) : []) {
       await fsp.unlink(file).catch((error: unknown) => {
         if (errnoCode(error) === "ENOENT") return;
@@ -887,7 +776,7 @@ export async function startThrowawayDaemon(options: ThrowawayDaemonOptions): Pro
     }
     if (!daemonGone) {
       console.error(
-        `cleanup: daemon exit not confirmed; preserved ${tmp}. Stop it with: ${stopCommand}`,
+        `cleanup: daemon stop not confirmed; preserved ${tmp}. Recover with: ${stopCommand}`,
       );
       return false;
     }
@@ -1025,11 +914,6 @@ export async function startThrowawayDaemon(options: ThrowawayDaemonOptions): Pro
         await fsp
           .copyFile(path.join(paseoHome, "daemon.log"), path.join(destDir, "daemon.log"))
           .catch(() => {});
-        // CLI wrapper output: captures failures before the supervisor starts writing daemon.log.
-        const wrapperLog = path.join(paseoHome, "daemon-run.log");
-        if ((await fsp.stat(wrapperLog).catch(() => null))?.size) {
-          await fsp.copyFile(wrapperLog, path.join(destDir, "daemon-run.log")).catch(() => {});
-        }
         if (pluginInstalled && !stopPromise) {
           const logs = await client
             .paseo(["plugin", "logs", PLUGIN_ID], {
@@ -1076,53 +960,15 @@ export async function startThrowawayDaemon(options: ThrowawayDaemonOptions): Pro
     if (signal.aborted) throw new AbortedError();
 
     log("Starting throwaway daemon");
-    // Foreground deployment mode, in its own process group (detached: the wrapper leads a new session), so:
-    // the harness can signal the wrapper and supervisor before paseo.pid exists; terminal Ctrl-C/SIGHUP
-    // don't reach the daemon. Wrapper output goes to a file
-    // (no pipes to drain or keep the event loop alive) to capture CLI failures that never reach daemon.log.
-    const out = fs.openSync(path.join(paseoHome, "daemon-run.log"), "a", 0o600);
-    try {
-      daemonChild = spawn(state.paseoBin, ["daemon", "run", "--home", paseoHome], {
-        env: daemonRunEnv,
-        detached: true,
-        stdio: ["ignore", out, out],
-      });
-    } finally {
-      fs.closeSync(out);
-    }
-    const child = daemonChild;
-    const onDaemonExit = (exit: NonNullable<typeof daemonExit>) => {
-      if (daemonExit !== null) return;
-      daemonExit = exit;
-      if (child.pid !== undefined && !isGroupAlive(child.pid)) groupEmpty = true;
-    };
-    child.once("exit", (code, sig) => onDaemonExit({ code, signal: sig }));
-    child.once("error", (error) => onDaemonExit({ code: null, signal: null, error }));
-
-    // Foreground mode never times out on its own. Check daemonExit first so a crashed supervisor's stale
-    // paseo.pid can't pass.
-    const exitedError = (exit: NonNullable<typeof daemonExit>) =>
-      new Error(`Daemon exited before ready (${describeExit(exit)})${logTail(paseoHome)}`);
-    const pidInfo = await waitFor(
-      async () => {
-        if (daemonExit) throw exitedError(daemonExit);
-        const info = readPidInfo(paseoHome);
-        return info.pid !== null && info.listen !== null ? info : null;
-      },
-      { timeoutMs: 30_000, intervalMs: 200, signal },
-    );
-    if (!pidInfo) {
-      if (daemonExit) throw exitedError(daemonExit);
-      throw new Error(`Daemon not ready after 30s${logTail(paseoHome)}`);
-    }
+    // Not `start --timeout`: when that expires, Paseo leaves the supervisor running.
+    await daemonCommand(["start"], { env: daemonStartEnv, timeoutMs: 30_000, signal });
+    if (signal.aborted) throw new AbortedError();
 
     const status = await client.paseoJson<{
       listen?: string;
       serverId?: string;
       hostname?: string;
-      workerPid?: unknown;
     }>(["daemon", "status"], { timeoutMs: 10_000 });
-    workerPid = parseWorkerPid(status.workerPid);
     const listen = status.listen ?? "";
     const port = Number(/^127\.0\.0\.1:(\d+)$/.exec(listen)?.[1]);
     if (!port) throw new Error(`Unexpected daemon listen address: ${listen}`);
@@ -1154,7 +1000,9 @@ export async function startThrowawayDaemon(options: ThrowawayDaemonOptions): Pro
   } catch (error) {
     signal.removeEventListener("abort", onAbort);
     if (options.logDir) await daemon.collectLogs(options.logDir);
-    await daemon.stop();
+    await daemon.stop().catch((cleanupError: unknown) => {
+      console.error(`cleanup: unexpected error: ${errorMessage(cleanupError)}`);
+    });
     throw signal.aborted ? new AbortedError() : error;
   }
   signal.removeEventListener("abort", onAbort);
