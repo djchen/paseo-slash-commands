@@ -517,7 +517,9 @@ describe.skipIf(process.platform === "win32")("paseo harness (Linux/macOS only)"
       await fake.triggerApproval();
 
       expect(fake.allow).not.toHaveBeenCalled();
-      expect(errors.fatal).toEqual([expect.stringContaining("unexpected plugin trust prompt")]);
+      expect(errors.fatal).toEqual([
+        `could not approve plugin trust prompt; expected Slash Commands on ${serverId}: timeout`,
+      ]);
     });
 
     it("records pageerror and real console errors while ignoring IGNORED_CONSOLE", async () => {

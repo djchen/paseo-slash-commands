@@ -743,7 +743,7 @@ describe("composer picker", () => {
     await flush();
 
     expect(toast.error).toHaveBeenCalledExactlyOnceWith(
-      "/review was removed or can't be read. See Settings → Plugins → Slash Commands.",
+      "/review was removed or can't be read. See Settings → Plugins → Installed → Slash Commands.",
     );
     expect(setPrompt).not.toHaveBeenCalled();
     expect(focus).toHaveBeenCalledExactlyOnceWith();
@@ -824,7 +824,7 @@ describe("composer picker", () => {
     openFromButton("/sh args").props.onPick("sh");
     await flush();
     expect(toast.error).toHaveBeenCalledExactlyOnceWith(
-      "/sh has a shell block (!`cmd`), which Paseo doesn't run. Remove it in Settings → Plugins → Slash Commands.",
+      "/sh has a shell block (!`cmd`), which Paseo doesn't run. Remove it in Settings → Plugins → Installed → Slash Commands.",
     );
     expect(renderCurrent("/sh args").modal).toBeUndefined();
     expect(setPrompt).not.toHaveBeenCalled();

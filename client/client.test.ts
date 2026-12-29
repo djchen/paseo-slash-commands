@@ -276,7 +276,7 @@ describe("registrar", () => {
     expect(client.active.size).toBe(0);
     const { promise, rpc, send } = submit(stale, "");
     await expect(promise).rejects.toThrow(
-      "/a was removed or can't be read. See Settings → Plugins → Slash Commands.",
+      "/a was removed or can't be read. See Settings → Plugins → Installed → Slash Commands.",
     );
     expect(rpc).not.toHaveBeenCalled();
     expect(send).not.toHaveBeenCalled();
@@ -303,7 +303,7 @@ describe("registrar", () => {
       await expect(blocked.promise).rejects.toThrow(
         failure === "close"
           ? "Slash commands won't run until the command list is back. Try again in a moment."
-          : "Slash commands won't run because the commands folder couldn't be read. See Settings → Plugins → Slash Commands.",
+          : "Slash commands won't run because the commands folder couldn't be read. See Settings → Plugins → Installed → Slash Commands.",
       );
       expect(blocked.rpc).not.toHaveBeenCalled();
       expect(blocked.ref).not.toHaveBeenCalled();
@@ -588,11 +588,12 @@ describe("registrar", () => {
     {
       change: "scan error",
       message:
-        "Slash commands won't run because the commands folder couldn't be read. See Settings → Plugins → Slash Commands.",
+        "Slash commands won't run because the commands folder couldn't be read. See Settings → Plugins → Installed → Slash Commands.",
     },
     {
       change: "removal",
-      message: "/review was removed or can't be read. See Settings → Plugins → Slash Commands.",
+      message:
+        "/review was removed or can't be read. See Settings → Plugins → Installed → Slash Commands.",
     },
     {
       change: "disposal",

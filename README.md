@@ -35,8 +35,10 @@ See [Coming from OpenCode?](#coming-from-opencode) for details.
 ## Install
 
 Requires Paseo 0.23.0+ on the daemon and every connected app, including mobile.
-Update both before updating the plugin. If you use Paseo 0.21.3–0.22.x, stay on
-[v0.3.0](https://github.com/djchen/paseo-slash-commands/releases/tag/v0.3.0).
+Update both before updating the plugin. On Paseo 0.21.3–0.22.x, stay on
+[v0.3.0](https://github.com/djchen/paseo-slash-commands/releases/tag/v0.3.0), or install it with
+`paseo plugin add github:djchen/paseo-slash-commands --ref v0.3.0` and skip
+`paseo plugin update` until you update Paseo.
 
 Open **Settings → Plugins** and install **Slash Commands** from the registry. Installing
 from the app enables plugins on the host. The daemon needs npm to install dependencies.

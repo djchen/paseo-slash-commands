@@ -2,6 +2,7 @@
 // All Paseo-owned locators live in SEL: fix them here when Paseo's UI changes.
 
 import type { BrowserContext, Locator, Page } from "@playwright/test";
+import { errorMessage } from "../../shared/errors.ts";
 import { PLUGIN_ID } from "./paseo-daemon.ts";
 
 /** Locators most likely to drift with Paseo UI changes. Each must match at most one element. */
@@ -204,10 +205,10 @@ export async function installPageGuards(
     // The display name loads late. Keep both identities in the click locator through retries.
     try {
       await SEL.pluginTrustAllow(SEL.pluginTrustSheet(page, serverId)).click({ timeout: 10_000 });
-    } catch {
+    } catch (error) {
       // Throwing from a locator handler crashes the run.
       errors.fatal.push(
-        `unexpected plugin trust prompt; expected Slash Commands on ${serverId}; not approving it`,
+        `could not approve plugin trust prompt; expected Slash Commands on ${serverId}: ${errorMessage(error)}`,
       );
     }
   });
