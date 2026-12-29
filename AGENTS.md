@@ -39,14 +39,15 @@ editing `server/store.ts`, `server/watch.ts`, `server/frontmatter.ts`, `shared/t
   callbacks as the first argument of eager array methods (`map`, `some`, etc.). It matches by
   method name, so avoid lazy APIs with those names. Revisit when the Paseo minimum includes
   [#13553](https://github.com/getpaseo/paseo/pull/13553).
-- Use Paseo's [host modules](https://github.com/getpaseo/paseo/blob/v0.21.3/public-docs/plugins/reference.md#runtime-modules).
+- Use Paseo's [host modules](https://github.com/getpaseo/paseo/blob/v0.23.0/public-docs/reference/plugins.md#runtime-modules).
   Pin other runtime dependencies exactly and allow them in the relevant lint group (`yaml` is
   server-only). Update the expected dependencies in `packaging.test.ts` even for version bumps.
   `npm test -- packaging.test.ts` checks the pins, manifest build, packed files and Hermes rules.
 - SDK bumps: `paseo-sdk.test.ts` checks the manifest minimum, README, OVERVIEW, the link above
-  and host dependency versions. Check `@getpaseo/cli`'s Node minimum too. The `i18next` TypeScript
-  override keeps npm 10 and 11+ lockfiles consistent. Drop it when Node 22 leaves CI, `i18next`
-  accepts TypeScript 7, or `i18next` leaves the dependency tree.
+  and host dependency versions. Check `@getpaseo/cli`'s Node minimum and review `buildConfig`'s
+  disabled providers against the provider manifest, bundled providers and snapshot discovery.
+  The `i18next` TypeScript override keeps npm 10 and 11+ lockfiles consistent. Drop it when Node 22
+  leaves CI, `i18next` accepts TypeScript 7, or `i18next` leaves the dependency tree.
 
 ## Browser tests and screenshots
 

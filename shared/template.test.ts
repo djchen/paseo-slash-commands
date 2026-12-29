@@ -53,7 +53,7 @@ describe("expand", () => {
 
   it("refuses templates with shell blocks", () => {
     expect(() => expand("sh", "Diff: !`git diff`", "")).toThrow(
-      "/sh has a shell block (!`cmd`), which Paseo doesn't run. Remove it in Settings → Plugins → Slash Commands.",
+      "/sh has a shell block (!`cmd`), which Paseo doesn't run. Remove it in Plugins → Installed → Slash Commands.",
     );
   });
 
@@ -111,12 +111,12 @@ describe("expand with positional arguments", () => {
     [
       "Diff !`git diff` $1",
       "x",
-      "/x has a shell block (!`cmd`), which Paseo doesn't run. Remove it in Settings → Plugins → Slash Commands.",
+      "/x has a shell block (!`cmd`), which Paseo doesn't run. Remove it in Plugins → Installed → Slash Commands.",
     ],
     [
       "Diff !`git diff` $ARGUMENTS",
       "x",
-      "/x has a shell block (!`cmd`), which Paseo doesn't run. Remove it in Settings → Plugins → Slash Commands.",
+      "/x has a shell block (!`cmd`), which Paseo doesn't run. Remove it in Plugins → Installed → Slash Commands.",
     ],
   ])("refuses %j with %j", (template, args, message) => {
     expect(() => expand("x", template, args)).toThrow(message);

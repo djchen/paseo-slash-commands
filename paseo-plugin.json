@@ -5,7 +5,7 @@
   "icon": "assets/icon.png",
   "media": ["docs/listing/run.png", "docs/listing/pick.png", "docs/listing/write.png"],
   "requirements": {
-    "paseo": ">=0.21.3"
+    "paseo": ">=0.23.0"
   },
   "build": [["npm", "ci", "--omit=dev", "--ignore-scripts"]]
 }

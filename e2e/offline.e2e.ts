@@ -9,6 +9,7 @@ import {
   SEL,
   commandMd,
   expect,
+  expectComposerText,
   proxyDaemonSockets,
   reviewChangeExpanded,
   test,
@@ -207,7 +208,7 @@ for (const row of [
         await expect(failed).toHaveText(
           "/preset-review wasn't applied because the host couldn't be reached. Try again once it reconnects.",
         );
-      await expect(composer).toHaveValue("the last commit");
+      await expectComposerText(composer, "the last commit");
     } finally {
       sockets.unblock();
     }
@@ -216,6 +217,6 @@ for (const row of [
     await expect(async () => {
       await expect(failed).toBeHidden({ timeout: 1_000 });
       await pick();
-      await expect(composer).toHaveValue("Review the last commit", { timeout: FAIL_FAST_MS });
+      await expectComposerText(composer, "Review the last commit", { timeout: FAIL_FAST_MS });
     }).toPass({ timeout: RECONNECT_MS });
   });
