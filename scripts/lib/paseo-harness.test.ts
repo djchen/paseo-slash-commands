@@ -426,8 +426,16 @@ describe.skipIf(process.platform === "win32")("paseo harness (Linux/macOS only)"
           return {
             key: `testid:${testId}`,
             matches: () => checks.every((check) => check()),
-            filter({ hasText, has }: { hasText?: RegExp; has?: { matches: () => boolean } }) {
-              if (hasText) checks.push(() => hasText.test(fields[testId] ?? ""));
+            filter({
+              hasText,
+              has,
+              visible,
+            }: {
+              hasText?: RegExp;
+              has?: { matches: () => boolean };
+              visible?: boolean;
+            }) {
+              if (hasText) checks.push(() => !!visible && hasText.test(fields[testId] ?? ""));
               if (has) checks.push(has.matches);
               return this;
             },
@@ -486,11 +494,21 @@ describe.skipIf(process.platform === "win32")("paseo harness (Linux/macOS only)"
       expect(errors.fatal).toEqual([]);
     });
 
+    it.each(["", "  "])("rejects a blank sandbox ID %j before installing handlers", async (id) => {
+      await expect(
+        installPageGuards(createFakePage().page, createPageErrors(), id),
+      ).rejects.toThrow("Missing sandbox server ID");
+    });
+
     it.each([
       [`${serverId} (other)`, plugin],
+      [`other-${serverId}`, plugin],
+      [`  (${serverId})`, plugin],
       ["Demo (sandboxX1)", plugin],
       ["", plugin],
       [serverId, `Other ${plugin}`],
+      [serverId, `${plugin} extra`],
+      [serverId, "slash-commands"],
       [serverId, ""],
     ])("refuses an unexpected trust prompt: host %s, plugin %s", async (host, display) => {
       const fake = createFakePage(host, display);

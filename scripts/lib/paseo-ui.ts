@@ -27,7 +27,7 @@ export const SEL = {
       })
       .filter({
         has: page.getByTestId("plugin-execution-approval-host").filter({
-          hasText: new RegExp(`^(?:${id}|.+ \\(${id}\\))$`),
+          hasText: new RegExp(`^(?:${id}|\\S.* \\(${id}\\))$`),
           visible: true,
         }),
       });
@@ -199,6 +199,7 @@ export async function installPageGuards(
   errors: PageErrors,
   serverId: string,
 ): Promise<void> {
+  if (!serverId.trim()) throw new Error("Missing sandbox server ID");
   await page.addLocatorHandler(SEL.pluginTrustAllow(page), async () => {
     // The display name loads late. Keep both identities in the click locator through retries.
     try {
