@@ -52,6 +52,7 @@
     "react": "19.2.3",
     "react-native": "0.86.3",
     "semver": "^7.8.6",
+    "test-renderer": "~1.2.0",
     "typescript": "^7.1.2",
     "vitest": "^5.1.2",
     "zod": "4.6.7"
