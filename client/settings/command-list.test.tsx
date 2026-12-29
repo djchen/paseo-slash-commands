@@ -1,20 +1,12 @@
-import { Children, createElement, isValidElement, type ReactElement, type ReactNode } from "react";
+import { Fragment, createElement, memo, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SnapshotSchema, type Command, type ExampleResult } from "../../shared/commands";
 import type { CommandStoreState } from "../command-store";
 import type { EditorTarget } from "./command-editor";
 import { SlashCommandsSettings } from "./command-list";
-import { CommandRow } from "./command-row";
 import type { Theme } from "./ui";
-import {
-  cmd,
-  controlIn,
-  createMemoElements,
-  deferred,
-  flatStyle as flat,
-  elements as walkElements,
-} from "../../test/fixtures";
-import { hookStates, memos, sameDeps, startRender } from "../../test/hooks";
+import { cmd, controlIn, deferred, flatStyle as flat } from "../../test/fixtures";
+import { createView, hostTree, type HostElement } from "../../test/render";
 
 const {
   usePaseo,
@@ -27,11 +19,13 @@ const {
   platform,
   announce,
   hosts,
+  commandRowRenders,
 } = vi.hoisted(() => ({
   copyText: vi.fn(),
   hosts: { value: [] as { serverId: string; label: string; status: string }[] },
   platform: { OS: "web" },
   announce: vi.fn(),
+  commandRowRenders: [] as string[],
   modal: {
     lastProps: null as {
       title?: string;
@@ -46,26 +40,22 @@ const {
   setPinned: vi.fn(),
   toast: { show: vi.fn(), error: vi.fn() },
 }));
-const refs: { current: unknown }[] = [];
-// Mounted effects by hook index. Only SlashCommandsSettings uses effects, and it calls its hooks
-// before any child renders, so the indexes are stable.
-type Effect = () => void | (() => void);
-const mountedEffects: { deps?: readonly unknown[]; cleanup: void | (() => void) }[] = [];
-const pendingEffects: (() => void)[] = [];
-let refIndex = 0;
-let effectIndex = 0;
 
-/** Runs every mounted effect's cleanup, as React does on unmount. */
+let view: ReturnType<typeof createView<UiProps>> | null = null;
+
+function currentView() {
+  return (view ??= createView<UiProps>());
+}
+
+/** Unmounts the active Settings tree, running React's effect cleanups. */
 function unmount() {
-  for (const effect of mountedEffects) if (typeof effect.cleanup === "function") effect.cleanup();
-  mountedEffects.length = 0;
+  view?.unmount();
+  view = null;
 }
 
 beforeEach(() => {
-  unmount();
-  hookStates.length = 0;
-  refs.length = 0;
-  memos.length = 0;
+  view = null;
+  commandRowRenders.length = 0;
   remove.mockReset();
   addExampleCommands.mockReset();
   setPinned.mockReset();
@@ -82,28 +72,6 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-vi.mock("react", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("react")>()),
-  ...(await import("../../test/hooks")).hookMocks,
-  // Runs after the render (see renderSettings) when its deps changed, after the old cleanup.
-  useEffect: (effect: Effect, deps?: readonly unknown[]) => {
-    const index = effectIndex++;
-    const mounted = mountedEffects[index];
-    if (mounted && sameDeps(mounted.deps, deps)) return;
-    pendingEffects.push(() => {
-      if (typeof mounted?.cleanup === "function") mounted.cleanup();
-      mountedEffects[index] = { deps, cleanup: effect() };
-    });
-  },
-  useLayoutEffect: (effect: Effect) => {
-    effect();
-  },
-  useRef: (initial: unknown) => {
-    const index = refIndex++;
-    if (index === refs.length) refs.push({ current: initial });
-    return refs[index]!;
-  },
-}));
 vi.mock("@getpaseo/plugin/client", () => ({
   useHosts: () => hosts.value,
   usePaseo,
@@ -139,10 +107,28 @@ vi.mock("./command-editor", async (importOriginal) => ({
   draftOf: (await importOriginal<typeof import("./command-editor")>()).draftOf,
   CommandEditor: "CommandEditor",
 }));
+vi.mock("./command-row", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./command-row")>();
+  type RowFn = (props: { command: Command }) => ReactNode;
+  const record = (renderRow: RowFn): RowFn =>
+    function TrackedCommandRow(props) {
+      commandRowRenders.push(props.command.fileName);
+      return renderRow(props);
+    };
+  const row = actual.CommandRow as unknown as
+    | RowFn
+    | { type: RowFn; compare?: (prev: unknown, next: unknown) => boolean };
+  return {
+    ...actual,
+    CommandRow:
+      typeof row === "function" ? record(row) : memo(record(row.type), row.compare ?? undefined),
+  };
+});
 vi.mock("react-native", () => ({
   AccessibilityInfo: { announceForAccessibility: announce },
   Platform: platform,
-  Pressable: "Pressable",
+  Pressable: ({ children, ...props }: { children?: UiProps["children"] }) =>
+    createElement("Pressable", props, renderChildren(children)),
   StyleSheet: { create: (styles: unknown) => styles },
   Text: "Text",
   View: "View",
@@ -177,14 +163,19 @@ type UiProps = {
   onChangeText?: (query: string) => void;
 };
 
+type Host = HostElement<UiProps>;
+
 function renderChildren(children: UiProps["children"]) {
   return typeof children === "function" ? children({ pressed: false }) : children;
 }
 
-const elements = (node: ReactNode) => walkElements<UiProps>(node, renderChildren);
+/** Renders an unmounted ReactNode prop (closed modal children, section info) with real React. */
+function renderNode(node: ReactNode): Host[] {
+  return createView<UiProps>().render(createElement(Fragment, null, node));
+}
 
 /** Opens a command row's action bar (Copy template, Duplicate, Delete); render again to see it. */
-function openMenu(nodes: ReturnType<typeof elements>, name: string) {
+function openMenu(nodes: Host[], name: string) {
   controlIn(nodes, `More actions for ${name}`).onPress!();
 }
 
@@ -192,14 +183,10 @@ function renderSettings(
   state: CommandStoreState,
   colors: Partial<Theme["colors"]> = {},
   compact = false,
-  options?: { theme?: Theme; walk?: (node: ReactNode) => ReactElement<UiProps>[] },
+  options?: { theme?: Theme },
 ) {
-  startRender();
-  refIndex = 0;
-  effectIndex = 0;
-  pendingEffects.length = 0;
-  const nodes = (options?.walk ?? elements)(
-    SlashCommandsSettings({
+  return currentView().render(
+    createElement(SlashCommandsSettings, {
       theme: options?.theme ?? ({ colors } as Theme),
       host: { id: "host", label: "Host" },
       layout: { compact, platform: "web" },
@@ -210,8 +197,6 @@ function renderSettings(
       },
     }),
   );
-  for (const run of pendingEffects.splice(0)) run();
-  return nodes;
 }
 
 /** Settings over a ready catalog of `commands`. */
@@ -220,12 +205,15 @@ const readySettings = (commands: Command[], colors?: Partial<Theme["colors"]>) =
 
 type Nodes = ReturnType<typeof renderSettings>;
 
+/** The open modal and its contents, from the mounted tree. */
+const modalTree = (nodes: Nodes) => hostTree(nodes.find(({ type }) => type === "Modal")!);
+
 /** Presses Check conflicts on a fresh render. */
 const checkConflicts = (render: () => Nodes) => controlIn(render(), "Check conflicts").onPress!();
 
 const statusText = (render: () => Nodes) => ownText(statusRegion(render())!);
 
-function textOf(nodes: ReactElement<UiProps>[]) {
+function textOf(nodes: Host[]) {
   return nodes
     .filter(({ type }) => type === "Text")
     .map(ownText)
@@ -264,29 +252,27 @@ function mockPaseo(
   });
 }
 
-const ownText = (node: ReactElement<UiProps>) =>
-  Children.toArray(renderChildren(node.props.children))
-    .filter((child) => !isValidElement(child))
-    .join("");
+const ownText = (node: Host) =>
+  node.children.filter((child): child is string => typeof child === "string").join("");
 
 /** The web tooltip a HoverPressable sets through its ref. */
-function titleOf(node: ReactElement<UiProps>): unknown {
+function titleOf(node: Host): unknown {
   const setAttribute = vi.fn();
   node.props.ref!({ setAttribute });
   return setAttribute.mock.calls[0]?.[1];
 }
 
-const isChip = ({ type, props }: ReactElement<UiProps>) =>
+const isChip = ({ type, props }: Host) =>
   type === "Pressable" &&
   props["aria-expanded"] !== undefined &&
   !props.accessibilityLabel?.startsWith("More actions for ");
 
 /** The chip button whose tooltip is `detail`, or undefined. */
-const chipIn = (nodes: ReactElement<UiProps>[], detail: string) =>
+const chipIn = (nodes: Host[], detail: string) =>
   nodes.find((node) => isChip(node) && titleOf(node) === detail);
 
-function chipParts(chip: ReactElement<UiProps>) {
-  const inner = elements(chip);
+function chipParts(chip: Host) {
+  const inner = hostTree(chip);
   const style = (chip.props.style as (state: { pressed: boolean }) => unknown)({ pressed: false });
   const texts = inner.filter(({ type }) => type === "Text");
   return {
@@ -303,13 +289,12 @@ function chipParts(chip: ReactElement<UiProps>) {
   };
 }
 
-const textNode = (nodes: ReactElement<UiProps>[], text: string) =>
+const textNode = (nodes: Host[], text: string) =>
   nodes.find((node) => node.type === "Text" && ownText(node) === text);
 
-const statusRegion = (nodes: ReactElement<UiProps>[]) =>
-  nodes.find(({ props }) => props.role === "status");
+const statusRegion = (nodes: Host[]) => nodes.find(({ props }) => props.role === "status");
 
-const busyContainer = (nodes: ReactElement<UiProps>[]) =>
+const busyContainer = (nodes: Host[]) =>
   nodes.find(({ props }) => props["aria-busy"] !== undefined);
 
 const colors = {
@@ -806,10 +791,10 @@ describe("conflict report", () => {
       const panel = busyContainer(render())!;
       expect(flat(panel.props.style)).toMatchObject({ padding });
       // The panel's row that holds the dismiss button carries the negative margins.
-      const header = Children.toArray(renderChildren(panel.props.children))
-        .filter(isValidElement<UiProps>)
+      const header = panel.children
+        .filter((child): child is Host => typeof child !== "string")
         .find((row) =>
-          elements(row).some(
+          hostTree(row).some(
             ({ props }) => props.accessibilityLabel === "Dismiss conflict results",
           ),
         )!;
@@ -885,10 +870,8 @@ describe("check announcements", () => {
     vi.advanceTimersByTime(100);
     expect(status().text).toBe(headline);
 
-    // Dismissing clears the status and drops the announced check ref, and the next check is announced again.
-    expect(refs.some((ref) => Array.isArray(ref.current))).toBe(true);
+    // Dismissing clears the status, and the next check is announced again.
     controlIn(render(), "Dismiss conflict results").onPress!();
-    expect(refs.some((ref) => Array.isArray(ref.current))).toBe(false);
     expect(status().text).toBe("");
     await checkConflicts(render);
     expect(status().text).toBe("");
@@ -1426,7 +1409,7 @@ describe("host connection", () => {
     );
     // The open dialog covers the notice, so it explains itself; its confirmation is blocked.
     expect(modal.lastProps?.open).toBe(true);
-    const dialog = elements(modal.lastProps?.children);
+    const dialog = modalTree(nodes);
     expect(textOf(dialog)).toContain("Not connected to Laptop. Try again once it reconnects.");
     expect(controlIn(dialog, "Delete").disabled).toBe(true);
     expect(controlIn(dialog, "Cancel").disabled).toBe(false);
@@ -1450,7 +1433,7 @@ describe("host connection", () => {
     hosts.value = [{ ...offline, status: "online" }];
     const recovered = render();
     expect(textOf(recovered)).not.toContain("Not connected");
-    expect(controlIn(elements(modal.lastProps?.children), "Delete").disabled).toBe(false);
+    expect(controlIn(modalTree(recovered), "Delete").disabled).toBe(false);
     controlIn(recovered, "Search commands").onChangeText!("");
     expect(disabledOf(render(), [...WRITE_CONTROLS, ...HOST_CONTROLS])).toEqual(
       Object.fromEntries([...WRITE_CONTROLS, ...HOST_CONTROLS].map((label) => [label, false])),
@@ -1521,8 +1504,7 @@ describe("host connection", () => {
   // The page's second status region; the first announces conflict checks.
   const connectionRegion = (nodes: Nodes) =>
     ownText(nodes.filter(({ props }) => props.role === "status")[1]!);
-  const dialogRegion = () =>
-    ownText(elements(modal.lastProps?.children).find(({ props }) => props.role === "status")!);
+  const dialogRegion = (nodes: Nodes) => statusRegion(modalTree(nodes))!;
   const online = { ...offline, status: "online" };
 
   it("announces connection changes on web, in the Delete dialog while it's open", () => {
@@ -1549,13 +1531,16 @@ describe("host connection", () => {
     // The dialog hides the page from web screen readers, so it announces instead, starting empty.
     openMenu(render(), "/review");
     controlIn(render(), "Delete /review").onPress!();
-    render();
-    expect(dialogRegion()).toBe("");
+    const emptyRegion = dialogRegion(render());
+    expect(ownText(emptyRegion)).toBe("");
     hosts.value = [offline];
     render();
     vi.advanceTimersByTime(100);
     expect(connectionRegion(render())).toBe("");
-    expect(dialogRegion()).toBe(NOTICE);
+    const filledRegion = dialogRegion(render());
+    expect(ownText(filledRegion)).toBe(NOTICE);
+    // Screen readers miss text in a region that remounts with it.
+    expect(filledRegion.instance === emptyRegion.instance).toBe(true);
     // Closing it doesn't repeat the message on the page.
     modal.lastProps!.onOpenChange!(false);
     render();
@@ -1595,9 +1580,9 @@ describe("host connection", () => {
     hosts.value = [online];
     openMenu(renderSettings({ status: "ready", snapshot: catalog }), "/review");
     controlIn(renderSettings({ status: "ready", snapshot: catalog }), "Delete /review").onPress!();
-    expect(textOf(elements(modal.lastProps?.children))).not.toContain("Reconnecting");
-    renderSettings({ status: "reconnecting", lastGood: catalog });
-    const dialog = elements(modal.lastProps?.children);
+    const ready = renderSettings({ status: "ready", snapshot: catalog });
+    expect(textOf(modalTree(ready))).not.toContain("Reconnecting");
+    const dialog = modalTree(renderSettings({ status: "reconnecting", lastGood: catalog }));
     expect(textOf(dialog)).toContain(
       "Reconnecting… Showing the last list; slash commands won't run until it's back.",
     );
@@ -1671,11 +1656,9 @@ describe("command rows", () => {
       status: "ready",
       snapshot: { commands: [review, broken], problems: [] },
     });
-    const edit = controlIn(nodes, "Edit /review, Check");
-    expect(textOf(elements(edit.children as ReactNode))).not.toContain("Preset");
-    const texts = nodes
-      .filter(({ type }) => type === "Text")
-      .map(({ props }) => Children.toArray(renderChildren(props.children)).join(""));
+    const edit = nodes.find(({ props }) => props.accessibilityLabel === "Edit /review, Check")!;
+    expect(textOf(hostTree(edit))).not.toContain("Preset");
+    const texts = nodes.filter(({ type }) => type === "Text").map(ownText);
     expect(texts).toContain("Preset: mock/ten-second-stream, thinking high");
     expect(texts).toContain("Preset: model x");
     expect(texts).toContain("Preset: paseo-provider is required for a preset");
@@ -1743,10 +1726,7 @@ describe("command rows", () => {
     expect(editDeploy.props.accessibilityHint).toBeUndefined();
 
     const textNodeFor = (expected: string) =>
-      nodes.find(
-        ({ type, props }) =>
-          type === "Text" && Children.toArray(renderChildren(props.children)).join("") === expected,
-      )!;
+      nodes.find((node) => node.type === "Text" && ownText(node) === expected)!;
 
     expect(textNodeFor("/review").props).toMatchObject({ numberOfLines: 1, ellipsizeMode: "tail" });
     expect(textNodeFor("Check diffs for bugs").props).toMatchObject({
@@ -1756,8 +1736,8 @@ describe("command rows", () => {
     expect(textNodeFor("/deploy").props).toMatchObject({ numberOfLines: 1, ellipsizeMode: "tail" });
     expect(textNodeFor("deploy").props).toMatchObject({ numberOfLines: 1, ellipsizeMode: "tail" });
 
-    expect(textOf(elements(editReview))).not.toContain("Uses deprecated syntax");
-    expect(textOf(elements(editReview))).not.toContain("Preset:");
+    expect(textOf(hostTree(editReview))).not.toContain("Uses deprecated syntax");
+    expect(textOf(hostTree(editReview))).not.toContain("Preset:");
     const presetLine = textNodeFor("Preset: mock/ten-second-stream, mode build, thinking high");
     expect(presetLine.props.numberOfLines).toBeUndefined();
     expect(presetLine.props.ellipsizeMode).toBeUndefined();
@@ -1848,7 +1828,7 @@ describe("command rows", () => {
         typeof node.props.style === "function"
           ? (node.props.style as (state: { pressed: boolean }) => unknown[])({ pressed: false })
           : [];
-      const icon = elements(node).find(({ type }) => type === "Icon")!;
+      const icon = hostTree(node).find(({ type }) => type === "Icon")!;
       return {
         bg: (style.at(-1) as { backgroundColor?: string }).backgroundColor,
         color: icon.props.color,
@@ -1971,10 +1951,10 @@ describe("row actions", () => {
   it("styles the bar's Delete as destructive without filling it", () => {
     openMenu(renderSettings({ status: "ready", snapshot }, { statusDanger: "#f00" }), "/review");
     const nodes = renderSettings({ status: "ready", snapshot }, { statusDanger: "#f00" });
-    const button = controlIn(nodes, "Delete /review");
-    const label = elements(renderChildren(button.children)).find(({ type }) => type === "Text")!;
+    const button = nodes.find(({ props }) => props.accessibilityLabel === "Delete /review")!;
+    const label = hostTree(button).find(({ type }) => type === "Text")!;
     expect(flat(label.props.style).color).toBe("#f00");
-    expect(flat(button.style).backgroundColor).toBe("transparent");
+    expect(flat(button.props.style).backgroundColor).toBe("transparent");
   });
 
   describe("web focus after the Delete dialog", () => {
@@ -2315,7 +2295,7 @@ describe("row actions", () => {
     const section = renderSettings({ status: "ready", snapshot }).find(
       ({ type }) => type === "SettingsSection",
     )!;
-    const info = elements((section.props as { info?: ReactNode }).info);
+    const info = renderNode((section.props as { info?: ReactNode }).info);
     expect(textOf(info)).toContain("Markdown files in ~/.config/paseo-commands/ on Laptop, in an");
   });
 });
@@ -2516,13 +2496,13 @@ describe("delete dialog", () => {
     // Deleting a symlink removes only the link.
     const explanation =
       "This deletes review.md from the commands folder. If it's a symlink, only the link is removed, not what it points to.";
-    expect(textOf(elements(modal.lastProps?.children))).toContain(explanation);
+    expect(textOf(modalTree(openNodes))).toContain(explanation);
 
     controlIn(openNodes, "Cancel").onPress!();
     expect(render().some(({ type }) => type === "Modal")).toBe(false);
     expect(modal.lastProps?.open).toBe(false);
     expect(modal.lastProps?.title).toBe("Delete /review?");
-    expect(textOf(elements(modal.lastProps?.children))).toContain(explanation);
+    expect(textOf(renderNode(modal.lastProps?.children))).toContain(explanation);
 
     remove.mockResolvedValueOnce({ ok: true });
     openMenu(render(), "/review");
@@ -2531,7 +2511,7 @@ describe("delete dialog", () => {
     expect(render().some(({ type }) => type === "Modal")).toBe(false);
     expect(modal.lastProps?.open).toBe(false);
     expect(modal.lastProps?.title).toBe("Delete /review?");
-    expect(textOf(elements(modal.lastProps?.children))).toContain(explanation);
+    expect(textOf(renderNode(modal.lastProps?.children))).toContain(explanation);
   });
 
   it("closes the Delete dialog when the editor opens behind it", () => {
@@ -2557,70 +2537,53 @@ describe("delete dialog", () => {
     const beta = cmd("beta", "Second");
     const snapshot = { commands: [alpha, beta], problems: [] };
     const sharedTheme = { colors: {} } as Theme;
-    const rendered: string[] = [];
-    const walkMemo = createMemoElements<UiProps>(renderChildren, (type, props) => {
-      if (type === CommandRow) rendered.push((props.command as Command).fileName);
-    });
     const render = () =>
-      renderSettings({ status: "ready", snapshot }, {}, false, {
-        theme: sharedTheme,
-        walk: walkMemo,
-      });
+      renderSettings({ status: "ready", snapshot }, {}, false, { theme: sharedTheme });
 
     const first = render();
-    expect(rendered).toEqual(["alpha.md", "beta.md"]);
-    const betaButton = first.find(({ props }) => props.accessibilityLabel === "Edit /beta")!;
+    expect(commandRowRenders).toEqual(["alpha.md", "beta.md"]);
+    const betaOnPress = controlIn(first, "Edit /beta").onPress;
 
-    rendered.length = 0;
+    commandRowRenders.length = 0;
     openMenu(first, "/alpha");
     const afterMenu = render();
-    expect(rendered).toEqual(["alpha.md"]);
-    expect(afterMenu.find(({ props }) => props.accessibilityLabel === "Edit /beta")).toBe(
-      betaButton,
-    );
+    expect(commandRowRenders).toEqual(["alpha.md"]);
+    expect(controlIn(afterMenu, "Edit /beta").onPress).toBe(betaOnPress);
 
     const pendingPin = deferred<{ revision: string }>();
     setPinned.mockReturnValueOnce(pendingPin.promise);
-    rendered.length = 0;
+    commandRowRenders.length = 0;
     const pinCall = controlIn(afterMenu, "Pin /alpha").onPress!();
     const whilePinning = render();
-    expect(rendered).toEqual(["alpha.md"]);
-    expect(whilePinning.find(({ props }) => props.accessibilityLabel === "Edit /beta")).toBe(
-      betaButton,
-    );
+    expect(commandRowRenders).toEqual(["alpha.md"]);
+    expect(controlIn(whilePinning, "Edit /beta").onPress).toBe(betaOnPress);
     pendingPin.resolve({ revision: "r2" });
     await pinCall;
-    rendered.length = 0;
+    commandRowRenders.length = 0;
     const afterPin = render();
-    expect(rendered).toEqual(["alpha.md"]);
-    expect(afterPin.find(({ props }) => props.accessibilityLabel === "Edit /beta")).toBe(
-      betaButton,
-    );
+    expect(commandRowRenders).toEqual(["alpha.md"]);
+    expect(controlIn(afterPin, "Edit /beta").onPress).toBe(betaOnPress);
 
     // Filtering out /alpha keeps /beta's memoized row without re-rendering it.
-    rendered.length = 0;
+    commandRowRenders.length = 0;
     controlIn(afterPin, "Search commands").onChangeText!("beta");
     const filtered = render();
-    expect(rendered).toEqual([]);
-    expect(filtered.find(({ props }) => props.accessibilityLabel === "Edit /beta")).toBe(
-      betaButton,
-    );
+    expect(commandRowRenders).toEqual([]);
+    expect(controlIn(filtered, "Edit /beta").onPress).toBe(betaOnPress);
 
     // Handlers on an un-re-rendered row still read the latest snapshot via the ref.
     openMenu(filtered, "/beta");
     render();
-    expect(rendered).toEqual(["beta.md"]);
-    rendered.length = 0;
+    expect(commandRowRenders).toEqual(["beta.md"]);
+    commandRowRenders.length = 0;
     const expandedSnapshot = { commands: [alpha, beta, cmd("beta-copy", "Copy")], problems: [] };
     const afterAdd = renderSettings({ status: "ready", snapshot: expandedSnapshot }, {}, false, {
       theme: sharedTheme,
-      walk: walkMemo,
     });
-    expect(rendered).toEqual(["beta-copy.md"]);
+    expect(commandRowRenders).toEqual(["beta-copy.md"]);
     controlIn(afterAdd, "Duplicate /beta").onPress!();
     const editor = renderSettings({ status: "ready", snapshot: expandedSnapshot }, {}, false, {
       theme: sharedTheme,
-      walk: walkMemo,
     }).find(({ type }) => type === "CommandEditor")!;
     expect(editor.props.target?.draft.name).toBe("beta-copy-2");
   });

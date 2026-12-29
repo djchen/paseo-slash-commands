@@ -15,7 +15,7 @@ export const pickerCmd = (name: string, description = ""): Command =>
 
 /** The props of the first element with the given accessibility label. */
 export function controlIn<P extends { accessibilityLabel?: string }>(
-  nodes: ReactElement<P>[],
+  nodes: readonly { props: P }[],
   label: string,
 ): P {
   return nodes.find(({ props }) => props.accessibilityLabel === label)!.props;
