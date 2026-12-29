@@ -11,6 +11,9 @@ function readProjectFile(path: string) {
 
 it("keeps the Paseo minimum and host dependency ranges aligned with the installed SDK", () => {
   const sdk = JSON.parse(readProjectFile("./node_modules/@getpaseo/plugin/package.json"));
+  const renderer = JSON.parse(readProjectFile("./node_modules/test-renderer/package.json")) as {
+    testRenderer: { supportedReactRange: string };
+  };
   const { devDependencies } = JSON.parse(readProjectFile("./package.json"));
   const { requirements } = JSON.parse(readProjectFile("./paseo-plugin.json"));
 
@@ -28,6 +31,7 @@ it("keeps the Paseo minimum and host dependency ranges aligned with the installe
     "react-native": devDependencies["react-native"],
     zod: devDependencies.zod,
   });
+  expect(satisfies(devDependencies.react, renderer.testRenderer.supportedReactRange)).toBe(true);
 });
 
 it("keeps documented Node.js minimums aligned with CI", () => {

@@ -29,20 +29,36 @@ function copyHost<P>(instance: TestInstance): HostElement<P> {
  * Only rendering and unmounting run inside `act`, so event handlers keep React's normal scheduling.
  */
 export function createView<P = unknown>() {
-  const root = createRoot();
+  let uncaught: { error: unknown } | undefined;
+  // Save background errors (from updates outside `act`) instead of throwing here: React defers
+  // throws from `onUncaughtError` via `setTimeout`, which fake timers can pause.
+  const root = createRoot({
+    onUncaughtError(error) {
+      uncaught ??= { error };
+    },
+  });
   let lastElement: ReactElement | null = null;
   let mounted = true;
+
+  const checkError = (): void => {
+    if (!uncaught) return;
+    const { error } = uncaught;
+    uncaught = undefined;
+    throw error;
+  };
 
   const snapshot = (): HostElement<P>[] =>
     mounted ? root.container.queryAll(() => true).map((instance) => copyHost<P>(instance)) : [];
 
   const render = (element: ReactElement): HostElement<P>[] => {
+    checkError();
     lastElement = element;
     inAct(() => root.render(element));
     return snapshot();
   };
 
   const hosts = (): HostElement<P>[] => {
+    checkError();
     const element = lastElement;
     if (mounted && element) inAct(() => root.render(element));
     return snapshot();
@@ -53,6 +69,7 @@ export function createView<P = unknown>() {
     mounted = false;
     lastElement = null;
     inAct(() => root.unmount());
+    checkError();
   };
 
   onTestFinished(unmount);
