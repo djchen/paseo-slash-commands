@@ -367,8 +367,8 @@ function OptionRow({
   const styles = useStyles(theme);
   const { colors } = theme;
   const iconName = option.missing ? "TriangleAlert" : option.icon;
-  const iconColor =
-    option.missing || option.unattended ? colors.statusWarning : colors.foregroundMuted;
+  const warning = option.missing || option.unattended;
+  const iconColor = warning ? colors.statusWarning : colors.foregroundMuted;
   return (
     <Pressable
       ref={ref}
@@ -402,7 +402,7 @@ function OptionRow({
           style={[
             styles.text,
             metrics ? { lineHeight: metrics.title } : null,
-            option.missing ? { color: colors.statusWarning } : null,
+            warning ? { color: colors.statusWarning } : null,
           ]}
         >
           {option.label}

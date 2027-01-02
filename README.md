@@ -239,9 +239,9 @@ inline height.
 
 Under **Preset**, click **Provider**, **Model**, **Mode**, or **Thinking** to see the options
 available on your host. You can filter the model list by typing. The **Mode** picker shows icons
-and descriptions when available. Unattended modes use a warning-colored icon and, when selected, a
-warning-colored border. If a saved option is unavailable, the editor keeps its ID and shows a ⚠
-with an explanation.
+and descriptions when available. Unattended modes use the warning color for their names and icons
+in the picker and for the border of the selected mode. If a saved option is unavailable, the editor
+keeps its ID and shows a ⚠ with an explanation.
 
 - **Don't change** leaves the field out of the preset, so the agent keeps its current setting.
 - **Default** explicitly selects the provider's default for that field.

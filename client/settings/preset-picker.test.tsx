@@ -111,19 +111,19 @@ describe("PresetPicker", () => {
     expect(pressableStyle(row!)).not.toHaveProperty("height");
   });
 
-  it("colors an unattended mode's icon and names it only for screen readers", () => {
+  it("colors unattended labels even when Paseo cannot draw the mode icon", () => {
     const [described, plain] = rows("mode", [
       { value: "a", label: "Bypass", hint: "No prompts", icon: "ShieldAlert", unattended: true },
-      { value: "b", label: "Full", icon: "ShieldOff", unattended: true },
+      { value: "b", label: "Full", icon: "shield-off", unattended: true },
     ]);
     expect(described!.props.accessibilityLabel).toBe("Bypass, unattended, No prompts");
     expect(icons(described!)).toEqual([["ShieldAlert", "warning"]]);
     expect(texts(described!).map(({ text, color }) => [text, color])).toEqual([
-      ["Bypass", "foreground"],
+      ["Bypass", "warning"],
       ["No prompts", "muted"],
     ]);
     expect(plain!.props.accessibilityLabel).toBe("Full, unattended");
-    expect(texts(plain!)).toEqual([{ text: "Full", color: "foreground", lines: 1 }]);
+    expect(texts(plain!)).toEqual([{ text: "Full", color: "warning", lines: 1 }]);
   });
 
   it("keeps the alert and warning text for a mode the host lacks", () => {

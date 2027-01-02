@@ -97,7 +97,6 @@ type CatalogMode = ReadyProvider["modes"][number];
 /**
  * A mode's Paseo icon and whether it runs without asking, as Paseo's daemon decides it. A
  * `dangerous` color tier alone doesn't count: development modes have one without being unattended.
- * An unattended mode always has an icon, since the icon carries its color.
  */
 function modeMarks(mode: CatalogMode): { icon?: string; unattended: boolean } {
   const unattended = mode.isUnattended === true;
