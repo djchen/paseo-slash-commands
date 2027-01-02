@@ -774,6 +774,16 @@ test("Settings edits presets through pills, rapid picker reopen, and agent profi
     await expect(picker(page)).toHaveCount(0);
     await expect(pill(page, "provider")).toHaveAccessibleName("Preset provider: Mock Load Test");
     await expect(pill(page, "model")).toHaveAccessibleName("Preset model: Ten second stream");
+    await pill(page, "mode").click();
+    for (const [label, description] of [
+      ["Load Test", /^Streams repeated markdown/],
+      ["Approval Test", /^Alternate development-only/],
+    ] as const) {
+      await expect(option(page, label).getByText(description)).toBeVisible();
+      await expect(option(page, label).locator("svg").first()).toBeVisible();
+    }
+    await page.keyboard.press("Escape");
+    await expect(picker(page)).toHaveCount(0);
     await choose("mode", "Approval Test");
     await choose("thinking", "High");
     await button(page, "Save").click();

@@ -2,7 +2,7 @@
 // and the notes after an edit. React-free, so it's unit-tested without element trees. The runtime's
 // checks live in ../preset.ts; pillState and presetProblem share its missingFields verdict and
 // differ only in wording.
-import { PRESET_FIELDS, type PresetField } from "../../shared/commands";
+import { PRESET_FIELDS, collapseWhitespace, type PresetField } from "../../shared/commands";
 import {
   findModel,
   missingFields,
@@ -98,6 +98,27 @@ function sharedLabels(models: readonly CatalogModel[]): ReadonlySet<string> {
   return shared;
 }
 
+type CatalogMode = ReadyProvider["modes"][number];
+
+/**
+ * A mode's Paseo icon and whether it runs without asking, as Paseo's daemon decides it. A
+ * `dangerous` color tier alone doesn't count: development modes have one without being unattended.
+ * An unattended mode always has an icon, since the icon carries its color.
+ */
+function modeMarks(mode: CatalogMode | undefined): { icon?: string; unattended: boolean } {
+  const unattended = mode?.isUnattended === true;
+  return { icon: mode?.icon?.trim() || (unattended ? "ShieldOff" : undefined), unattended };
+}
+
+function modeOption(mode: CatalogMode): PresetOption {
+  return {
+    value: mode.id,
+    label: mode.label || mode.id,
+    hint: collapseWhitespace(mode.description ?? "") || undefined,
+    ...modeMarks(mode),
+  };
+}
+
 function selectedModel(draft: PresetDraft, catalog: ReadyCatalog) {
   const ready = known(catalog);
   return ready && draft.model !== undefined ? findModel(ready.models, draft.model) : undefined;
@@ -130,6 +151,10 @@ export interface PillState {
   error?: string;
   /** The problem, briefly, for the pill's accessibility label. */
   problemLabel?: string;
+  /** The mode's Paseo icon name. */
+  icon?: string;
+  /** The mode runs without asking. Not a problem, so it's separate from `warning`. */
+  unattended?: boolean;
 }
 
 function providerPill(value: string | undefined, catalog: ReadyCatalog): PillState {
@@ -189,7 +214,9 @@ export function pillState(
     const model = findModel(ready.models, draft.model!)!;
     return missing("thinking", model.label || model.id, "thinking level");
   }
-  return { valueLabel: foundLabel(field, value, ready, draft), unset: false, disabled };
+  const found = { valueLabel: foundLabel(field, value, ready, draft), unset: false, disabled };
+  if (field !== "mode") return found;
+  return { ...found, ...modeMarks(ready.modes.find((mode) => mode.id === value)) };
 }
 
 /** A pill's label for an ID that isn't missing from `ready`; the raw ID when it has none. */
@@ -212,6 +239,10 @@ export interface PresetOption {
   hint?: string;
   /** A saved ID the ready catalog lacks; still selectable so it can be kept. */
   missing?: boolean;
+  /** A mode's Paseo icon name. */
+  icon?: string;
+  /** A mode that runs without asking. */
+  unattended?: boolean;
 }
 
 /** A field's picker options: the first is Don't change (No preset for Provider). */
@@ -250,7 +281,7 @@ export function pickerOptions(
           if (hint) option.hint = hint;
           return option;
         });
-    } else if (field === "mode") available = (ready?.modes ?? []).map(named);
+    } else if (field === "mode") available = (ready?.modes ?? []).map(modeOption);
     else {
       const model = selectedModel(draft, catalog);
       available = (model?.thinkingOptions ?? []).map(named);
@@ -410,16 +441,16 @@ export function presetDraftProblem(draft: PresetDraft | null): string | null {
     : null;
 }
 
-/** The read-only summary's parts: each set field's title and value. */
+/** The read-only summary's parts: each set field's title and value, and whether a mode is unattended. */
 export function summaryParts(
   draft: PresetDraft,
   catalog: CatalogState,
-): { title: string; value: string }[] {
-  return PRESET_FIELDS.filter((field) => draft[field] !== undefined).map((field) => ({
-    title: PRESET_FIELD_TITLES[field],
-    value:
-      catalog.status === "ready" && (field === "provider" || draft.provider !== undefined)
-        ? pillState(field, draft, catalog).valueLabel
-        : draft[field]!,
-  }));
+): { title: string; value: string; unattended?: boolean }[] {
+  return PRESET_FIELDS.filter((field) => draft[field] !== undefined).map((field) => {
+    const title = PRESET_FIELD_TITLES[field];
+    if (catalog.status !== "ready" || (field !== "provider" && draft.provider === undefined))
+      return { title, value: draft[field]! };
+    const { valueLabel, unattended } = pillState(field, draft, catalog);
+    return { title, value: valueLabel, unattended };
+  });
 }

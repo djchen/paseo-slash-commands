@@ -437,11 +437,12 @@ export const PresetEditor = memo(function PresetEditor({
       <View style={styles.stack}>
         <View style={{ flexDirection: "row", flexWrap: "wrap", columnGap: 6, rowGap: 2 }}>
           {parts.length === 0 ? <Text style={styles.muted}>None</Text> : null}
-          {parts.map(({ title, value: shown }, index) => (
+          {parts.map(({ title, value: shown, unattended }, index) => (
             <Text key={title} selectable style={styles.text}>
               {index > 0 ? <Text style={styles.muted}>{"· "}</Text> : null}
               <Text style={styles.muted}>{title} </Text>
               {shown}
+              {unattended ? <Text style={styles.warning}> (unattended)</Text> : null}
             </Text>
           ))}
         </View>
@@ -496,6 +497,7 @@ export const PresetEditor = memo(function PresetEditor({
         {visibleFields(draft, catalog).map((field) => {
           const state = pillState(field, draft, catalog);
           const problem = state.problemLabel ? `, ${state.problemLabel}` : "";
+          const unattended = state.unattended ? ", unattended" : "";
           return (
             <PresetPill
               key={field}
@@ -503,9 +505,11 @@ export const PresetEditor = memo(function PresetEditor({
               ref={nodeRef(field)}
               title={PRESET_FIELD_TITLES[field]}
               value={state.valueLabel}
-              accessibilityLabel={`Preset ${field}: ${state.valueLabel}${problem}`}
+              accessibilityLabel={`Preset ${field}: ${state.valueLabel}${problem}${unattended}`}
               unset={state.unset}
               tone={pillTone(state)}
+              icon={state.icon}
+              unattended={state.unattended}
               disabled={disabled || state.disabled}
               expanded={open?.field === field && open.opener === field}
               compact={compact}

@@ -11,6 +11,7 @@ const HIT_SLOP = (44 - PILL_HEIGHT) / 2;
 /**
  * A preset field's pill: a muted field name, then its value. Opens the field's picker. `tone`
  * colors the border (and adds a decorative ⚠); `describedBy` points at the note that explains it.
+ * Without a `tone`, `icon` shows the mode's own icon, and `unattended` colors it and the border.
  */
 export function PresetPill({
   theme,
@@ -20,6 +21,8 @@ export function PresetPill({
   accessibilityLabel,
   unset = false,
   tone,
+  icon,
+  unattended = false,
   disabled = false,
   expanded,
   compact,
@@ -35,6 +38,10 @@ export function PresetPill({
   /** Dashed: the field isn't set. */
   unset?: boolean;
   tone?: "warning" | "error";
+  /** The mode's Paseo icon name. */
+  icon?: string;
+  /** The mode runs without asking; not a problem, so the value keeps its color. */
+  unattended?: boolean;
   disabled?: boolean;
   expanded?: boolean;
   compact: boolean;
@@ -44,8 +51,10 @@ export function PresetPill({
   const styles = useStyles(theme);
   const { colors } = theme;
   let border = colors.foregroundMuted;
-  if (tone === "warning") border = colors.statusWarning;
-  else if (tone === "error") border = colors.statusDanger;
+  if (tone === "error") border = colors.statusDanger;
+  else if (tone === "warning" || unattended) border = colors.statusWarning;
+  // A neutral border is the muted color, so the icon always matches it.
+  const iconName = tone ? "TriangleAlert" : icon;
   const valueColor = tone === "warning" ? colors.statusWarning : colors.foreground;
   return (
     <Pressable
@@ -76,7 +85,7 @@ export function PresetPill({
       })}
     >
       {title ? <Text style={styles.muted}>{title}</Text> : null}
-      {tone ? <Icon name="TriangleAlert" size={14} color={border} /> : null}
+      {iconName ? <Icon name={iconName} size={14} color={border} /> : null}
       <Text
         numberOfLines={1}
         style={[

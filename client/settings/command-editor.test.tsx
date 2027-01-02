@@ -1275,6 +1275,49 @@ describe("preset", () => {
     });
   });
 
+  describe("mode icons and unattended modes", () => {
+    const WITH_ICONS = {
+      ...MOCK,
+      modes: [
+        { id: "plan", label: "Plan", icon: "Shield" },
+        { id: "bypass", label: "Bypass", icon: "ShieldOff", isUnattended: true },
+      ],
+    };
+    beforeEach(() => {
+      useHost(vi.fn(async () => ({ entries: [WITH_ICONS] })));
+    });
+    const renderMode = (mode: string, presetEditable = true) => {
+      const command: Command = {
+        ...original,
+        preset: { values: { provider: "mock", mode }, errors: [] },
+        presetEditable,
+      };
+      return loaded(() => renderCommand(command));
+    };
+    const modePillIcons = (nodes: ReactElement<UiProps>[]) =>
+      elements(createElement("View", null, pills(nodes).mode!.children))
+        .filter(({ type }) => type === "Icon")
+        .map(({ props }) => (props as { name?: string }).name);
+
+    it("shows a mode's icon on its pill", async () => {
+      const nodes = await renderMode("plan");
+      expect(pills(nodes).mode!.accessibilityLabel).toBe("Preset mode: Plan");
+      expect(modePillIcons(nodes)).toEqual(["Shield", "ChevronDown"]);
+    });
+
+    it("names an unattended mode on its pill, without a note", async () => {
+      const nodes = await renderMode("bypass");
+      expect(pills(nodes).mode!.accessibilityLabel).toBe("Preset mode: Bypass, unattended");
+      expect(pills(nodes).mode).not.toHaveProperty("aria-describedby");
+      expect(modePillIcons(nodes)).toEqual(["ShieldOff", "ChevronDown"]);
+      expect(deepTextIn(nodes)).not.toMatch(/unattended/i);
+    });
+
+    it("says a locked preset's mode is unattended", async () => {
+      expect(deepTextIn(await renderMode("bypass", false))).toContain("· Mode Bypass (unattended)");
+    });
+  });
+
   it("keeps saved IDs when a missing provider is filled in, marking ones the host lacks", async () => {
     const { readSnapshot } = useHost();
     const command: Command = {
