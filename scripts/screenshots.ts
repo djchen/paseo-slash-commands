@@ -715,7 +715,7 @@ const captures: Record<ShotName, (page: Page) => Promise<void>> = {
     const cancel = await openEditor(page);
     const mode = page.getByRole("button", { name: /^Preset mode:/ });
     await mode.click();
-    await page.getByRole("radio", { name: "Auto mode", exact: true }).click();
+    await page.getByRole("radio", { name: /^Auto mode(,|$)/ }).click();
     await expect(mode).toHaveAccessibleName("Preset mode: Auto mode");
     const title = await firstVisible(
       page.getByText("Edit /review-panel", { exact: true }),

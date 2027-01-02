@@ -32,9 +32,14 @@ import {
 /** Native touch targets; options are at least this tall. */
 const OPTION_MIN_HEIGHT = 44;
 
-/** An option's accessible name: its label, hint, and whether the host lacks it. */
+/** An option's accessible name: its label, whether it's unattended, its hint, and whether the host lacks it. */
 function optionLabel(option: PresetOption): string {
-  return [option.label, option.hint, option.missing ? "not on this host" : undefined]
+  return [
+    option.label,
+    option.unattended ? "unattended" : undefined,
+    option.hint,
+    option.missing ? "not on this host" : undefined,
+  ]
     .filter(Boolean)
     .join(", ");
 }
@@ -361,6 +366,9 @@ function OptionRow({
 }) {
   const styles = useStyles(theme);
   const { colors } = theme;
+  const iconName = option.missing ? "TriangleAlert" : option.icon;
+  const warning = option.missing || option.unattended;
+  const iconColor = warning ? colors.statusWarning : colors.foregroundMuted;
   return (
     <Pressable
       ref={ref}
@@ -373,7 +381,9 @@ function OptionRow({
       onFocus={onFocus}
       onPress={onPress}
       style={({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => ({
-        ...(metrics ? { height: metrics.row } : { minHeight: OPTION_MIN_HEIGHT }),
+        ...(metrics
+          ? { height: metrics.row }
+          : { minHeight: OPTION_MIN_HEIGHT, paddingVertical: 6 }),
         flexDirection: "row",
         alignItems: "center",
         gap: 10,
@@ -385,21 +395,22 @@ function OptionRow({
       {field === "provider" && option.value !== undefined ? (
         <ProviderIcon provider={option.value} size={16} />
       ) : null}
-      {option.missing ? <Icon name="TriangleAlert" size={14} color={colors.statusWarning} /> : null}
+      {iconName ? <Icon name={iconName} size={14} color={iconColor} /> : null}
       <View style={{ flex: 1, minWidth: 0 }}>
         <Text
           numberOfLines={1}
           style={[
             styles.text,
             metrics ? { lineHeight: metrics.title } : null,
-            option.missing ? { color: colors.statusWarning } : null,
+            warning ? { color: colors.statusWarning } : null,
           ]}
         >
           {option.label}
         </Text>
         {option.hint || option.missing ? (
+          // Mode descriptions wrap; the Model list's fixed rows can't grow.
           <Text
-            numberOfLines={1}
+            numberOfLines={metrics ? 1 : undefined}
             style={[styles.muted, metrics ? { lineHeight: metrics.detail } : null]}
           >
             {option.missing ? "Not on this host" : option.hint}

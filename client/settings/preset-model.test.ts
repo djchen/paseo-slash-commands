@@ -10,6 +10,7 @@ import {
   presetDraftProblem,
   resetNote,
   stepHighlight,
+  summaryParts,
   visibleFields,
   type PresetDraft,
   type ReadyCatalog,
@@ -119,6 +120,96 @@ describe("pickerOptions", () => {
       { value: undefined, label: "Don't change", hint: "Keep the new agent's model" },
       { value: "gone", label: "gone" },
     ]);
+  });
+});
+
+describe("mode icons, descriptions, and unattended modes", () => {
+  const modes = [
+    { id: "plan", label: "Plan", description: "  Reads\n  only ", icon: " Shield " },
+    { id: "blank", label: "Blank", description: " \n ", icon: " " },
+    { id: "bypass", label: "Bypass", icon: "ShieldAlert", isUnattended: true },
+    { id: "full", label: "Full", description: "No prompts", isUnattended: true },
+    {
+      id: "asks",
+      label: "Asks",
+      icon: "ShieldPlus",
+      colorTier: "dangerous",
+      isUnattended: false,
+    },
+    { id: "load-test", label: "Load Test", icon: "ShieldOff", colorTier: "dangerous" },
+  ] as unknown as Ready["modes"];
+  const selected: Ready = { ...ready, modes };
+  const catalog: ReadyCatalog = { ...catalogs.ready, selected };
+  const pill = (mode: string, from: ReadyCatalog = catalog) =>
+    pillState("mode", { provider: "mock", mode }, from);
+
+  it("lists each mode's collapsed description, icon, and strict unattended flag", () => {
+    expect(pickerOptions("mode", { provider: "mock" }, catalog)).toEqual([
+      { value: undefined, label: "Don't change", hint: "Keep the new agent's mode" },
+      { value: "plan", label: "Plan", hint: "Reads only", icon: "Shield", unattended: false },
+      { value: "blank", label: "Blank", unattended: false },
+      { value: "bypass", label: "Bypass", icon: "ShieldAlert", unattended: true },
+      { value: "full", label: "Full", hint: "No prompts", icon: "ShieldOff", unattended: true },
+      { value: "asks", label: "Asks", icon: "ShieldPlus", unattended: false },
+      { value: "load-test", label: "Load Test", icon: "ShieldOff", unattended: false },
+    ]);
+  });
+
+  it("marks the pill and summary without reporting a problem", () => {
+    const base = { unset: false, disabled: false, unattended: false };
+    expect(pill("plan")).toEqual({ ...base, valueLabel: "Plan", icon: "Shield" });
+    expect(pill("blank")).toEqual({ ...base, valueLabel: "Blank" });
+    expect(pill("full")).toEqual({
+      ...base,
+      valueLabel: "Full",
+      icon: "ShieldOff",
+      unattended: true,
+    });
+    expect(pill("asks").unattended).toBe(false);
+    expect(pill("load-test")).toEqual({
+      ...base,
+      valueLabel: "Load Test",
+      icon: "ShieldOff",
+    });
+    const draft = { provider: "mock", mode: "bypass" };
+    expect(hostNotes(draft, catalog)).toEqual([]);
+    expect(summaryParts(draft, catalog)).toEqual([
+      { title: "Provider", value: "Mock" },
+      { title: "Mode", value: "Bypass", unattended: true },
+    ]);
+  });
+
+  it("marks nothing for an unset or missing mode", () => {
+    const unset = pillState("mode", { provider: "mock" }, catalog);
+    const missing = pill("gone");
+    for (const state of [unset, missing]) {
+      expect(state).not.toHaveProperty("icon");
+      expect(state).not.toHaveProperty("unattended");
+    }
+    expect(missing.warning).toContain("has no gone mode");
+    expect(missing.problemLabel).toBe("not on this host");
+    expect(pickerOptions("mode", { provider: "mock", mode: "gone" }, catalog).at(-1)).toEqual({
+      value: "gone",
+      label: "gone",
+      missing: true,
+    });
+  });
+
+  it("marks nothing until the provider's catalog is known", () => {
+    // Pending with the previous read still attached: its modes aren't current.
+    const pending: ReadyCatalog = { ...catalog, pending: true };
+    for (const from of [pending, catalogs.unavailable, catalogs.unverifiable]) {
+      expect(pill("bypass", from)).not.toHaveProperty("icon");
+      expect(pill("bypass", from)).not.toHaveProperty("unattended");
+    }
+    const summary = [
+      { title: "Provider", value: "mock" },
+      { title: "Mode", value: "bypass" },
+    ];
+    const draft = { provider: "mock", mode: "bypass" };
+    expect(summaryParts(draft, { status: "loading" })).toEqual(summary);
+    expect(summaryParts(draft, { status: "error", message: "x" })).toEqual(summary);
+    expect(summaryParts({ mode: "bypass" }, catalog)).toEqual([summary[1]]);
   });
 });
 
