@@ -295,7 +295,7 @@ export function findModel(models: readonly Model[], id: string): Model | undefin
 }
 
 /** A preset field that names an ID; provider is the catalog itself, so it's never missing here. */
-export type CheckedField = Exclude<PresetField, "provider">;
+type CheckedField = Exclude<PresetField, "provider">;
 
 /**
  * The fields whose IDs `catalog` lacks, in apply order. A model must be listed and selectable

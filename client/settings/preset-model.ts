@@ -3,13 +3,7 @@
 // checks live in ../preset.ts; pillState and presetProblem share its missingFields verdict and
 // differ only in wording.
 import { PRESET_FIELDS, collapseWhitespace, type PresetField } from "../../shared/commands";
-import {
-  findModel,
-  missingFields,
-  type CheckedField,
-  type ProviderCatalog,
-  type ProvidersSnapshot,
-} from "../preset";
+import { findModel, missingFields, type ProviderCatalog, type ProvidersSnapshot } from "../preset";
 import { joinList } from "./names";
 
 /**
@@ -105,9 +99,9 @@ type CatalogMode = ReadyProvider["modes"][number];
  * `dangerous` color tier alone doesn't count: development modes have one without being unattended.
  * An unattended mode always has an icon, since the icon carries its color.
  */
-function modeMarks(mode: CatalogMode | undefined): { icon?: string; unattended: boolean } {
-  const unattended = mode?.isUnattended === true;
-  return { icon: mode?.icon?.trim() || (unattended ? "ShieldOff" : undefined), unattended };
+function modeMarks(mode: CatalogMode): { icon?: string; unattended: boolean } {
+  const unattended = mode.isUnattended === true;
+  return { icon: mode.icon?.trim() || (unattended ? "ShieldOff" : undefined), unattended };
 }
 
 function modeOption(mode: CatalogMode): PresetOption {
@@ -214,22 +208,17 @@ export function pillState(
     const model = findModel(ready.models, draft.model!)!;
     return missing("thinking", model.label || model.id, "thinking level");
   }
-  const found = { valueLabel: foundLabel(field, value, ready, draft), unset: false, disabled };
-  if (field !== "mode") return found;
-  return { ...found, ...modeMarks(ready.modes.find((mode) => mode.id === value)) };
-}
-
-/** A pill's label for an ID that isn't missing from `ready`; the raw ID when it has none. */
-function foundLabel(
-  field: CheckedField,
-  value: string,
-  ready: ReadyProvider,
-  draft: PresetDraft,
-): string {
-  if (field === "mode") return ready.modes.find((mode) => mode.id === value)?.label || value;
-  const model = draft.model === undefined ? undefined : findModel(ready.models, draft.model);
-  if (field === "model") return model ? modelLabel(ready.models, model) : value;
-  return model?.thinkingOptions?.find((option) => option.id === value)?.label || value;
+  const found = { unset: false, disabled };
+  if (field === "mode") {
+    const mode = ready.modes.find((item) => item.id === value)!;
+    return { ...found, valueLabel: mode.label || value, ...modeMarks(mode) };
+  }
+  const model = selectedModel(draft, catalog);
+  const valueLabel =
+    field === "model"
+      ? modelLabel(ready.models, model!)
+      : model?.thinkingOptions?.find((option) => option.id === value)?.label || value;
+  return { ...found, valueLabel };
 }
 
 export interface PresetOption {
